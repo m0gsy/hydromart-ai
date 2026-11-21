@@ -31,6 +31,7 @@
   --shadow-*: initial;
   --inset-shadow-*: initial;
   --drop-shadow-*: initial;
+  --text-shadow-*: initial;
   --radius-*: initial;
   --radius-hm: var(--hm-radius);
 }

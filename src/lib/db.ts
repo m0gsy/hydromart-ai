@@ -5,9 +5,17 @@ import { PrismaClient } from '@/generated/prisma/client';
 // each time would use up Postgres's connections within an afternoon.
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
+// A database that never answers must not hold a connection attempt forever: pg waits
+// without limit by default, so probes would queue behind the pool long after the health
+// check gave up at 2 s.
 export const prisma =
   globalForPrisma.prisma ??
-  new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+  new PrismaClient({
+    adapter: new PrismaPg({
+      connectionString: process.env.DATABASE_URL,
+      connectionTimeoutMillis: 2000,
+    }),
+  });
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
