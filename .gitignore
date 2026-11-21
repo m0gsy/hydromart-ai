@@ -1,0 +1,12 @@
+node_modules/
+.next/
+out/
+coverage/
+.env
+.env.*
+!.env.example
+next-env.d.ts
+*.tsbuildinfo
+src/generated/
+# Design PDFs stay with the owner (Plan Eksekusi section 5).
+*.pdf
