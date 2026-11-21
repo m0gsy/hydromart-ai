@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+/* Copied unchanged from the owner's Claude Design export (Arah A "Lembar Pagi"). Edit the
+   design, export again, replace the file; never hand-edit a value here. */
+@import '../styles/hydromart-arah-a-tokens.css';
+
+/* Only Arah A exists. Tailwind's own palette, shadows and radii are removed, so a class
+   outside the tokens generates nothing, and scripts/check-repo-rules.mjs refuses it. */
+@theme inline {
+  --color-*: initial;
+  --color-ink: var(--hm-color-ink);
+  --color-text-2: var(--hm-color-text-2);
+  --color-label: var(--hm-color-label);
+  --color-surface: var(--hm-color-surface);
+  --color-paper: var(--hm-color-paper);
+  --color-rule: var(--hm-color-rule);
+  --color-data: var(--hm-color-data);
+  --color-data-strong: var(--hm-color-data-strong);
+  --color-info-bg: var(--hm-color-info-bg);
+  --color-attention-text: var(--hm-color-attention-text);
+  --color-attention-fill: var(--hm-color-attention-fill);
+  --color-attention-bg: var(--hm-color-attention-bg);
+  --color-band: var(--hm-color-band);
+  --color-range: var(--hm-color-range);
+  --color-compare: var(--hm-color-compare);
+  --color-annot: var(--hm-color-annot);
+
+  --font-*: initial;
+  --font-serif: var(--hm-font-serif);
+  --font-sans: var(--hm-font-sans);
+
+  --shadow-*: initial;
+  --inset-shadow-*: initial;
+  --drop-shadow-*: initial;
+  --radius-*: initial;
+  --radius-hm: var(--hm-radius);
+}
+
+/* next/font serves the files under generated names; point the tokens at them. */
+:root {
+  --hm-font-serif: var(--font-source-serif), Georgia, serif;
+  --hm-font-sans: var(--font-source-sans), 'Segoe UI', sans-serif;
+}
+
+@utility type-display {
+  font: var(--hm-type-display);
+}
+@utility type-h2 {
+  font: var(--hm-type-h2-question);
+}
+@utility type-h3 {
+  font: var(--hm-type-h3);
+}
+@utility type-kpi {
+  font: var(--hm-type-kpi);
+}
+@utility type-kicker {
+  font: var(--hm-type-kicker);
+}
+@utility type-body {
+  font: var(--hm-type-body);
+}
+@utility type-table {
+  font: var(--hm-type-table);
+}
+@utility type-label {
+  font: var(--hm-type-label);
+}
+@utility type-caption {
+  font: var(--hm-type-caption);
+}
+
+body {
+  font: var(--hm-type-body);
+  color: var(--hm-color-ink);
+  background: var(--hm-color-surface);
+}

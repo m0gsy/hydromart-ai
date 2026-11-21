@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import { scan } from './check-repo-rules.mjs';
+
+// Fixtures are built from escapes and parts, for the reason the checker gives: this file is
+// scanned too.
+const rules = (path, text) => scan(path, text).map((v) => v.rule);
+
+describe('repo rules', () => {
+  it('passes Indonesian copy written with Arah A classes', () => {
+    const tsx = '<p className="type-body text-ink border-rule bg-paper">Calon mitra</p>';
+    expect(rules('src/app/page.tsx', tsx)).toEqual([]);
+  });
+
+  it('refuses an emoji and keeps the copyright sign', () => {
+    expect(rules('README.md', 'Siap \u{1F680}')).toEqual(['emoji']);
+    expect(rules('README.md', '\u00a9 2026 HYDROMART')).toEqual([]);
+  });
+
+  it('refuses a long dash anywhere', () => {
+    expect(rules('README.md', 'satu \u2014 dua')).toEqual(['em-dash']);
+    expect(rules('.github/workflows/ci.yml', 'run: echo \u2015')).toEqual(['em-dash']);
+  });
+
+  it('refuses either hydromart-digital secret name', () => {
+    expect(rules('src/lib/a.ts', `process.env.${['JWT', 'ACCESS', 'SECRET'].join('_')}`)).toEqual([
+      'secret',
+    ]);
+    expect(rules('.env.example', `${['INTERNAL', 'SERVICE', 'KEY'].join('_')}=x`)).toEqual([
+      'secret',
+    ]);
+  });
+
+  it('refuses the banned wording in any case', () => {
+    expect(rules('src/app/page.tsx', ['Peluang inves', 'tasi'].join(''))).toEqual(['wording']);
+    expect(rules('README.md', ['INVES', 'TOR'].join(''))).toEqual(['wording']);
+  });
+
+  it('refuses gradients, shadows and the default palette under src/', () => {
+    expect(rules('src/app/a.tsx', '<div className="bg-linear-to-r">')).toEqual(['gradient']);
+    expect(rules('src/app/a.css', 'background: radial-gradient(red, blue);')).toEqual(['gradient']);
+    expect(rules('src/app/a.tsx', '<div className="shadow-md">')).toEqual(['shadow']);
+    expect(rules('src/app/a.css', 'box-shadow: 0 1px 2px var(--x);')).toEqual(['shadow']);
+    expect(rules('src/app/a.css', 'box-shadow: none;')).toEqual([]);
+    expect(rules('src/app/a.tsx', '<div className="text-blue-500 bg-white">')).toEqual(['palette']);
+  });
+
+  it('leaves style words alone outside src/', () => {
+    expect(rules('README.md', 'no shadow-md, no bg-linear-to-r, no text-blue-500')).toEqual([]);
+  });
+
+  it('allows the token colours and refuses any other hex under src/', () => {
+    expect(rules('src/lib/chart.ts', "const actual = '#0B4F9C';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const seq = '#a9c0e3';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const nobody = '#3b82f6';")).toEqual(['hex']);
+  });
+
+  it('reports the line it found', () => {
+    expect(scan('README.md', 'ok\nsatu \u2014 dua')[0]).toMatchObject({ line: 2, rule: 'em-dash' });
+  });
+});
