@@ -20,8 +20,9 @@ export async function checkHealth(
   try {
     await Promise.race([ping(), timeout]);
     return { status: 'ok', database: 'ok', checkedAt: now().toISOString() };
-  } catch {
-    // The reason stays in the server log; a public probe says only that it failed.
+  } catch (error) {
+    // The reason goes to the server log; a public probe says only that it failed.
+    console.error('health: database ping failed', error);
     return { status: 'degraded', database: 'unreachable', checkedAt: now().toISOString() };
   } finally {
     clearTimeout(timer);

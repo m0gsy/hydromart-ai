@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scan } from './check-repo-rules.mjs';
+import { scan } from './repo-rules.mjs';
 
 // Fixtures are built from escapes and parts, for the reason the checker gives: this file is
 // scanned too.
@@ -56,5 +56,29 @@ describe('repo rules', () => {
 
   it('reports the line it found', () => {
     expect(scan('README.md', 'ok\nsatu \u2014 dua')[0]).toMatchObject({ line: 2, rule: 'em-dash' });
+  });
+  it('refuses flags and keycaps, which are not pictographs', () => {
+    expect(rules('README.md', `Bendera ${String.fromCodePoint(0x1f1ee, 0x1f1e9)}`)).toEqual(['emoji']);
+    expect(rules('README.md', `langkah 1${String.fromCodePoint(0xfe0f, 0x20e3)}`)).toEqual(['emoji']);
+  });
+
+  it('finds a secret name inside a longer name', () => {
+    const name = ['JWT', 'ACCESS', 'SECRET'].join('_');
+    expect(rules('src/lib/a.ts', `process.env.MY_${name}`)).toEqual(['secret']);
+    expect(rules('.env.example', `${['INTERNAL', 'SERVICE', 'KEY'].join('_')}_FILE=x`)).toEqual(['secret']);
+  });
+
+  it('checks every code and markup file under src/, sides and sub-utilities included', () => {
+    expect(rules('src/app/a.jsx', '<div className="bg-red-500">')).toEqual(['palette']);
+    expect(rules('src/app/icon.svg', '<path fill="#123456"/>')).toEqual(['hex']);
+    expect(rules('src/app/a.tsx', '<div className="border-t-red-500">')).toEqual(['palette']);
+    expect(rules('src/app/a.tsx', '<div className="ring-offset-mauve-300">')).toEqual(['palette']);
+  });
+
+  it('allows shadow-none and refuses short hex and colour functions', () => {
+    expect(rules('src/app/a.tsx', '<div className="shadow-none">')).toEqual([]);
+    expect(rules('src/app/a.css', 'color: #fff;')).toEqual(['hex']);
+    expect(rules('src/app/a.css', 'color: rgb(0 0 0);')).toEqual(['colour-fn']);
+    expect(rules('src/app/a.css', 'color: oklch(60% 0.1 250);')).toEqual(['colour-fn']);
   });
 });
