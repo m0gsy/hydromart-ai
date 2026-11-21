@@ -1,0 +1,26 @@
+# Local development only: the database the app talks to on a laptop.
+#   npm run db:up
+# Production runs from infra/aiweb/ in the hydromart-digital repo (Plan Eksekusi HD-9),
+# never from this file.
+name: hydromart-ai
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ai
+      POSTGRES_PASSWORD: ai
+      POSTGRES_DB: ai
+    ports:
+      # 5433, not 5432: a hydromart-digital checkout on the same laptop already binds 5432.
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ai -d ai']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

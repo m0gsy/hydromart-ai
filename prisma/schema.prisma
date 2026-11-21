@@ -1,0 +1,11 @@
+// The AI web's own database (Plan Eksekusi section 4, decision 3). AI-1 only wires the
+// client; the tables, per-entity row security and the answer trail arrive with AI-4.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
