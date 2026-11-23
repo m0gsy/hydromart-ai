@@ -56,14 +56,24 @@ export function ApprovalQueue({ groups, label }: { groups: QueueGroup[]; label: 
 
 export type RuleCheck = { result: 'pass' | 'manual' | 'fail'; text: string; automatic?: boolean };
 
-/** Whether a draft may be approved: every check passed and every manual one ticked. */
-export function canApprove(checks: RuleCheck[], ticked: boolean): boolean {
-  return checks.every((c) => c.result === 'pass' || (c.result === 'manual' && ticked));
+/**
+ * Whether a draft may be approved: every check passed, and every manual one ticked on its own
+ * (`ticked` holds the positions of the ticked checks). One tick may never stand for two checks.
+ */
+export function canApprove(checks: RuleCheck[], ticked: ReadonlySet<number>): boolean {
+  return checks.every((c, i) => c.result === 'pass' || (c.result === 'manual' && ticked.has(i)));
 }
 
 /** The ad-rule checks, the revision note and the two answers. */
 export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[]; noteLabel: string; note?: string }) {
-  const [ticked, setTicked] = useState(false);
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const tick = (i: number, on: boolean) =>
+    setTicked((was) => {
+      const next = new Set(was);
+      if (on) next.add(i);
+      else next.delete(i);
+      return next;
+    });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
   return (
     <>
@@ -74,10 +84,10 @@ export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[];
         </p>
         <p className="type-kicker text-text-2">Pemeriksaan otomatis oleh AI, data per 09.30 WIB. Anda yang memutuskan.</p>
         <ul className="divide-y divide-rule border-t border-rule">
-          {checks.map((c) => (
-            <li key={c.text} className="py-2">
+          {checks.map((c, i) => (
+            <li key={`${i}:${c.text}`} className="py-2">
               {c.result === 'manual' ? (
-                <Checkbox isSelected={ticked} onChange={setTicked}>
+                <Checkbox isSelected={ticked.has(i)} onChange={(on) => tick(i, on)}>
                   <strong>Cek manual:</strong> {c.text}
                 </Checkbox>
               ) : (

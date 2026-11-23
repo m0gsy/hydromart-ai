@@ -34,6 +34,8 @@ function path(scaled: ({ x: number; y: number } | null)[]) {
 
 /** Seven days as a line without axes; the dot is the last day. */
 export function Sparkline({ points }: { points: number[] }) {
+  // No points: nothing to draw (Math.min of nothing is Infinity, and the path would be NaN).
+  if (points.length === 0) return null;
   const lo = Math.min(...points);
   const hi = Math.max(...points);
   // A flat week sits in the middle rather than on the floor.
@@ -192,6 +194,8 @@ const SEQ = [
 /** Hour by day in one hue, seven steps of lightness. */
 export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours: string[]; values: number[][]; unit: string }) {
   const flat = values.flat();
+  // No readings: the state wrapper around a grid says "Kosong"; the grid itself draws nothing.
+  if (flat.length === 0 || hours.length === 0) return null;
   const lo = Math.min(...flat);
   const hi = Math.max(...flat);
   const level = (v: number) => Math.min(6, Math.floor(((v - lo) / (hi - lo || 1)) * 7));
@@ -225,6 +229,10 @@ export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours:
 /**
  * A daily series as percent of target over the 90 to 110% band, with one dated marker (such as
  * the start of a quality hold) and the last value spelled out.
+ *
+ * The whole chart is aria-hidden: the caller must say what it shows in text next to it (the
+ * depot page does: the trend, the target band and the last value), or a screen reader gets
+ * nothing.
  */
 export function TrendChart({
   points,
@@ -241,7 +249,8 @@ export function TrendChart({
   const lo = Math.min(40, ...points) - 5;
   const hi = Math.max(115, ...points) + 5;
   const y = (v: number) => ((hi - v) / (hi - lo)) * 100;
-  const x = (i: number) => (i / (points.length - 1)) * 100;
+  // One point sits on the left edge instead of dividing by zero.
+  const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * 100 : 0);
   const end = points.length - 1;
   return (
     <div aria-hidden="true" className="relative mt-8 mb-6 ml-10 h-44">

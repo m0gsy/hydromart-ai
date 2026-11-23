@@ -29,11 +29,13 @@ describe('/kit', () => {
   // no layout and loads no stylesheet, so contrast and target size cannot be measured here:
   // the Lighthouse step of CI's `image` job measures them on the running image.
   it('has nothing axe-core reports', async () => {
-    const { violations } = await axe.run(document, {
+    const { violations, passes } = await axe.run(document, {
       rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } },
     });
     const found = violations.map((v) => `${v.id} (${v.nodes.length}): ${v.help} ${v.nodes[0]?.target.join(' ')}`);
     expect(found).toEqual([]);
+    // A run that checked nothing would also find nothing.
+    expect(passes.length).toBeGreaterThan(10);
   });
 
   it('labels the examples as made up', () => {
@@ -47,9 +49,16 @@ describe('canApprove', () => {
   const fail: RuleCheck = { result: 'fail', text: 'c' };
 
   it('needs every check passed and every manual one ticked', () => {
-    expect(canApprove([pass], false)).toBe(true);
-    expect(canApprove([pass, manual], false)).toBe(false);
-    expect(canApprove([pass, manual], true)).toBe(true);
-    expect(canApprove([pass, manual, fail], true)).toBe(false);
+    expect(canApprove([pass], new Set())).toBe(true);
+    expect(canApprove([pass, manual], new Set())).toBe(false);
+    expect(canApprove([pass, manual], new Set([1]))).toBe(true);
+    expect(canApprove([pass, manual, fail], new Set([1]))).toBe(false);
+  });
+
+  it('counts each manual check on its own: one tick never stands for two', () => {
+    const second: RuleCheck = { result: 'manual', text: 'd' };
+    expect(canApprove([manual, pass, second], new Set([0]))).toBe(false);
+    expect(canApprove([manual, pass, second], new Set([2]))).toBe(false);
+    expect(canApprove([manual, pass, second], new Set([0, 2]))).toBe(true);
   });
 });
