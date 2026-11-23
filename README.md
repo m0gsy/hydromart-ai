@@ -24,6 +24,37 @@ database's user is a superuser, which row level security never applies to. Anywh
 `ALLOW_RLS_BYPASS=1` (which `.env.example` sets for a laptop, and a server never does) that is
 a 503 (see Data below).
 
+## Sign-in (AI-3c)
+
+There is no password here. A person signs in to hydromart-digital and is handed over:
+
+1. `/masuk` makes a PKCE S256 pair and a state, keeps the verifier and state in an HttpOnly
+   cookie, and sends the browser to hydromart-digital's `/ai/masuk` with the challenge, the
+   state and the address the code must come back to.
+2. There, under the person's own session, auth-service issues a 60-second one-time code, only
+   for staff, and only for the address in its `AI_WEB_RETURN_URL`.
+3. `/masuk/callback` checks the state against the cookie, then this server trades the code and
+   verifier at `POST /auth/api/v1/auth/handoff/token` (hydromart-digital's
+   `contracts/ai-v1/auth.openapi.json`). Direksi, HQ, Finance and SUPER_ADMIN pass an
+   authenticator step on `/masuk/kode`; the 12-hour ticket that earns is kept in this browser
+   only.
+4. The token (ES256, 15 minutes) is the session cookie. Every page checks it against the keys
+   at `/auth/api/v1/auth/jwks` (re-read every 30 seconds; an empty set, or none readable for a
+   minute, is the kill switch). When it runs out the browser goes round the hand-over again,
+   with no click while the hydromart-digital session lasts.
+
+`/api/keluar` signs out of this app only, the ticket included.
+
+| Variable | What it is |
+| --- | --- |
+| `AI_WEB_URL` | This app's origin. hydromart-digital's `AI_WEB_RETURN_URL` must be exactly this plus `/masuk/callback`. |
+| `HYDROMART_WEB_URL` | hydromart-digital's web origin (where `/ai/masuk` is). |
+| `HYDROMART_API_URL` | hydromart-digital's public API origin. |
+
+Each is an origin only, over https (http only for localhost). Over https every cookie is
+`Secure` with the `__Host-` prefix. Behind a proxy, pass the `Host` header through: the
+authenticator form is a server action, which Next refuses when `Origin` and `Host` differ.
+
 ## Data (AI-4)
 
 `prisma/schema.prisma` and its migrations hold:
