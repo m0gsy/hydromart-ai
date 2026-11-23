@@ -48,6 +48,8 @@ jobs:
       - run: npm ci
       - name: Repo rules (anti AI-slop, forbidden hydromart-digital secrets)
         run: npm run check:rules
+      - name: n8n workflow rules (AI-5)
+        run: npm run check:n8n
       - name: Lint
         run: npm run lint
       - name: Type check
@@ -65,12 +67,17 @@ jobs:
   image:
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+      # AI-5 end to end: throwaway values for this job alone, never a server's.
+      E2E_HD_EVENT_SECRET: ci-hd-event-secret-00000000000000000000
+      E2E_N8N_TOKEN: ci-n8n-shared-token-0000000000000000000
+      E2E_MACHINE_ID: 11111111-2222-4333-8444-555555555555
+      E2E_MACHINE_SECRET: ci-machine-secret-000000000000000000000000
     services:
       postgres:
         image: postgres:16-alpine
@@ -116,6 +123,20 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=hydromart-ai
           cache-to: type=gha,scope=hydromart-ai,mode=max
+      # AI-5: n8n with its locked configuration, the workflows and their setup (n8n/Dockerfile),
+      # published as :<commit>-n8n and pinned in infra/aiweb/ like the app.
+      - name: Build the n8n image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: n8n/Dockerfile
+          load: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}-n8n
+          labels: |
+            com.docker.compose.project=hydromart-ai
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
       # As on the server (README, "What HD-9 has to give the database"): one role owns database
       # ai and runs the migrations; the app connects as a second role with row privileges only.
       # Neither is a superuser or BYPASSRLS, and the app's role cannot switch the policy off.
@@ -132,10 +153,15 @@ jobs:
             -e DATABASE_URL=postgresql://ai_owner:ai_owner@localhost:5432/ai "$IMAGE:$GITHUB_SHA-migrate"
       - name: Smoke test (starts as the app's role, held to RLS, serves its assets, not as root)
         run: |
+          # The event gate's settings too (AI-5): the n8n end to end below drives this container.
           docker run -d --name ai --network host \
             -e AI_WEB_URL=https://ai.example.test \
             -e HYDROMART_WEB_URL=https://web.example.test \
             -e HYDROMART_API_URL=https://api.example.test \
+            -e HD_EVENT_SECRET="$E2E_HD_EVENT_SECRET" \
+            -e N8N_URL=http://localhost:5678 \
+            -e N8N_TOKEN="$E2E_N8N_TOKEN" \
+            -e ALERT_WEBHOOK_URL=http://localhost:9911/alert \
             -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"
           ok=''
           for _ in $(seq 1 30); do
@@ -164,6 +190,58 @@ jobs:
           start="$(curl -sS -D - -o /dev/null http://localhost:3000/masuk)"
           echo "$start" | grep -qi '^location: https://web.example.test/ai/masuk?challenge='
           echo "$start" | grep -qi '^set-cookie: __Host-hm_ai_login=.*HttpOnly'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+      # AI-5: the event path end to end, with the n8n image just built: its setup run, then n8n,
+      # on this job's Postgres; the app started above is the event gate. scripts/n8n-e2e/mock.mjs
+      # stands in for hydromart-digital's API and for the alert channel, and the workflows go in
+      # through a copy whose addresses point here (scripts/n8n-e2e/rewrite.mjs): the image itself
+      # is the one published.
+      - name: n8n end to end (event gate, workflows, alarm, drift)
+        run: |
+          psql() { docker run --rm --network host -e PGPASSWORD=ci postgres:16-alpine psql -h localhost -U ci -d ci -v ON_ERROR_STOP=1 "$@"; }
+          psql -c "CREATE ROLE n8n LOGIN PASSWORD 'n8n' NOSUPERUSER NOBYPASSRLS" -c "CREATE DATABASE n8n OWNER n8n"
+          # The app by 127.0.0.1, not localhost: n8n tries ::1 first for localhost, and the app's
+          # server listens on IPv4 only. Loopback is a private address, so this job alone lets n8n's
+          # SSRF guard pass it; the image keeps its own setting (only the AI web, by name).
+          node scripts/n8n-e2e/rewrite.mjs /tmp/n8n-ci http://localhost:9911 http://127.0.0.1:3000
+          MOCK_PORT=9911 MOCK_MACHINE_ID="$E2E_MACHINE_ID" MOCK_MACHINE_SECRET="$E2E_MACHINE_SECRET" \
+            node scripts/n8n-e2e/mock.mjs > /tmp/mock.log 2>&1 &
+          n8n_env=(-e DB_TYPE=postgresdb -e DB_POSTGRESDB_HOST=localhost -e DB_POSTGRESDB_PORT=5432
+            -e DB_POSTGRESDB_DATABASE=n8n -e DB_POSTGRESDB_USER=n8n -e DB_POSTGRESDB_PASSWORD=n8n
+            -e N8N_ENCRYPTION_KEY=ci-n8n-encryption-key-00000000000000
+            -e N8N_SSRF_ALLOWED_HOSTNAMES=localhost,127.0.0.1 -e N8N_SSRF_ALLOWED_IP_RANGES=127.0.0.1/32)
+          docker run --rm --network host "${n8n_env[@]}" \
+            -e N8N_SETUP_AIWEB_TOKEN="$E2E_N8N_TOKEN" -e N8N_SETUP_MACHINE_ACCOUNT_ID="$E2E_MACHINE_ID" \
+            -e N8N_SETUP_MACHINE_SECRET="$E2E_MACHINE_SECRET" \
+            -v /tmp/n8n-ci:/opt/hydromart:ro --entrypoint node "$IMAGE:$GITHUB_SHA-n8n" /opt/hydromart/bin/setup.mjs
+          docker run -d --name n8n --network host "${n8n_env[@]}" -v /tmp/n8n-ci:/opt/ci:ro "$IMAGE:$GITHUB_SHA-n8n"
+          ok=''
+          for _ in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://localhost:5678/healthz; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then docker logs n8n; exit 1; fi
+          # Only the allowlisted nodes exist in this n8n: no Code, command, SSH or file node.
+          docker exec n8n n8n export:nodes --output=/tmp/nodes.json > /dev/null
+          loaded=" $(docker exec n8n node -e 'console.log([...new Set(JSON.parse(require("fs").readFileSync("/tmp/nodes.json", "utf8")).map((n) => n.name))].sort().join(" "))') "
+          echo "nodes loaded:$loaded"
+          for t in n8n-nodes-base.webhook n8n-nodes-base.httpRequest n8n-nodes-base.errorTrigger; do
+            case "$loaded" in *" $t "*) ;; *) echo "not loaded: $t"; exit 1 ;; esac
+          done
+          for t in n8n-nodes-base.code n8n-nodes-base.executeCommand n8n-nodes-base.ssh n8n-nodes-base.readWriteFile; do
+            case "$loaded" in *" $t "*) echo "loaded, and must not be: $t"; exit 1 ;; esac
+          done
+          if ! AIWEB_URL=http://localhost:3000 MOCK_URL=http://localhost:9911 HD_EVENT_SECRET="$E2E_HD_EVENT_SECRET" \
+            node scripts/n8n-e2e/driver.mjs; then
+            docker logs --tail 80 n8n; docker logs --tail 80 ai; cat /tmp/mock.log; exit 1
+          fi
+          # The nightly drift check: nothing against what was published, and it does see a
+          # difference (the image's own workflows carry the server's addresses, not these).
+          docker exec -e N8N_SETUP_ROOT=/opt/ci n8n node /opt/hydromart/bin/drift.mjs
+          rc=0; docker exec n8n node /opt/hydromart/bin/drift.mjs || rc=$?
+          if [ "$rc" != 1 ]; then echo "drift.mjs should have found a drift (exit 1), exited $rc"; exit 1; fi
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -180,7 +258,7 @@ jobs:
             echo "Pin these in hydromart-digital's infra/aiweb/ (commit $GITHUB_SHA):"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          for tag in "$GITHUB_SHA" "$GITHUB_SHA-migrate"; do
+          for tag in "$GITHUB_SHA" "$GITHUB_SHA-migrate" "$GITHUB_SHA-n8n"; do
             docker push "$IMAGE:$tag"
             digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$tag" | grep -m1 -F "$IMAGE@")"
             test -n "$digest"
@@ -196,9 +274,7 @@ jobs:
       # lhci collect and assert only; nothing is uploaded anywhere.
       # After Publish on purpose: on a pull request this is the gate, while on main the images are
       # out before it runs, so a slow shared runner can turn the run red but never hold a release.
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version-file: .nvmrc
+      # (Node is set up above, for the n8n end to end.)
       - name: Lighthouse (/kit)
         run: |
           npx --yes @lhci/cli@0.16.1 collect

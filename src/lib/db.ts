@@ -17,7 +17,9 @@ export const prisma =
     }),
   });
 
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+// Kept on globalThis in production too: Next compiles src/instrumentation.ts apart from the
+// routes, and one process must still share one pool.
+globalForPrisma.prisma = prisma;
 
 /**
  * Reaches the database and asks whether row level security holds for this connection. It does

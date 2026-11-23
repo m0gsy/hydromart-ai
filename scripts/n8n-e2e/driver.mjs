@@ -1,0 +1,104 @@
+// AI-5, test only: drives the whole event path once, as it runs on the server.
+//
+//   signed event -> AI web /api/ingress/hd -> hd_events -> n8n webhook -> machine token ->
+//   notification route (scripts/n8n-e2e/mock.mjs stands in for hydromart-digital)
+//
+// and the failure path: a notification that fails makes the workflow fail, n8n's alarm workflow
+// reports to the AI web, and the AI web posts the alarm to the alert webhook (the mock again).
+//
+// Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL. Exit 0 when every check held.
+import { createHmac, randomUUID } from 'node:crypto';
+
+const AIWEB = process.env.AIWEB_URL || 'http://localhost:3000';
+const MOCK = process.env.MOCK_URL || 'http://localhost:9911';
+const SECRET = process.env.HD_EVENT_SECRET;
+if (!SECRET) throw new Error('HD_EVENT_SECRET is not set');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function deliver(event, { secret = SECRET } = {}) {
+  const raw = JSON.stringify(event);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex');
+  const res = await fetch(`${AIWEB}/api/ingress/hd`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-hydromart-event': event.event,
+      'x-hydromart-delivery': event.id,
+      'x-hydromart-timestamp': timestamp,
+      'x-hydromart-signature': signature,
+    },
+    body: raw,
+  });
+  return res.status;
+}
+
+function application(city) {
+  const applicationId = randomUUID();
+  return {
+    id: randomUUID(),
+    event: 'franchise.application_submitted',
+    occurredAt: new Date().toISOString(),
+    eventId: `franchise.application_submitted:${applicationId}`,
+    data: { applicationId, city, province: 'Jawa Barat' },
+  };
+}
+
+async function calls() {
+  return (await fetch(`${MOCK}/calls`)).json();
+}
+
+async function waitFor(what, test, timeoutMs = 90_000) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const c = await calls();
+    if (test(c)) return c;
+    if (Date.now() > until) throw new Error(`timed out waiting for ${what}: ${JSON.stringify(c)}`);
+    await sleep(1000);
+  }
+}
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+  console.log(`ok: ${message}`);
+}
+
+const ok = application('Bekasi');
+check((await deliver(ok)) === 204, 'a signed event is taken (204)');
+const after = await waitFor('the notification', (c) => c.notifications.some((n) => n.body.eventId === ok.eventId));
+const sent = after.notifications.find((n) => n.body.eventId === ok.eventId);
+check(
+  JSON.stringify(sent.body) ===
+    JSON.stringify({ eventId: ok.eventId, applicationId: ok.data.applicationId, city: 'Bekasi', province: 'Jawa Barat' }),
+  'n8n sent the notification with exactly the event, application, city and province',
+);
+check(sent.workflow === 'hd-franchise-application-submitted', 'n8n named its workflow in X-Workflow');
+check(after.refusedTokens === 0 && after.refusedNotifications === 0, 'the machine account and its token were accepted');
+
+check((await deliver(ok)) === 204, 'a repeat of the same event is answered 204');
+await sleep(5000);
+check((await calls()).notifications.filter((n) => n.body.eventId === ok.eventId).length === 1, 'a repeat is not sent again');
+
+check((await deliver(application('Bekasi'), { secret: 'x'.repeat(40) })) === 401, 'a wrong signature is refused (401)');
+
+// Only an alarm that arrives after this delivery counts. The AI web holds one alarm per workflow
+// per 10 minutes, so on a fresh stack (CI) this is the first one; run again within 10 minutes and
+// this step waits out its timeout.
+const before = (await calls()).alerts.length;
+const failing = application('GAGAL');
+check((await deliver(failing)) === 204, 'an event whose notification will fail is still taken (204)');
+const alarmed = await waitFor('the alarm', (c) => c.alerts.slice(before).some((a) => String(a?.text).includes('failed')));
+const alarm = alarmed.alerts.slice(before).find((a) => String(a?.text).includes('failed'));
+check(String(alarm.text).includes('Lamaran waralaba baru'), `the alarm names the workflow: ${alarm.text}`);
+check(alarm.text === alarm.content, 'the alarm carries the same text for Slack and Discord');
+
+// The AI web keeps retrying the failed hand-over on its own sweep (src/instrumentation.ts), in
+// the built image, and tells on-call at the third failure: 30 s, then 60 s after the first two.
+await waitFor(
+  'the stuck-event alarm',
+  (c) => c.alerts.some((a) => String(a?.text).includes('have not reached n8n') && String(a?.text).includes(failing.eventId)),
+  240_000,
+);
+check(true, 'the sweep retried the failed hand-over and told on-call at the third try');
+console.log('n8n end to end: all checks held');

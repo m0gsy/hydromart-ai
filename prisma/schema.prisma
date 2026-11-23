@@ -1,7 +1,7 @@
 // The AI web's own database (Plan Eksekusi section 4, decision 3). AI-4 lays the data layer:
 // the answer trail (isolated per legal entity by Postgres row level security, which Prisma
 // cannot declare: it lives in the migration SQL), the LLM spend ledger and its cap, and the
-// kill switches.
+// kill switches. AI-5 adds the event gate's record of hydromart-digital's events.
 
 generator client {
   provider = "prisma-client"
@@ -114,4 +114,46 @@ enum AnswerOutcome {
   CAPPED
   SWITCHED_OFF
   FAILED
+}
+
+/// AI-5: an event hydromart-digital sent (its contracts/ai-v1/events.openapi.json), recorded at
+/// the ingress before it is answered and then handed to n8n. Kept for good: the eventId is the
+/// dedupe key of every retry, replay and producer re-send, so a deleted row would let a replay
+/// do the work again. The app may add and update rows, never delete them.
+model HdEvent {
+  /// `<event>:<id>` as the producer names it, e.g. `franchise.application_submitted:<uuid>`.
+  eventId       String       @id @map("event_id")
+  event         String
+  /// The first delivery that brought it; later deliveries of the same event are not kept.
+  deliveryId    String       @map("delivery_id") @db.Uuid
+  occurredAt    DateTime     @map("occurred_at") @db.Timestamptz(3)
+  /// What n8n is handed: only the fields its workflow reads (src/lib/events/contract.ts), and
+  /// `{}` for an ignored event, so a field nobody needs, a misdirected event's personal data
+  /// included, is never stored here.
+  data          Json
+  receivedAt    DateTime     @default(now()) @map("received_at") @db.Timestamptz(3)
+  state         HdEventState
+  /// Failed hand-overs to n8n so far.
+  attempts      Int          @default(0)
+  /// When the next hand-over may start; also the lease a running one holds.
+  nextAttemptAt DateTime?    @map("next_attempt_at") @db.Timestamptz(3)
+  /// Why the last hand-over failed (a status or an error name, never a response body), or why
+  /// the event was ignored.
+  lastError     String?      @map("last_error")
+  forwardedAt   DateTime?    @map("forwarded_at") @db.Timestamptz(3)
+  /// When on-call was told this event was stuck; kept after it went through (they were told
+  /// that too).
+  alertedAt     DateTime?    @map("alerted_at") @db.Timestamptz(3)
+
+  @@index([state, nextAttemptAt])
+  @@map("hd_events")
+}
+
+/// PENDING: n8n has not finished with it yet. FORWARDED: n8n's workflow finished with it.
+/// IGNORED: it verified, but no workflow takes this event or its data broke the contract;
+/// answered 2xx anyway, since the producer would only send the identical body again.
+enum HdEventState {
+  PENDING
+  FORWARDED
+  IGNORED
 }
