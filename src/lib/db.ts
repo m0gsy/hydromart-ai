@@ -19,4 +19,12 @@ export const prisma =
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
-export const pingDatabase = () => prisma.$queryRaw`SELECT 1`;
+/**
+ * Reaches the database and asks whether this connection's role gets around row level security
+ * (a superuser or BYPASSRLS). No answer about the role counts as getting around it.
+ */
+export async function pingDatabase(): Promise<{ rowSecurityBypassed: boolean }> {
+  const rows = await prisma.$queryRaw<{ bypass: boolean }[]>`
+    SELECT (rolsuper OR rolbypassrls) AS bypass FROM pg_roles WHERE rolname = current_user`;
+  return { rowSecurityBypassed: rows[0]?.bypass !== false };
+}

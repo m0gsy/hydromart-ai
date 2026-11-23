@@ -12,6 +12,7 @@
     "lint": "eslint src scripts --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:db": "vitest run --config vitest.db.config.ts",
     "check:rules": "node scripts/check-repo-rules.mjs",
     "db:up": "docker compose up -d --wait postgres",
     "db:generate": "prisma generate",

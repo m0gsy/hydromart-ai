@@ -20,6 +20,22 @@ COPY . .
 # step needs the network; the image then serves them itself and no browser calls Google.
 RUN npm run build
 
+# AI-4: the one-shot migration job the server runs before each release of the app (HD-9),
+# published as :<commit>-migrate. `prisma migrate deploy` needs the Prisma CLI, which the
+# runtime image does not have; this image has the CLI alone, at the version package.json pins
+# (about 256 MB, against 850 MB for the build stage's whole tree), the config and the
+# migrations. It connects as the app's own role, which owns the tables: row level security is
+# FORCEd on them for that role.
+FROM ${NODE_IMAGE} AS migrate
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+WORKDIR /app
+COPY package.json prisma.config.ts ./
+COPY prisma ./prisma
+RUN node -e "const p = require('./package.json'); require('fs').writeFileSync('package.json', JSON.stringify({ name: 'hydromart-ai-migrate', private: true, dependencies: { prisma: p.devDependencies.prisma } }))"
+RUN --mount=type=cache,target=/root/.npm,sharing=locked npm install --no-audit --no-fund
+USER node
+CMD ["npx", "--no-install", "prisma", "migrate", "deploy"]
+
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /app

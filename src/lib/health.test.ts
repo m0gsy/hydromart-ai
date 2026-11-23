@@ -3,19 +3,38 @@ import { checkHealth } from './health';
 
 const at = new Date('2026-11-21T02:30:00Z');
 const now = () => at;
+const held = async () => ({ rowSecurityBypassed: false });
+const bypassing = async () => ({ rowSecurityBypassed: true });
 
 describe('checkHealth', () => {
-  it('is ok when the database answers', async () => {
-    await expect(checkHealth(async () => 1, { now })).resolves.toEqual({
+  it('is ok when the database answers as a role held to row level security', async () => {
+    await expect(checkHealth(held, { now, requireRowSecurity: true })).resolves.toEqual({
       status: 'ok',
       database: 'ok',
+      rowSecurity: 'enforced',
       checkedAt: '2026-11-21T02:30:00.000Z',
+    });
+  });
+
+  // AI-4: a superuser or BYPASSRLS role sees every legal entity's rows, and nothing else shows it.
+  it('fails in production when the role gets around row level security', async () => {
+    await expect(checkHealth(bypassing, { now, requireRowSecurity: true })).resolves.toMatchObject({
+      status: 'degraded',
+      database: 'ok',
+      rowSecurity: 'bypassed',
+    });
+  });
+
+  it('only reports it on a laptop, whose compose user is a superuser', async () => {
+    await expect(checkHealth(bypassing, { now, requireRowSecurity: false })).resolves.toMatchObject({
+      status: 'ok',
+      rowSecurity: 'bypassed',
     });
   });
 
   it('is degraded when the database refuses', async () => {
     const health = await checkHealth(() => Promise.reject(new Error('ECONNREFUSED')), { now });
-    expect(health).toMatchObject({ status: 'degraded', database: 'unreachable' });
+    expect(health).toMatchObject({ status: 'degraded', database: 'unreachable', rowSecurity: 'unknown' });
   });
 
   it('is degraded when the database never answers, instead of hanging the probe', async () => {
