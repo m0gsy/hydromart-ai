@@ -17,6 +17,9 @@ export const metadata: Metadata = {
   title: { default: 'HYDROMART AI Company', template: '%s | HYDROMART AI' },
   // An internal tool: nothing here belongs in a search engine.
   robots: { index: false, follow: false },
+  // No icon file yet (the logo is the owner's to give). An empty one keeps browsers from
+  // asking for /favicon.ico, a 404 that every page would log as a console error.
+  icons: { icon: 'data:,' },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

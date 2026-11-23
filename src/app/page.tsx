@@ -5,7 +5,7 @@ import { requireSession } from '@/lib/auth/session';
 export const dynamic = 'force-dynamic';
 
 const LINK =
-  'inline-flex min-h-11 items-center text-data underline underline-offset-4 outline-none hover:text-data-strong focus-visible:outline-2 focus-visible:outline-data';
+  'inline-flex min-h-11 items-center text-data underline underline-offset-4 outline-none hover:text-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data';
 
 export default async function Home() {
   const session = await requireSession('/');

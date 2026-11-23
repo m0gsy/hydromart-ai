@@ -96,13 +96,30 @@ first, for example `postgresql://ai:ai@localhost:5433/ai` after `npm run db:up`.
 - `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:db`, `npm run build`.
 - The images (job `image`): built from `Dockerfile` on every run. The migration job runs as a
   non-superuser role that owns the database; then the app must answer `/api/health` with 200
-  and `"rowSecurity":"enforced"`, serve its CSS and fonts, and not run as root.
+  and `"rowSecurity":"enforced"`, serve its CSS and fonts, and not run as root; and Lighthouse
+  on its `/kit` must hold the budgets in `lighthouserc.json` (see Design).
 
 ## Design
 
 Arah A "Lembar Pagi", designed by the owner in Claude Design. `src/styles/` holds the
 exported tokens unchanged; `src/app/globals.css` maps them onto Tailwind and removes
 everything else. The design PDFs stay with the owner and are never committed.
+
+The kit in code (AI-6) is in `src/components/`. Every data component takes a `DataStatus`
+(`data-state.tsx`) and shows the kit's seven states: normal, memuat, kosong, basi, belum
+lengkap, disembunyikan, ditolak. Interactive pieces are React Aria components (`ui.tsx`), with
+the focus ring on `data-focus-visible`. Screens switch layout on their `@container` width, not
+the window's, so one page can show a screen at two widths. A `type-*` utility is a `font`
+shorthand that Tailwind places after its weight and italic utilities, so never put both on one
+element: give the weight to text that inherits the size.
+
+`/kit` shows all of it with made-up data and fictional names: every component in every state,
+the tokens, and the depot page and approval inbox at 1440 and 390 px. It reads no session and
+no data, so it is public (and, like every page, noindex); its links lead back to it. Two gates
+watch it: `src/app/kit/kit.test.tsx` runs axe-core on the rendered page in jsdom and checks
+that every component shows all seven states; the `image` job runs Lighthouse on the started
+image (`lighthouserc.json`: accessibility and best practices 100, performance 80 with the
+desktop preset, best of three runs; the page's own length dominates its timing).
 
 ## Deploy
 
