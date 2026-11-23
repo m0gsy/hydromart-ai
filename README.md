@@ -55,6 +55,11 @@ Each is an origin only, over https (http only for localhost). Over https every c
 `Secure` with the `__Host-` prefix. Behind a proxy, pass the `Host` header through: the
 authenticator form is a server action, which Next refuses when `Origin` and `Host` differ.
 
+The one-time code reaches `/masuk/callback` in its query, so a proxy's access log can hold it.
+It is worthless without the verifier, which never leaves this server and the browser's HttpOnly
+cookie, and it runs out in 60 seconds; still, HD-9's site file should keep query strings out of
+that log. Every page also answers `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
+
 ## Data (AI-4)
 
 `prisma/schema.prisma` and its migrations hold:

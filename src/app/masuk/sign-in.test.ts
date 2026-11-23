@@ -54,9 +54,9 @@ describe('GET /masuk', () => {
 
   it('says the sign-in is not set up rather than sending anyone anywhere', async () => {
     vi.stubEnv('HYDROMART_WEB_URL', '');
-    const res = await start(new NextRequest(`${AI}/masuk`));
-    expect(new URL(res.headers.get('location') ?? '').pathname).toBe('/masuk/gagal');
-    expect(new URL(res.headers.get('location') ?? '').searchParams.get('alasan')).toBe('setelan');
+    const res = await start(new NextRequest(`${AI}/masuk`, { headers: { host: 'evil.example' } }));
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('/masuk/gagal?alasan=setelan');
     expect(res.headers.getSetCookie()).toEqual([]);
   });
 });
@@ -95,6 +95,17 @@ describe('GET /masuk/callback', () => {
   it('trades nothing when the state is not the one this browser sent out', async () => {
     const res = await arrive({ code, state: newPkce().state });
     expect(res.headers.get('location')).toBe(`${AI}/masuk/gagal?alasan=tautan&next=%2Flaporan`);
+    expect(tokenCalls()).toHaveLength(0);
+    expect(res.headers.getSetCookie()).toEqual([]);
+  });
+
+  it('goes on without trading when another tab has finished signing in meanwhile', async () => {
+    const res = await callback(
+      new NextRequest(`${AI}/masuk/callback?${new URLSearchParams({ code, state: newPkce().state })}`, {
+        headers: { cookie: `__Host-hm_ai_login=${encodeLogin({ v: verifier, s: state, n: '/laporan' })}; __Host-hm_ai_session=${signer.token()}` },
+      }),
+    );
+    expect(res.headers.get('location')).toBe(`${AI}/laporan`);
     expect(tokenCalls()).toHaveLength(0);
     expect(res.headers.getSetCookie()).toEqual([]);
   });

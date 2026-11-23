@@ -15,7 +15,8 @@ import { cookieNames, cookieOptions, encodeLogin, LOGIN_MAX_AGE, newPkce, safeNe
  */
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const cfg = authConfig();
-  if (!cfg) return NextResponse.redirect(new URL(failPath('setelan'), req.nextUrl), 303);
+  // Relative: with no configured origin, the request's own Host is not trusted to name one.
+  if (!cfg) return new NextResponse(null, { status: 303, headers: { Location: failPath('setelan') } });
 
   const { verifier, challenge, state } = newPkce();
   const target = new URL('/ai/masuk', cfg.webOrigin);

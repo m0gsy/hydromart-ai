@@ -81,8 +81,14 @@ export function safeNext(raw: string | null | undefined): string {
     return '/';
   }
   if (url.origin !== base) return '/';
+  // Dot segments can resolve to a path that starts "//" ("/.//evil.example"): as a Location
+  // that is another host.
+  if (url.pathname.startsWith('//')) return '/';
   if (url.pathname === '/masuk' || url.pathname.startsWith('/masuk/')) return '/';
-  return `${url.pathname}${url.search}${url.hash}`;
+  const path = `${url.pathname}${url.search}${url.hash}`;
+  // Measured again after the parser's percent-encoding, which can triple the length: the login
+  // cookie that carries this must stay small.
+  return path.length > MAX_NEXT ? '/' : path;
 }
 
 /** The three cookies. Over https they carry __Host-: Secure, Path=/, and no other site may set them. */

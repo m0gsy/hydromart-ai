@@ -58,8 +58,19 @@ describe('safeNext', () => {
     ['the sign-in itself', '/masuk?next=/'],
     ['a page of the sign-in', '/masuk/kode'],
     ['an oversized path', `/${'a'.repeat(600)}`],
+    ['a dot segment that leaves "//"', '/.//evil.example'],
+    ['a parent segment that leaves "//"', '/a/..//evil.example'],
+    ['an encoded parent segment that leaves "//"', '/%2e%2e//evil.example'],
+    ['a path the percent-encoding makes too long', `/${'é'.repeat(200)}`],
   ])('sends %s to "/"', (_name, raw) => {
     expect(safeNext(raw)).toBe('/');
+  });
+
+  it('gives back what it gives back: its answer is a fixed point', () => {
+    for (const raw of ['/laporan?depot=1#ringkas', '/a b', '/x/./y/../z', `/${'é'.repeat(50)}`, '/.//evil.example']) {
+      const once = safeNext(raw);
+      expect(safeNext(once)).toBe(once);
+    }
   });
 });
 

@@ -16,7 +16,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const ours = site === 'same-origin' || (cfg !== null && from === cfg.aiWebOrigin);
   if (!ours) return new NextResponse(null, { status: 403 });
 
-  const res = NextResponse.redirect(new URL('/keluar', cfg?.aiWebOrigin ?? req.nextUrl), 303);
+  // Relative without a configured origin: the request's own Host is not trusted to name one.
+  const res = cfg
+    ? NextResponse.redirect(new URL('/keluar', cfg.aiWebOrigin), 303)
+    : new NextResponse(null, { status: 303, headers: { Location: '/keluar' } });
   // Both spellings: a server whose address moved between http and https still clears the old ones.
   for (const secure of [true, false]) {
     for (const name of Object.values(cookieNames(secure))) res.cookies.set(name, '', cookieOptions(secure, 0));

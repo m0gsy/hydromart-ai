@@ -205,3 +205,8 @@ export async function currentKeys(apiUrl: string): Promise<ReadonlyMap<string, K
   await store.refresh();
   return store.current();
 }
+
+/** Whether this browser's session cookie holds a token that verifies right now. */
+export async function isLiveSession(apiUrl: string, token: string | undefined): Promise<boolean> {
+  return token !== undefined && verifyAiToken(token, await currentKeys(apiUrl)) !== null;
+}
