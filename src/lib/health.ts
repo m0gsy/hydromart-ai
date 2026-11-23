@@ -19,15 +19,15 @@ export type Ping = () => Promise<{ rowSecurityBypassed: boolean }>;
  *
  * A role that gets around row level security is a failure too: every legal entity's rows
  * would be open to every caller, and nothing else would look wrong. Only ALLOW_RLS_BYPASS=1
- * turns that into a report, for a laptop, whose compose database user is a superuser; any other
- * environment, a mis-set one included, refuses.
+ * outside production turns that into a report, for a laptop whose compose database user is a
+ * superuser; a production build refuses whatever the environment says.
  */
 export async function checkHealth(
   ping: Ping,
   {
     timeoutMs = 2000,
     now = () => new Date(),
-    requireRowSecurity = process.env.ALLOW_RLS_BYPASS !== '1',
+    requireRowSecurity = !(process.env.ALLOW_RLS_BYPASS === '1' && process.env.NODE_ENV !== 'production'),
   } = {},
 ): Promise<Health> {
   let timer: ReturnType<typeof setTimeout> | undefined;

@@ -26,6 +26,8 @@ export interface FreshDatabase {
   app: PrismaClient;
   /** Connected as the role that owns the tables, as the migration job is. */
   owner: PrismaClient;
+  /** Connected to the same database as the admin superuser. */
+  superuser: PrismaClient;
   drop: () => Promise<void>;
 }
 
@@ -43,9 +45,11 @@ export async function freshDatabase(): Promise<FreshDatabase> {
   const admin = new PrismaClient({ adapter: new PrismaPg({ connectionString: ADMIN }) });
   let inDb: PrismaClient | undefined;
   let app: PrismaClient | undefined;
+  let superuser: PrismaClient | undefined;
   const drop = async () => {
     await app?.$disconnect();
     await inDb?.$disconnect();
+    await superuser?.$disconnect();
     await admin.$executeRawUnsafe(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
     await admin.$disconnect();
   };
@@ -53,9 +57,8 @@ export async function freshDatabase(): Promise<FreshDatabase> {
     for (const role of [OWNER, APP]) {
       await admin.$executeRawUnsafe(
         `DO $$ BEGIN
-           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN
-             CREATE ROLE ${role} LOGIN PASSWORD '${role}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-           END IF;
+           CREATE ROLE ${role} LOGIN PASSWORD '${role}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+         EXCEPTION WHEN duplicate_object THEN NULL;
          END $$`,
       );
     }
@@ -73,7 +76,10 @@ export async function freshDatabase(): Promise<FreshDatabase> {
       shell: process.platform === 'win32',
     });
     app = new PrismaClient({ adapter: new PrismaPg({ connectionString: urlAs(APP, name) }) });
-    return { app, owner: inDb, drop };
+    const asAdmin = new URL(ADMIN);
+    asAdmin.pathname = `/${name}`;
+    superuser = new PrismaClient({ adapter: new PrismaPg({ connectionString: asAdmin.toString() }) });
+    return { app, owner: inDb, superuser, drop };
   } catch (error) {
     // A setup that fails half way must not leave its database behind.
     await drop().catch(() => undefined);

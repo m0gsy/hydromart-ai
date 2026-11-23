@@ -134,11 +134,15 @@ export async function reserveLlmSpend(
   );
 }
 
-/** Records what the call actually cost. False when the reservation was already closed. */
+/**
+ * Records what the call actually cost. A reservation the stale sweep already gave back is
+ * settled too: the call did happen, and its cost belongs in the month. False only when it was
+ * settled before.
+ */
 export async function settleLlmSpend(db: PrismaClient, id: string, actualMicroIdr: bigint): Promise<boolean> {
   if (actualMicroIdr < 0n) throw new Error('a cost cannot be negative');
   const { count } = await db.llmSpend.updateMany({
-    where: { id, status: 'RESERVED' },
+    where: { id, status: { in: ['RESERVED', 'RELEASED'] } },
     data: { status: 'SETTLED', actualMicroIdr, settledAt: new Date() },
   });
   return count === 1;

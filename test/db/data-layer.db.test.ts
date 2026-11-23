@@ -41,6 +41,21 @@ describeDb('the AI-4 data layer on real Postgres', () => {
     await expect(pingDatabase(app)).resolves.toEqual({ rowSecurityBypassed: false });
     // The owner can switch the policy off, so a server connecting as it is not isolated.
     await expect(pingDatabase(db.owner)).resolves.toEqual({ rowSecurityBypassed: true });
+    await expect(pingDatabase(db.superuser)).resolves.toEqual({ rowSecurityBypassed: true });
+  });
+
+  // Records stay records (the migration's REVOKE): the app adds, never rewrites or deletes.
+  it('lets the app role add to the records but never rewrite, delete or reach migrations', async () => {
+    const id = await recordAnswer(app, trail([randomUUID()]));
+    await expect(app.answerTrail.updateMany({ where: { id }, data: { latencyMs: 1 } })).rejects.toThrow(
+      /permission denied/,
+    );
+    await expect(app.answerTrail.deleteMany({ where: { id } })).rejects.toThrow(/permission denied/);
+    await setKillSwitch(app, { scope: 'ask', engaged: false, reason: 'awal', changedBy: ACTOR });
+    await expect(app.killSwitchEvent.deleteMany()).rejects.toThrow(/permission denied/);
+    await expect(app.$queryRawUnsafe('SELECT count(*) FROM _prisma_migrations')).rejects.toThrow(
+      /permission denied/,
+    );
   });
 
   it('gives the app role no way to switch the policy off', async () => {
@@ -78,21 +93,24 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       ).rejects.toThrow(/row-level security/);
     });
 
-    it('cannot move a row it can see to a legal entity it cannot', async () => {
+    // The app may not update the trail at all; the owner may, and FORCE still holds it here.
+    it('lets not even the owner move a row it can see to a legal entity it cannot', async () => {
       const [a, b] = [randomUUID(), randomUUID()];
       const id = await recordAnswer(app, trail([a]));
       await expect(
-        withLegalEntities(app, [a], (tx) =>
+        withLegalEntities(db.owner, [a], (tx) =>
           tx.answerTrail.update({ where: { id }, data: { legalEntityIds: [b] } }),
         ),
       ).rejects.toThrow(/row-level security/);
     });
 
-    it('updates and deletes only the rows its scope can see', async () => {
+    // The app cannot update or delete the trail at all; the owner (a retention job, later)
+    // can, and FORCE holds it to the scope as well.
+    it('lets even the owner update and delete only the rows its scope can see', async () => {
       const [a, b] = [randomUUID(), randomUUID()];
       await recordAnswer(app, trail([a]));
       await recordAnswer(app, trail([b]));
-      const touched = await withLegalEntities(app, [a], async (tx) => ({
+      const touched = await withLegalEntities(db.owner, [a], async (tx) => ({
         updated: (await tx.answerTrail.updateMany({ data: { latencyMs: 1 } })).count,
         deleted: (await tx.answerTrail.deleteMany({})).count,
       }));
@@ -112,7 +130,8 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       await app.llmSpend.deleteMany();
       await app.spendCap.deleteMany();
       await app.killSwitch.deleteMany();
-      await app.killSwitchEvent.deleteMany();
+      // The history is append-only for the app; the owner clears it between tests.
+      await db.owner.$executeRawUnsafe('TRUNCATE kill_switch_events');
     });
 
     const cap = (rupiah: bigint, warnAtPercent = 80) =>
@@ -148,32 +167,39 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       await expect(reserve(2n)).resolves.toMatchObject({ ok: true, usedPercent: 100 });
     });
 
-    // Review H1: a settle landing between two separate sums dropped its row out of both.
+    // Review H1: a settle landing between two separate sums dropped its row out of both. The
+    // guarantee is that the spend is read in one statement; this checks the property it buys,
+    // round after round, with settles below the estimate landing among new reservations.
     it('never lets the cap be overrun while settles land among reservations', async () => {
       await cap(10n);
-      const first = await Promise.all(Array.from({ length: 5 }, () => reserve(2n)));
-      const ids = first.flatMap((r) => (r.ok ? [r.id] : []));
-      expect(ids).toHaveLength(5);
-      const results = await Promise.all([
-        ...ids.map((id) => settleLlmSpend(app, id, 2n * RP)),
-        ...Array.from({ length: 10 }, () => reserve(2n)),
-      ]);
-      const extra = results.slice(ids.length).filter((r) => typeof r === 'object' && r.ok);
-      expect(extra).toHaveLength(0);
-      const [spent] = await app.$queryRaw<{ total: string }[]>`
-        SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS total
-        FROM llm_spend WHERE status IN ('SETTLED', 'RESERVED')`;
-      expect(BigInt(spent?.total ?? '0')).toBeLessThanOrEqual(10n * RP);
+      const counted = async () => {
+        const [row] = await app.$queryRaw<{ total: string }[]>`
+          SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS total
+          FROM llm_spend WHERE status IN ('SETTLED', 'RESERVED')`;
+        return BigInt(row?.total ?? '0');
+      };
+      for (let round = 0; round < 25; round += 1) {
+        const open = await app.llmSpend.findMany({ where: { status: 'RESERVED' }, select: { id: true } });
+        await Promise.all([
+          ...open.map((r) => settleLlmSpend(app, r.id, 1n * RP)),
+          ...Array.from({ length: 4 }, () => reserve(2n)),
+        ]);
+        expect(await counted()).toBeLessThanOrEqual(10n * RP);
+      }
     });
 
     it('gives back reservations whose call died before it settled', async () => {
       await cap(2n);
-      await reserve(1n);
+      const slow = await reserve(1n);
       await reserve(1n);
       await expect(reserve(1n)).resolves.toMatchObject({ refusal: 'CAPPED' });
       expect(await releaseStaleLlmSpend(app, new Date(Date.now() - 3_600_000))).toBe(0);
       expect(await releaseStaleLlmSpend(app, new Date(Date.now() + 60_000))).toBe(2);
       await expect(reserve(1n)).resolves.toMatchObject({ ok: true });
+      // A call slower than the sweep still costs what it cost: its settle is counted.
+      if (!slow.ok) throw new Error('expected room');
+      expect(await settleLlmSpend(app, slow.id, 1n * RP)).toBe(true);
+      await expect(reserve(1n)).resolves.toMatchObject({ refusal: 'CAPPED' });
     });
 
     it('closes a reservation once: a second settle or release finds nothing to close', async () => {

@@ -116,6 +116,28 @@ ALTER TABLE "kill_switch_events" ADD CONSTRAINT "kill_switch_events_reason" CHEC
 -- as one (src/lib/db.ts, src/lib/health.ts).
 ALTER TABLE "answer_trail" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "answer_trail" FORCE ROW LEVEL SECURITY;
+-- Records stay records: whatever role the owner's default privileges hand rows to (the app's,
+-- README "What HD-9 has to give the database") may add to the answer trail and to the kill
+-- switch history, never rewrite or delete them, and may not touch the migration history at
+-- all (a deleted row there would run a migration again). The owner keeps everything, for
+-- retention later. Role-agnostic, so it holds wherever this migration runs.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT grantee, table_name FROM information_schema.role_table_grants
+    WHERE table_schema = 'public'
+      AND table_name IN ('_prisma_migrations', 'answer_trail', 'kill_switch_events')
+      AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    IF r.table_name = '_prisma_migrations' THEN
+      EXECUTE format('REVOKE ALL ON public.%I FROM %I', r.table_name, r.grantee);
+    ELSE
+      EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public.%I FROM %I', r.table_name, r.grantee);
+    END IF;
+  END LOOP;
+END $$;
+
 CREATE POLICY "answer_trail_by_legal_entity" ON "answer_trail"
   USING ("legal_entity_ids" <@ string_to_array(nullif(current_setting('app.legal_entity_ids', true), ''), ',')::uuid[])
   WITH CHECK ("legal_entity_ids" <@ string_to_array(nullif(current_setting('app.legal_entity_ids', true), ''), ',')::uuid[]);

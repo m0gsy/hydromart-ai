@@ -21,8 +21,9 @@ if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
 
 /**
  * Reaches the database and asks whether row level security holds for this connection. It does
- * not when the role is a superuser or BYPASSRLS, when the role owns answer_trail (an owner can
- * switch the policy off), or when the table is missing or its policy is not enabled and
+ * not when the role is a superuser or BYPASSRLS, when the role owns answer_trail or is a member
+ * of its owner (it could SET ROLE and switch the policy off), or when the table is missing or
+ * its policy is not enabled and
  * FORCEd. No answer counts as not holding.
  */
 export async function pingDatabase(
@@ -32,7 +33,7 @@ export async function pingDatabase(
     SELECT (
       r.rolsuper OR r.rolbypassrls OR c.oid IS NULL
       OR NOT c.relrowsecurity OR NOT c.relforcerowsecurity
-      OR pg_has_role(current_user, c.relowner, 'USAGE')
+      OR pg_has_role(current_user, c.relowner, 'MEMBER')
     ) AS bypass
     FROM pg_roles r
     LEFT JOIN pg_class c

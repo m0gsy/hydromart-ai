@@ -32,6 +32,21 @@ describe('checkHealth', () => {
     });
   });
 
+  it('cannot be told to only report in production', async () => {
+    process.env.ALLOW_RLS_BYPASS = '1';
+    const env = process.env as Record<string, string | undefined>;
+    const before = env.NODE_ENV;
+    env.NODE_ENV = 'production';
+    try {
+      await expect(checkHealth(bypassing, { now })).resolves.toMatchObject({ status: 'degraded' });
+      env.NODE_ENV = 'development';
+      await expect(checkHealth(bypassing, { now })).resolves.toMatchObject({ status: 'ok' });
+    } finally {
+      env.NODE_ENV = before;
+      delete process.env.ALLOW_RLS_BYPASS;
+    }
+  });
+
   it('is degraded when the database refuses', async () => {
     const health = await checkHealth(() => Promise.reject(new Error('ECONNREFUSED')), { now });
     expect(health).toMatchObject({ status: 'degraded', database: 'unreachable', rowSecurity: 'unknown' });
