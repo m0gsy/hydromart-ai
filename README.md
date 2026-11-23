@@ -126,9 +126,14 @@ desktop preset, best of three runs; the page's own length dominates its timing).
 Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>` (the app)
 and `:<commit>-migrate` (the migration job); the run's summary prints both digests. The server never builds and never follows a tag: it runs
 the digest pinned in hydromart-digital's `infra/aiweb/` (HD-9), which is where a release is
-chosen. This repository holds no server credential, by design. The package is private, so
-the server pulls with its own read-only `read:packages` token, kept in hydromart-digital's
-server env (HD-9), never here.
+chosen. This repository holds no server credential, by design, and neither does the server.
+The package is private and gives the hydromart-digital repository's Actions read access, so
+hydromart-digital's Deploy workflow (job permission `packages: read`) hands its own
+`GITHUB_TOKEN` to the box for that run only. The box logs in to ghcr.io with it, on stdin and
+in a throwaway docker config, only when a pinned image is missing, pulls by digest, logs out
+and deletes that config. The token expires when the workflow job ends, so no long-lived
+registry token is kept anywhere. A release can therefore only be pulled by that workflow,
+never by a deploy started by hand on the box.
 
 What HD-9 has to give the database, as the CI job `image` does:
 
