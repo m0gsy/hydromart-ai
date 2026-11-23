@@ -28,6 +28,9 @@ for a probe.
   wording of Rencana Induk 4.1 ("calon mitra"); and neither of hydromart-digital's two
   shared secret names anywhere in the repository.
 - `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
+- The image (job `image`): built from `Dockerfile` and started against a throwaway Postgres
+  on every run; it must answer `/api/health` with 200, serve its CSS and fonts, and not
+  run as root.
 
 ## Design
 
@@ -37,5 +40,16 @@ everything else. The design PDFs stay with the owner and are never committed.
 
 ## Deploy
 
-None yet. Images and the server compose come with AI-2 and HD-9; this repository holds no
-server credential, by design.
+Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>`; the
+run's summary prints its digest. The server never builds and never follows a tag: it runs
+the digest pinned in hydromart-digital's `infra/aiweb/` (HD-9), which is where a release is
+chosen. This repository holds no server credential, by design.
+
+The image is `node server.js` from Next's standalone output, as user `node`, on port 3000.
+It needs `DATABASE_URL` at run time and nothing at build time. To try it on a laptop:
+
+```bash
+docker build -t hydromart-ai .
+docker run --rm -p 3000:3000 \
+  -e DATABASE_URL='postgresql://ai:ai@host.docker.internal:5433/ai?schema=public' hydromart-ai
+```

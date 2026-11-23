@@ -1,7 +1,7 @@
 name: CI
 
 # Private repository: every minute here counts against the account's Actions quota, so one
-# job, one npm ci, and a superseded run on the same branch is cancelled.
+# npm ci per job, and a superseded run on the same branch is cancelled.
 on:
   pull_request:
   push:
@@ -40,3 +40,84 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+
+  # AI-2: the image the server runs. Built and started on every run, so a Dockerfile that
+  # breaks fails its PR; published only from main, and only after `check` passed. The server
+  # pins it by digest in hydromart-digital's infra/aiweb/ (HD-9) and pulls it from there.
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          # Loaded, not pushed: the image started below is the very one published.
+          load: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          # com.docker.compose.project: hydromart-digital's docker-gc leaves another
+          # project's images alone only when they say whose they are. source: links the GHCR
+          # package to this repository, so access to it follows access to the repository.
+          labels: |
+            com.docker.compose.project=hydromart-ai
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=hydromart-ai
+          cache-to: type=gha,scope=hydromart-ai,mode=max
+      - name: Smoke test (starts, reaches its database, serves its assets, not as root)
+        run: |
+          docker run -d --name ai --network host \
+            -e DATABASE_URL=postgresql://ci:ci@localhost:5432/ci "$IMAGE:$GITHUB_SHA"
+          ok=''
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:3000/api/health; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then docker logs ai; exit 1; fi
+          css="$(curl -fsS http://localhost:3000/health | grep -o '/_next/static/[^"]*\.css' | head -1)"
+          test -n "$css"
+          font="$(curl -fsS "http://localhost:3000$css" | grep -o '/_next/static/media/[^)]*\.woff2' | head -1)"
+          test -n "$font"
+          curl -fsS -o /dev/null "http://localhost:3000$font"
+          test "$(docker exec ai id -u)" != 0
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish
+        if: github.event_name == 'push'
+        run: |
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep -m1 -F "$IMAGE@")"
+          test -n "$digest"
+          {
+            echo "### Image"
+            echo
+            echo "Pin this in hydromart-digital's infra/aiweb/ (commit $GITHUB_SHA):"
+            echo
+            echo "\`$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
