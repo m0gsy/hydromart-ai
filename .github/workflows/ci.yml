@@ -133,6 +133,9 @@ jobs:
       - name: Smoke test (starts as the app's role, held to RLS, serves its assets, not as root)
         run: |
           docker run -d --name ai --network host \
+            -e AI_WEB_URL=https://ai.example.test \
+            -e HYDROMART_WEB_URL=https://web.example.test \
+            -e HYDROMART_API_URL=https://api.example.test \
             -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"
           ok=''
           for _ in $(seq 1 30); do
@@ -153,6 +156,14 @@ jobs:
           test -n "${fonts// /}"
           for font in $fonts; do curl -fsS -o /dev/null "http://localhost:3000$font"; done
           test "$(docker exec ai id -u)" != 0
+          # The sign-in (AI-3c). A page behind it is rendered per request with the server's own
+          # addresses: one prerendered at build time, which had none, would answer "not set up".
+          home="$(curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' http://localhost:3000/)"
+          echo "/ answers: $home"
+          case "$home" in "307 http://localhost:3000/masuk?next=%2F") ;; *) exit 1 ;; esac
+          start="$(curl -sS -D - -o /dev/null http://localhost:3000/masuk)"
+          echo "$start" | grep -qi '^location: https://web.example.test/ai/masuk?challenge='
+          echo "$start" | grep -qi '^set-cookie: __Host-hm_ai_login=.*HttpOnly'
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
