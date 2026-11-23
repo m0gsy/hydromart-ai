@@ -1,0 +1,138 @@
+import { createHmac } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { IngressDeps } from './ingress';
+import { receiveDelivery } from './ingress';
+
+const SECRET = 's'.repeat(40);
+const NOW = 1_795_400_100;
+const APP = '3f1e2d4c-8b7a-4f60-9e21-5c4b3a291807';
+
+function delivery(body: object | string, secret = SECRET, at = NOW) {
+  const raw = typeof body === 'string' ? body : JSON.stringify(body);
+  const timestamp = String(at);
+  const signature = 'sha256=' + createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex');
+  return {
+    raw: Buffer.from(raw),
+    headers: new Headers({ 'x-hydromart-timestamp': timestamp, 'x-hydromart-signature': signature }),
+  };
+}
+
+const event = (over: Record<string, unknown> = {}) => ({
+  id: '7d0c8a52-5f5e-4c51-9a4e-2b9e0f6f3a11',
+  event: 'franchise.application_submitted',
+  occurredAt: '2026-11-23T02:15:00.000Z',
+  eventId: `franchise.application_submitted:${APP}`,
+  data: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat' },
+  ...over,
+});
+
+function deps(createMany: () => Promise<{ count: number }> = async () => ({ count: 1 })) {
+  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn() };
+  const d: IngressDeps = {
+    db: { hdEvent: { createMany: calls.createMany } } as unknown as IngressDeps['db'],
+    config: { secrets: [SECRET] },
+    nowSeconds: NOW,
+    forwardLater: calls.forwardLater,
+    alarmLater: calls.alarmLater,
+  };
+  return { d, calls };
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('receiveDelivery', () => {
+  it('records a new known event as PENDING with only its payload, then hands it on after the answer', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(event({ data: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat', name: 'Budi' } }));
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.createMany).toHaveBeenCalledWith({
+      data: [
+        {
+          eventId: `franchise.application_submitted:${APP}`,
+          event: 'franchise.application_submitted',
+          deliveryId: '7d0c8a52-5f5e-4c51-9a4e-2b9e0f6f3a11',
+          occurredAt: new Date('2026-11-23T02:15:00.000Z'),
+          data: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat' },
+          state: 'PENDING',
+          lastError: null,
+        },
+      ],
+      skipDuplicates: true,
+    });
+    expect(calls.forwardLater).toHaveBeenCalledWith(`franchise.application_submitted:${APP}`);
+    expect(calls.alarmLater).not.toHaveBeenCalled();
+  });
+
+  it('answers a repeat 2xx and does nothing again', async () => {
+    const { d, calls } = deps(async () => ({ count: 0 }));
+    const { raw, headers } = delivery(event());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unknown event for dedupe, with no data and no alarm', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(event({ event: 'delivery.delivered', eventId: 'delivery.delivered:9', data: { recipient: 'Budi' } }));
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ state: 'IGNORED', data: {}, lastError: 'no workflow takes this event' })],
+      skipDuplicates: true,
+    });
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+    expect(calls.alarmLater).not.toHaveBeenCalled();
+  });
+
+  it('keeps a known event whose data breaks the contract as IGNORED, and tells on-call once', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(event({ data: { applicationId: 'x', city: 'B', province: 'J' } }));
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ state: 'IGNORED', data: {} })],
+      skipDuplicates: true,
+    });
+    expect(calls.alarmLater).toHaveBeenCalledWith(expect.stringContaining('was ignored: data breaks the contract'));
+
+    const repeat = deps(async () => ({ count: 0 }));
+    await receiveDelivery(raw, headers, repeat.d);
+    expect(repeat.calls.alarmLater).not.toHaveBeenCalled();
+  });
+
+  it('answers 2xx for a signed body that is not an event, records nothing and tells on-call', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery('not json');
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.createMany).not.toHaveBeenCalled();
+    expect(calls.alarmLater).toHaveBeenCalledWith(expect.stringContaining('body is not JSON'));
+  });
+
+  it('refuses a wrong secret, a stale timestamp and missing headers with 401, touching nothing', async () => {
+    for (const { raw, headers } of [
+      delivery(event(), 'w'.repeat(40)),
+      delivery(event(), SECRET, NOW - 301),
+      { raw: Buffer.from(JSON.stringify(event())), headers: new Headers() },
+    ]) {
+      const { d, calls } = deps();
+      await expect(receiveDelivery(raw, headers, d)).resolves.toBe(401);
+      expect(calls.createMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('answers 503 with no secret configured, so the producer keeps the event and retries', async () => {
+    const { d } = deps();
+    const { raw, headers } = delivery(event());
+    await expect(receiveDelivery(raw, headers, { ...d, config: null })).resolves.toBe(503);
+  });
+
+  it('answers 503 when the database did not take it, and hands nothing on', async () => {
+    const { d, calls } = deps(async () => {
+      throw new Error('db down');
+    });
+    const { raw, headers } = delivery(event());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(503);
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+  });
+});

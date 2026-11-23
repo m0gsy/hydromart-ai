@@ -87,12 +87,68 @@ server's: an owning role migrates, and the tests connect as an app role that hol
 privileges only. Set `TEST_ADMIN_DATABASE_URL` to a superuser connection
 first, for example `postgresql://ai:ai@localhost:5433/ai` after `npm run db:up`.
 
+## Events and n8n (AI-5)
+
+hydromart-digital's events come here first and reach n8n only through this app (Plan Eksekusi
+section 4: n8n has no public route).
+
+1. **Ingress** `POST /api/ingress/hd`, registered at hydromart-digital's /hq/webhooks for
+   `franchise.application_submitted` only. Each delivery is checked as its contract
+   (`contracts/ai-v1/events.openapi.json` there) asks: the raw body, the timestamp within 300
+   seconds, `sha256=` HMAC over `<timestamp>.<body>`, compared in constant time. It answers 401
+   for a bad signature, 503 while no secret is set or the database did not take it (the producer
+   retries), and 204 for anything verified, a repeat included.
+2. **Record** in `hd_events` before the answer, keyed by `eventId` and kept for good (the app may
+   add and update rows, never delete them). Only the fields a workflow reads are stored; an event
+   no workflow takes is kept with no data, for dedupe.
+3. **Hand-over** to n8n's webhook `/webhook/hd-<event with dashes>`, right after the answer and
+   then by the sweep (`src/instrumentation.ts`, every 30 seconds). It counts as done only when the
+   workflow finished (the webhook answers when its last node ran). Failures are retried after 30 s,
+   1, 2, 5 and 10 minutes, then every 15, never giving up; at the third failure on-call is told
+   once, and told again when it goes through. A workflow must therefore be safe to run twice for
+   one event.
+4. **Alarms**: n8n's alarm workflow reports any failed workflow to `POST /api/internal/n8n/failure`
+   (the shared token; the public site refuses `/api/internal/*`), and this app posts it to
+   `ALERT_WEBHOOK_URL`, the channel hydromart-digital's alerts use. One alarm per workflow per 10
+   minutes; the rest are counted into the next.
+
+`n8n/` is the n8n the server runs, built by CI as `:<commit>-n8n`:
+
+- `n8n/Dockerfile`: n8n 2.48.8 pinned by digest, with its configuration locked in the image. Only
+  the nodes in `NODES_INCLUDE` are loaded (no Code, command, SSH or file node); no public API,
+  community packages, telemetry or AI features; requests from a workflow may not reach private
+  addresses but the AI web's; no execution data is kept (n8n writes a run's data, headers with
+  the shared token included, and the hard delete runs every minute).
+- `n8n/workflows/*.json` with a plain-language summary beside each (`*.md`: pemicu, penerima,
+  template, jadwal, cek consent). `npm run check:n8n` holds them to `scripts/n8n-rules.mjs`:
+  allowlisted nodes, only hydromart-digital's API and the AI web as destinations, credentials
+  from `n8n/credentials.json` held to their own host, the alarm workflow on every failure,
+  nothing kept, no secret written out.
+- `n8n/bin/setup.mjs`: a one-shot run of the image while n8n is stopped. It stores the
+  credentials from its environment (`N8N_SETUP_AIWEB_TOKEN`, `N8N_SETUP_MACHINE_ACCOUNT_ID`,
+  `N8N_SETUP_MACHINE_SECRET`; n8n encrypts them), unpublishes everything, imports the workflows
+  and publishes them, then checks that exactly those are published.
+- `n8n/bin/drift.mjs`: run nightly inside the running n8n; exit 1 when what is published, or the
+  credentials n8n holds, differ from the image's copy of git.
+
+CI runs the whole path in job `image`: a signed event into the app, n8n and its workflows, and a
+stand-in for hydromart-digital (`scripts/n8n-e2e/`), the failure alarm and the drift check
+included.
+
+| Variable | What it is |
+| --- | --- |
+| `HD_EVENT_SECRET` | The signing secret /hq/webhooks showed once when the endpoint was registered. `HD_EVENT_SECRET_NEXT` holds the next one during a rotation. |
+| `N8N_URL` | n8n's origin on the private network, `http://n8n:5678` on the server. |
+| `N8N_TOKEN` | The token between this app and n8n, both ways (n8n's setup stores it as its credential). |
+| `ALERT_WEBHOOK_URL` | Where alarms go; blank sends them to the log only. |
+
 ## Rules CI enforces
 
 - `npm run check:rules`: no emoji and no long dash anywhere; under `src/`, no Tailwind
   default colours, gradients, shadows or hex colours outside the tokens; the partner
   wording of Rencana Induk 4.1 ("calon mitra"); and neither of hydromart-digital's two
   shared secret names anywhere in the repository.
+- `npm run check:n8n`: the n8n workflow rules (Events and n8n).
 - `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:db`, `npm run build`.
 - The images (job `image`): built from `Dockerfile` on every run. The migration job runs as a
   non-superuser role that owns the database; then the app must answer `/api/health` with 200

@@ -1,0 +1,63 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@/generated/prisma/client';
+
+const forwardDue = vi.fn(async () => ({ forwarded: 0, failed: 0 }));
+const releaseStaleLlmSpend = vi.fn(async () => 0);
+vi.mock('@/lib/events/forward', () => ({ forwardDue }));
+vi.mock('@/lib/llm-guard', () => ({ releaseStaleLlmSpend }));
+
+const { sweeper } = await import('./sweeps');
+
+const db = {} as PrismaClient;
+const n8n = { origin: 'http://n8n:5678', token: 't'.repeat(40) };
+
+beforeEach(() => vi.spyOn(console, 'error').mockImplementation(() => undefined));
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
+
+describe('sweeper', () => {
+  it('hands events on every tick and expires stale LLM reservations every five minutes', async () => {
+    let now = 10 * 60_000;
+    const tick = sweeper(db, n8n, () => now);
+    await tick();
+    expect(forwardDue).toHaveBeenCalledWith({ db, n8n });
+    expect(releaseStaleLlmSpend).toHaveBeenCalledWith(db, new Date(now - 60 * 60_000));
+    now += 30_000;
+    await tick();
+    expect(forwardDue).toHaveBeenCalledTimes(2);
+    expect(releaseStaleLlmSpend).toHaveBeenCalledTimes(1);
+    now += 5 * 60_000;
+    await tick();
+    expect(releaseStaleLlmSpend).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves events waiting while n8n is not configured, and still does the rest', async () => {
+    await sweeper(db, null)();
+    expect(forwardDue).not.toHaveBeenCalled();
+    expect(releaseStaleLlmSpend).toHaveBeenCalledTimes(1);
+  });
+
+  it('runs one tick at a time', async () => {
+    let finish: () => void = () => undefined;
+    forwardDue.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve({ forwarded: 0, failed: 0 }))));
+    const tick = sweeper(db, n8n);
+    const first = tick();
+    await tick();
+    expect(forwardDue).toHaveBeenCalledTimes(1);
+    finish();
+    await first;
+    await tick();
+    expect(forwardDue).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs a tick that throws and carries on with the next', async () => {
+    forwardDue.mockRejectedValueOnce(new Error('db down'));
+    const tick = sweeper(db, n8n);
+    await expect(tick()).resolves.toBeUndefined();
+    expect(console.error).toHaveBeenCalledWith('sweep: a tick failed', expect.any(Error));
+    await tick();
+    expect(forwardDue).toHaveBeenCalledTimes(2);
+  });
+});

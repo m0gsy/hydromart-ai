@@ -1,0 +1,62 @@
+// AI-5, test only: stands in for hydromart-digital's public API and for the alert channel, so
+// the n8n workflows can run end to end in CI (scripts/n8n-e2e/driver.mjs).
+//
+//   POST /auth/api/v1/auth/machine/token   the machine account trade (contracts/ai-v1/auth.openapi.json)
+//   POST /crm/api/v1/notifications/external/franchise-application-submitted
+//                                          the notification route; city "GAGAL" answers 500
+//   POST /alert                            the alert webhook the AI web posts to
+//   GET  /calls                            what arrived, for the driver to check
+//
+// Env: MOCK_PORT (9911), MOCK_MACHINE_ID, MOCK_MACHINE_SECRET.
+import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+
+const PORT = Number(process.env.MOCK_PORT || 9911);
+const ACCESS_TOKEN = 'mock-access-token';
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, alerts: [] };
+
+function readJson(req) {
+  return new Promise((resolve) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(raw || '{}'));
+      } catch {
+        resolve(null);
+      }
+    });
+  });
+}
+
+function send(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(body === undefined ? '' : JSON.stringify(body));
+}
+
+createServer(async (req, res) => {
+  const body = req.method === 'POST' ? await readJson(req) : null;
+  if (req.method === 'GET' && req.url === '/calls') return send(res, 200, calls);
+  if (req.method === 'POST' && req.url === '/auth/api/v1/auth/machine/token') {
+    if (body?.accountId !== process.env.MOCK_MACHINE_ID || body?.secret !== process.env.MOCK_MACHINE_SECRET) {
+      calls.refusedTokens += 1;
+      return send(res, 401, { message: 'Unknown account, wrong secret, or a secret past its day' });
+    }
+    calls.tokens += 1;
+    return send(res, 200, { tokenType: 'Bearer', accessToken: ACCESS_TOKEN, expiresIn: 900 });
+  }
+  if (req.method === 'POST' && req.url === '/crm/api/v1/notifications/external/franchise-application-submitted') {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    if (body?.city === 'GAGAL') return send(res, 500, { message: 'simulated failure' });
+    calls.notifications.push({ workflow: req.headers['x-workflow'] ?? null, body });
+    return send(res, 200, { id: randomUUID() });
+  }
+  if (req.method === 'POST' && req.url === '/alert') {
+    calls.alerts.push(body);
+    return send(res, 204);
+  }
+  return send(res, 404, { message: 'not here' });
+}).listen(PORT, () => console.log(`mock listening on ${PORT}`));

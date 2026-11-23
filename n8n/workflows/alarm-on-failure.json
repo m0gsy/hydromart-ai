@@ -1,0 +1,53 @@
+{
+  "id": "alarmonfailure01",
+  "name": "Alarm: workflow gagal",
+  "nodes": [
+    {
+      "id": "8e034fb2-f4d3-4ace-aa60-b486b81ff270",
+      "name": "Workflow gagal",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {}
+    },
+    {
+      "id": "1e936708-6040-4a87-84f7-1f16022942fa",
+      "name": "Lapor ke web AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [260, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "http://aiweb:3000/api/internal/n8n/failure",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: $json.workflow.name, executionId: $json.execution.id ? String($json.execution.id) : null, node: $json.execution.lastNodeExecuted ?? null, message: $json.execution.error ? $json.execution.error.message : null }) }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "aiwebtoken000001", "name": "Web AI (token bersama)" }
+      }
+    }
+  ],
+  "connections": {
+    "Workflow gagal": {
+      "main": [[{ "node": "Lapor ke web AI", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 60,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

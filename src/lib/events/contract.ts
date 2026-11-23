@@ -1,0 +1,93 @@
+/**
+ * AI-5: what a verified delivery from hydromart-digital must look like
+ * (contracts/ai-v1/events.openapi.json in hydromart-digital), and which events a workflow takes.
+ *
+ * Read only after the signature verified: `event`, `eventId` and `data` come from the body,
+ * never from the X-Hydromart-Event or X-Hydromart-Delivery headers, which are not signed.
+ * Fields this code does not know are ignored, as the contract asks of receivers.
+ */
+
+/** One event's envelope, as recorded at the ingress. Its `data` is read, never stored whole. */
+export type HdEnvelope = {
+  /** The delivery id: one per receiver endpoint, the same on its retries and replays. */
+  deliveryId: string;
+  event: string;
+  occurredAt: Date;
+  /** The dedupe key: the same on every retry, replay and producer re-send. */
+  eventId: string;
+};
+
+export type ParsedDelivery =
+  /** A workflow takes it: recorded PENDING with exactly `payload`, which is what n8n gets. */
+  | { kind: 'known'; envelope: HdEnvelope; payload: Record<string, string> }
+  /** A well-formed envelope no workflow takes (`unknownEvent`), or whose data breaks the
+   * contract: recorded IGNORED with no data at all (so a replay is still a repeat) and answered
+   * 2xx. */
+  | { kind: 'ignored'; envelope: HdEnvelope; reason: string; unknownEvent: boolean }
+  /** Not even an envelope: nothing to record or dedupe on. Answered 2xx all the same (the
+   * producer would only send the identical body again) and reported. */
+  | { kind: 'unusable'; reason: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// RFC 3339 as the producer writes it (toISOString), with or without fractions, Z or an offset.
+const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+
+type Reader = (data: Record<string, unknown>, eventId: string) => Record<string, string> | string;
+
+/**
+ * The closed list of events a workflow takes, each with what it reads from `data`. A reader
+ * answers the payload n8n gets, or why the data breaks the contract. Only these fields travel
+ * on: whatever else `data` carries stays recorded here.
+ */
+const READERS: Record<string, Reader> = {
+  'franchise.application_submitted': (data, eventId) => {
+    const { applicationId, city, province } = data;
+    if (typeof applicationId !== 'string' || !UUID.test(applicationId)) return 'applicationId is not a UUID';
+    if (eventId.toLowerCase() !== `franchise.application_submitted:${applicationId.toLowerCase()}`) {
+      return 'eventId does not name the application';
+    }
+    // As the applicant typed it; the contract says never to reject it on length.
+    if (typeof city !== 'string' || city.trim() === '') return 'city is empty';
+    if (typeof province !== 'string' || province.trim() === '') return 'province is empty';
+    return { applicationId: applicationId.toLowerCase(), city, province };
+  },
+};
+
+/** The events n8n has a workflow for; its webhook is `hd/<event>` (n8n/workflows). */
+export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS);
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Reads a verified body. Never throws. */
+export function parseDelivery(rawBody: string): ParsedDelivery {
+  let body: unknown;
+  try {
+    body = JSON.parse(rawBody);
+  } catch {
+    return { kind: 'unusable', reason: 'body is not JSON' };
+  }
+  if (!isObject(body)) return { kind: 'unusable', reason: 'body is not a JSON object' };
+  const { id, event, occurredAt, eventId, data } = body;
+  if (typeof id !== 'string' || !UUID.test(id)) return { kind: 'unusable', reason: 'id is not a UUID' };
+  if (typeof event !== 'string' || !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(event) || event.length > 100) {
+    return { kind: 'unusable', reason: 'event is not an event name' };
+  }
+  if (typeof eventId !== 'string' || eventId.length === 0 || eventId.length > 200) {
+    return { kind: 'unusable', reason: 'eventId is missing or too long' };
+  }
+  if (typeof occurredAt !== 'string' || !DATE_TIME.test(occurredAt) || Number.isNaN(Date.parse(occurredAt))) {
+    return { kind: 'unusable', reason: 'occurredAt is not a date-time' };
+  }
+  if (!isObject(data)) return { kind: 'unusable', reason: 'data is not an object' };
+
+  const envelope: HdEnvelope = { deliveryId: id.toLowerCase(), event, occurredAt: new Date(occurredAt), eventId };
+  const read = Object.prototype.hasOwnProperty.call(READERS, event) ? READERS[event] : undefined;
+  if (!read) return { kind: 'ignored', envelope, reason: 'no workflow takes this event', unknownEvent: true };
+  const payload = read(data, eventId);
+  if (typeof payload === 'string') {
+    return { kind: 'ignored', envelope, reason: `data breaks the contract: ${payload}`, unknownEvent: false };
+  }
+  return { kind: 'known', envelope, payload };
+}
