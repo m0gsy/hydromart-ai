@@ -1,7 +1,7 @@
 name: CI
 
 # Private repository: every minute here counts against the account's Actions quota, so one
-# npm ci per job, and a superseded run on the same branch is cancelled.
+# npm ci per job, and a superseded run on the same PR branch is cancelled.
 on:
   pull_request:
   push:
@@ -9,7 +9,8 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never on main: a run cancelled there leaves its commit with no published image.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -95,11 +96,16 @@ jobs:
             sleep 1
           done
           if [ -z "$ok" ]; then docker logs ai; exit 1; fi
-          css="$(curl -fsS http://localhost:3000/health | grep -o '/_next/static/[^"]*\.css' | head -1)"
-          test -n "$css"
-          font="$(curl -fsS "http://localhost:3000$css" | grep -o '/_next/static/media/[^)]*\.woff2' | head -1)"
-          test -n "$font"
-          curl -fsS -o /dev/null "http://localhost:3000$font"
+          # Every stylesheet the page links, and every font those name, must be served.
+          sheets="$(curl -fsS http://localhost:3000/health | grep -o '/_next/static/[^"]*\.css' | sort -u)"
+          test -n "$sheets"
+          fonts=''
+          for sheet in $sheets; do
+            css="$(curl -fsS "http://localhost:3000$sheet")"
+            fonts="$fonts $(printf '%s' "$css" | grep -o '/_next/static/media/[^)]*\.woff2' || true)"
+          done
+          test -n "${fonts// /}"
+          for font in $fonts; do curl -fsS -o /dev/null "http://localhost:3000$font"; done
           test "$(docker exec ai id -u)" != 0
       - name: Log in to GHCR
         if: github.event_name == 'push'
@@ -114,6 +120,7 @@ jobs:
           docker push "$IMAGE:$GITHUB_SHA"
           digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$GITHUB_SHA" | grep -m1 -F "$IMAGE@")"
           test -n "$digest"
+          echo "::notice title=Image digest::$digest"
           {
             echo "### Image"
             echo

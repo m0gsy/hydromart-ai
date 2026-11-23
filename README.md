@@ -43,10 +43,13 @@ everything else. The design PDFs stay with the owner and are never committed.
 Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>`; the
 run's summary prints its digest. The server never builds and never follows a tag: it runs
 the digest pinned in hydromart-digital's `infra/aiweb/` (HD-9), which is where a release is
-chosen. This repository holds no server credential, by design.
+chosen. This repository holds no server credential, by design. The package is private, so
+the server pulls with its own read-only `read:packages` token, kept in hydromart-digital's
+server env (HD-9), never here.
 
 The image is `node server.js` from Next's standalone output, as user `node`, on port 3000.
-It needs `DATABASE_URL` at run time and nothing at build time. To try it on a laptop:
+It needs `DATABASE_URL` at run time and nothing at build time. There is no `npm start`:
+`next start` is not how a standalone build runs. To try the production build on a laptop:
 
 ```bash
 docker build -t hydromart-ai .
