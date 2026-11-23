@@ -240,7 +240,8 @@ jobs:
           # The nightly drift check: nothing against what was published, and it does see a
           # difference (the image's own workflows carry the server's addresses, not these).
           docker exec -e N8N_SETUP_ROOT=/opt/ci n8n node /opt/hydromart/bin/drift.mjs
-          if docker exec n8n node /opt/hydromart/bin/drift.mjs; then echo "a drift went unseen"; exit 1; fi
+          rc=0; docker exec n8n node /opt/hydromart/bin/drift.mjs || rc=$?
+          if [ "$rc" != 1 ]; then echo "drift.mjs should have found a drift (exit 1), exited $rc"; exit 1; fi
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

@@ -182,7 +182,13 @@ async function tellOnCall(
     // Only an alarm that was delivered is remembered: when the alert channel is down too, the
     // next failure of these events tries to tell on-call again.
     if (told) {
-      await deps.db.$queryRaw`UPDATE hd_events SET alerted_at = now() WHERE event_id = ANY(${stuck.map((s) => s.id)}::text[])`;
+      // Its own catch: a database that is down here must not hide the error that ended the sweep.
+      // Unremembered, the next failure only tells on-call once more.
+      try {
+        await deps.db.$queryRaw`UPDATE hd_events SET alerted_at = now() WHERE event_id = ANY(${stuck.map((s) => s.id)}::text[])`;
+      } catch (error) {
+        console.error('event gate: could not record that on-call was told', error);
+      }
     }
   }
   if (recovered.length > 0) {
