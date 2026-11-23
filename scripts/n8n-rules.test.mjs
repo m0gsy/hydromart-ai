@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { CREDENTIAL_TYPES, checkN8n, nodesInclude } from './n8n-rules.mjs';
+import { CREDENTIAL_TYPES, REQUIRED_ENV, checkN8n, imageEnv, nodesInclude } from './n8n-rules.mjs';
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const files = readdirSync(new URL('../n8n/workflows/', import.meta.url)).filter((f) => f.endsWith('.json')).sort();
@@ -14,7 +14,7 @@ function real() {
     workflows,
     summaries,
     manifest: JSON.parse(read('n8n/credentials.json')),
-    include: nodesInclude(read('n8n/Dockerfile')),
+    dockerfile: read('n8n/Dockerfile'),
   };
 }
 
@@ -30,7 +30,8 @@ describe('the repository n8n/', () => {
   });
 
   it('reads the node allowlist from the image', () => {
-    expect(real().include).toEqual(['n8n-nodes-base.webhook', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.errorTrigger']);
+    expect(nodesInclude(real().dockerfile)).toEqual(['n8n-nodes-base.webhook', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.errorTrigger']);
+    for (const [key, value] of Object.entries(REQUIRED_ENV)) expect(imageEnv(real().dockerfile)[key]).toBe(value);
     expect(nodesInclude('FROM x')).toBeNull();
     expect(nodesInclude("ENV NODES_INCLUDE='[not json'")).toBeNull();
   });
@@ -77,7 +78,16 @@ describe('each rule bites', () => {
     ['a summary without its consent section', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('## Cek consent', '## Lain')), '"## Cek consent"'],
     ['a credential held to no host', (i) => (i.manifest[0].allowedDomains = ''), 'exactly one host'],
     ['a credential type setup cannot fill', (i) => (i.manifest[0].type = 'oAuth2Api'), 'setup.mjs cannot fill'],
-    ['no allowlist in the image', (i) => (i.include = null), 'NODES_INCLUDE'],
+    ['no allowlist in the image', (i) => (i.dockerfile = i.dockerfile.replace(/NODES_INCLUDE='[^']*'/, 'NODES_INCLUDE=x')), 'NODES_INCLUDE'],
+    ['a lock dropped from the image', (i) => (i.dockerfile = i.dockerfile.replace('N8N_SSRF_PROTECTION_ENABLED=true', 'N8N_SSRF_PROTECTION_ENABLED=false')), 'N8N_SSRF_PROTECTION_ENABLED must be true'],
+    ['run data kept by the image', (i) => (i.dockerfile = i.dockerfile.replace('EXECUTIONS_DATA_SAVE_ON_ERROR=none', 'EXECUTIONS_DATA_SAVE_ON_ERROR=all')), 'EXECUTIONS_DATA_SAVE_ON_ERROR must be none'],
+    ['an image followed by tag', (i) => (i.dockerfile = i.dockerfile.replace(/@sha256:[0-9a-f]{64}/, '')), 'pinned by digest'],
+    ['a node that continues on error', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').onError = 'continueRegularOutput'), 'continues on error'],
+    ['a node that continues on fail', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').continueOnFail = true), 'continues on fail'],
+    ['a node that always outputs data', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').alwaysOutputData = true), 'always outputs data'],
+    ['a request that never errors', (i) => (wf(i, FRANCHISE).nodes[2].parameters.options.response = { response: { neverError: true } }), 'no neverError'],
+    ['headers given as JSON', (i) => (wf(i, FRANCHISE).nodes[2].parameters.specifyHeaders = 'json'), 'one by one'],
+    ['a query string', (i) => (wf(i, FRANCHISE).nodes[2].parameters.sendQuery = true), 'query string'],
     ['a workflow that is not JSON', (i) => (i.workflows[0].json = 'Unexpected token'), 'is not JSON'],
   ];
 

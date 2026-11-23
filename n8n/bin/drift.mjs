@@ -22,7 +22,13 @@ function n8n(...args) {
   try {
     return execFileSync('n8n', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
   } catch (error) {
-    const out = `${error.stdout ?? ''}${error.stderr ?? ''}`.trim().split('\n').slice(-3).join(' | ');
+    // n8n's own words, not the stack frames under them.
+    const out = `${error.stdout ?? ''}${error.stderr ?? ''}`
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith('at '))
+      .slice(-4)
+      .join(' | ');
     console.error(`[n8n-drift] could not check: n8n ${args[0]} failed (exit ${error.status}): ${out}`);
     process.exit(2);
   }

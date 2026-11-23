@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { KNOWN_EVENTS, parseDelivery } from './contract';
 
+const ZWSP = String.fromCodePoint(0x200b);
+const RLO = String.fromCodePoint(0x202e);
+const ASTRAL = String.fromCodePoint(0x1f600);
+const LF = String.fromCharCode(10);
+const TAB = String.fromCharCode(9);
 const APP = '3f1e2d4c-8b7a-4f60-9e21-5c4b3a291807';
 const envelope = (over: Record<string, unknown> = {}, data: Record<string, unknown> = {}) =>
   JSON.stringify({
@@ -28,10 +33,16 @@ describe('parseDelivery', () => {
     expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted']);
   });
 
-  it('keeps city and province as typed, long ones included', () => {
-    const city = 'K'.repeat(150);
-    const parsed = parseDelivery(envelope({}, { city }));
-    expect(parsed.kind === 'known' && parsed.payload.city).toBe(city);
+  it('cleans city and province as the notification route does, and cuts them to 100 characters', () => {
+    const long = parseDelivery(envelope({}, { city: 'K'.repeat(150) }));
+    expect(long.kind === 'known' && long.payload.city).toBe('K'.repeat(100));
+    const messy = parseDelivery(
+      envelope({}, { city: ` Kota${ZWSP}${LF}  Bekasi${TAB}`, province: `Jawa${RLO}Barat` }),
+    );
+    expect(messy.kind === 'known' && messy.payload).toMatchObject({ city: 'Kota Bekasi', province: 'JawaBarat' });
+    // Counted by character, never splitting one: 99 letters and an astral character make 100.
+    const wide = parseDelivery(envelope({}, { city: `${'a'.repeat(99)}${ASTRAL}x` }));
+    expect(wide.kind === 'known' && Array.from(wide.payload.city!)).toHaveLength(100);
   });
 
   it('ignores an event no workflow takes, and says it is unknown', () => {
@@ -43,8 +54,9 @@ describe('parseDelivery', () => {
     const cases: [Record<string, unknown>, Record<string, unknown>, string][] = [
       [{}, { applicationId: 'nope' }, 'applicationId is not a UUID'],
       [{ eventId: 'franchise.application_submitted:9f1e2d4c-8b7a-4f60-9e21-5c4b3a291807' }, {}, 'eventId does not name the application'],
-      [{}, { city: '  ' }, 'city is empty'],
-      [{}, { province: 7 }, 'province is empty'],
+      [{}, { city: '  ' }, 'city has nothing visible'],
+      [{}, { city: `${ZWSP}${ZWSP}` }, 'city has nothing visible'],
+      [{}, { province: 7 }, 'province has nothing visible'],
     ];
     for (const [over, data, reason] of cases) {
       expect(parseDelivery(envelope(over, data))).toMatchObject({

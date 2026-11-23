@@ -92,4 +92,13 @@ const alarmed = await waitFor('the alarm', (c) => c.alerts.slice(before).some((a
 const alarm = alarmed.alerts.slice(before).find((a) => String(a?.text).includes('failed'));
 check(String(alarm.text).includes('Lamaran waralaba baru'), `the alarm names the workflow: ${alarm.text}`);
 check(alarm.text === alarm.content, 'the alarm carries the same text for Slack and Discord');
+
+// The AI web keeps retrying the failed hand-over on its own sweep (src/instrumentation.ts), in
+// the built image, and tells on-call at the third failure: 30 s, then 60 s after the first two.
+await waitFor(
+  'the stuck-event alarm',
+  (c) => c.alerts.some((a) => String(a?.text).includes('have not reached n8n') && String(a?.text).includes(failing.eventId)),
+  240_000,
+);
+check(true, 'the sweep retried the failed hand-over and told on-call at the third try');
 console.log('n8n end to end: all checks held');

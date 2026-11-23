@@ -9,7 +9,8 @@
 FROM n8nio/n8n:2.48.8@sha256:e0df076a41076127d5f765e05acb8ba746bddff86442a92269c0f5a7219a7e4b
 
 # Locked configuration, read by n8n 2.48 at start (names and defaults read from its own
-# @n8n/config). Every value here is checked by scripts/check-n8n-workflows.mjs and its test.
+# @n8n/config). Every lock below is held by scripts/check-n8n-workflows.mjs (REQUIRED_ENV and the
+# NODES_INCLUDE allowlist), so loosening one fails CI.
 #  - Only the nodes a workflow uses are loaded: NODES_INCLUDE is an allowlist, so the Code,
 #    command, SSH and file nodes do not exist in this n8n at all, and a workflow naming another
 #    node does not import. The lint holds every workflow to the same list.

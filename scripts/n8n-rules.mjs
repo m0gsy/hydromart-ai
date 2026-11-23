@@ -16,6 +16,49 @@ const N8N_ID = /^[A-Za-z0-9]{16}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
 
+/**
+ * The locked configuration n8n/Dockerfile must carry, key by value. Each one closes a door the
+ * Plan names (public API, community code, phoning home, private addresses, kept run data), so
+ * dropping or loosening one fails CI rather than passing silently.
+ */
+export const REQUIRED_ENV = {
+  N8N_PUBLIC_API_DISABLED: 'true',
+  N8N_PUBLIC_API_SWAGGERUI_DISABLED: 'true',
+  N8N_COMMUNITY_PACKAGES_ENABLED: 'false',
+  N8N_VERIFIED_PACKAGES_ENABLED: 'false',
+  N8N_UNVERIFIED_PACKAGES_ENABLED: 'false',
+  N8N_COMMUNITY_PACKAGES_PREVENT_LOADING: 'true',
+  N8N_PYTHON_ENABLED: 'false',
+  N8N_BLOCK_ENV_ACCESS_IN_NODE: 'true',
+  N8N_BLOCK_FILE_ACCESS_TO_N8N_FILES: 'true',
+  N8N_DIAGNOSTICS_ENABLED: 'false',
+  N8N_VERSION_NOTIFICATIONS_ENABLED: 'false',
+  N8N_VERSION_NOTIFICATIONS_WHATS_NEW_ENABLED: 'false',
+  N8N_DYNAMIC_BANNERS_ENABLED: 'false',
+  N8N_TEMPLATES_ENABLED: 'false',
+  N8N_PERSONALIZATION_ENABLED: 'false',
+  N8N_HIRING_BANNER_ENABLED: 'false',
+  N8N_AI_ENABLED: 'false',
+  N8N_INSTANCE_AI_ENABLED: 'false',
+  N8N_MCP_ACCESS_ENABLED: 'false',
+  N8N_LICENSE_AUTO_RENEW_ENABLED: 'false',
+  N8N_SSRF_PROTECTION_ENABLED: 'true',
+  N8N_SSRF_ALLOWED_HOSTNAMES: 'aiweb',
+  EXECUTIONS_DATA_SAVE_ON_SUCCESS: 'none',
+  EXECUTIONS_DATA_SAVE_ON_ERROR: 'none',
+  EXECUTIONS_DATA_SAVE_ON_PROGRESS: 'false',
+  EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: 'false',
+  EXECUTIONS_DATA_PRUNE: 'true',
+  EXECUTIONS_DATA_PRUNE_HARD_DELETE_INTERVAL: '1',
+};
+
+/** `KEY=value` pairs of the Dockerfile's ENV instruction (quotes kept on a quoted value). */
+export function imageEnv(dockerfile) {
+  const env = {};
+  for (const m of dockerfile.matchAll(/^\s*(?:ENV\s+)?([A-Z][A-Z0-9_]*)=('[^']*'|[^\s\\]+)/gm)) env[m[1]] = m[2];
+  return env;
+}
+
 /** The node allowlist the image loads: n8n/Dockerfile's `ENV NODES_INCLUDE='[...]'`. */
 export function nodesInclude(dockerfile) {
   const match = /NODES_INCLUDE='(\[[^']*\])'/.exec(dockerfile);
@@ -34,13 +77,22 @@ const isExpression = (v) => typeof v === 'string' && v.startsWith('=');
 /**
  * Every violation of the rules, as `{ file, why }`. `workflows` is `[{ file, json }]` with the
  * parsed JSON (or the parse error as a string), `summaries` maps a workflow file to its summary's
- * text (null when missing), `manifest` is n8n/credentials.json parsed, `include` the node
- * allowlist.
+ * text (null when missing), `manifest` is n8n/credentials.json parsed, `dockerfile` the text of
+ * n8n/Dockerfile.
  */
-export function checkN8n({ workflows, summaries, manifest, include }) {
+export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
   const out = [];
   const bad = (file, why) => out.push({ file, why });
 
+  // The image: pinned by digest, with every lock in place.
+  if (!/^FROM n8nio\/n8n:[0-9.]+@sha256:[0-9a-f]{64}$/m.test(dockerfile)) {
+    bad('n8n/Dockerfile', 'must start FROM n8nio/n8n:<version>@sha256:<digest>, one version pinned by digest');
+  }
+  const env = imageEnv(dockerfile);
+  for (const [key, value] of Object.entries(REQUIRED_ENV)) {
+    if (env[key] !== value) bad('n8n/Dockerfile', `ENV ${key} must be ${value} (is ${env[key] ?? 'unset'})`);
+  }
+  const include = nodesInclude(dockerfile);
   if (!include) bad('n8n/Dockerfile', "no ENV NODES_INCLUDE='[...]' allowlist to hold the workflows to");
   const allowed = new Set(include ?? []);
 
@@ -134,6 +186,11 @@ export function checkN8n({ workflows, summaries, manifest, include }) {
       if (!allowed.has(n.type)) bad(file, `${label} is a ${n.type}, which n8n/Dockerfile does not load (NODES_INCLUDE)`);
       if (typeof n.typeVersion !== 'number') bad(file, `${label} has no typeVersion`);
       if (n.disabled === true) bad(file, `${label} is disabled: delete it instead`);
+      // A node that swallows its own failure lets the run end well: the webhook answers 2xx,
+      // the AI web marks the event FORWARDED, and nothing was done. Errors must stop the run.
+      if (n.onError !== undefined && n.onError !== 'stopWorkflow') bad(file, `${label} continues on error (onError): errors must stop the run`);
+      if (n.continueOnFail === true) bad(file, `${label} continues on fail: errors must stop the run`);
+      if (n.alwaysOutputData === true) bad(file, `${label} always outputs data: an empty result must stop the run`);
       const p = isObject(n.parameters) ? n.parameters : {};
       if (!isObject(n.parameters)) bad(file, `${label} has no parameters`);
 
@@ -175,6 +232,13 @@ export function checkN8n({ workflows, summaries, manifest, include }) {
         if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > 30_000) bad(file, `${label} needs options.timeout of at most 30000 ms`);
         if (o.redirect?.redirect?.followRedirects !== false) bad(file, `${label} must not follow redirects`);
         if (o.allowUnauthorizedCerts === true) bad(file, `${label} must check certificates`);
+        if (o.response?.response?.neverError === true) {
+          bad(file, `${label} must fail on an error answer (no neverError), or the run ends well having done nothing`);
+        }
+        if (p.sendHeaders === true && p.specifyHeaders !== 'keypair') bad(file, `${label} headers must be listed one by one (specifyHeaders keypair), so this lint can read them`);
+        if (p.sendQuery === true || p.jsonQuery !== undefined || p.jsonHeaders !== undefined) {
+          bad(file, `${label} sends a query string or JSON headers, which no rule here reads yet: add one first`);
+        }
         if (p.authentication !== undefined && p.authentication !== 'none' && p.authentication !== 'genericCredentialType') {
           bad(file, `${label} may only use a credential from n8n/credentials.json (genericCredentialType)`);
         }

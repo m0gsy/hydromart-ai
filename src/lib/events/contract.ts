@@ -35,6 +35,22 @@ const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2
 type Reader = (data: Record<string, unknown>, eventId: string) => Record<string, string> | string;
 
 /**
+ * Text as hydromart-digital's notification route takes it (its contracts/ai-v1/
+ * notifications.openapi.json): invisible format characters dropped, control characters and runs
+ * of whitespace made one space, the ends trimmed, and at most 100 characters, the route's own
+ * limit. That route refuses with 400 what has nothing visible left, and n8n would then fail the
+ * same event on every retry; cleaning it here first means such an event is never handed over.
+ * Cleaning only ever shortens, and the route cleans again to the same result.
+ */
+export function oneLine(value: string, max = 100): string {
+  const clean = value
+    .replace(/\p{Cf}+/gu, '')
+    .replace(/[\p{Cc}\s]+/gu, ' ')
+    .trim();
+  return Array.from(clean).slice(0, max).join('').trim();
+}
+
+/**
  * The closed list of events a workflow takes, each with what it reads from `data`. A reader
  * answers the payload n8n gets, or why the data breaks the contract. Only these fields travel
  * on: whatever else `data` carries stays recorded here.
@@ -46,10 +62,12 @@ const READERS: Record<string, Reader> = {
     if (eventId.toLowerCase() !== `franchise.application_submitted:${applicationId.toLowerCase()}`) {
       return 'eventId does not name the application';
     }
-    // As the applicant typed it; the contract says never to reject it on length.
-    if (typeof city !== 'string' || city.trim() === '') return 'city is empty';
-    if (typeof province !== 'string' || province.trim() === '') return 'province is empty';
-    return { applicationId: applicationId.toLowerCase(), city, province };
+    // As the applicant typed it, never refused on length (the contract), cleaned for the route.
+    const cleanCity = typeof city === 'string' ? oneLine(city) : '';
+    const cleanProvince = typeof province === 'string' ? oneLine(province) : '';
+    if (!cleanCity) return 'city has nothing visible';
+    if (!cleanProvince) return 'province has nothing visible';
+    return { applicationId: applicationId.toLowerCase(), city: cleanCity, province: cleanProvince };
   },
 };
 

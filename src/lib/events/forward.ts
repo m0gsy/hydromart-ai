@@ -15,9 +15,10 @@ import type { N8nConfig } from './config';
  * `forwardDue` hands what is due to n8n, one event per request, and marks it FORWARDED only when
  * n8n's workflow finished with it (its webhook answers when the last node ran, so a workflow
  * that failed answers 5xx). Until then it tries again, never giving up: after 30 s, 1, 2, 5 and
- * 10 minutes, then every 15. At the third failed try on-call is told once; when it goes through
- * after that, they are told it did. The work n8n does with an event must therefore be safe to do
- * twice; the first workflow's is (hydromart-digital dedupes its notification on the eventId).
+ * 10 minutes, then every 15. On-call is told when events reach their third failure and when
+ * such events go through, in one alarm per sweep, however many events it names. The work n8n
+ * does with an event must therefore be safe to do twice; the first workflow's is
+ * (hydromart-digital dedupes its notification on the eventId).
  */
 
 /** How long one hand-over may take before another sweep may try the same event again. */
@@ -28,6 +29,8 @@ const TIMEOUT_MS = 60_000;
 const BACKOFF_SECONDS = [30, 60, 120, 300, 600];
 const MAX_BACKOFF_SECONDS = 900;
 export const ALARM_AT_ATTEMPT = 3;
+/** An alarm names at most this many events and counts the rest. */
+const NAMED_IN_ALARM = 5;
 
 /** n8n's production webhook for an event: `/webhook/hd-<event, dots and underscores as dashes>`. */
 export function webhookPath(event: string): string {
@@ -97,43 +100,52 @@ async function handOver(deps: ForwardDeps, row: Claimed): Promise<string | null>
   }
 }
 
+/** "a, b and 3 more" for an alarm. */
+function naming(ids: string[]): string {
+  const named = ids.slice(0, NAMED_IN_ALARM).join(', ');
+  return ids.length > NAMED_IN_ALARM ? `${named} and ${ids.length - NAMED_IN_ALARM} more` : named;
+}
+
 /**
- * Hands every due event to n8n (or only `eventId`, right after the ingress recorded it).
- * Claims rows under a lease first, so two sweeps never send the same event at once, and holds
- * no transaction while n8n works. One event's failure never throws; a database error does.
+ * Hands every due event to n8n (or only `eventId`, right after the ingress recorded it), at most
+ * `limit` in one call. Each event is claimed under its own lease just before its hand-over, so
+ * two sweeps never send the same event at once however slow n8n is, and no transaction is held
+ * while n8n works. One event's failure never throws; a database error does.
  */
 export async function forwardDue(
   deps: ForwardDeps,
   { limit = 20, eventId = null }: { limit?: number; eventId?: string | null } = {},
 ): Promise<{ forwarded: number; failed: number }> {
   const alarm = deps.alarm ?? sendAlarm;
-  const claimed = await deps.db.$queryRaw<Claimed[]>`
-    UPDATE hd_events SET next_attempt_at = now() + make_interval(secs => ${LEASE_SECONDS})
-    WHERE event_id IN (
-      SELECT event_id FROM hd_events
-      WHERE state = 'PENDING'
-        AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-        AND (${eventId}::text IS NULL OR event_id = ${eventId}::text)
-      ORDER BY received_at
-      LIMIT ${limit}
-      FOR UPDATE SKIP LOCKED
-    )
-    RETURNING event_id, event, occurred_at, data`;
-
   let forwarded = 0;
   let failed = 0;
-  for (const row of claimed) {
+  const stuck: { id: string; reason: string }[] = [];
+  const recovered: string[] = [];
+
+  for (let i = 0; i < limit; i++) {
+    const [row] = await deps.db.$queryRaw<Claimed[]>`
+      UPDATE hd_events SET next_attempt_at = now() + make_interval(secs => ${LEASE_SECONDS})
+      WHERE event_id = (
+        SELECT event_id FROM hd_events
+        WHERE state = 'PENDING'
+          AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+          AND (${eventId}::text IS NULL OR event_id = ${eventId}::text)
+        ORDER BY received_at
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+      )
+      RETURNING event_id, event, occurred_at, data`;
+    if (!row) break;
+
     const reason = await handOver(deps, row);
     if (reason === null) {
       forwarded += 1;
-      const [done] = await deps.db.$queryRaw<{ attempts: number; alerted_at: Date | null }[]>`
+      const [done] = await deps.db.$queryRaw<{ alerted_at: Date | null }[]>`
         UPDATE hd_events
         SET state = 'FORWARDED', forwarded_at = now(), next_attempt_at = NULL, last_error = NULL
         WHERE event_id = ${row.event_id} AND state = 'PENDING'
-        RETURNING attempts, alerted_at`;
-      if (done?.alerted_at) {
-        await alarm(`event ${row.event_id} went through to n8n after ${done.attempts} failed tries`);
-      }
+        RETURNING alerted_at`;
+      if (done?.alerted_at) recovered.push(row.event_id);
       continue;
     }
     failed += 1;
@@ -145,16 +157,22 @@ export async function forwardDue(
           last_error = ${reason.slice(0, 300)}
       WHERE event_id = ${row.event_id} AND state = 'PENDING'
       RETURNING attempts, alerted_at`;
-    if (after && after.attempts >= ALARM_AT_ATTEMPT && after.alerted_at === null) {
-      const told = await alarm(
-        `event ${row.event_id} has not reached n8n after ${after.attempts} tries (last: ${reason}); it keeps being retried`,
-      );
-      // Only an alarm that was delivered is remembered: when the alert channel is down too, the
-      // next failure tries to tell on-call again.
-      if (told) {
-        await deps.db.$queryRaw`UPDATE hd_events SET alerted_at = now() WHERE event_id = ${row.event_id}`;
-      }
+    if (after && after.attempts >= ALARM_AT_ATTEMPT && after.alerted_at === null) stuck.push({ id: row.event_id, reason });
+  }
+
+  if (stuck.length > 0) {
+    const told = await alarm(
+      `${stuck.length} event(s) have not reached n8n after ${ALARM_AT_ATTEMPT} or more tries and keep being retried: ` +
+        `${naming(stuck.map((s) => s.id))} (last: ${stuck[0]!.reason})`,
+    );
+    // Only an alarm that was delivered is remembered: when the alert channel is down too, the
+    // next failure of these events tries to tell on-call again.
+    if (told) {
+      await deps.db.$queryRaw`UPDATE hd_events SET alerted_at = now() WHERE event_id = ANY(${stuck.map((s) => s.id)}::text[])`;
     }
+  }
+  if (recovered.length > 0) {
+    await alarm(`${recovered.length} event(s) went through to n8n after on-call was told they were stuck: ${naming(recovered)}`);
   }
   return { forwarded, failed };
 }

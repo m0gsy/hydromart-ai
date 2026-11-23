@@ -202,12 +202,16 @@ jobs:
         run: |
           psql() { docker run --rm --network host -e PGPASSWORD=ci postgres:16-alpine psql -h localhost -U ci -d ci -v ON_ERROR_STOP=1 "$@"; }
           psql -c "CREATE ROLE n8n LOGIN PASSWORD 'n8n' NOSUPERUSER NOBYPASSRLS" -c "CREATE DATABASE n8n OWNER n8n"
-          node scripts/n8n-e2e/rewrite.mjs /tmp/n8n-ci http://localhost:9911 http://localhost:3000
+          # The app by 127.0.0.1, not localhost: n8n tries ::1 first for localhost, and the app's
+          # server listens on IPv4 only. Loopback is a private address, so this job alone lets n8n's
+          # SSRF guard pass it; the image keeps its own setting (only the AI web, by name).
+          node scripts/n8n-e2e/rewrite.mjs /tmp/n8n-ci http://localhost:9911 http://127.0.0.1:3000
           MOCK_PORT=9911 MOCK_MACHINE_ID="$E2E_MACHINE_ID" MOCK_MACHINE_SECRET="$E2E_MACHINE_SECRET" \
             node scripts/n8n-e2e/mock.mjs > /tmp/mock.log 2>&1 &
           n8n_env=(-e DB_TYPE=postgresdb -e DB_POSTGRESDB_HOST=localhost -e DB_POSTGRESDB_PORT=5432
             -e DB_POSTGRESDB_DATABASE=n8n -e DB_POSTGRESDB_USER=n8n -e DB_POSTGRESDB_PASSWORD=n8n
-            -e N8N_ENCRYPTION_KEY=ci-n8n-encryption-key-00000000000000 -e N8N_SSRF_ALLOWED_HOSTNAMES=localhost)
+            -e N8N_ENCRYPTION_KEY=ci-n8n-encryption-key-00000000000000
+            -e N8N_SSRF_ALLOWED_HOSTNAMES=localhost,127.0.0.1 -e N8N_SSRF_ALLOWED_IP_RANGES=127.0.0.1/32)
           docker run --rm --network host "${n8n_env[@]}" \
             -e N8N_SETUP_AIWEB_TOKEN="$E2E_N8N_TOKEN" -e N8N_SETUP_MACHINE_ACCOUNT_ID="$E2E_MACHINE_ID" \
             -e N8N_SETUP_MACHINE_SECRET="$E2E_MACHINE_SECRET" \

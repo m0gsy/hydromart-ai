@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { checkN8n, nodesInclude } from './n8n-rules.mjs';
+import { checkN8n } from './n8n-rules.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const dir = join(ROOT, 'n8n', 'workflows');
@@ -39,7 +39,7 @@ const violations = checkN8n({
   workflows,
   summaries,
   manifest,
-  include: nodesInclude(readFileSync(join(ROOT, 'n8n', 'Dockerfile'), 'utf8')),
+  dockerfile: readFileSync(join(ROOT, 'n8n', 'Dockerfile'), 'utf8'),
 });
 for (const v of violations) console.error(`${v.file}  ${v.why}`);
 if (violations.length > 0) {

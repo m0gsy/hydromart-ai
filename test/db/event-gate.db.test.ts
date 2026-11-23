@@ -99,7 +99,8 @@ describeDb('the event gate on Postgres', () => {
     r = await row(id);
     expect(r).toMatchObject({ attempts: 3, alerted: true });
     expect(alarm).toHaveBeenCalledTimes(1);
-    expect(alarm).toHaveBeenCalledWith(expect.stringContaining(`event ${id} has not reached n8n after 3 tries`));
+    expect(alarm).toHaveBeenCalledWith(expect.stringContaining(`1 event(s) have not reached n8n after 3 or more tries`));
+    expect(alarm).toHaveBeenCalledWith(expect.stringContaining(id));
 
     await makeDue(id);
     await forwardDue({ db: db.app, n8n: N8N, fetchImpl: failing, alarm });
@@ -117,7 +118,7 @@ describeDb('the event gate on Postgres', () => {
     await makeDue(id);
     await forwardDue({ db: db.app, n8n: N8N, fetchImpl: answering(204), alarm });
     expect(await row(id)).toMatchObject({ state: 'FORWARDED', alerted: true });
-    expect(alarm).toHaveBeenLastCalledWith(`event ${id} went through to n8n after 7 failed tries`);
+    expect(alarm).toHaveBeenLastCalledWith(`1 event(s) went through to n8n after on-call was told they were stuck: ${id}`);
   });
 
   it('tells on-call again on the next failure when the alarm itself did not go out', async () => {
@@ -164,6 +165,43 @@ describeDb('the event gate on Postgres', () => {
     expect(second).not.toHaveBeenCalled();
     release(new Response(null, { status: 200 }));
     await expect(first).resolves.toEqual({ forwarded: 1, failed: 0 });
+  });
+
+  it('claims one event at a time, so a slow hand-over leaves the next event to another sweep', async () => {
+    const a = delivery();
+    const b = delivery();
+    for (const p of [a, b]) await recordDelivery(db.app, p);
+    let release: (r: Response) => void = () => undefined;
+    const slow = vi.fn(() => new Promise<Response>((resolve) => (release = resolve)));
+    const first = forwardDue({ db: db.app, n8n: N8N, fetchImpl: slow, alarm: vi.fn() }, { limit: 1 });
+    await vi.waitFor(() => expect(slow).toHaveBeenCalledTimes(1));
+    // The first sweep holds a's lease only; b was never claimed, so a second sweep takes it.
+    const second = answering(200);
+    await expect(forwardDue({ db: db.app, n8n: N8N, fetchImpl: second, alarm: vi.fn() })).resolves.toEqual({ forwarded: 1, failed: 0 });
+    expect(JSON.parse(String((second.mock.calls[0] as unknown as [string, RequestInit])[1].body)).eventId).toBe(b.envelope.eventId);
+    release(new Response(null, { status: 200 }));
+    await expect(first).resolves.toEqual({ forwarded: 1, failed: 0 });
+  });
+
+  it('tells on-call about every newly stuck event in one alarm per sweep', async () => {
+    const events = [delivery(), delivery(), delivery()];
+    for (const p of events) {
+      await recordDelivery(db.app, p);
+      await db.owner.$executeRaw`UPDATE hd_events SET attempts = 2 WHERE event_id = ${p.envelope.eventId}`;
+    }
+    const alarm = vi.fn(async () => true);
+    await expect(forwardDue({ db: db.app, n8n: N8N, fetchImpl: answering(503), alarm })).resolves.toEqual({ forwarded: 0, failed: 3 });
+    expect(alarm).toHaveBeenCalledTimes(1);
+    const [text] = alarm.mock.calls[0] as unknown as [string];
+    expect(text).toContain('3 event(s) have not reached n8n');
+    for (const p of events) expect(text).toContain(p.envelope.eventId);
+    for (const p of events) expect(await row(p.envelope.eventId)).toMatchObject({ attempts: 3, alerted: true });
+
+    // All three go through in the next sweep: one alarm says so.
+    for (const p of events) await makeDue(p.envelope.eventId);
+    await forwardDue({ db: db.app, n8n: N8N, fetchImpl: answering(200), alarm });
+    expect(alarm).toHaveBeenCalledTimes(2);
+    expect(alarm).toHaveBeenLastCalledWith(expect.stringContaining('3 event(s) went through to n8n'));
   });
 
   it('forwards only the named event when asked, and never an ignored one', async () => {
