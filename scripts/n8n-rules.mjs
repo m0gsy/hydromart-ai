@@ -92,6 +92,11 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
   for (const [key, value] of Object.entries(REQUIRED_ENV)) {
     if (env[key] !== value) bad('n8n/Dockerfile', `ENV ${key} must be ${value} (is ${env[key] ?? 'unset'})`);
   }
+  // Pinning the listed SSRF keys is not enough: another one (an allowed IP range) would open
+  // private addresses beside them. Only the listed ones may be set.
+  for (const key of Object.keys(env)) {
+    if (key.startsWith('N8N_SSRF_') && !(key in REQUIRED_ENV)) bad('n8n/Dockerfile', `ENV ${key} widens the SSRF guard: only ${Object.keys(REQUIRED_ENV).filter((k) => k.startsWith('N8N_SSRF_')).join(' and ')} may be set`);
+  }
   const include = nodesInclude(dockerfile);
   if (!include) bad('n8n/Dockerfile', "no ENV NODES_INCLUDE='[...]' allowlist to hold the workflows to");
   const allowed = new Set(include ?? []);
@@ -235,7 +240,10 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         if (o.response?.response?.neverError === true) {
           bad(file, `${label} must fail on an error answer (no neverError), or the run ends well having done nothing`);
         }
-        if (p.sendHeaders === true && p.specifyHeaders !== 'keypair') bad(file, `${label} headers must be listed one by one (specifyHeaders keypair), so this lint can read them`);
+        // `keypair` is n8n's default, which an export from the editor leaves out.
+        if (p.sendHeaders === true && p.specifyHeaders !== undefined && p.specifyHeaders !== 'keypair') {
+          bad(file, `${label} headers must be listed one by one (specifyHeaders keypair), so this lint can read them`);
+        }
         if (p.sendQuery === true || p.jsonQuery !== undefined || p.jsonHeaders !== undefined) {
           bad(file, `${label} sends a query string or JSON headers, which no rule here reads yet: add one first`);
         }
@@ -278,5 +286,10 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
     }
     if (/Bearer (?!\{\{)/.test(text)) bad(file, 'holds "Bearer " followed by a written-out token');
   }
+
+  // Every node the image loads is one a workflow uses: widening the allowlist "for later" would
+  // put a node in reach of the editor that no rule here has looked at.
+  const used = new Set(parsed.flatMap(({ w }) => (Array.isArray(w.nodes) ? w.nodes.map((n) => n?.type) : [])));
+  for (const type of allowed) if (!used.has(type)) bad('n8n/Dockerfile', `NODES_INCLUDE loads ${type}, which no workflow uses`);
   return out;
 }

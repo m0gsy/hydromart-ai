@@ -36,6 +36,12 @@ describe('the repository n8n/', () => {
     expect(nodesInclude("ENV NODES_INCLUDE='[not json'")).toBeNull();
   });
 
+  it('takes headers whose keypair form an editor export leaves out (n8n default)', () => {
+    const input = real();
+    delete wf(input, FRANCHISE).nodes[2].parameters.specifyHeaders;
+    expect(checkN8n(input)).toEqual([]);
+  });
+
   it('only lists credential types setup.mjs knows how to fill', () => {
     const setup = read('n8n/bin/setup.mjs');
     for (const type of CREDENTIAL_TYPES) expect(setup).toContain(`case '${type}':`);
@@ -88,6 +94,8 @@ describe('each rule bites', () => {
     ['a request that never errors', (i) => (wf(i, FRANCHISE).nodes[2].parameters.options.response = { response: { neverError: true } }), 'no neverError'],
     ['headers given as JSON', (i) => (wf(i, FRANCHISE).nodes[2].parameters.specifyHeaders = 'json'), 'one by one'],
     ['a query string', (i) => (wf(i, FRANCHISE).nodes[2].parameters.sendQuery = true), 'query string'],
+    ['an extra SSRF key', (i) => (i.dockerfile += '\nENV N8N_SSRF_ALLOWED_IP_RANGES=10.0.0.0/8\n'), 'widens the SSRF guard'],
+    ['a loaded node no workflow uses', (i) => (i.dockerfile = i.dockerfile.replace('"n8n-nodes-base.errorTrigger"]', '"n8n-nodes-base.errorTrigger","n8n-nodes-base.set"]')), 'which no workflow uses'],
     ['a workflow that is not JSON', (i) => (i.workflows[0].json = 'Unexpected token'), 'is not JSON'],
   ];
 

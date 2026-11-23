@@ -122,44 +122,58 @@ export async function forwardDue(
   const stuck: { id: string; reason: string }[] = [];
   const recovered: string[] = [];
 
-  for (let i = 0; i < limit; i++) {
-    const [row] = await deps.db.$queryRaw<Claimed[]>`
-      UPDATE hd_events SET next_attempt_at = now() + make_interval(secs => ${LEASE_SECONDS})
-      WHERE event_id = (
-        SELECT event_id FROM hd_events
-        WHERE state = 'PENDING'
-          AND (next_attempt_at IS NULL OR next_attempt_at <= now())
-          AND (${eventId}::text IS NULL OR event_id = ${eventId}::text)
-        ORDER BY received_at
-        LIMIT 1
-        FOR UPDATE SKIP LOCKED
-      )
-      RETURNING event_id, event, occurred_at, data`;
-    if (!row) break;
+  // try/finally: what was learned before a database error is still told.
+  try {
+    for (let i = 0; i < limit; i++) {
+      const [row] = await deps.db.$queryRaw<Claimed[]>`
+        UPDATE hd_events SET next_attempt_at = now() + make_interval(secs => ${LEASE_SECONDS})
+        WHERE event_id = (
+          SELECT event_id FROM hd_events
+          WHERE state = 'PENDING'
+            AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+            AND (${eventId}::text IS NULL OR event_id = ${eventId}::text)
+          ORDER BY received_at
+          LIMIT 1
+          FOR UPDATE SKIP LOCKED
+        )
+        RETURNING event_id, event, occurred_at, data`;
+      if (!row) break;
 
-    const reason = await handOver(deps, row);
-    if (reason === null) {
-      forwarded += 1;
-      const [done] = await deps.db.$queryRaw<{ alerted_at: Date | null }[]>`
+      const reason = await handOver(deps, row);
+      if (reason === null) {
+        forwarded += 1;
+        const [done] = await deps.db.$queryRaw<{ alerted_at: Date | null }[]>`
+          UPDATE hd_events
+          SET state = 'FORWARDED', forwarded_at = now(), next_attempt_at = NULL, last_error = NULL
+          WHERE event_id = ${row.event_id} AND state = 'PENDING'
+          RETURNING alerted_at`;
+        if (done?.alerted_at) recovered.push(row.event_id);
+        continue;
+      }
+      failed += 1;
+      console.error(`event gate: ${row.event_id} not handed to n8n: ${reason}`);
+      const [after] = await deps.db.$queryRaw<{ attempts: number; alerted_at: Date | null }[]>`
         UPDATE hd_events
-        SET state = 'FORWARDED', forwarded_at = now(), next_attempt_at = NULL, last_error = NULL
+        SET attempts = attempts + 1,
+            next_attempt_at = now() + make_interval(secs => coalesce((${BACKOFF_SECONDS}::int[])[attempts + 1], ${MAX_BACKOFF_SECONDS})),
+            last_error = ${reason.slice(0, 300)}
         WHERE event_id = ${row.event_id} AND state = 'PENDING'
-        RETURNING alerted_at`;
-      if (done?.alerted_at) recovered.push(row.event_id);
-      continue;
+        RETURNING attempts, alerted_at`;
+      if (after && after.attempts >= ALARM_AT_ATTEMPT && after.alerted_at === null) stuck.push({ id: row.event_id, reason });
     }
-    failed += 1;
-    console.error(`event gate: ${row.event_id} not handed to n8n: ${reason}`);
-    const [after] = await deps.db.$queryRaw<{ attempts: number; alerted_at: Date | null }[]>`
-      UPDATE hd_events
-      SET attempts = attempts + 1,
-          next_attempt_at = now() + make_interval(secs => coalesce((${BACKOFF_SECONDS}::int[])[attempts + 1], ${MAX_BACKOFF_SECONDS})),
-          last_error = ${reason.slice(0, 300)}
-      WHERE event_id = ${row.event_id} AND state = 'PENDING'
-      RETURNING attempts, alerted_at`;
-    if (after && after.attempts >= ALARM_AT_ATTEMPT && after.alerted_at === null) stuck.push({ id: row.event_id, reason });
+  } finally {
+    await tellOnCall(deps, alarm, stuck, recovered);
   }
+  return { forwarded, failed };
+}
 
+/** One alarm for the newly stuck events and one for the recovered ones, never one per event. */
+async function tellOnCall(
+  deps: ForwardDeps,
+  alarm: (text: string) => Promise<boolean>,
+  stuck: { id: string; reason: string }[],
+  recovered: string[],
+): Promise<void> {
   if (stuck.length > 0) {
     const told = await alarm(
       `${stuck.length} event(s) have not reached n8n after ${ALARM_AT_ATTEMPT} or more tries and keep being retried: ` +
@@ -174,5 +188,4 @@ export async function forwardDue(
   if (recovered.length > 0) {
     await alarm(`${recovered.length} event(s) went through to n8n after on-call was told they were stuck: ${naming(recovered)}`);
   }
-  return { forwarded, failed };
 }
