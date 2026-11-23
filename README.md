@@ -19,7 +19,37 @@ npm run dev        # http://localhost:3000
 ```
 
 `/health` shows the app and database state for a person; `/api/health` answers 200 or 503
-for a probe.
+for a probe. On a laptop `/health` says isolation per legal entity does not hold: the compose
+database's user is a superuser, which row level security never applies to. Anywhere without
+`ALLOW_RLS_BYPASS=1` (which `.env.example` sets for a laptop, and a server never does) that is
+a 503 (see Data below).
+
+## Data (AI-4)
+
+`prisma/schema.prisma` and its migrations hold:
+
+- `answer_trail`: one row per answer, naming the legal entities it touched, the metric keys it
+  was rendered from, how it ended and what it cost. Never the question or the answer text:
+  `src/lib/answer-trail.ts` takes only the shapes of ids, role and metric keys (no run of seven
+  digits), model ids and numbers, and HD-6 will close metric keys to the metric dictionary.
+- Row level security on `answer_trail`, FORCEd for the owning role: a transaction sees and
+  writes only rows whose legal entities all sit in `app.legal_entity_ids`, which
+  `withLegalEntities` (`src/lib/legal-entity-scope.ts`) sets for that transaction alone.
+  Unset, nothing is visible.
+- `spend_caps`, `llm_spend` and `kill_switches` (`src/lib/llm-guard.ts`): every LLM call
+  reserves its estimate against the month's cap (WIB) first, under a lock, so parallel calls
+  cannot overrun it; no cap row means no spend at all, and an engaged `all` or purpose switch
+  refuses the call. Every flip of a switch is kept in `kill_switch_events`. The cap (Rencana
+  Induk: Rp1,0 juta a month) is entered by people, not seeded. A reservation whose call died
+  keeps its estimate counted until `releaseStaleLlmSpend` expires it; a periodic sweep (with
+  AI-5's scheduling) runs it. A late settle of an expired reservation still counts, so the
+  month can pass its cap by what the sweep freed: the one overrun allowed, since that money
+  is already spent. Anything in llm-guard that throws means "do not call".
+
+`npm run test:db` runs the database tests on a fresh database of their own, set up like the
+server's: an owning role migrates, and the tests connect as an app role that holds row
+privileges only. Set `TEST_ADMIN_DATABASE_URL` to a superuser connection
+first, for example `postgresql://ai:ai@localhost:5433/ai` after `npm run db:up`.
 
 ## Rules CI enforces
 
@@ -27,10 +57,10 @@ for a probe.
   default colours, gradients, shadows or hex colours outside the tokens; the partner
   wording of Rencana Induk 4.1 ("calon mitra"); and neither of hydromart-digital's two
   shared secret names anywhere in the repository.
-- `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
-- The image (job `image`): built from `Dockerfile` and started against a throwaway Postgres
-  on every run; it must answer `/api/health` with 200, serve its CSS and fonts, and not
-  run as root.
+- `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:db`, `npm run build`.
+- The images (job `image`): built from `Dockerfile` on every run. The migration job runs as a
+  non-superuser role that owns the database; then the app must answer `/api/health` with 200
+  and `"rowSecurity":"enforced"`, serve its CSS and fonts, and not run as root.
 
 ## Design
 
@@ -40,12 +70,34 @@ everything else. The design PDFs stay with the owner and are never committed.
 
 ## Deploy
 
-Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>`; the
-run's summary prints its digest. The server never builds and never follows a tag: it runs
+Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>` (the app)
+and `:<commit>-migrate` (the migration job); the run's summary prints both digests. The server never builds and never follows a tag: it runs
 the digest pinned in hydromart-digital's `infra/aiweb/` (HD-9), which is where a release is
 chosen. This repository holds no server credential, by design. The package is private, so
 the server pulls with its own read-only `read:packages` token, kept in hydromart-digital's
 server env (HD-9), never here.
+
+What HD-9 has to give the database, as the CI job `image` does:
+
+1. An owning role (NOSUPERUSER, NOBYPASSRLS) that owns database `ai`; the migration job runs as
+   it before each release of the app.
+2. An app role (NOSUPERUSER, NOBYPASSRLS) that owns nothing, so it can neither get past row
+   level security nor switch it off.
+3. In database `ai`, as the owning role:
+   `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO <app>`.
+
+The app connects as the app role. As a superuser, a BYPASSRLS role or the owner (or a member
+of it), `/api/health` answers 503.
+
+The migration takes UPDATE, DELETE and TRUNCATE on `answer_trail` and `kill_switch_events`, and
+everything on `_prisma_migrations`, back from every role but the owner, once. A later broad
+GRANT would undo that, so a post-deploy check should find the app role holding exactly
+INSERT and SELECT on those two tables and nothing on `_prisma_migrations`:
+
+```sql
+SELECT table_name, string_agg(privilege_type, ',' ORDER BY privilege_type)
+FROM information_schema.role_table_grants WHERE grantee = '<app role>' GROUP BY 1;
+```
 
 The image is `node server.js` from Next's standalone output, as user `node`, on port 3000.
 It needs `DATABASE_URL` at run time and nothing at build time. There is no `npm start`:

@@ -20,6 +20,24 @@ COPY . .
 # step needs the network; the image then serves them itself and no browser calls Google.
 RUN npm run build
 
+# AI-4: the one-shot migration job the server runs before each release of the app (HD-9),
+# published as :<commit>-migrate. `prisma migrate deploy` needs the Prisma CLI, which the
+# runtime image does not have; this image has the CLI alone, from tools/migrate and its own
+# lockfile (every package pinned; the version is the app's, scripts/migrate-tool.test.mjs), the
+# config and the migrations: about 256 MB of packages, against 850 MB for the build stage. It
+# connects as the role that owns the tables, never as the app's (README, "What HD-9 has to
+# give the database").
+FROM ${NODE_IMAGE} AS migrate
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false
+WORKDIR /app
+COPY tools/migrate/package.json tools/migrate/package-lock.json ./
+# Install scripts run here as root, at build time: @prisma/engines fetches the schema engine.
+RUN --mount=type=cache,target=/root/.npm,sharing=locked npm ci --no-audit --no-fund
+COPY prisma.config.ts ./
+COPY prisma ./prisma
+USER node
+CMD ["npx", "--no-install", "prisma", "migrate", "deploy"]
+
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /app

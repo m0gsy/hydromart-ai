@@ -1,5 +1,7 @@
-// The AI web's own database (Plan Eksekusi section 4, decision 3). AI-1 only wires the
-// client; the tables, per-entity row security and the answer trail arrive with AI-4.
+// The AI web's own database (Plan Eksekusi section 4, decision 3). AI-4 lays the data layer:
+// the answer trail (isolated per legal entity by Postgres row level security, which Prisma
+// cannot declare: it lives in the migration SQL), the LLM spend ledger and its cap, and the
+// kill switches.
 
 generator client {
   provider = "prisma-client"
@@ -8,4 +10,108 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+/// Stops LLM work while engaged. Scope `all` stops everything, `ask` stops Tanya AI, and
+/// `agent:<id>` one agent (the agent registry, AI-29). No row means not engaged.
+model KillSwitch {
+  scope     String   @id
+  engaged   Boolean
+  /// Why it was flipped, as the person who flipped it wrote it.
+  reason    String
+  /// The hydromart-digital account that flipped it.
+  changedBy String   @map("changed_by") @db.Uuid
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@map("kill_switches")
+}
+
+/// Every flip of a kill switch, kept: who stopped what, when and why. Written in the same
+/// transaction as the switch itself, and never updated.
+model KillSwitchEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  scope     String
+  engaged   Boolean
+  reason    String
+  changedBy String   @map("changed_by") @db.Uuid
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@index([scope, changedAt])
+  @@map("kill_switch_events")
+}
+
+/// What may be spent in a calendar month (WIB) on one scope. Scope `llm` covers every LLM call,
+/// Tanya AI and agents alike. No row means nothing may be spent: the cap fails closed.
+model SpendCap {
+  scope              String   @id
+  /// Micro-rupiah: a single LLM call costs a fraction of a rupiah.
+  monthlyCapMicroIdr BigInt   @map("monthly_cap_micro_idr")
+  /// Share of the cap at which callers are told to warn (Plan: 80%).
+  warnAtPercent      Int      @default(80) @map("warn_at_percent")
+  changedBy          String   @map("changed_by") @db.Uuid
+  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@map("spend_caps")
+}
+
+/// One LLM call's money: reserved before the call against the cap, then settled with what it
+/// actually cost, or released when the call never happened.
+model LlmSpend {
+  id               String         @id @default(uuid()) @db.Uuid
+  scope            String
+  /// `ask`, or `agent:<id>`: what the money went on.
+  purpose          String
+  /// The calendar month in WIB, `YYYY-MM`.
+  month            String         @db.Char(7)
+  reservedMicroIdr BigInt         @map("reserved_micro_idr")
+  /// Null while reserved; what the vendor charged once settled.
+  actualMicroIdr   BigInt?        @map("actual_micro_idr")
+  status           LlmSpendStatus @default(RESERVED)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  settledAt        DateTime?      @map("settled_at") @db.Timestamptz(3)
+
+  @@index([scope, month, status])
+  @@map("llm_spend")
+}
+
+/// RELEASED: the caller gave it back, the call never happened, and that is final. EXPIRED: the
+/// stale sweep gave it back, the call may still have happened, and a late settle counts.
+enum LlmSpendStatus {
+  RESERVED
+  SETTLED
+  RELEASED
+  EXPIRED
+}
+
+/// The trail of one answer: who asked, about which legal entities, which metrics it used, how
+/// it ended and what it cost. Never the question or the answer text: either can carry a name
+/// or a phone number someone typed. Row level security shows a row only to a caller allowed
+/// every legal entity it touched.
+model AnswerTrail {
+  id             String        @id @default(uuid()) @db.Uuid
+  legalEntityIds String[]      @map("legal_entity_ids") @db.Uuid
+  /// The hydromart-digital account that asked, and its role at the time.
+  actorId        String        @map("actor_id") @db.Uuid
+  actorRole      String        @map("actor_role")
+  /// Metric dictionary keys the answer was rendered from (HD-6).
+  metricKeys     String[]      @map("metric_keys")
+  outcome        AnswerOutcome
+  /// The model that answered; null when none was called (refused, capped, switched off).
+  model          String?
+  tokensIn       Int?          @map("tokens_in")
+  tokensOut      Int?          @map("tokens_out")
+  costMicroIdr   BigInt?       @map("cost_micro_idr")
+  latencyMs      Int?          @map("latency_ms")
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@map("answer_trail")
+}
+
+enum AnswerOutcome {
+  ANSWERED
+  REFUSED
+  CAPPED
+  SWITCHED_OFF
+  FAILED
 }
