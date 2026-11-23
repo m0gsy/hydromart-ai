@@ -1,0 +1,13 @@
+# The build context: the source and nothing a laptop adds. A local .env never goes in.
+.git
+.github
+node_modules
+.next
+out
+coverage
+src/generated
+.env
+.env.*
+*.tsbuildinfo
+next-env.d.ts
+*.pdf
