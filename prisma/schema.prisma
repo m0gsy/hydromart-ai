@@ -26,6 +26,20 @@ model KillSwitch {
   @@map("kill_switches")
 }
 
+/// Every flip of a kill switch, kept: who stopped what, when and why. Written in the same
+/// transaction as the switch itself, and never updated.
+model KillSwitchEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  scope     String
+  engaged   Boolean
+  reason    String
+  changedBy String   @map("changed_by") @db.Uuid
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@index([scope, changedAt])
+  @@map("kill_switch_events")
+}
+
 /// What may be spent in a calendar month (WIB) on one scope. Scope `llm` covers every LLM call,
 /// Tanya AI and agents alike. No row means nothing may be spent: the cap fails closed.
 model SpendCap {

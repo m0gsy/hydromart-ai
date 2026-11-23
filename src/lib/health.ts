@@ -17,16 +17,17 @@ export type Ping = () => Promise<{ rowSecurityBypassed: boolean }>;
  * passed in, so the test needs no database. A ping that hangs counts as a failure after
  * `timeoutMs`: a probe that never answers holds the deploy gate open.
  *
- * In production a role that bypasses row level security is a failure too: every legal
- * entity's rows would be open to every caller, and nothing else would look wrong. On a laptop
- * the compose database's user is a superuser, so there it is only reported.
+ * A role that gets around row level security is a failure too: every legal entity's rows
+ * would be open to every caller, and nothing else would look wrong. Only ALLOW_RLS_BYPASS=1
+ * turns that into a report, for a laptop, whose compose database user is a superuser; any other
+ * environment, a mis-set one included, refuses.
  */
 export async function checkHealth(
   ping: Ping,
   {
     timeoutMs = 2000,
     now = () => new Date(),
-    requireRowSecurity = process.env.NODE_ENV === 'production',
+    requireRowSecurity = process.env.ALLOW_RLS_BYPASS !== '1',
   } = {},
 ): Promise<Health> {
   let timer: ReturnType<typeof setTimeout> | undefined;

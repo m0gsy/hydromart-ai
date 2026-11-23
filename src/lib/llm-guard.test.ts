@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { decideSpend, wibMonth } from './llm-guard';
+import type { PrismaClient } from '@/generated/prisma/client';
+import { decideSpend, isSwitchedOff, wibMonth } from './llm-guard';
 
 const base = {
   switchedOff: false,
@@ -38,6 +39,15 @@ describe('decideSpend', () => {
 
   it('refuses while switched off, whatever the room', () => {
     expect(decideSpend({ ...base, switchedOff: true })).toEqual({ ok: false, refusal: 'SWITCHED_OFF' });
+  });
+});
+
+describe('isSwitchedOff', () => {
+  it('reads as engaged when the switches cannot be read', async () => {
+    const broken = {
+      killSwitch: { count: () => Promise.reject(new Error('ECONNREFUSED')) },
+    } as unknown as PrismaClient;
+    await expect(isSwitchedOff(broken, 'ask')).resolves.toBe(true);
   });
 });
 

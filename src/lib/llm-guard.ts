@@ -5,6 +5,10 @@ import type { PrismaClient } from '@/generated/prisma/client';
  * only after a reservation against the month's cap succeeds, and no reservation is made while
  * a kill switch covering it is engaged. The vendor is not chosen yet (#6); nothing here
  * depends on which one it will be.
+ *
+ * Every function here that throws means "do not make the call": a caller that catches and
+ * carries on would spend without a reservation. Callers authorise the person first; these
+ * functions trust whoever holds the database client.
  */
 
 /** The cap every LLM call counts against, Tanya AI and agents alike. */
@@ -13,10 +17,17 @@ export const LLM_SCOPE = 'llm';
 /** `ask` (Tanya AI) or `agent:<id>` (the agent registry, AI-29). */
 const PURPOSE = /^(ask|agent:[a-z0-9-]{1,64})$/;
 
+/** A reason as a person writes it: required, and bounded like the column. */
+const MAX_REASON = 500;
+
 export type Refusal = 'SWITCHED_OFF' | 'NO_CAP' | 'CAPPED';
 
 export type Decision =
   | { ok: true; usedPercent: number; warn: boolean }
+  | { ok: false; refusal: Refusal };
+
+export type Reservation =
+  | { ok: true; id: string; usedPercent: number; warn: boolean }
   | { ok: false; refusal: Refusal };
 
 /** The calendar month in WIB (UTC+7, no daylight saving), as `YYYY-MM`. */
@@ -46,42 +57,45 @@ function assertPurpose(purpose: string): void {
 }
 
 /**
- * True when `all` or this purpose's own switch is engaged. A read that fails throws, and a
- * caller that cannot tell must treat that as switched off.
+ * True when `all` or this purpose's own switch is engaged, and true when the switches cannot
+ * be read: a switch nobody can see must not read as off.
  */
 export async function isSwitchedOff(db: PrismaClient, purpose: string): Promise<boolean> {
   assertPurpose(purpose);
-  const engaged = await db.killSwitch.count({
-    where: { scope: { in: ['all', purpose] }, engaged: true },
-  });
-  return engaged > 0;
+  try {
+    const engaged = await db.killSwitch.count({
+      where: { scope: { in: ['all', purpose] }, engaged: true },
+    });
+    return engaged > 0;
+  } catch (error) {
+    console.error('llm-guard: kill switches unreadable, treating as engaged', error);
+    return true;
+  }
 }
 
+/** Flips a switch and keeps the flip in kill_switch_events, in one transaction. */
 export async function setKillSwitch(
   db: PrismaClient,
   change: { scope: string; engaged: boolean; reason: string; changedBy: string },
 ): Promise<void> {
   if (change.scope !== 'all') assertPurpose(change.scope);
-  if (!change.reason.trim()) throw new Error('a kill switch change needs a reason');
-  const data = {
-    engaged: change.engaged,
-    reason: change.reason.trim(),
-    changedBy: change.changedBy,
-    changedAt: new Date(),
-  };
-  await db.killSwitch.upsert({ where: { scope: change.scope }, create: { scope: change.scope, ...data }, update: data });
+  const reason = change.reason.trim();
+  if (!reason || reason.length > MAX_REASON) {
+    throw new Error(`a kill switch change needs a reason of 1 to ${MAX_REASON} characters`);
+  }
+  const data = { engaged: change.engaged, reason, changedBy: change.changedBy, changedAt: new Date() };
+  await db.$transaction([
+    db.killSwitch.upsert({ where: { scope: change.scope }, create: { scope: change.scope, ...data }, update: data }),
+    db.killSwitchEvent.create({ data: { scope: change.scope, ...data } }),
+  ]);
 }
 
 /**
  * Reserves `estimateMicroIdr` of this month's cap for one call. Refused while switched off,
- * with no cap set, or when the reservation would go past the cap. Reservations of one scope
- * take turns under a transaction lock: the sum and the insert must not interleave, or two
- * calls could each find room for one.
+ * with no cap set, or when the reservation would go past the cap. Reservations take turns
+ * under a transaction lock, and what is already spent is read in one statement, so a settle
+ * landing in between cannot drop a reservation out of the sum.
  */
-export type Reservation =
-  | { ok: true; id: string; usedPercent: number; warn: boolean }
-  | { ok: false; refusal: Refusal };
-
 export async function reserveLlmSpend(
   db: PrismaClient,
   request: { purpose: string; estimateMicroIdr: bigint; now?: Date },
@@ -90,33 +104,34 @@ export async function reserveLlmSpend(
   // A zero estimate would let any number of calls through a full cap.
   if (request.estimateMicroIdr <= 0n) throw new Error('an LLM call needs a positive estimate');
   const month = wibMonth(request.now ?? new Date());
-  return db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`llm_spend:${LLM_SCOPE}`}))`;
-    const switches = await tx.killSwitch.count({
-      where: { scope: { in: ['all', request.purpose] }, engaged: true },
-    });
-    const cap = await tx.spendCap.findUnique({ where: { scope: LLM_SCOPE } });
-    const settled = await tx.llmSpend.aggregate({
-      _sum: { actualMicroIdr: true },
-      where: { scope: LLM_SCOPE, month, status: 'SETTLED' },
-    });
-    const reserved = await tx.llmSpend.aggregate({
-      _sum: { reservedMicroIdr: true },
-      where: { scope: LLM_SCOPE, month, status: 'RESERVED' },
-    });
-    const decision = decideSpend({
-      switchedOff: switches > 0,
-      capMicroIdr: cap?.monthlyCapMicroIdr ?? null,
-      spentMicroIdr: (settled._sum.actualMicroIdr ?? 0n) + (reserved._sum.reservedMicroIdr ?? 0n),
-      estimateMicroIdr: request.estimateMicroIdr,
-      warnAtPercent: cap?.warnAtPercent ?? 80,
-    });
-    if (!decision.ok) return decision;
-    const row = await tx.llmSpend.create({
-      data: { scope: LLM_SCOPE, purpose: request.purpose, month, reservedMicroIdr: request.estimateMicroIdr },
-    });
-    return { ok: true, id: row.id, usedPercent: decision.usedPercent, warn: decision.warn };
-  });
+  return db.$transaction(
+    async (tx) => {
+      // A queue behind the lock fails fast and refuses, instead of holding pooled connections.
+      await tx.$executeRaw`SET LOCAL lock_timeout = '3s'`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`llm_spend:${LLM_SCOPE}`}))`;
+      const switches = await tx.killSwitch.count({
+        where: { scope: { in: ['all', request.purpose] }, engaged: true },
+      });
+      const cap = await tx.spendCap.findUnique({ where: { scope: LLM_SCOPE } });
+      const [spent] = await tx.$queryRaw<{ spent: string }[]>`
+        SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS spent
+        FROM llm_spend
+        WHERE scope = ${LLM_SCOPE} AND month = ${month} AND status IN ('SETTLED', 'RESERVED')`;
+      const decision = decideSpend({
+        switchedOff: switches > 0,
+        capMicroIdr: cap?.monthlyCapMicroIdr ?? null,
+        spentMicroIdr: BigInt(spent?.spent ?? '0'),
+        estimateMicroIdr: request.estimateMicroIdr,
+        warnAtPercent: cap?.warnAtPercent ?? 80,
+      });
+      if (!decision.ok) return decision;
+      const row = await tx.llmSpend.create({
+        data: { scope: LLM_SCOPE, purpose: request.purpose, month, reservedMicroIdr: request.estimateMicroIdr },
+      });
+      return { ok: true, id: row.id, usedPercent: decision.usedPercent, warn: decision.warn };
+    },
+    { maxWait: 5_000, timeout: 10_000 },
+  );
 }
 
 /** Records what the call actually cost. False when the reservation was already closed. */
@@ -136,4 +151,17 @@ export async function releaseLlmSpend(db: PrismaClient, id: string): Promise<boo
     data: { status: 'RELEASED', settledAt: new Date() },
   });
   return count === 1;
+}
+
+/**
+ * A reservation whose call died before it settled keeps its estimate counted, which errs on
+ * the safe side; this gives back the ones older than `before`, for a periodic sweep. An LLM
+ * call never takes minutes, so a cutoff of an hour back frees nothing still running.
+ */
+export async function releaseStaleLlmSpend(db: PrismaClient, before: Date): Promise<number> {
+  const { count } = await db.llmSpend.updateMany({
+    where: { status: 'RESERVED', createdAt: { lt: before } },
+    data: { status: 'RELEASED', settledAt: new Date() },
+  });
+  return count;
 }

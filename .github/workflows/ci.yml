@@ -116,17 +116,21 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=hydromart-ai
           cache-to: type=gha,scope=hydromart-ai,mode=max
-      # As on the server: the app's own role owns its database, is no superuser and cannot
-      # bypass row level security, and the migration job runs as that role before the app.
-      - name: Migrate as the app's role
+      # As on the server (README, "What HD-9 has to give the database"): one role owns database
+      # ai and runs the migrations; the app connects as a second role with row privileges only.
+      # Neither is a superuser or BYPASSRLS, and the app's role cannot switch the policy off.
+      - name: Migrate as the owning role
         run: |
-          docker run --rm --network host -e PGPASSWORD=ci postgres:16-alpine \
-            psql -h localhost -U ci -d ci -v ON_ERROR_STOP=1 \
+          psql() { docker run --rm --network host -e PGPASSWORD="$1" postgres:16-alpine psql -h localhost -v ON_ERROR_STOP=1 "${@:2}"; }
+          psql ci -U ci -d ci \
+            -c "CREATE ROLE ai_owner LOGIN PASSWORD 'ai_owner' NOSUPERUSER NOBYPASSRLS" \
             -c "CREATE ROLE ai_app LOGIN PASSWORD 'ai_app' NOSUPERUSER NOBYPASSRLS" \
-            -c "CREATE DATABASE ai OWNER ai_app"
+            -c "CREATE DATABASE ai OWNER ai_owner"
+          psql ai_owner -U ai_owner -d ai \
+            -c "ALTER DEFAULT PRIVILEGES FOR ROLE ai_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ai_app"
           docker run --rm --network host \
-            -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA-migrate"
-      - name: Smoke test (starts, reaches its database held to RLS, serves its assets, not as root)
+            -e DATABASE_URL=postgresql://ai_owner:ai_owner@localhost:5432/ai "$IMAGE:$GITHUB_SHA-migrate"
+      - name: Smoke test (starts as the app's role, held to RLS, serves its assets, not as root)
         run: |
           docker run -d --name ai --network host \
             -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"

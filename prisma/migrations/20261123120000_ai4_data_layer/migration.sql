@@ -19,6 +19,18 @@ CREATE TABLE "kill_switches" (
 );
 
 -- CreateTable
+CREATE TABLE "kill_switch_events" (
+    "id" UUID NOT NULL,
+    "scope" TEXT NOT NULL,
+    "engaged" BOOLEAN NOT NULL,
+    "reason" TEXT NOT NULL,
+    "changed_by" UUID NOT NULL,
+    "changed_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "kill_switch_events_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
 CREATE TABLE "spend_caps" (
     "scope" TEXT NOT NULL,
     "monthly_cap_micro_idr" BIGINT NOT NULL,
@@ -68,6 +80,9 @@ CREATE INDEX "llm_spend_scope_month_status_idx" ON "llm_spend"("scope", "month",
 -- CreateIndex
 CREATE INDEX "answer_trail_created_at_idx" ON "answer_trail"("created_at");
 
+-- CreateIndex
+CREATE INDEX "kill_switch_events_scope_changed_at_idx" ON "kill_switch_events"("scope", "changed_at");
+
 -- What the database holds true whoever writes. Prisma leaves list columns nullable and has no
 -- CHECK, so these are here.
 ALTER TABLE "spend_caps" ADD CONSTRAINT "spend_caps_amounts" CHECK (
@@ -82,16 +97,23 @@ ALTER TABLE "llm_spend" ADD CONSTRAINT "llm_spend_amounts" CHECK (
 -- An answer always names the legal entities it touched: a row naming none would be visible to
 -- every caller, since an empty list is contained in any allowed list.
 ALTER TABLE "answer_trail" ADD CONSTRAINT "answer_trail_lists" CHECK (
-  "legal_entity_ids" IS NOT NULL AND cardinality("legal_entity_ids") > 0
-  AND "metric_keys" IS NOT NULL
+  "legal_entity_ids" IS NOT NULL AND cardinality("legal_entity_ids") BETWEEN 1 AND 64
+  AND "metric_keys" IS NOT NULL AND cardinality("metric_keys") <= 32
+);
+ALTER TABLE "kill_switches" ADD CONSTRAINT "kill_switches_reason" CHECK (
+  char_length("reason") BETWEEN 1 AND 500
+);
+ALTER TABLE "kill_switch_events" ADD CONSTRAINT "kill_switch_events_reason" CHECK (
+  char_length("reason") BETWEEN 1 AND 500
 );
 
 -- Isolation per legal entity (Plan Eksekusi section 4, decision 3). A transaction declares the
 -- legal entities its caller may see in `app.legal_entity_ids` (src/lib/legal-entity-scope.ts);
 -- a row is visible, and may be written, only when every entity it names is among them. Unset
--- or empty, nothing is. FORCE: the role that owns the table is held to it too, since the app
--- connects as that role. Only a superuser or a BYPASSRLS role passes, which is why the app
--- refuses to report healthy on one (src/lib/health.ts).
+-- or empty, nothing is. The app connects as a role that does not own the table, so it cannot
+-- switch the policy off either; FORCE holds the owning role to it as well. A superuser, a
+-- BYPASSRLS role or the owner gets past it, which is why the app refuses to report healthy
+-- as one (src/lib/db.ts, src/lib/health.ts).
 ALTER TABLE "answer_trail" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "answer_trail" FORCE ROW LEVEL SECURITY;
 CREATE POLICY "answer_trail_by_legal_entity" ON "answer_trail"

@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { type AnswerTrailEntry, recordAnswer } from '@/lib/answer-trail';
+import { pingDatabase } from '@/lib/db';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import {
   isSwitchedOff,
   releaseLlmSpend,
+  releaseStaleLlmSpend,
   reserveLlmSpend,
   setKillSwitch,
   settleLlmSpend,
@@ -34,10 +36,20 @@ describeDb('the AI-4 data layer on real Postgres', () => {
   }, 180_000);
   afterAll(async () => db?.drop());
 
-  it('connects as a role that row level security holds', async () => {
-    const [row] = await app.$queryRaw<{ bypass: boolean }[]>`
-      SELECT (rolsuper OR rolbypassrls) AS bypass FROM pg_roles WHERE rolname = current_user`;
-    expect(row?.bypass).toBe(false);
+  // The health check's own question, asked of the real roles.
+  it('finds row level security holding for the app role, and not for the owner', async () => {
+    await expect(pingDatabase(app)).resolves.toEqual({ rowSecurityBypassed: false });
+    // The owner can switch the policy off, so a server connecting as it is not isolated.
+    await expect(pingDatabase(db.owner)).resolves.toEqual({ rowSecurityBypassed: true });
+  });
+
+  it('gives the app role no way to switch the policy off', async () => {
+    await expect(app.$executeRawUnsafe('ALTER TABLE answer_trail DISABLE ROW LEVEL SECURITY')).rejects.toThrow(
+      /owner/,
+    );
+    await expect(app.$executeRawUnsafe('DROP POLICY answer_trail_by_legal_entity ON answer_trail')).rejects.toThrow(
+      /owner/,
+    );
   });
 
   describe('the answer trail, per legal entity', () => {
@@ -76,6 +88,18 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       ).rejects.toThrow(/row-level security/);
     });
 
+    it('updates and deletes only the rows its scope can see', async () => {
+      const [a, b] = [randomUUID(), randomUUID()];
+      await recordAnswer(app, trail([a]));
+      await recordAnswer(app, trail([b]));
+      const touched = await withLegalEntities(app, [a], async (tx) => ({
+        updated: (await tx.answerTrail.updateMany({ data: { latencyMs: 1 } })).count,
+        deleted: (await tx.answerTrail.deleteMany({})).count,
+      }));
+      expect(touched).toEqual({ updated: 1, deleted: 1 });
+      expect(await withLegalEntities(app, [b], (tx) => tx.answerTrail.count({ where: { latencyMs: null } }))).toBe(1);
+    });
+
     it('refuses a row naming no legal entity: it would be visible to every scope', async () => {
       await expect(
         withLegalEntities(app, [randomUUID()], (tx) => tx.answerTrail.create({ data: trail([]) })),
@@ -88,6 +112,7 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       await app.llmSpend.deleteMany();
       await app.spendCap.deleteMany();
       await app.killSwitch.deleteMany();
+      await app.killSwitchEvent.deleteMany();
     });
 
     const cap = (rupiah: bigint, warnAtPercent = 80) =>
@@ -121,6 +146,34 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       // It cost less than reserved: what is left follows the bill, not the estimate.
       expect(await settleLlmSpend(app, second.id, 1n * RP)).toBe(true);
       await expect(reserve(2n)).resolves.toMatchObject({ ok: true, usedPercent: 100 });
+    });
+
+    // Review H1: a settle landing between two separate sums dropped its row out of both.
+    it('never lets the cap be overrun while settles land among reservations', async () => {
+      await cap(10n);
+      const first = await Promise.all(Array.from({ length: 5 }, () => reserve(2n)));
+      const ids = first.flatMap((r) => (r.ok ? [r.id] : []));
+      expect(ids).toHaveLength(5);
+      const results = await Promise.all([
+        ...ids.map((id) => settleLlmSpend(app, id, 2n * RP)),
+        ...Array.from({ length: 10 }, () => reserve(2n)),
+      ]);
+      const extra = results.slice(ids.length).filter((r) => typeof r === 'object' && r.ok);
+      expect(extra).toHaveLength(0);
+      const [spent] = await app.$queryRaw<{ total: string }[]>`
+        SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS total
+        FROM llm_spend WHERE status IN ('SETTLED', 'RESERVED')`;
+      expect(BigInt(spent?.total ?? '0')).toBeLessThanOrEqual(10n * RP);
+    });
+
+    it('gives back reservations whose call died before it settled', async () => {
+      await cap(2n);
+      await reserve(1n);
+      await reserve(1n);
+      await expect(reserve(1n)).resolves.toMatchObject({ refusal: 'CAPPED' });
+      expect(await releaseStaleLlmSpend(app, new Date(Date.now() - 3_600_000))).toBe(0);
+      expect(await releaseStaleLlmSpend(app, new Date(Date.now() + 60_000))).toBe(2);
+      await expect(reserve(1n)).resolves.toMatchObject({ ok: true });
     });
 
     it('closes a reservation once: a second settle or release finds nothing to close', async () => {
@@ -162,6 +215,17 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       await setKillSwitch(app, { scope: 'all', engaged: false, reason: 'lanjut', changedBy: ACTOR });
       await expect(reserve(1n, 'ask')).resolves.toMatchObject({ ok: true });
       expect(await isSwitchedOff(app, 'agent:konten')).toBe(true);
+
+      // Every flip is kept, not only the last one.
+      const events = await app.killSwitchEvent.findMany({ orderBy: { changedAt: 'asc' } });
+      expect(events.map((e) => [e.scope, e.engaged, e.reason])).toEqual([
+        ['agent:konten', true, 'uji'],
+        ['all', true, 'hentikan semua'],
+        ['all', false, 'lanjut'],
+      ]);
+      await expect(
+        setKillSwitch(app, { scope: 'all', engaged: true, reason: ' ', changedBy: ACTOR }),
+      ).rejects.toThrow(/reason/);
     });
 
     it('refuses a reservation the database could not hold true', async () => {

@@ -34,6 +34,10 @@ describe('checkAnswerTrailEntry', () => {
     ['a fractional token count', { tokensIn: 1.5 }],
     ['a negative latency', { latencyMs: -1 }],
     ['a negative cost', { costMicroIdr: -1n }],
+    ['more legal entities than the column holds', { legalEntityIds: Array.from({ length: 65 }, () => entry.legalEntityIds[0]!) }],
+    ['more metric keys than the column holds', { metricKeys: Array.from({ length: 33 }, () => 'orders.completed') }],
+    ['a metric key carrying a phone number', { metricKeys: ['a081234567890'] }],
+    ['a role carrying a phone number', { actorRole: 'A081234567890' }],
   ])('refuses %s', (_name, change) => {
     expect(() => checkAnswerTrailEntry({ ...entry, ...change })).toThrow();
   });
