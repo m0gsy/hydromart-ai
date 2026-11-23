@@ -74,10 +74,13 @@ model LlmSpend {
   @@map("llm_spend")
 }
 
+/// RELEASED: the caller gave it back, the call never happened, and that is final. EXPIRED: the
+/// stale sweep gave it back, the call may still have happened, and a late settle counts.
 enum LlmSpendStatus {
   RESERVED
   SETTLED
   RELEASED
+  EXPIRED
 }
 
 /// The trail of one answer: who asked, about which legal entities, which metrics it used, how

@@ -135,20 +135,22 @@ export async function reserveLlmSpend(
 }
 
 /**
- * Records what the call actually cost. A reservation the stale sweep already gave back is
- * settled too: the call did happen, and its cost belongs in the month. False only when it was
- * settled before.
+ * Records what the call actually cost. A reservation the stale sweep expired is settled too:
+ * the call did happen and its cost belongs in the month, so a late settle can take the month
+ * past its cap by what the sweep had freed. That is the one overrun the cap allows, on
+ * purpose: the money is already spent, and hiding it would be worse. New calls still meet the
+ * cap. False when the reservation was settled before or released by its caller.
  */
 export async function settleLlmSpend(db: PrismaClient, id: string, actualMicroIdr: bigint): Promise<boolean> {
   if (actualMicroIdr < 0n) throw new Error('a cost cannot be negative');
   const { count } = await db.llmSpend.updateMany({
-    where: { id, status: { in: ['RESERVED', 'RELEASED'] } },
+    where: { id, status: { in: ['RESERVED', 'EXPIRED'] } },
     data: { status: 'SETTLED', actualMicroIdr, settledAt: new Date() },
   });
   return count === 1;
 }
 
-/** Gives the reservation back when the call never happened. False when already closed. */
+/** Gives the reservation back when the call never happened, finally. False when already closed. */
 export async function releaseLlmSpend(db: PrismaClient, id: string): Promise<boolean> {
   const { count } = await db.llmSpend.updateMany({
     where: { id, status: 'RESERVED' },
@@ -159,13 +161,14 @@ export async function releaseLlmSpend(db: PrismaClient, id: string): Promise<boo
 
 /**
  * A reservation whose call died before it settled keeps its estimate counted, which errs on
- * the safe side; this gives back the ones older than `before`, for a periodic sweep. An LLM
- * call never takes minutes, so a cutoff of an hour back frees nothing still running.
+ * the safe side; this expires the ones older than `before`, for a periodic sweep, and a late
+ * settle of one still counts (settleLlmSpend). An LLM call never takes minutes, so a cutoff
+ * of an hour back frees nothing still running.
  */
 export async function releaseStaleLlmSpend(db: PrismaClient, before: Date): Promise<number> {
   const { count } = await db.llmSpend.updateMany({
     where: { status: 'RESERVED', createdAt: { lt: before } },
-    data: { status: 'RELEASED', settledAt: new Date() },
+    data: { status: 'EXPIRED', settledAt: new Date() },
   });
   return count;
 }

@@ -42,7 +42,9 @@ describe('checkHealth', () => {
       env.NODE_ENV = 'development';
       await expect(checkHealth(bypassing, { now })).resolves.toMatchObject({ status: 'ok' });
     } finally {
-      env.NODE_ENV = before;
+      // Assigning undefined to process.env stores the string "undefined".
+      if (before === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = before;
       delete process.env.ALLOW_RLS_BYPASS;
     }
   });

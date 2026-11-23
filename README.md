@@ -41,8 +41,10 @@ a 503 (see Data below).
   cannot overrun it; no cap row means no spend at all, and an engaged `all` or purpose switch
   refuses the call. Every flip of a switch is kept in `kill_switch_events`. The cap (Rencana
   Induk: Rp1,0 juta a month) is entered by people, not seeded. A reservation whose call died
-  keeps its estimate counted until `releaseStaleLlmSpend` gives it back; a periodic sweep
-  (with AI-5's scheduling) runs it. Anything in llm-guard that throws means "do not call".
+  keeps its estimate counted until `releaseStaleLlmSpend` expires it; a periodic sweep (with
+  AI-5's scheduling) runs it. A late settle of an expired reservation still counts, so the
+  month can pass its cap by what the sweep freed: the one overrun allowed, since that money
+  is already spent. Anything in llm-guard that throws means "do not call".
 
 `npm run test:db` runs the database tests on a fresh database of their own, set up like the
 server's: an owning role migrates, and the tests connect as an app role that holds row
@@ -84,8 +86,18 @@ What HD-9 has to give the database, as the CI job `image` does:
 3. In database `ai`, as the owning role:
    `ALTER DEFAULT PRIVILEGES FOR ROLE <owner> IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO <app>`.
 
-The app connects as the app role. As a superuser, a BYPASSRLS role or the owner,
-`/api/health` answers 503.
+The app connects as the app role. As a superuser, a BYPASSRLS role or the owner (or a member
+of it), `/api/health` answers 503.
+
+The migration takes UPDATE, DELETE and TRUNCATE on `answer_trail` and `kill_switch_events`, and
+everything on `_prisma_migrations`, back from every role but the owner, once. A later broad
+GRANT would undo that, so a post-deploy check should find the app role holding exactly
+INSERT and SELECT on those two tables and nothing on `_prisma_migrations`:
+
+```sql
+SELECT table_name, string_agg(privilege_type, ',' ORDER BY privilege_type)
+FROM information_schema.role_table_grants WHERE grantee = '<app role>' GROUP BY 1;
+```
 
 The image is `node server.js` from Next's standalone output, as user `node`, on port 3000.
 It needs `DATABASE_URL` at run time and nothing at build time. There is no `npm start`:

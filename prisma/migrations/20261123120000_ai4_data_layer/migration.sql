@@ -2,7 +2,7 @@
 -- schema.prisma, then the constraints and the row level security Prisma cannot declare, below.
 
 -- CreateEnum
-CREATE TYPE "LlmSpendStatus" AS ENUM ('RESERVED', 'SETTLED', 'RELEASED');
+CREATE TYPE "LlmSpendStatus" AS ENUM ('RESERVED', 'SETTLED', 'RELEASED', 'EXPIRED');
 
 -- CreateEnum
 CREATE TYPE "AnswerOutcome" AS ENUM ('ANSWERED', 'REFUSED', 'CAPPED', 'SWITCHED_OFF', 'FAILED');

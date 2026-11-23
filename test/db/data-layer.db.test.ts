@@ -196,10 +196,20 @@ describeDb('the AI-4 data layer on real Postgres', () => {
       expect(await releaseStaleLlmSpend(app, new Date(Date.now() - 3_600_000))).toBe(0);
       expect(await releaseStaleLlmSpend(app, new Date(Date.now() + 60_000))).toBe(2);
       await expect(reserve(1n)).resolves.toMatchObject({ ok: true });
-      // A call slower than the sweep still costs what it cost: its settle is counted.
+      // A call slower than the sweep still costs what it cost: its settle is counted, and the
+      // cap still holds for new calls.
       if (!slow.ok) throw new Error('expected room');
       expect(await settleLlmSpend(app, slow.id, 1n * RP)).toBe(true);
       await expect(reserve(1n)).resolves.toMatchObject({ refusal: 'CAPPED' });
+    });
+
+    it('keeps a release by the caller final: a settle after it counts nothing', async () => {
+      await cap(2n);
+      const r = await reserve(1n);
+      if (!r.ok) throw new Error('expected room');
+      expect(await releaseLlmSpend(app, r.id)).toBe(true);
+      expect(await settleLlmSpend(app, r.id, 1n * RP)).toBe(false);
+      await expect(reserve(2n)).resolves.toMatchObject({ ok: true, usedPercent: 100 });
     });
 
     it('closes a reservation once: a second settle or release finds nothing to close', async () => {
