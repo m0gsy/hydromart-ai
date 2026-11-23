@@ -164,6 +164,20 @@ jobs:
           start="$(curl -sS -D - -o /dev/null http://localhost:3000/masuk)"
           echo "$start" | grep -qi '^location: https://web.example.test/ai/masuk?challenge='
           echo "$start" | grep -qi '^set-cookie: __Host-hm_ai_login=.*HttpOnly'
+      # AI-6: Lighthouse on the image just started, at /kit, the one page that needs no session:
+      # every component in its seven states and both key screens at both widths. Budgets are in
+      # lighthouserc.json: accessibility and best practices 100, performance 80, best of 3 runs.
+      # Desktop preset, and 80 rather than 90: /kit is some 4,500 elements and 27,000 px of text,
+      # so its own length dominates the timing (locally 87 to 100 desktop, under 90 mobile), and
+      # this runner also runs the app; 80 still fails a heavy client-side addition.
+      # lhci collect and assert only; nothing is uploaded anywhere.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+      - name: Lighthouse (/kit)
+        run: |
+          npx --yes @lhci/cli@0.16.1 collect
+          npx --yes @lhci/cli@0.16.1 assert
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
