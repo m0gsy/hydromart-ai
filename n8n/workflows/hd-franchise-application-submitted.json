@@ -85,7 +85,7 @@
     "executionOrder": "v1",
     "errorWorkflow": "alarmonfailure01",
     "saveDataSuccessExecution": "none",
-    "saveDataErrorExecution": "none",
+    "saveDataErrorExecution": "all",
     "saveManualExecutions": false,
     "saveExecutionProgress": false,
     "executionTimeout": 60,
