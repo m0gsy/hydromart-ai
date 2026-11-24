@@ -83,13 +83,22 @@ describe('each rule bites', () => {
     ['a missing summary', (i) => (i.summaries[FRANCHISE] = null), 'plain-language summary'],
     ['a summary without its consent section', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('## Cek consent', '## Lain')), '"## Cek consent"'],
     ['a summary without its channel section', (i) => (i.summaries[ALARM] = i.summaries[ALARM].replace('## Kanal', '## Lain')), '"## Kanal"'],
-    ['a staff notification without WhatsApp', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS')), 'missing: whatsapp'],
-    ['a staff notification without email', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/email/gi, 'surat')), 'missing: email'],
-    ['channels named outside "## Kanal" only', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nLonceng.\n\n')), 'missing: push, email, whatsapp'],
+    ['a staff notification without WhatsApp', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
+    ['a staff notification without email', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/email/gi, 'surat')), 'missing: Email'],
+    ['channels only named in passing, as a denial', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nTidak lewat lonceng, push, email, atau WhatsApp.\n\n')), 'missing: Lonceng + push, Email, WhatsApp'],
+    ['channel bullets outside "## Kanal"', (i) => {
+      i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nLihat di bawah.\n\n');
+      i.summaries[FRANCHISE] += '\n- Lonceng + push: ya.\n- Email: ya.\n- WhatsApp: ya.\n';
+    }, 'missing: Lonceng + push, Email, WhatsApp'],
     ['the route spelled another way', (i) => {
       wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com//CRM/api/v1/x/../notifications/external/franchise-application-submitted';
       i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS');
-    }, 'missing: whatsapp'],
+    }, 'missing: WhatsApp'],
+    ['the route without its trailing slash', (i) => {
+      wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com/crm/api/v1/notifications/external';
+      i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS');
+    }, 'missing: WhatsApp'],
+    ['a percent-encoded URL', (i) => (wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com/crm/api/v1/%6Eotifications/external/franchise-application-submitted'), 'without percent-encoding'],
     ['a credential held to no host', (i) => (i.manifest[0].allowedDomains = ''), 'exactly one host'],
     ['a credential type setup cannot fill', (i) => (i.manifest[0].type = 'oAuth2Api'), 'setup.mjs cannot fill'],
     ['no allowlist in the image', (i) => (i.dockerfile = i.dockerfile.replace(/NODES_INCLUDE='[^']*'/, 'NODES_INCLUDE=x')), 'NODES_INCLUDE'],

@@ -22,20 +22,23 @@ export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Kanal', 'Template', 'Jad
  */
 export const STAFF_NOTIFY_PREFIX = 'https://api.hydromart-digital.com/crm/api/v1/notifications/external/';
 
-/** The words "## Kanal" must hold for a staff notification: bell + push, email, WhatsApp. */
-export const STAFF_CHANNELS = ['lonceng', 'push', 'email', 'whatsapp'];
+/**
+ * The bullets "## Kanal" must start, one per channel, for a staff notification. A fixed form,
+ * so a summary cannot pass by naming a channel in passing ("tidak lewat email").
+ */
+export const STAFF_CHANNELS = ['Lonceng + push', 'Email', 'WhatsApp'];
 
 /**
- * Whether a node calls the staff notification route. The path is compared as the server routes
- * it (dot segments resolved, case and repeated slashes folded), so a spelling of the same route
- * does not slip past the rule.
+ * Whether a node calls the staff notification route. Dot segments, case and repeated slashes are
+ * folded and the route's own address counts without its trailing slash, so another spelling of
+ * it does not slip past the rule (percent-encoding is refused for every URL, further down).
  */
 function notifiesStaff(n) {
   const url = n?.parameters?.url;
   if (typeof url !== 'string' || isExpression(url)) return false;
   try {
     const u = new URL(url.toLowerCase());
-    return `${u.origin}${u.pathname.replace(/\/{2,}/g, '/')}`.startsWith(STAFF_NOTIFY_PREFIX);
+    return `${u.origin}${u.pathname.replace(/\/{2,}/g, '/')}/`.startsWith(STAFF_NOTIFY_PREFIX);
   } catch {
     return false;
   }
@@ -194,10 +197,13 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         if (!new RegExp(`^## ${h}\\s*$`, 'm').test(summaries[file])) bad(file, `its summary has no "## ${h}" section`);
       }
       if (Array.isArray(w.nodes) && w.nodes.some(notifiesStaff)) {
-        const kanal = (section(summaries[file], 'Kanal') ?? '').toLowerCase();
-        const missing = STAFF_CHANNELS.filter((c) => !kanal.includes(c));
+        const bullets = (section(summaries[file], 'Kanal') ?? '')
+          .split('\n')
+          .filter((l) => /^\s*[-*]\s/.test(l))
+          .map((l) => l.replace(/^\s*[-*]\s+/, '').toLowerCase());
+        const missing = STAFF_CHANNELS.filter((c) => !bullets.some((b) => b.startsWith(c.toLowerCase())));
         if (missing.length) {
-          bad(file, `raises a staff notification, so its summary's "## Kanal" must name every channel (lonceng + push, email, WhatsApp; owner rule 24 Nov 2026), missing: ${missing.join(', ')}`);
+          bad(file, `raises a staff notification, so its summary's "## Kanal" needs one bullet per channel (${STAFF_CHANNELS.map((c) => `"- ${c}"`).join(', ')}; owner rule 24 Nov 2026), missing: ${missing.join(', ')}`);
         }
       }
     }
@@ -280,6 +286,8 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
           bad(file, `${label} may only call ${ALLOWED_ORIGINS.join(' or ')}`);
         } else {
           url = new URL(p.url);
+          // Written out plainly: an encoded character hides what the server routes to.
+          if (p.url.includes('%')) bad(file, `${label} url must be written out plainly, without percent-encoding`);
         }
         const o = isObject(p.options) ? p.options : {};
         if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > 30_000) bad(file, `${label} needs options.timeout of at most 30000 ms`);

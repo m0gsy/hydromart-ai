@@ -124,8 +124,9 @@ section 4: n8n has no public route).
   kanal, template, jadwal, cek consent). `npm run check:n8n` holds them to `scripts/n8n-rules.mjs`:
   allowlisted nodes, only hydromart-digital's API and the AI web as destinations, credentials
   from `n8n/credentials.json` held to their own host, the alarm workflow on every failure,
-  successful runs not kept and failed ones kept, no secret written out. A workflow that calls
-  hydromart-digital's staff notification route must name all three channels under "Kanal":
+  successful runs not kept and failed ones kept, no secret written out, no percent-encoded URL.
+  A workflow that calls hydromart-digital's staff notification route must list all three
+  channels as bullets under "Kanal" (`- Lonceng + push`, `- Email`, `- WhatsApp`):
   every staff notification from n8n goes out by bell + push, email and WhatsApp (owner rule,
   24 Nov 2026; WhatsApp once Meta's number and templates are ready), all sent by
   hydromart-digital from that one call.
