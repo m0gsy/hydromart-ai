@@ -42,6 +42,15 @@ describe('the repository n8n/', () => {
     expect(checkN8n(input)).toEqual([]);
   });
 
+  it('takes the channel bullets in any Markdown list form', () => {
+    const input = real();
+    input.summaries[FRANCHISE] = input.summaries[FRANCHISE]
+      .replace('- Lonceng + push:', '1. **Lonceng + push**:')
+      .replace('- Email:', '* `Email` :')
+      .replace('- WhatsApp:', '+ _WhatsApp_:');
+    expect(checkN8n(input)).toEqual([]);
+  });
+
   it('only lists credential types setup.mjs knows how to fill', () => {
     const setup = read('n8n/bin/setup.mjs');
     for (const type of CREDENTIAL_TYPES) expect(setup).toContain(`case '${type}':`);
@@ -86,6 +95,7 @@ describe('each rule bites', () => {
     ['a staff notification without WhatsApp', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
     ['a staff notification without email', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/email/gi, 'surat')), 'missing: Email'],
     ['channels only named in passing, as a denial', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nTidak lewat lonceng, push, email, atau WhatsApp.\n\n')), 'missing: Lonceng + push, Email, WhatsApp'],
+    ['a bullet whose name only starts like a channel', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('- Email:', '- Emailnya:')), 'missing: Email'],
     ['channel bullets outside "## Kanal"', (i) => {
       i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nLihat di bawah.\n\n');
       i.summaries[FRANCHISE] += '\n- Lonceng + push: ya.\n- Email: ya.\n- WhatsApp: ya.\n';
