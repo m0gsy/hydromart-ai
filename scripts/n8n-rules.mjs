@@ -197,14 +197,17 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         if (!new RegExp(`^## ${h}\\s*$`, 'm').test(summaries[file])) bad(file, `its summary has no "## ${h}" section`);
       }
       if (Array.isArray(w.nodes) && w.nodes.some(notifiesStaff)) {
-        // A bullet's name is its text before the first colon, Markdown emphasis dropped. The
-        // lint holds the form; whether a bullet tells the truth (WhatsApp is not live until
-        // Meta is ready, and its bullet should say so) is for the PR review.
-        const named = (section(summaries[file], 'Kanal') ?? '')
+        // A bullet names a channel when its text (Markdown emphasis dropped, spaces folded) starts
+        // with the channel's name and no letter or digit follows it: "- Email (akun):" does,
+        // "- Emailnya:" does not. The lint holds the form; whether a bullet tells the truth
+        // (WhatsApp is not live until Meta is ready, and its bullet should say so) is for the
+        // PR review.
+        const bullets = (section(summaries[file], 'Kanal') ?? '')
           .split('\n')
-          .filter((l) => /^\s*(?:[-*+]|\d+\.)\s/.test(l))
-          .map((l) => l.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '').replace(/[*`_]/g, '').split(':')[0].trim().toLowerCase());
-        const missing = STAFF_CHANNELS.filter((c) => !named.includes(c.toLowerCase()));
+          .filter((l) => /^\s*(?:[-*+]|\d+[.)])\s/.test(l))
+          .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/[*`_]/g, '').replace(/\s+/g, ' ').trim().toLowerCase());
+        const names = (b, c) => b.startsWith(c) && !/[\p{L}\p{N}]/u.test(b.charAt(c.length));
+        const missing = STAFF_CHANNELS.filter((c) => !bullets.some((b) => names(b, c.toLowerCase())));
         if (missing.length) {
           bad(file, `raises a staff notification, so its summary's "## Kanal" needs one bullet per channel (${STAFF_CHANNELS.map((c) => `"- ${c}"`).join(', ')}; owner rule 24 Nov 2026), missing: ${missing.join(', ')}`);
         }

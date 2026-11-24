@@ -45,9 +45,9 @@ describe('the repository n8n/', () => {
   it('takes the channel bullets in any Markdown list form', () => {
     const input = real();
     input.summaries[FRANCHISE] = input.summaries[FRANCHISE]
-      .replace('- Lonceng + push:', '1. **Lonceng + push**:')
-      .replace('- Email:', '* `Email` :')
-      .replace('- WhatsApp:', '+ _WhatsApp_:');
+      .replace('- Lonceng + push:', '1. **Lonceng  +  push**:')
+      .replace('- Email:', '* `Email` (akun):')
+      .replace('- WhatsApp:', '2) _WhatsApp_, nanti:');
     expect(checkN8n(input)).toEqual([]);
   });
 
