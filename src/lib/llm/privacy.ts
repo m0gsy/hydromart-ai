@@ -5,25 +5,34 @@
  * lives in this call's memory only: never in a log, the database or the vendor's hands.
  *
  * - TELEPON: Indonesian numbers as people write them: 0812-3456-7890, +62 812 3456 7890,
- *   +62 (0)812..., 6281234567890 (wa.me), 0062..., (021) 1234 5678, 812-3456-7890.
- * - EMAIL.
- * - NIK: any 16 digits, as a NIK, a KK number or a card number is written, with or without
- *   spaces, dots or dashes between them.
+ *   +62 (0)812..., (0812) 3456 7890, 6281234567890 (wa.me), 0062..., (021) 1234 5678,
+ *   812-3456-7890, with a space, hyphen, dot, slash, underscore or comma between the groups.
+ * - EMAIL: plain, with a plus tag, quoted local part, IP literal domain, any case, angle brackets.
+ * - NIK: any 16 digits, as a NIK, a KK number or a card number is written, in groups of any size
+ *   with a space, dot, dash or slash between; a 15-digit NPWP in its dotted form; a card number
+ *   of 13 to 19 digits in groups of four or more.
  * - KODE: what looks like a credential: a JWT, or 32 or more letters and digits in one run (an API
  *   key, a token, a hash, an id).
  * - ANGKA: any other run of seven or more digits, which the answer trail refuses for the same
  *   reason (README, "Data"): a phone number written without its prefix, an account number.
  *
- * The text is folded first (NFKC, invisible format characters removed, every dash a hyphen), so
- * full-width digits, non-breaking spaces and the marks a phone's copy and paste leaves around a
- * number change nothing; the vendor gets the folded text.
+ * The text is folded first (NFKC, invisible format characters removed, every dash and the minus
+ * sign a hyphen, the middle dot a dot, every Unicode decimal digit an ASCII one), so full-width
+ * digits, Arabic-Indic digits, non-breaking spaces and the marks a phone's copy and paste leaves
+ * around a number change nothing; the vendor gets the folded text.
+ *
+ * Every pattern here runs in time linear in the text (privacy.test.ts holds each to 64 KiB of
+ * hostile input): a pattern that rescans a run from each of its characters is anchored to where a
+ * run starts, and numbers are read by a scan over their digit groups, not by one backtracking
+ * pattern.
  *
  * It cannot recognise a name, an address or a story about someone. A request that may hold those
- * says so (`personalData`), and only a vendor on the owner's allowlist takes it. Nor does it catch
- * a phone number of another country, one spelled out in words or emoji, digits of other scripts
- * (Arabic-Indic and the like), or a 15-digit NPWP in its dotted form, except as seven digits in a
- * row. It guards against what people paste by accident, not against someone set on getting
- * a number past it.
+ * says so (`personalData`), and only a vendor on the owner's allowlist takes it. Nor does it
+ * catch a phone number of another country, one spelled out in words ("nol delapan satu dua"),
+ * an email written "budi [at] contoh [dot] com", a bank account number in groups, a PIN, or a
+ * number that reads as an amount (812.345.678) or as a date and a time (08 12 34 56 78 90). It
+ * guards against what people paste by accident, not against someone set on getting a number past
+ * it.
  */
 export type PersonalKind = 'TELEPON' | 'EMAIL' | 'NIK' | 'KODE' | 'ANGKA';
 
@@ -36,74 +45,208 @@ export const PLACEHOLDER_NOTE =
   'disembunyikan. Bila perlu menyebutnya, tulis penanda itu persis sama.';
 
 // Starts only where a run of address characters starts, so a long run without an @ is read once,
-// not once from every one of its characters.
-const EMAIL = /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}/gu;
-const JWT = /eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
-const TOKEN = /[\w+/=-]{32,}/g;
-const NIK = /(?<!\d)\d(?:[ .-]?\d){15}(?!\d)/g;
+// not once from every one of its characters. A quoted local part is at most 64 characters.
+const EMAIL =
+  /(?:"[^"\r\n@]{1,64}"|(?<![\p{L}\p{N}._%+'-])[\p{L}\p{N}._%+'-]+)@(?:\[[0-9A-Fa-f:.]{3,45}\]|[\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*\.\p{L}[\p{L}\p{N}-]+)/gu;
+// Both start only at the start of a run, for the same reason.
+const JWT = /(?<![\w-])eyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]*/g;
+const TOKEN = /(?<![\w+/=-])[\w+/=-]{32,}/g;
 const DIGITS = /(?<!\d)\d{7,}(?!\d)/g;
 /**
- * Where an Indonesian number may start: +62, 0062, 62, an area code in brackets, a 0, or a bare
- * 8xx written in groups. Never inside a run of digits or a formatted amount (1.625.000.000).
- * nationalNumber decides whether one really does.
+ * A stretch that may be a number written in groups: digits with spaces, dots, hyphens, slashes,
+ * underscores, commas and brackets between them, from an optional + or ( to a digit or ).
+ * Each of its characters is read once: it ends where the class ends.
  */
-const PHONE = /(?<![\d+]|\d[.,])(?:\+ ?62|0062|62|\(0\d{1,3}\)|0|8(?=\d{2,3}[ .-]\d))[\d .()-]{3,30}/g;
+const CHUNK = /(?:[+(] ?){0,2}\d(?:[\d ()._/,-]*\d)?[)]*/g;
+/** What may sit between two groups of one number, brackets aside. */
+const JOIN = /^(?: {1,2}| ?[-./_] ?|,)$/;
+const NPWP = /^\d{2}[ .-]\d{3}[ .-]\d{3}[ .-]\d[ .-]\d{3}[ .-]\d{3}$/;
+/** An amount: 625.000.000, dots between threes, no leading zero. */
+const AMOUNT = /^[1-9]\d{0,2}(?:\.\d{3})+$/;
+/** A date: 08-11-2026 or 08 11 26, whatever follows it. A third group that is no year (08-12-3456-7890) is a phone number. */
+const DATE = /^0?\d[ .-]\d{1,2}[ .-](?:(?:19|20)\d{2}|\d{2})(?!\d)/;
+/** A national number: mobile is 8 and 8 to 11 more digits; fixed is an area code 2 to 9, 7 to 11 digits in all. */
+const NATIONAL = /^(?:8\d{8,11}|[2-79]\d{6,10})$/;
+
+/** The group of digits a sequence of them is read in. */
+interface Group {
+  digits: string;
+  /** Where it starts and ends in the chunk. */
+  start: number;
+  end: number;
+  /** What stood between it and the group before. */
+  sep: string;
+}
+
+const isDecimalDigit = (code: number): boolean => /^\p{Nd}$/u.test(String.fromCodePoint(code));
+
+/** Decimal digits sit in runs of ten, 0 to 9, each run following the one before. */
+function asciiDigit(code: number): string {
+  let start = code;
+  while (start > 0 && isDecimalDigit(start - 1)) start -= 1;
+  return String((code - start) % 10);
+}
+
+function foldCharacter(char: string): string {
+  const code = char.codePointAt(0) ?? 0;
+  if (/^\p{Cf}$/u.test(char)) return '';
+  if (/^\p{Pd}$/u.test(char) || code === 0x2212) return '-';
+  if (code === 0xb7) return '.';
+  if (/^\p{Nd}$/u.test(char)) return asciiDigit(code);
+  return char;
+}
 
 function fold(text: string): string {
-  return text.normalize('NFKC').replace(/\p{Cf}/gu, '').replace(/\p{Pd}/gu, '-');
+  // Only the characters that change: the minus sign and the middle dot are written out.
+  return text.normalize('NFKC').replace(/(?![\x00-\x7f])[\p{Cf}\p{Pd}\p{Nd}−·]/gu, foldCharacter);
 }
 
-/** The national number (no 0, no 62) of a written Indonesian phone number, or null. */
-function nationalNumber(raw: string): string | null {
-  // An amount: 625.000.000, dots between threes, no leading zero.
-  if (/^[1-9]\d{0,2}(?:\.\d{3})+$/.test(raw)) return null;
-  // A date, 08-11-2026 or 08 11 2026, whatever follows it.
-  if (/^0?\d[ .-]\d{1,2}[ .-]\d{2,4}(?!\d)/.test(raw)) return null;
-  // A phone's digits come in groups of two or more; "0 5 10 15 20" is a list.
-  if (raw.replace('(0)', '').split(/\D+/).some((group) => group.length === 1)) return null;
-  const digits = raw.replace(/\D/g, '');
-  let national =
-    raw.startsWith('+') || raw.startsWith('62')
-      ? digits.slice(2)
-      : raw.startsWith('0062')
-        ? digits.slice(4)
-        : /^\(?0/.test(raw)
-          ? digits.slice(1)
-          : digits;
-  if (national.startsWith('0')) national = national.slice(1); // +62 (0)812...
-  // Mobile: 8 and 8 to 11 more digits. Fixed line: an area code from 2 to 9, 7 to 11 digits in all.
-  return /^(?:8\d{8,11}|[2-79]\d{6,10})$/.test(national) ? national : null;
-}
-
-/** The longest start of a candidate, cut where a group of digits ends, that is a phone number. */
-function longestPhone(text: string, at: number, candidate: string): { raw: string; national: string } | null {
-  const ends = [...candidate.matchAll(/\d(?!\d)/g)].map((d) => (d.index ?? 0) + 1).reverse();
-  for (const end of ends) {
-    // Never through a run of digits: the candidate may have stopped at its length limit.
-    if (/\d/.test(text.charAt(at + end))) continue;
-    const raw = candidate.slice(0, end);
-    const national = nationalNumber(raw);
-    if (national !== null) return { raw, national };
+/** The groups of digits in a chunk; digits split only by brackets ("(0)812") are one group. */
+function groupsOf(chunk: string): Group[] {
+  const groups: Group[] = [];
+  let previousEnd = 0;
+  for (const m of chunk.matchAll(/\d+/g)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const last = groups.at(-1);
+    const sep = chunk.slice(previousEnd, start);
+    if (last && /^[()]+$/.test(sep)) {
+      last.digits += m[0];
+      last.end = end;
+    } else {
+      groups.push({ digits: m[0], start, end, sep: last ? sep : '' });
+    }
+    previousEnd = end;
   }
-  return null;
+  return groups;
 }
 
-function hidePhones(text: string, hide: (original: string, national: string) => string): string {
+/** Whether the groups may belong to one number: only a plain separator between them. */
+const joined = (group: Group): boolean => JOIN.test(group.sep.replace(/[()]/g, ''));
+
+/** The national number (no 0, no 62) of the written digits, or null when they do not start like one. */
+function nationalOf(digits: string, plus: boolean, bare: boolean): string | null {
+  let national: string;
+  if (plus) {
+    if (!digits.startsWith('62')) return null;
+    national = digits.slice(2);
+  } else if (digits.startsWith('0062')) national = digits.slice(4);
+  else if (digits.startsWith('62')) national = digits.slice(2);
+  else if (digits.startsWith('0')) national = digits.slice(1);
+  else if (bare && digits.startsWith('8')) national = digits;
+  else return null;
+  return national.startsWith('0') ? national.slice(1) : national; // +62 (0)812...
+}
+
+interface Found {
+  /** The index of its last group. */
+  end: number;
+  kind: 'TELEPON' | 'NIK';
+  /** What makes two writings of it the same number. */
+  key: string;
+  /** A card number of 13 to 19 digits, which a phone number of that extent outranks. */
+  card?: boolean;
+}
+
+/** The longest start of the groups from `from`, cut where a group ends, that is a phone number. */
+function phoneAt(chunk: string, groups: Group[], from: number, lead: string): Found | null {
+  const first = groups[from];
+  if (!first || first.digits.length > 16) return null;
+  const plus = from === 0 && lead.includes('+');
+  // 8xx written in groups, with no 0 or 62 before it: 812 3456 7890.
+  const next = groups[from + 1];
+  const bare = first.digits.length >= 3 && first.digits.length <= 4 && next !== undefined && /^[ .-]$/.test(next.sep);
+  let digits = '';
+  let single = false;
+  let best: Found | null = null;
+  for (let j = from; j < groups.length && j - from < 20; j += 1) {
+    const group = groups[j]!;
+    if (j > from && !joined(group)) break;
+    digits += group.digits;
+    if (digits.length > 16) break;
+    single = single || group.digits.length === 1;
+    if (digits.length < 4) continue;
+    const head = nationalOf(digits, plus, bare);
+    // Early out: a national number starts 2 to 9, and with one-digit groups it can only be a
+    // mobile, which starts 8 ("0 5 10 15 20" is a list).
+    if (head === null) return best;
+    if (head === '') continue; // 0062 so far
+    if (!/^[2-9]/.test(head) || (single && !head.startsWith('8'))) return best;
+    if (digits.length < 8 || !NATIONAL.test(head)) continue;
+    const raw = chunk.slice(first.start, group.end);
+    if (AMOUNT.test(raw)) continue;
+    if (DATE.test(raw)) continue;
+    best = { end: j, kind: 'TELEPON', key: head };
+  }
+  return best;
+}
+
+/** 16 digits in any groups, a dotted NPWP, or a card number of 13 to 19 digits in groups of four or more. */
+function longAt(chunk: string, groups: Group[], from: number): Found | null {
+  let total = 0;
+  let big = true;
+  let digits = '';
+  let card: Found | null = null;
+  for (let j = from; j < groups.length && j - from < 19; j += 1) {
+    const group = groups[j]!;
+    if (j > from && !joined(group)) break;
+    total += group.digits.length;
+    if (total > 19) break;
+    digits += group.digits;
+    big = big && group.digits.length >= 4;
+    if (total === 15 && NPWP.test(chunk.slice(groups[from]!.start, group.end))) return { end: j, kind: 'NIK', key: digits };
+    if (total === 16) return { end: j, kind: 'NIK', key: digits };
+    // Contiguous digits are not read here: ANGKA takes them, and a 13-digit 62812... is a phone.
+    if (j > from && total >= 13 && big) card = { end: j, kind: 'NIK', key: digits, card: true };
+  }
+  return card;
+}
+
+function recognise(chunk: string, groups: Group[], from: number, lead: string): Found | null {
+  const group = groups[from]!;
+  // The third group of an amount: 1.625.000.000.
+  if ((group.sep === '.' || group.sep === ',') && group.digits.length === 3) return null;
+  const phone = phoneAt(chunk, groups, from, lead);
+  const long = longAt(chunk, groups, from);
+  if (long === null) return phone;
+  if (long.card && phone && phone.end >= long.end) return phone;
+  // A phone number inside the sixteen digits wins over them: two phones in a row hold sixteen
+  // digits too, and so do a date and a phone. Read from the first group, a phone is the first
+  // one to end, otherwise the scan goes on to the group where one starts.
+  if (phone && phone.end < long.end && phoneAt(chunk, groups, phone.end + 1, '') !== null) return phone;
+  if (phone === null) {
+    for (let k = from + 1; k <= long.end; k += 1) if (phoneAt(chunk, groups, k, '') !== null) return null;
+  }
+  return long;
+}
+
+type Hide = (kind: PersonalKind, original: string, key?: string) => string;
+
+/** Hides the phone numbers, NIKs and cards among the digits of one chunk. */
+function hideInChunk(chunk: string, hide: Hide): string {
+  const groups = groupsOf(chunk);
+  const lead = chunk.slice(0, groups[0]?.start ?? 0);
   let out = '';
   let from = 0;
-  PHONE.lastIndex = 0;
-  for (let m = PHONE.exec(text); m !== null; m = PHONE.exec(text)) {
-    const found = longestPhone(text, m.index, m[0]);
+  let i = 0;
+  while (i < groups.length) {
+    const found = recognise(chunk, groups, i, lead);
     if (found === null) {
-      // Not here; a number may still start inside this candidate.
-      PHONE.lastIndex = m.index + 1;
+      i += 1;
       continue;
     }
-    out += text.slice(from, m.index) + hide(found.raw, found.national);
-    from = m.index + found.raw.length;
-    PHONE.lastIndex = from;
+    // A number that opens the chunk with a + takes it along.
+    const start = i === 0 && lead.includes('+') ? 0 : groups[i]!.start;
+    const end = groups[found.end]!.end;
+    out += chunk.slice(from, start) + hide(found.kind, chunk.slice(start, end), found.key);
+    from = end;
+    i = found.end + 1;
   }
-  return out + text.slice(from);
+  return out + chunk.slice(from);
+}
+
+function hideNumbers(text: string, hide: Hide): string {
+  return text.replace(CHUNK, (chunk) => hideInChunk(chunk, hide));
 }
 
 export interface Hidden {
@@ -111,6 +254,8 @@ export interface Hidden {
   texts: string[];
   /** How many distinct values were hidden. */
   count: number;
+  /** The placeholders put in, as `[TELEPON_1]`: the only ones this call's answer may use. */
+  placeholders: ReadonlySet<string>;
   /** Puts the originals back into an answer. */
   restore: (answer: string) => string;
 }
@@ -124,7 +269,7 @@ export function hidePersonalData(texts: readonly string[]): Hidden {
   const byValue = new Map<string, string>();
   const originals = new Map<string, string>();
   const counts = new Map<PersonalKind, number>();
-  const hide = (kind: PersonalKind, original: string, key = original): string => {
+  const hide: Hide = (kind, original, key = original) => {
     let placeholder = byValue.get(`${kind}:${key}`);
     if (placeholder === undefined) {
       const n = (counts.get(kind) ?? 0) + 1;
@@ -141,14 +286,13 @@ export function hidePersonalData(texts: readonly string[]): Hidden {
     out = out.replace(EMAIL, (m) => hide('EMAIL', m, m.toLowerCase()));
     out = out.replace(JWT, (m) => hide('KODE', m));
     out = out.replace(TOKEN, (m) => (/\d/.test(m) && /[A-Za-z]/.test(m) ? hide('KODE', m) : m));
-    // Phone numbers before NIKs: two numbers in a row hold sixteen digits too.
-    out = hidePhones(out, (m, national) => hide('TELEPON', m, national));
-    out = out.replace(NIK, (m) => hide('NIK', m, m.replace(/\D/g, '')));
+    out = hideNumbers(out, hide);
     return out.replace(DIGITS, (m) => hide('ANGKA', m));
   });
   return {
     texts: hidden,
     count: originals.size,
+    placeholders: new Set(originals.keys()),
     restore: (answer) =>
       answer.replace(
         PERSONAL_PLACEHOLDER,

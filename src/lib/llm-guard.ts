@@ -14,8 +14,8 @@ import type { PrismaClient } from '@/generated/prisma/client';
 /** The cap every LLM call counts against, Tanya AI and agents alike. */
 export const LLM_SCOPE = 'llm';
 
-/** `ask` (Tanya AI) or `agent:<id>` (the agent registry, AI-29). */
-const PURPOSE = /^(ask|agent:[a-z0-9-]{1,64})$/;
+/** `ask` (Tanya AI), `eval` (the evaluation harness, AI-8) or `agent:<id>` (the agent registry, AI-29). */
+const PURPOSE = /^(ask|eval|agent:[a-z0-9-]{1,64})$/;
 
 /** A reason as a person writes it: required, and bounded like the column. */
 const MAX_REASON = 500;

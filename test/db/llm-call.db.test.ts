@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { PrismaClient } from '@/generated/prisma/client';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { setKillSwitch } from '@/lib/llm-guard';
-import { askLlm, type LlmRequest, type TrailContext } from '@/lib/llm/call';
+import { askLlm, budgetLedger, type LlmRequest, type TrailContext } from '@/lib/llm/call';
 import { standIn, TEST_ENV } from '@/lib/llm/test-vendors';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -99,5 +99,46 @@ describeDb('AI-8: an LLM call through the guard and the trail, on real Postgres'
     expect(spend).toMatchObject({ status: 'SETTLED' });
     expect(spend?.actualMicroIdr).toBe(spend?.reservedMicroIdr);
     expect(await trails()).toMatchObject([{ outcome: 'FAILED', costMicroIdr: spend?.reservedMicroIdr }]);
+  });
+
+  describe('the evaluation harness, under its own purpose', () => {
+    const evalRequest: LlmRequest = { ...request, purpose: 'eval' };
+    const route = { routes: async () => 'anthropic:claude-haiku-5-5', env: TEST_ENV };
+
+    it('reserves and settles against the same cap as every purpose, with no trail', async () => {
+      await cap(1_000n);
+      const vendor = standIn(() => 'Omzet bulan ini {{omzet}}.');
+      const result = await askLlm(app, evalRequest, { ...route, fetchImpl: vendor.impl });
+      expect(result).toMatchObject({ ok: true, costMicroIdr: 3_300_000n });
+      expect(await app.llmSpend.findMany()).toMatchObject([{ purpose: 'eval', status: 'SETTLED', actualMicroIdr: 3_300_000n }]);
+    });
+
+    it('makes no call while its own switch, or the all switch, is engaged, and none with no cap', async () => {
+      const vendor = standIn(() => 'x');
+      await expect(askLlm(app, evalRequest, { ...route, fetchImpl: vendor.impl })).resolves.toEqual({ ok: false, reason: 'NO_CAP' });
+      await cap(1_000n);
+      for (const scope of ['eval', 'all']) {
+        await setKillSwitch(app, { scope, engaged: true, reason: 'uji', changedBy: ACTOR });
+        await expect(askLlm(app, evalRequest, { ...route, fetchImpl: vendor.impl })).resolves.toEqual({ ok: false, reason: 'SWITCHED_OFF' });
+        await app.killSwitch.deleteMany();
+      }
+      expect(vendor.sent).toEqual([]);
+    });
+
+    it('keeps the run budget beside the cap: a refusal by either gives the other back', async () => {
+      await cap(1_000n);
+      const vendor = standIn(() => 'x');
+      const tiny = budgetLedger(1n); // one micro-rupiah: no call fits
+      await expect(askLlm(app, evalRequest, { ...route, fetchImpl: vendor.impl, budget: tiny })).resolves.toEqual({
+        ok: false,
+        reason: 'CAPPED',
+      });
+      expect(vendor.sent).toEqual([]);
+      expect(await app.llmSpend.findMany()).toMatchObject([{ status: 'RELEASED' }]);
+    });
+
+    it('is the only purpose that may ask with no trail', async () => {
+      await expect(askLlm(app, request, { env: ENV, fetchImpl: standIn(() => 'x').impl })).rejects.toThrow(/trail/);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import type { Vendor } from './providers';
+import type { Vendor } from './vendors';
 
 /**
  * AI-8: the price of every model the AI web may call, the one table the spend cap's arithmetic

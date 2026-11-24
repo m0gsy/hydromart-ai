@@ -157,37 +157,52 @@ and with nothing set every call is refused.
   the call. The reservation is the most the call could cost (every prompt byte counted as a token,
   every allowed output token used) at the price in `prices.ts` and `LLM_USD_IDR`. A vendor that
   answered with an error billed nothing, so the reservation is released; a call that brought no
-  readable answer back (a timeout, a dropped connection) may have been billed, so the whole
-  reservation is settled as its cost. An answer the vendor declined or cut off, or one that breaks
+  readable answer back (a timeout, a connection that broke after it was made) may have been
+  billed, so the whole reservation is settled as its cost. A vendor never reached (no name, no
+  connection, no handshake: ENOTFOUND, ECONNREFUSED, a failed connect) billed nothing either, and
+  its reservation is released. A call waits 120 seconds by default; `LLM_TIMEOUTS` sets it per
+  purpose (`ask=60,agent:konten=300`, in seconds, `*` for the rest), and a request may set its
+  own. `askLlm` is the only way to a vendor: `providers.ts` is imported by `call.ts` alone
+  (`provider-isolation.test.ts` fails otherwise), and the harness asks through it too. An answer the vendor declined or cut off, or one that breaks
   decision 8, is paid for and not shown.
 - **Vendors** (`providers.ts`): plain fetch, one request per call and no retry. Anthropic through
   the Messages API (version `2026-10-21`) only, never Managed Agents or message threads, and never
   Claude Fable or Mythos, which need 30-day retention (`config.ts` refuses them by name). OpenAI's
-  Chat Completions with `store: false`. Gemini's `generateContent`, the key in a header. Paid
+  Chat Completions with `store: false` and `service_tier: "default"` (instructions in the `system`
+  role; the `developer` role is a TODO in `providers.ts`). Gemini's `generateContent`, the key in a header. Paid
   accounts only, never a free tier (Gemini's lets Google use the prompts): the code cannot see an
   account's tier, so a key must come from a paid account, and each vendor still needs its DPA,
   transfer register entry and DPIA before real use. A temperature is sent only to a model that
-  takes one (`prices.ts`).
+  takes one (`prices.ts`). What a vendor reports about how it ran a call (service tier, inference
+  geography, speed) is logged as words when it is not the plain default, never with a prompt.
 - **Switching** (`LLM_ROUTES`, `config.ts`): `purpose=vendor:model`, comma separated, `*` for
   every purpose not named. A list with any entry it cannot read refuses every call rather than
   send one elsewhere, and a model needs a row in `prices.ts` to be routed to (a row is a price, not
   a choice). `RouteSource` is where a setting in the database plugs in, to switch without a deploy.
 - **Personal data** (`privacy.ts`): every outgoing text is folded (NFKC, invisible marks removed,
-  dashes made hyphens), then phone numbers in their Indonesian forms, email addresses, 16-digit
-  numbers (NIK, KK, card), credentials (JWTs, keys, ids) and any other run of seven digits become
+  dashes and the minus sign made hyphens, every Unicode decimal digit made 0 to 9), then phone
+  numbers in their Indonesian forms (any of space, hyphen, dot, slash, underscore or comma between
+  the groups, brackets round a group), email addresses (quoted, IP literal, any case), 16-digit
+  numbers (NIK, KK, card), a dotted NPWP, cards of 13 to 19 digits, credentials (JWTs, keys, ids) and any other run of seven digits become
   typed placeholders such as `[TELEPON_1]`. The answer gets the originals back from that call's
   memory; the mapping is never logged or stored. A name, an address or a story about someone
   cannot be recognised: a request that may hold one sets `personalData`, and only a vendor in
-  `LLM_PERSONAL_DATA_VENDORS` takes it. No prompt, answer or key is ever logged.
+  `LLM_PERSONAL_DATA_VENDORS` takes it. No prompt, answer or key is ever logged. Not caught, and
+  said in the file header: numbers spelled in words, `[at]` emails, PINs, grouped bank accounts,
+  a number that reads as an amount (812.345.678) or as a date and time. Every pattern runs in
+  linear time on 64 KiB of hostile text (`regex-performance.test.ts`).
 - **Angka lewat penanda** (`numbers.ts`, Plan decision 8): the caller passes each number as a
   named slot. The model sees the placeholder, the label and the value, and writes
-  `{{omzet_bulan_ini}}`, never a number; an answer with a digit outside a placeholder is refused,
-  then every placeholder is filled from the data (`Rp45.200.000`, `1.240`, `87,5%`). `ask` always
+  `{{omzet_bulan_ini}}`, never a number; an answer with any number character outside a
+  placeholder (digits of any script, superscripts, circled or roman numeral signs, fractions) is
+  refused, as is a personal-data placeholder this call did not put in (the model made it up).
+  The numbers block is the app's own text and goes out unfiltered. Then every placeholder is filled from the data (`Rp45.200.000`, `1.240`, `87,5%`). `ask` always
   holds to it, with no slots when none are given.
 - **Harness** (`eval.ts`, `golden-set.json`): a case is a question, the numbers it may cite, what
   the answer must and must not contain, and an example of a good answer. Every `vendor:model`
-  named runs every case through `runLlm`, on a budget of its own instead of the database's cap,
-  and is scored on those checks, on decision 8 and on the house rules (`scripts/repo-rules.mjs`).
+  named runs every case through `askLlm` under the purpose `eval`: the `eval` and `all` kill
+  switches and the monthly cap apply as for any purpose (it needs `DATABASE_URL` and a cap), with
+  a budget of its own besides. It is scored on those checks, on decision 8 and on the house rules (`scripts/repo-rules.mjs`).
   Only aggregate numbers come out; no answer is kept. CI runs it against a stand-in for the three
   vendors that answers each case with its example (`eval.test.ts`). The owner runs it with real
   keys, never through CI (each call first reserves its most, about Rp35 on Haiku 5.5):
@@ -204,6 +219,7 @@ LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run 
 | `LLM_ANTHROPIC_API_KEY`, `LLM_OPENAI_API_KEY`, `LLM_GEMINI_API_KEY` | Each vendor's key, from a paid account. Not the vendors' usual names: Claude Code and the vendors' own tools read those, and a key set for this app in a shell would bill them. |
 | `LLM_PERSONAL_DATA_VENDORS` | The vendors the owner approved to receive personal data, comma separated. Blank is none. |
 | `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
+| `LLM_TIMEOUTS` | `purpose=seconds`, comma separated, `*` for the rest; 120 seconds when blank. |
 
 ## Rules CI enforces
 

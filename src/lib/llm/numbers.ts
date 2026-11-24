@@ -75,9 +75,18 @@ export type Rendered = { ok: true; text: string } | { ok: false; problem: 'stray
  * the model wrote itself (outside a number or personal-data placeholder), or a placeholder no
  * slot fills.
  */
-export function renderNumbers(text: string, slots: NumberSlots): Rendered {
-  const bare = text.replace(PERSONAL_PLACEHOLDER, '').replace(PLACEHOLDER, '');
-  if (/\p{Nd}/u.test(bare)) return { ok: false, problem: 'stray_number' };
+export function renderNumbers(text: string, slots: NumberSlots, own: ReadonlySet<string> = new Set()): Rendered {
+  // Only a personal-data placeholder this call put in is one (`own`, from hidePersonalData); a
+  // look-alike the model wrote itself stays in the text with its digits, and is refused as a
+  // number of its own, so the restore step never fills one it invented.
+  const bare = text
+    .replace(PERSONAL_PLACEHOLDER, (written, kind: string, n: string) =>
+      own.has(`[${kind.toUpperCase()}_${n}]`) ? '' : written,
+    )
+    .replace(PLACEHOLDER, '');
+  // Any number character, in any script and any shape (superscripts, circled digits, roman
+  // numeral signs, fractions), as written and as NFKC reads it. Numbers in words are not caught.
+  if (/\p{N}/u.test(bare) || /\p{N}/u.test(bare.normalize('NFKC'))) return { ok: false, problem: 'stray_number' };
   let unknown = false;
   const rendered = text.replace(PLACEHOLDER, (written, name: string) => {
     const key = name.toLowerCase();

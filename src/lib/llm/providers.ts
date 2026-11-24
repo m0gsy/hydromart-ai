@@ -9,15 +9,17 @@
  *
  * - Anthropic: the Messages API only (POST /v1/messages), never Managed Agents, message threads or
  *   another surface, and never a model that needs 30-day retention (config.ts refuses those).
- * - OpenAI: Chat Completions with `store: false`, so nothing is kept for later reading.
+ * - OpenAI: Chat Completions with `store: false`, so nothing is kept for later reading, and
+ *   `service_tier: 'default'`. Instructions go in the `system` role, which every model served here
+ *   still takes. TODO: OpenAI's guidance for its GPT-5 family is the `developer` role; move to it
+ *   once confirmed against https://platform.openai.com/docs/guides/text (message roles).
  * - Gemini: generateContent on the Gemini API, the key in a header: in the query string it would
  *   sit in any error that quotes the URL.
  *
  * Nothing here logs: not the prompt, not the answer, not the key. A vendor's error body is never
  * read, because it can quote the request.
  */
-export const VENDORS = ['anthropic', 'openai', 'gemini'] as const;
-export type Vendor = (typeof VENDORS)[number];
+import type { Vendor } from './vendors';
 
 export interface LlmMessage {
   role: 'user' | 'assistant';
@@ -43,6 +45,54 @@ export interface Completion {
   tokensIn: number;
   tokensOut: number;
   stop: Stop;
+  /**
+   * How and where the vendor says it ran the call (service tier, inference geography, speed), as
+   * short `name=value` words, never any part of a prompt or an answer. For a log line when it is
+   * not what was asked for; empty when the vendor reports none.
+   */
+  ran: string[];
+}
+
+/** What a vendor says about where it ran a call, as `name=value` words (short plain strings only). */
+function ran(source: Json, names: readonly string[]): string[] {
+  return names.flatMap((name) => {
+    const value = source[name];
+    return typeof value === 'string' && /^[\w.-]{1,40}$/.test(value) ? [`${name}=${value}`] : [];
+  });
+}
+
+/**
+ * The request never reached the vendor: no connection was made (the name did not resolve, the
+ * host refused, the handshake failed), so nothing was generated and nothing was billed.
+ */
+export class VendorUnreachableError extends Error {
+  constructor(readonly code: string) {
+    super(`the vendor could not be reached (${code})`);
+    this.name = 'VendorUnreachableError';
+  }
+}
+
+/** Errors that happen while connecting, before a request is sent. */
+const UNREACHABLE = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+const TLS_HANDSHAKE = /^(?:ERR_TLS_|ERR_SSL_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_(?:VERIFY|GET)_)/;
+
+/**
+ * The error code when `error` is a fetch that failed while connecting. ECONNRESET and ETIMEDOUT
+ * count only when they happened in connect(): later the vendor may already hold the request and
+ * bill it.
+ */
+export function unreachableCode(error: unknown): string | undefined {
+  const cause = obj((error as { cause?: unknown } | null)?.cause);
+  const code = typeof cause.code === 'string' ? cause.code : undefined;
+  if (code === undefined) return undefined;
+  return UNREACHABLE.has(code) || TLS_HANDSHAKE.test(code) || cause.syscall === 'connect' ? code : undefined;
 }
 
 /** The vendor answered with an error status: nothing was generated, so nothing was billed. */
@@ -59,10 +109,10 @@ const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const texts = (blocks: Json[]): string =>
   blocks.map((b) => (typeof b.text === 'string' ? b.text : '')).join('');
 
-/** A token count the vendor reported, or `fallback` when it left the field out. */
+/** A token count the vendor reported, or `fallback` when it left the field out (or sent null). */
 function tokens(value: unknown, fallback?: number): number {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
-  if (value === undefined && fallback !== undefined) return fallback;
+  if ((value === undefined || value === null) && fallback !== undefined) return fallback;
   // No usage, no cost to settle with: the caller then counts the most the call could have cost.
   throw new Error('the answer carries no usable token usage');
 }
@@ -74,15 +124,22 @@ async function post(
   call: ProviderCall,
   fetchImpl: typeof fetch,
 ): Promise<Json> {
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', ...headers },
-    body: JSON.stringify(body),
-    cache: 'no-store',
-    // A redirect would take the key along: it sits in a header that no redirect strips.
-    redirect: 'error',
-    signal: AbortSignal.timeout(call.timeoutMs),
-  });
+  let res: Response;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+      cache: 'no-store',
+      // A redirect would take the key along: it sits in a header that no redirect strips.
+      redirect: 'error',
+      signal: AbortSignal.timeout(call.timeoutMs),
+    });
+  } catch (error) {
+    const code = unreachableCode(error);
+    if (code !== undefined) throw new VendorUnreachableError(code);
+    throw error;
+  }
   if (!res.ok) {
     await res.body?.cancel().catch(() => undefined);
     throw new VendorHttpError(res.status);
@@ -111,13 +168,16 @@ async function anthropic(call: ProviderCall, key: string, fetchImpl: typeof fetc
   return {
     // Thinking blocks are not the answer; only text blocks are.
     text: texts(list(json.content).map(obj).filter((b) => b.type === 'text')),
-    // Cache tokens appear only with cache_control, which is never sent.
+    // Cache tokens appear only with cache_control, which is never sent; the API may still send
+    // the fields as null, which counts as none.
     tokensIn:
       tokens(usage.input_tokens) +
       tokens(usage.cache_creation_input_tokens, 0) +
       tokens(usage.cache_read_input_tokens, 0),
     tokensOut: tokens(usage.output_tokens),
     stop: stop === 'end_turn' || stop === 'stop_sequence' ? 'end' : stop === 'refusal' ? 'refused' : 'truncated',
+    // inference_geo and speed are in the Messages API docs; service_tier in usage is from memory.
+    ran: ran(usage, ['service_tier', 'inference_geo', 'speed']),
   };
 }
 
@@ -131,6 +191,8 @@ async function openai(call: ProviderCall, key: string, fetchImpl: typeof fetch):
       max_completion_tokens: call.maxOutputTokens,
       ...(call.temperature === undefined ? {} : { temperature: call.temperature }),
       store: false,
+      // A project's default tier must not move a call to flex or priority processing.
+      service_tier: 'default',
     },
     call,
     fetchImpl,
@@ -146,6 +208,7 @@ async function openai(call: ProviderCall, key: string, fetchImpl: typeof fetch):
     // Reasoning tokens are counted inside completion_tokens, and billed as output.
     tokensOut: tokens(usage.completion_tokens),
     stop: refused ? 'refused' : choice.finish_reason === 'stop' ? 'end' : 'truncated',
+    ran: ran(json, ['service_tier']),
   };
 }
 
@@ -182,18 +245,16 @@ async function gemini(call: ProviderCall, key: string, fetchImpl: typeof fetch):
     // Thinking is billed as output.
     tokensOut: tokens(usage.candidatesTokenCount, 0) + tokens(usage.thoughtsTokenCount, 0),
     stop: declined ? 'refused' : finish === 'STOP' ? 'end' : 'truncated',
+    ran: [],
   };
 }
 
 export interface Provider {
-  /** The environment variable holding the key. Not the vendors' usual names: Claude Code and
-   *  the vendors' own tools read those, and a key set for this app in a shell would bill them. */
-  keyEnv: string;
   complete: (call: ProviderCall, key: string, fetchImpl: typeof fetch) => Promise<Completion>;
 }
 
 export const PROVIDERS: Record<Vendor, Provider> = {
-  anthropic: { keyEnv: 'LLM_ANTHROPIC_API_KEY', complete: anthropic },
-  openai: { keyEnv: 'LLM_OPENAI_API_KEY', complete: openai },
-  gemini: { keyEnv: 'LLM_GEMINI_API_KEY', complete: gemini },
+  anthropic: { complete: anthropic },
+  openai: { complete: openai },
+  gemini: { complete: gemini },
 };

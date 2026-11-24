@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROVIDERS, type ProviderCall, VendorHttpError } from './providers';
+import { PROVIDERS, type ProviderCall, VendorHttpError, VendorUnreachableError } from './providers';
 import { standIn } from './test-vendors';
 
 const KEY = 'test-key-0000';
@@ -47,7 +47,7 @@ describe('anthropic: the Messages API', () => {
         usage: { input_tokens: 900, cache_creation_input_tokens: 50, cache_read_input_tokens: 50, output_tokens: 70 },
       }).impl,
     );
-    expect(done).toEqual({ text: 'Omzet {{omzet}}.', tokensIn: 1000, tokensOut: 70, stop: 'end' });
+    expect(done).toEqual({ text: 'Omzet {{omzet}}.', tokensIn: 1000, tokensOut: 70, stop: 'end', ran: [] });
     const stop = async (stop_reason: string) =>
       (
         await PROVIDERS.anthropic.complete(
@@ -77,6 +77,7 @@ describe('openai: Chat Completions', () => {
       max_completion_tokens: 500,
       temperature: 0.2,
       store: false,
+      service_tier: 'default',
     });
     expect(second?.body).not.toHaveProperty('temperature');
   });
@@ -89,6 +90,7 @@ describe('openai: Chat Completions', () => {
       tokensIn: 800,
       tokensOut: 300,
       stop: 'end',
+      ran: [],
     });
     expect((await answer({ message: { content: null, refusal: 'Tidak bisa.' }, finish_reason: 'stop' })).stop).toBe('refused');
     expect((await answer({ message: { content: '' }, finish_reason: 'content_filter' })).stop).toBe('refused');
@@ -131,13 +133,13 @@ describe('gemini: generateContent', () => {
         usageMetadata: { promptTokenCount: 700, candidatesTokenCount: 40, thoughtsTokenCount: 260 },
       }).impl,
     );
-    expect(done).toEqual({ text: 'Omzet {{omzet}}.', tokensIn: 700, tokensOut: 300, stop: 'end' });
+    expect(done).toEqual({ text: 'Omzet {{omzet}}.', tokensIn: 700, tokensOut: 300, stop: 'end', ran: [] });
     const blocked = await PROVIDERS.gemini.complete(
       call,
       KEY,
       reply({ promptFeedback: { blockReason: 'SAFETY' }, usageMetadata: { promptTokenCount: 700 } }).impl,
     );
-    expect(blocked).toEqual({ text: '', tokensIn: 700, tokensOut: 0, stop: 'refused' });
+    expect(blocked).toEqual({ text: '', tokensIn: 700, tokensOut: 0, stop: 'refused', ran: [] });
     const finish = async (finishReason: string) =>
       (
         await PROVIDERS.gemini.complete(
@@ -176,4 +178,93 @@ describe('every vendor', () => {
       }
     },
   );
+});
+
+describe('review fixes', () => {
+  it('counts a null or absent cache field as no tokens, never NaN', async () => {
+    const answer = (usage: unknown) =>
+      PROVIDERS.anthropic.complete(
+        call,
+        KEY,
+        reply({ content: [{ type: 'text', text: 'x' }], stop_reason: 'end_turn', usage }).impl,
+      );
+    expect(await answer({ input_tokens: 900, cache_creation_input_tokens: null, cache_read_input_tokens: null, output_tokens: 7 })).toMatchObject({
+      tokensIn: 900,
+      tokensOut: 7,
+    });
+    expect(await answer({ input_tokens: 900, cache_read_input_tokens: 20, output_tokens: 7 })).toMatchObject({ tokensIn: 920 });
+    // The main counts are still required: with none, the caller counts the most it could have cost.
+    await expect(answer({ input_tokens: null, output_tokens: 7 })).rejects.toThrow();
+    await expect(answer({ output_tokens: 7 })).rejects.toThrow();
+  });
+
+  it('reports where and how a call ran, as words and never as anything else', async () => {
+    const anthropic = await PROVIDERS.anthropic.complete(
+      call,
+      KEY,
+      reply({
+        content: [{ type: 'text', text: 'x' }],
+        stop_reason: 'end_turn',
+        usage: { input_tokens: 1, output_tokens: 1, service_tier: 'standard', inference_geo: 'us', speed: 'fast' },
+      }).impl,
+    );
+    expect(anthropic.ran).toEqual(['service_tier=standard', 'inference_geo=us', 'speed=fast']);
+    const openai = await PROVIDERS.openai.complete(
+      call,
+      KEY,
+      reply({
+        choices: [{ message: { content: 'x', refusal: null }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+        service_tier: 'flex',
+      }).impl,
+    );
+    expect(openai.ran).toEqual(['service_tier=flex']);
+    const odd = await PROVIDERS.openai.complete(
+      call,
+      KEY,
+      reply({
+        choices: [{ message: { content: 'x', refusal: null }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1 },
+        service_tier: 'a string that is long and has spaces in it, so it is not a tier name at all',
+      }).impl,
+    );
+    expect(odd.ran).toEqual([]);
+  });
+
+  it.each([
+    ['ENOTFOUND', {}],
+    ['EAI_AGAIN', {}],
+    ['ECONNREFUSED', {}],
+    ['UND_ERR_CONNECT_TIMEOUT', {}],
+    ['ETIMEDOUT', { syscall: 'connect' }],
+    ['ECONNRESET', { syscall: 'connect' }],
+    ['ERR_TLS_CERT_ALTNAME_INVALID', {}],
+    ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', {}],
+  ])('knows %s %j happened before anything was sent', async (code, extra) => {
+    const fetchImpl = (async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code, ...extra }) });
+    }) as typeof fetch;
+    await expect(PROVIDERS.anthropic.complete(call, KEY, fetchImpl)).rejects.toBeInstanceOf(VendorUnreachableError);
+  });
+
+  it.each([
+    ['ECONNRESET', {}],
+    ['ETIMEDOUT', {}],
+    ['UND_ERR_SOCKET', {}],
+    ['UND_ERR_HEADERS_TIMEOUT', {}],
+  ])('does not know that of %s %j: the vendor may already hold the request', async (code, extra) => {
+    const fetchImpl = (async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code, ...extra }) });
+    }) as typeof fetch;
+    const error = await PROVIDERS.anthropic.complete(call, KEY, fetchImpl).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(VendorUnreachableError);
+    expect(error).toBeInstanceOf(TypeError);
+  });
+
+  it('never treats a timeout or abort as unreachable', async () => {
+    const fetchImpl = (async () => {
+      throw new DOMException('slow', 'TimeoutError');
+    }) as typeof fetch;
+    await expect(PROVIDERS.gemini.complete(call, KEY, fetchImpl)).rejects.not.toBeInstanceOf(VendorUnreachableError);
+  });
 });

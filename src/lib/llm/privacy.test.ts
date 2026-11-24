@@ -153,3 +153,119 @@ describe('hidePersonalData: the mapping', () => {
     expect(hidden.count).toBe(0);
   });
 });
+
+// The slips found in review: each written the way a real Indonesian user could type it.
+const MINUS = cp(0x2212);
+const MIDDOT = cp(0xb7);
+const IDEOGRAPHIC_SPACE = cp(0x3000);
+const FIGURE_SPACE = cp(0x2007);
+const THIN_SPACE = cp(0x2009);
+/** Decimal digits of another script: `zero` is the code point of its 0. */
+const script = (text: string, zero: number) =>
+  [...text].map((c) => (c >= '0' && c <= '9' ? cp(zero + Number(c)) : c)).join('');
+
+describe('hidePersonalData: what a review found it missing', () => {
+  it.each([
+    ['unicode minus', `0812${MINUS}3456${MINUS}7890`],
+    ['middle dot', `0812${MIDDOT}3456${MIDDOT}7890`],
+    ['slash', '0812/3456/7890'],
+    ['underscore', '0812_3456_7890'],
+    ['comma', '0812,3456,7890'],
+    ['ideographic spaces', `0812${IDEOGRAPHIC_SPACE}3456${IDEOGRAPHIC_SPACE}7890`],
+    ['figure spaces', `0812${FIGURE_SPACE}3456${FIGURE_SPACE}7890`],
+    ['thin spaces', `0812${THIN_SPACE}3456${THIN_SPACE}7890`],
+    ['spaced hyphens', '0812 - 3456 - 7890'],
+    ['+62 with brackets round the number', '+62 (812) 3456-7890'],
+    ['+62 (0)', '+62 (0)812 3456 7890'],
+    ['brackets round the first group', '(0812) 3456 7890'],
+    ['(0) before the number', '(0)812 3456 7890'],
+    ['62(0)', '62(0)812-3456-7890'],
+    ['00 62 apart', '00 62 812 3456 7890'],
+    ['a one-digit group after +62', '+62 8 1234 5678 90'],
+    ['single digits, all spaced', '0 8 1 2 3 4 5 6 7 8 9 0'],
+    ['a short mobile of ten digits', '0812-345-678'],
+    ['08 then a year-less group', '08-12-3456-7890'],
+    ['a wa.me link with 08', 'wa.me/081234567890'],
+    ['right after Rp.', 'Rp.081234567890'],
+    ['after a list number and a dot', '1.081234567890'],
+    ['after a list number, a dot and a space', 'no 5. 0812-3456-7890'],
+    ['after a decimal', 'nilai 3,5 0812-3456-7890'],
+    ['after a number and a comma', 'a 5,0812-3456-7890'],
+    ['Arabic-Indic digits', script('081234567890', 0x0660)],
+    ['Persian digits', script('081234567890', 0x06f0)],
+    ['Devanagari digits', script('081234567890', 0x0966)],
+    ['mathematical bold digits', script('081234567890', 0x1d7ce)],
+  ])('hides a phone number with %s', (_name, written) => {
+    const out = hide(`telp ${written} ya`) ?? '';
+    expect(out).toContain('[TELEPON_1]');
+    expect(out.replace('[TELEPON_1]', '')).not.toMatch(/[0-9]{3}/);
+  });
+
+  it.each([
+    ['spaces', '3201 2345 6789 0001'],
+    ['double spaces', '3201  2345  6789  0001'],
+    ['spaced hyphens', '3201 - 2345 - 6789 - 0001'],
+    ['slashes', '3201/2345/6789/0001'],
+    ['a group of six', '320123 456789 0001'],
+    ['groups of two and six', '32 01 23 456789 0001'],
+    ['a 62 start', '6271 0345 0190 0001'],
+    ['an 81 start', '8171 0345 0190 0001'],
+    ['Arabic-Indic digits', script('3201234567890001', 0x0660)],
+    ['mathematical bold digits', script('3201234567890001', 0x1d7ce)],
+    ['a card, dashed', '4111-1111-1111-1111'],
+    ['a 15-digit card in 4-6-5', '3782 822463 10005'],
+    ['an NPWP of 15 digits, dotted', '01.234.567.8-901.000'],
+    ['an NPWP of 16 digits, dotted', '0123.4567.8901.2345'],
+  ])('hides an identity or card number with %s', (_name, written) => {
+    expect(hide(`no ${written} ya`)).toMatch(/^no \[(?:NIK|TELEPON)_1\] ya$/);
+  });
+
+  it.each([
+    'Budi.Santoso+promo@mail.contoh.co.id',
+    "o'brien@contoh.co.id",
+    '"budi santoso"@contoh.co.id',
+    'budi@[192.168.1.10]',
+    'BUDI@CONTOH.CO.ID',
+    'budi@contoh.xn--p1ai',
+    'budi@mail_server.contoh.test',
+    'budi@contoh.c0m',
+    '<budi@contoh.test>',
+    'mailto:budi@contoh.test?subject=hi',
+  ])('hides the email in %s', (written) => {
+    const out = hide(`kirim ke ${written} ya`);
+    expect(out).toContain('[EMAIL_1]');
+    expect(out).not.toMatch(/budi|brien|BUDI/);
+  });
+
+  it('leaves amounts, dates, lists and plain words alone', () => {
+    for (const text of [
+      'omzet Rp1.625.000.000',
+      'rapat 08-11-2026 pukul 10.00',
+      'urutan 0 5 10 15 20',
+      '1, 2, 3, 4, 5, 6, 7, 8',
+      'Tahun 2025 dan 2026, bulan 11',
+      'persen 87,5 dari 1.240 galon',
+    ]) {
+      expect(hide(text)).toBe(text);
+    }
+  });
+
+  it('names what it cannot see, as the header says: words, [at]/[dot], PIN, grouped accounts, amounts', () => {
+    // Documented slips, held so that a change to them is a decision and not an accident.
+    for (const text of [
+      'nol delapan satu dua 3456 7890',
+      'budi [at] contoh [dot] co [dot] id',
+      'pin 123456',
+      'rekening 1234 5678 90',
+      '812.345.678',
+      '08 12 34 56 78 90',
+    ]) {
+      expect(hide(text)).toBe(text);
+    }
+  });
+
+  it('records the placeholders it put in, for the answer to use and no other', () => {
+    const hidden = hidePersonalData(['0812-3456-7890 dan a@contoh.test']);
+    expect([...hidden.placeholders].sort()).toEqual(['[EMAIL_1]', '[TELEPON_1]']);
+  });
+});

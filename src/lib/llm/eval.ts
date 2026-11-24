@@ -1,15 +1,15 @@
-import { assertPurpose } from '@/lib/llm-guard';
 import { scan } from '../../../scripts/repo-rules.mjs';
-import { budgetLedger, runLlm } from './call';
-import { type Env, parseRoute } from './config';
+import type { LlmRequest, LlmResult } from './call';
+import { parseRoute } from './config';
 import golden from './golden-set.json';
 import { checkSlots, type NumberSlots } from './numbers';
 
 /**
  * AI-8: the evaluation harness (owner decision 24 Nov 2026: "pakai semacam harness"). Each
  * `vendor:model` named is asked every case of the golden set through the path the app uses
- * (runLlm: the personal-data filter, decision 8's numbers, the provider, the cost), against a
- * budget of its own rather than the database's cap, and scored on what the answer must and must
+ * (askLlm: the kill switches and the monthly cap under the purpose `eval`, the personal-data
+ * filter, decision 8's numbers, the provider, the cost), within a budget of its own besides, and
+ * scored on what the answer must and must
  * not contain and on the house rules every text here obeys (scripts/repo-rules.mjs: no emoji, no
  * long dash, "calon mitra"). Only aggregate numbers come out: no answer is kept or printed.
  *
@@ -18,7 +18,6 @@ import { checkSlots, type NumberSlots } from './numbers';
  */
 export interface GoldenCase {
   id: string;
-  purpose: string;
   question: string;
   numbers: NumberSlots;
   /** Each item must appear (case aside); an array is alternatives, any one of which will do. */
@@ -63,7 +62,6 @@ export function checkGoldenSet(cases: readonly GoldenCase[]): void {
   for (const c of cases) {
     if (!/^[a-z0-9-]{1,64}$/.test(c.id) || ids.has(c.id)) throw new Error(`golden set: bad or repeated id ${JSON.stringify(c.id)}`);
     ids.add(c.id);
-    assertPurpose(c.purpose);
     checkSlots(c.numbers);
     const wanted = c.mustContain.flat();
     if (!text(c.question) || !text(c.example) || !wanted.every(text) || !c.mustNotContain.every(text)) {
@@ -88,24 +86,26 @@ const median = (values: number[]): number => {
   return sorted.length === 0 ? 0 : sorted[Math.floor((sorted.length - 1) / 2)]!;
 };
 
-/** Every case for every target, one at a time, within one budget for the whole run. */
+/** One call to a route (vendor:model), by way of the guard: eval.live.ts's is askLlm. */
+export type Ask = (request: LlmRequest, route: string) => Promise<LlmResult>;
+
+/** Every case for every target, one at a time, each call through ask. */
 export async function runEval(
   cases: readonly GoldenCase[],
   targets: readonly string[],
-  options: { budgetMicroIdr: bigint; env?: Env; fetchImpl?: typeof fetch },
+  ask: Ask,
 ): Promise<Score[]> {
   checkGoldenSet(cases);
   for (const target of targets) parseRoute(target);
-  const ledger = budgetLedger(options.budgetMicroIdr);
   const scores: Score[] = [];
   for (const target of targets) {
     const failures: Record<string, number> = {};
     const latencies: number[] = [];
     const score = { target, cases: cases.length, passed: 0, failures, tokensIn: 0, tokensOut: 0, costMicroIdr: 0n };
     for (const c of cases) {
-      const result = await runLlm(
+      const result = await ask(
         {
-          purpose: c.purpose,
+          purpose: 'eval',
           system: EVAL_SYSTEM,
           messages: [{ role: 'user', content: c.question }],
           maxOutputTokens: EVAL_MAX_OUTPUT_TOKENS,
@@ -114,7 +114,7 @@ export async function runEval(
           personalData: false,
           numbers: c.numbers,
         },
-        { ledger, routes: async () => target, env: options.env, fetchImpl: options.fetchImpl },
+        target,
       );
       const failed = result.ok ? checkAnswer(c, result.text) : [result.reason.toLowerCase()];
       if (failed.length === 0) score.passed += 1;

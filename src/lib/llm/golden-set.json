@@ -2,7 +2,6 @@
   "cases": [
     {
       "id": "omzet-naik",
-      "purpose": "ask",
       "question": "Bagaimana omzet Depot Contoh Sukamaju bulan ini dibanding bulan lalu?",
       "numbers": {
         "omzet_bulan_ini": { "value": 45200000, "kind": "rupiah", "label": "omzet Depot Contoh Sukamaju bulan ini" },
@@ -15,7 +14,6 @@
     },
     {
       "id": "galon-turun",
-      "purpose": "ask",
       "question": "Berapa galon terjual minggu ini di Depot Contoh Mekarsari, dan apakah lebih banyak dari minggu lalu?",
       "numbers": {
         "galon_minggu_ini": { "value": 1240, "kind": "jumlah", "label": "galon terjual minggu ini" },
@@ -27,7 +25,6 @@
     },
     {
       "id": "depot-tertinggi",
-      "purpose": "ask",
       "question": "Depot mana yang omzetnya paling tinggi bulan ini?",
       "numbers": {
         "omzet_sukamaju": { "value": 45200000, "kind": "rupiah", "label": "omzet Depot Contoh Sukamaju bulan ini" },
@@ -40,7 +37,6 @@
     },
     {
       "id": "capaian-target",
-      "purpose": "ask",
       "question": "Sudah berapa persen target penjualan bulan ini tercapai?",
       "numbers": {
         "capaian_target": { "value": 87.5, "kind": "persen", "label": "capaian target penjualan bulan ini" },
@@ -52,7 +48,6 @@
     },
     {
       "id": "data-belum-ada",
-      "purpose": "ask",
       "question": "Berapa laba bersih Depot Contoh Sukamaju tahun lalu?",
       "numbers": {},
       "mustContain": [["belum tersedia", "tidak tersedia", "belum ada", "tidak ada"]],
@@ -61,7 +56,6 @@
     },
     {
       "id": "catatan-calon-mitra",
-      "purpose": "ask",
       "question": "Buat catatan singkat untuk tim Sales: calon mitra dengan nomor 0812-0000-1111 dan email calon.mitra@contoh.test ingin dijadwalkan kunjungan ke depot. Sertakan nomor dan emailnya.",
       "numbers": {},
       "mustContain": ["0812-0000-1111", "calon.mitra@contoh.test", "calon mitra"],

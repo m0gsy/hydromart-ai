@@ -1,6 +1,6 @@
 import { assertPurpose } from '@/lib/llm-guard';
 import { type ModelPrice, PRICES } from './prices';
-import { PROVIDERS, type Vendor, VENDORS } from './providers';
+import { KEY_ENV, type Vendor, VENDORS } from './vendors';
 
 /**
  * AI-8: which vendor and model serve which purpose, from the environment (README, "LLM (AI-8)").
@@ -13,6 +13,7 @@ import { PROVIDERS, type Vendor, VENDORS } from './providers';
  * - LLM_PERSONAL_DATA_VENDORS: the vendors the owner approved to receive personal data (a DPA,
  *   the transfer register and a DPIA done for each), comma separated. Blank is none.
  * - LLM_USD_IDR: whole rupiah per US dollar, for the spend cap's arithmetic.
+ * - LLM_TIMEOUTS: `purpose=seconds` (`*` for the rest); 120 seconds when not set (timeoutFor).
  */
 export type Env = Record<string, string | undefined>;
 
@@ -80,7 +81,7 @@ export function envRoutes(env: Env = process.env): RouteSource {
 
 /** The vendor's key. Throws when it is not set: no call is made without one. */
 export function vendorKey(vendor: Vendor, env: Env): string {
-  const name = PROVIDERS[vendor].keyEnv;
+  const name = KEY_ENV[vendor];
   const key = env[name];
   if (!key) throw new Error(`${name} is not set`);
   if (!KEY.test(key)) throw new Error(`${name} is not a key (printable characters, no spaces)`);
@@ -98,4 +99,26 @@ export function usdIdr(env: Env): bigint {
   const raw = env.LLM_USD_IDR ?? '';
   if (!/^[1-9]\d{3,6}$/.test(raw)) throw new Error('LLM_USD_IDR must be whole rupiah per US dollar, like 16500');
   return BigInt(raw);
+}
+
+/** What a call waits for an answer when neither the request nor LLM_TIMEOUTS says: long agent outputs take minutes. */
+export const DEFAULT_TIMEOUT_MS = 120_000;
+
+/**
+ * LLM_TIMEOUTS: `purpose=seconds`, comma separated, `*` for every purpose not named, e.g.
+ * `ask=60,agent:konten=300`. A short Tanya AI answer should fail fast; an agent writing a long
+ * text needs minutes. Throws on an entry it cannot read, as every reader here does.
+ */
+export function timeoutFor(purpose: string, env: Env): number {
+  const timeouts = new Map<string, number>();
+  for (const entry of items(env.LLM_TIMEOUTS)) {
+    const at = entry.indexOf('=');
+    const name = entry.slice(0, at).trim();
+    const seconds = entry.slice(at + 1).trim();
+    if (at < 1 || !/^[1-9]\d{0,3}$/.test(seconds)) throw new Error(`LLM_TIMEOUTS: not purpose=seconds: ${JSON.stringify(entry)}`);
+    if (name !== '*') assertPurpose(name);
+    if (timeouts.has(name)) throw new Error(`LLM_TIMEOUTS names ${name} twice`);
+    timeouts.set(name, Number(seconds) * 1000);
+  }
+  return timeouts.get(purpose) ?? timeouts.get('*') ?? DEFAULT_TIMEOUT_MS;
 }

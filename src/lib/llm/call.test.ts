@@ -251,3 +251,76 @@ describe('askLlm', () => {
     expect(vendor.sent).toEqual([]);
   });
 });
+
+describe('review fixes', () => {
+  it('gives the reservation back when the vendor was never reached: nothing was sent, nothing billed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const code of ['ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN']) {
+      const w = watched();
+      const fetchImpl = (async () => {
+        throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code }) });
+      }) as typeof fetch;
+      const result = await runLlm(request, { ...w, env: ENV, fetchImpl, now: () => 0 });
+      expect(result).toEqual({ ok: false, reason: 'VENDOR_ERROR', detail: `unreachable ${code}`, model: 'claude-haiku-5-5', latencyMs: 0 });
+      expect(w.ops).toEqual(['reserve ask', 'release']);
+    }
+  });
+
+  it('still counts the whole reservation after a reset with no connect: the vendor may hold the request', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const w = watched();
+    const fetchImpl = (async () => {
+      throw new TypeError('fetch failed', { cause: Object.assign(new Error('x'), { code: 'ECONNRESET' }) });
+    }) as typeof fetch;
+    await expect(runLlm(request, { ...w, env: ENV, fetchImpl })).resolves.toMatchObject({ reason: 'NO_RESPONSE' });
+    expect(w.ops[1]).toMatch(/^settle [1-9]/);
+  });
+
+  it('waits two minutes by default, as long as LLM_TIMEOUTS says per purpose, and as the request says first', async () => {
+    const waits: number[] = [];
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      waits.push(ms);
+      return real(ms);
+    });
+    const vendor = standIn(() => 'Omzet {{omzet}}.');
+    const env = { ...ENV, LLM_TIMEOUTS: 'agent:konten=300' };
+    await runLlm(request, { ...watched(), env, fetchImpl: vendor.impl });
+    await runLlm({ ...request, purpose: 'agent:konten' }, { ...watched(), env, fetchImpl: vendor.impl });
+    await runLlm({ ...request, timeoutMs: 20_000 }, { ...watched(), env, fetchImpl: vendor.impl });
+    expect(waits).toEqual([120_000, 300_000, 20_000]);
+  });
+
+  it('refuses a call, rather than throw, when LLM_TIMEOUTS is not readable', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const result = await runLlm(request, { ...watched(), env: { ...ENV, LLM_TIMEOUTS: 'ask=abc' }, fetchImpl: standIn(() => 'x').impl });
+    expect(result).toMatchObject({ ok: false, reason: 'NOT_CONFIGURED' });
+  });
+
+  it('shows the model the number keys as they are: the filter never reads the numbers block', async () => {
+    const vendor = standIn(() => 'Omzet {{omzet_depot_2026_0812345678901}}.');
+    const numbers = { omzet_depot_2026_0812345678901: { value: 45_200_000, kind: 'rupiah' as const, label: 'omzet depot' } };
+    const result = await runLlm({ ...request, numbers }, { ...watched(), env: ENV, fetchImpl: vendor.impl });
+    expect(vendor.sent[0]?.prompt).toContain('{{omzet_depot_2026_0812345678901}}: omzet depot, Rp45.200.000');
+    expect(result).toMatchObject({ ok: true, text: 'Omzet Rp45.200.000.' });
+  });
+
+  it('refuses a personal-data placeholder the model invented, which nothing in the prompt was hidden as', async () => {
+    const vendor = standIn(() => 'Omzet {{omzet}}, hubungi [TELEPON_2] atau [EMAIL_1].');
+    const result = await runLlm(request, { ...watched(), env: ENV, fetchImpl: vendor.impl });
+    expect(result).toMatchObject({ ok: false, reason: 'STRAY_NUMBER' });
+    expect(result.ok ? result.text : '').not.toContain(PHONE);
+  });
+
+  it('keeps its own placeholder usable, whatever case the model writes it in', async () => {
+    const vendor = standIn(() => 'Omzet {{omzet}}, hubungi [telepon_1].');
+    const result = await runLlm(request, { ...watched(), env: ENV, fetchImpl: vendor.impl });
+    expect(result).toMatchObject({ ok: true, text: `Omzet Rp45.200.000, hubungi ${PHONE}.` });
+  });
+
+  it('asks nothing of a vendor in a call that needs a trail and has none', async () => {
+    const vendor = standIn(() => 'x');
+    await expect(askLlm({} as PrismaClient, request, { env: ENV, fetchImpl: vendor.impl })).rejects.toThrow(/trail/);
+    expect(vendor.sent).toEqual([]);
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { envRoutes, parseRoute, personalDataVendors, readRoutes, usdIdr, vendorKey } from './config';
+import { DEFAULT_TIMEOUT_MS, envRoutes, parseRoute, personalDataVendors, readRoutes, timeoutFor, usdIdr, vendorKey } from './config';
 import { costMicroIdr, PRICES } from './prices';
-import { VENDORS } from './providers';
+import { VENDORS } from './vendors';
 
 describe('parseRoute', () => {
   it('takes a priced vendor:model', () => {
@@ -116,4 +116,33 @@ describe('prices', () => {
     expect(costMicroIdr(PRICES.openai['gpt-5-nano']!, 1, 0, 16_501n)).toBe(826n);
     expect(costMicroIdr(PRICES.openai['gpt-5-nano']!, 0, 0, 16_500n)).toBe(0n);
   });
+
+  it('adds up many tiny calls to what they cost: each rounds up once, by under one micro-rupiah, with no price step', () => {
+    const price = PRICES.openai['gpt-5-nano']!;
+    const exact = (tokens: number) => costMicroIdr(price, tokens, 0, 16_500n);
+    // One token costs 825 micro-rupiah, so 1,000 calls of one token cost 825,000: no minimum charge.
+    expect(Array.from({ length: 1000 }, () => exact(1)).reduce((a, b) => a + b, 0n)).toBe(exact(1000));
+    // A cost that does not divide evenly rounds up by less than one micro-rupiah per call.
+    const odd = costMicroIdr(price, 3, 7, 16_501n);
+    expect(odd * 1_000_000n - (3n * 50_000n + 7n * 400_000n) * 16_501n).toBeLessThan(1_000_000n);
+  });
+});
+
+describe('timeoutFor', () => {
+  it('is two minutes unless told otherwise, per purpose, with * for the rest', () => {
+    expect(DEFAULT_TIMEOUT_MS).toBe(120_000);
+    expect(timeoutFor('ask', {})).toBe(120_000);
+    const env = { LLM_TIMEOUTS: 'ask=45, agent:konten=300, *=90' };
+    expect(timeoutFor('ask', env)).toBe(45_000);
+    expect(timeoutFor('agent:konten', env)).toBe(300_000);
+    expect(timeoutFor('agent:lain', env)).toBe(90_000);
+    expect(timeoutFor('eval', env)).toBe(90_000);
+  });
+
+  it.each(['ask', 'ask=', 'ask=0', 'ask=1.5', 'ask=abc', 'chat=10', 'ask=10,ask=20', '=10'])(
+    'refuses %j rather than guess',
+    (LLM_TIMEOUTS) => {
+      expect(() => timeoutFor('ask', { LLM_TIMEOUTS })).toThrow();
+    },
+  );
 });

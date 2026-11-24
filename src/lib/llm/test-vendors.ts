@@ -1,4 +1,4 @@
-import type { Vendor } from './providers';
+import type { Vendor } from './vendors';
 
 /**
  * Test helpers for AI-8: a stand-in for all three vendors, answering in each one's own format, so

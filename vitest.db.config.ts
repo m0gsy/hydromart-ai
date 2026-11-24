@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   test: {
     environment: 'node',
+    setupFiles: ['./vitest.setup.ts'],
     include: ['test/db/**/*.db.test.ts'],
     fileParallelism: false,
     testTimeout: 30_000,

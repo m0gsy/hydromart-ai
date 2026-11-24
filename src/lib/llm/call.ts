@@ -9,11 +9,27 @@ import {
   reserveLlmSpend,
   settleLlmSpend,
 } from '@/lib/llm-guard';
-import { type Env, envRoutes, parseRoute, personalDataVendors, type RouteSource, usdIdr, vendorKey } from './config';
+import {
+  type Env,
+  envRoutes,
+  parseRoute,
+  personalDataVendors,
+  type RouteSource,
+  timeoutFor,
+  usdIdr,
+  vendorKey,
+} from './config';
 import { checkSlots, type NumberSlots, numbersPrompt, renderNumbers } from './numbers';
 import { costMicroIdr } from './prices';
 import { hidePersonalData, PLACEHOLDER_NOTE } from './privacy';
-import { type Completion, type LlmMessage, PROVIDERS, type ProviderCall, VendorHttpError } from './providers';
+import {
+  type Completion,
+  type LlmMessage,
+  PROVIDERS,
+  type ProviderCall,
+  VendorHttpError,
+  VendorUnreachableError,
+} from './providers';
 
 /**
  * AI-8: the one way the AI web calls an LLM, whichever vendor serves the purpose. In order: the
@@ -21,6 +37,11 @@ import { type Completion, type LlmMessage, PROVIDERS, type ProviderCall, VendorH
  * reservation against the month's cap (llm-guard: the kill switches and the cap, under its lock),
  * the call, then the money settled and the answer trail written. Anything in the guard that
  * throws stops it before the call.
+ *
+ * This file is the only one that imports providers.ts, and `askLlm` is the way in: `runLlm` is the
+ * same path over a ledger you give it, exported for call.test.ts alone. provider-isolation.test.ts
+ * fails when another module imports providers.ts, `runLlm` or `budgetLedger`; the evaluation
+ * harness goes through `askLlm` under its own purpose, `eval`, with the same kill switches and cap.
  */
 
 /** ponytail: 64 KiB keeps every prompt below Haiku 5.5's 100K-token price step; a purpose that
@@ -28,9 +49,10 @@ import { type Completion, type LlmMessage, PROVIDERS, type ProviderCall, VendorH
 const MAX_PROMPT_BYTES = 64 * 1024;
 /** Answers come back whole, not streamed; this keeps one inside a request's time. */
 const MAX_OUTPUT_TOKENS = 16_000;
-const DEFAULT_TIMEOUT_MS = 60_000;
 /** Well inside the hour after which the stale sweep frees a reservation. */
 const MAX_TIMEOUT_MS = 10 * 60_000;
+/** What a vendor reports about how it ran a call that needs no mention. */
+const EXPECTED_RAN = new Set(['service_tier=default', 'service_tier=standard', 'speed=standard']);
 /** Tokens a vendor adds per message and per request (roles, turn markers), on top of the text. */
 const OVERHEAD_TOKENS = 16;
 
@@ -155,22 +177,27 @@ const join = (...parts: (string | undefined)[]): string => parts.filter(Boolean)
 /** Throws on a request no vendor could take: a mistake in the caller, not a refusal. */
 function checkRequest(request: LlmRequest): void {
   assertPurpose(request.purpose);
-  const { maxOutputTokens, temperature, timeoutMs = DEFAULT_TIMEOUT_MS, messages } = request;
+  const { maxOutputTokens, temperature, timeoutMs, messages } = request;
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > MAX_OUTPUT_TOKENS) {
     throw new Error(`maxOutputTokens must be a whole number from 1 to ${MAX_OUTPUT_TOKENS}`);
   }
   if (temperature !== undefined && !(temperature >= 0 && temperature <= 2)) {
     throw new Error('temperature must be from 0 to 2');
   }
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > MAX_TIMEOUT_MS) {
-    throw new Error(`timeoutMs must be from 1000 to ${MAX_TIMEOUT_MS}`);
-  }
+  if (timeoutMs !== undefined) checkTimeout(timeoutMs);
   // The shape every vendor takes: user first and last, turns alternating, none empty.
   const turns = messages.every((m, i) => m.role === (i % 2 === 0 ? 'user' : 'assistant') && m.content.trim() !== '');
   if (!turns || messages.length % 2 === 0) {
     throw new Error('messages must alternate user and assistant, start and end with the user, and none be empty');
   }
   if (request.numbers) checkSlots(request.numbers);
+}
+
+function checkTimeout(timeoutMs: number): number {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be from 1000 to ${MAX_TIMEOUT_MS}`);
+  }
+  return timeoutMs;
 }
 
 /** Where a purpose's call would go, and whether it may go anywhere: a route, a price, a key, the rate. */
@@ -183,6 +210,7 @@ async function resolveTarget(purpose: string, routes: RouteSource, env: Env) {
     model,
     price,
     key: vendorKey(vendor, env),
+    timeoutMs: checkTimeout(timeoutFor(purpose, env)),
     idrPerUsd: usdIdr(env),
     personalData: personalDataVendors(env),
   };
@@ -220,19 +248,25 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
   }
 
   const slots = request.numbers ?? (request.purpose === 'ask' ? {} : undefined);
-  const prompt = [join(request.system, slots && numbersPrompt(slots)), ...request.messages.map((m) => m.content)];
+  // The numbers block is the app's own text (slot keys and labels it wrote, values it read) and is
+  // added after the filter: run through it, a long key would lose its digits to a placeholder.
+  const numbers = slots && numbersPrompt(slots);
+  const prompt = [request.system, ...request.messages.map((m) => m.content)];
   const size = (texts: readonly string[]) => texts.reduce((n, text) => n + Buffer.byteLength(text), 0);
   // Measured before the filter reads it too, so that no text past the limit costs it any time.
-  if (size(prompt) > MAX_PROMPT_BYTES) return refuse('TOO_LONG', 'REFUSED', `more than ${MAX_PROMPT_BYTES} bytes`);
+  if (size([...prompt, numbers ?? '']) > MAX_PROMPT_BYTES) {
+    return refuse('TOO_LONG', 'REFUSED', `more than ${MAX_PROMPT_BYTES} bytes`);
+  }
   const hidden = hidePersonalData(prompt);
   const [system = '', ...contents] = hidden.texts;
+  const timeoutMs = request.timeoutMs ?? target.timeoutMs;
   const call: ProviderCall = {
     model: target.model,
-    system: join(system, hidden.count > 0 ? PLACEHOLDER_NOTE : undefined),
+    system: join(system, numbers, hidden.count > 0 ? PLACEHOLDER_NOTE : undefined),
     messages: request.messages.map((m, i) => ({ role: m.role, content: contents[i] ?? '' })),
     maxOutputTokens: request.maxOutputTokens,
     temperature: target.price.temperature ? request.temperature : undefined,
-    timeoutMs: request.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    timeoutMs,
   };
   const bytes = size([call.system, ...contents]);
   if (bytes > MAX_PROMPT_BYTES) return refuse('TOO_LONG', 'REFUSED', `more than ${MAX_PROMPT_BYTES} bytes`);
@@ -257,12 +291,14 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
     completion = await PROVIDERS[target.vendor].complete(call, target.key, deps.fetchImpl ?? fetch);
   } catch (error) {
     const latencyMs = since(started);
-    if (error instanceof VendorHttpError) {
-      // The vendor turned the request away: nothing was generated, nothing billed.
+    if (error instanceof VendorHttpError || error instanceof VendorUnreachableError) {
+      // The vendor turned the request away, or was never reached (no name, no connection, no
+      // handshake): nothing was generated, nothing billed.
+      const detail = error instanceof VendorHttpError ? `HTTP ${error.status}` : `unreachable ${error.code}`;
       await deps.ledger.release(reservation.id);
-      console.error(`llm: ${target.vendor} ${target.model} answered HTTP ${error.status}`);
+      console.error(`llm: ${target.vendor} ${target.model}: ${detail}`);
       await record({ outcome: 'FAILED', model: target.model, latencyMs });
-      return { ok: false, reason: 'VENDOR_ERROR', detail: `HTTP ${error.status}`, model: target.model, latencyMs };
+      return { ok: false, reason: 'VENDOR_ERROR', detail, model: target.model, latencyMs };
     }
     // No answer that could be read (a timeout, a dropped connection, a body that is not the
     // vendor's): it may still have been billed, so the most it could have cost is counted.
@@ -280,6 +316,10 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
     latencyMs: since(started),
   };
   await deps.ledger.settle(reservation.id, spend.costMicroIdr);
+  // What the vendor says about where and how it ran the call, when that is not the plain default
+  // (a tier, geography or speed nobody asked for). Words only: no prompt, no answer.
+  const unexpected = completion.ran.filter((word) => !EXPECTED_RAN.has(word));
+  if (unexpected.length > 0) console.warn(`llm: ${target.vendor} ${target.model} ran as ${unexpected.join(' ')}`);
   const fail = async (reason: LlmFailure, outcome: 'FAILED' | 'REFUSED' = 'FAILED'): Promise<LlmResult> => {
     await record({ outcome, ...spend });
     return { ok: false, reason, ...spend };
@@ -290,7 +330,7 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
 
   let text = completion.text;
   if (slots) {
-    const rendered = renderNumbers(text, slots);
+    const rendered = renderNumbers(text, slots, hidden.placeholders);
     if (!rendered.ok) return fail(rendered.problem === 'stray_number' ? 'STRAY_NUMBER' : 'UNKNOWN_PLACEHOLDER');
     text = rendered.text;
   }
@@ -299,21 +339,62 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
   return { ok: true, text: hidden.restore(text), usedPercent: reservation.usedPercent, warn: reservation.warn, ...spend };
 }
 
+/** Both ledgers must agree: a reservation in the first is given back when the second refuses. */
+function bothLedgers(first: SpendLedger, second: SpendLedger): SpendLedger {
+  const seconds = new Map<string, string>();
+  return {
+    async reserve(purpose, estimateMicroIdr) {
+      const a = await first.reserve(purpose, estimateMicroIdr);
+      if (!a.ok) return a;
+      const b = await second.reserve(purpose, estimateMicroIdr);
+      if (!b.ok) {
+        await first.release(a.id);
+        return b;
+      }
+      seconds.set(a.id, b.id);
+      return a;
+    },
+    async settle(id, actualMicroIdr) {
+      const other = seconds.get(id);
+      seconds.delete(id);
+      if (other !== undefined) await second.settle(other, actualMicroIdr);
+      return first.settle(id, actualMicroIdr);
+    },
+    async release(id) {
+      const other = seconds.get(id);
+      seconds.delete(id);
+      if (other !== undefined) await second.release(other);
+      return first.release(id);
+    },
+  };
+}
+
 /**
- * runLlm against the database: llm-guard's reservation and the answer trail, for who asked
- * about which legal entities. What every caller in the app uses.
+ * The call against the database: llm-guard's reservation (kill switches, cap) and the answer
+ * trail, for who asked about which legal entities. What every caller in the app uses, and the
+ * only way to a vendor.
+ *
+ * The evaluation harness (purpose 'eval') asks without a trail: it asks about made-up data for
+ * nobody, and keeps no answer. It may also bring a 'budget' of its own, held in memory beside the
+ * database's cap, never instead of it.
  */
 export async function askLlm(
   db: PrismaClient,
-  request: LlmRequest & { trail: TrailContext },
-  deps: Omit<LlmDeps, 'ledger' | 'record'> = {},
+  request: LlmRequest & { trail?: TrailContext },
+  deps: Omit<LlmDeps, 'ledger' | 'record'> & { budget?: SpendLedger } = {},
 ): Promise<LlmResult> {
   const { trail, ...rest } = request;
+  const { budget, ...options } = deps;
+  const guard = budget ? bothLedgers(guardLedger(db), budget) : guardLedger(db);
+  if (trail === undefined) {
+    if (request.purpose !== 'eval') throw new Error('an answer needs its trail: who asked, about which legal entities');
+    return runLlm(rest, { ...options, ledger: guard });
+  }
   // A trail that could not be written stops the call before any money moves.
   checkAnswerTrailEntry({ ...trail, outcome: 'REFUSED' });
   return runLlm(rest, {
-    ...deps,
-    ledger: guardLedger(db),
+    ...options,
+    ledger: guard,
     record: (outcome) => recordAnswer(db, { ...trail, ...outcome }),
   });
 }

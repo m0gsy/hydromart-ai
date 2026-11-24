@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { checkAnswer, checkGoldenSet, formatScores, type GoldenCase, GOLDEN_SET, runEval } from './eval';
+import { budgetLedger, runLlm } from './call';
+import { type Ask, checkAnswer, checkGoldenSet, formatScores, type GoldenCase, GOLDEN_SET, runEval } from './eval';
 import { hidePersonalData } from './privacy';
 import { type SentRequest, standIn, TEST_ENV } from './test-vendors';
 
@@ -8,6 +9,12 @@ import { type SentRequest, standIn, TEST_ENV } from './test-vendors';
 const RP = 1_000_000n;
 const TARGETS = ['anthropic:claude-haiku-5-5', 'openai:gpt-5-nano', 'gemini:gemini-3.1-flash-lite'];
 const byQuestion = new Map(GOLDEN_SET.map((c) => [hidePersonalData([c.question]).texts[0], c]));
+// Each call goes through runLlm over a budget of its own: the guard's order and rules, no database
+// (the database side is test/db/llm-call.db.test.ts, purpose eval).
+const asker = (fetchImpl: typeof fetch, budget: bigint): Ask => {
+  const ledger = budgetLedger(budget);
+  return (request, route) => runLlm(request, { ledger, routes: async () => route, env: TEST_ENV, fetchImpl });
+};
 const caseOf = (request: SentRequest): GoldenCase => {
   const found = byQuestion.get(request.question);
   if (!found) throw new Error(`the stand-in was asked something not in the golden set: ${request.question}`);
@@ -24,7 +31,7 @@ describe('the golden set', () => {
 
   it('can be passed whole, by every vendor, and never shows a vendor the personal data in it', async () => {
     const vendor = standIn((request) => caseOf(request).example);
-    const scores = await runEval(GOLDEN_SET, TARGETS, { budgetMicroIdr: 1_000n * RP, env: TEST_ENV, fetchImpl: vendor.impl });
+    const scores = await runEval(GOLDEN_SET, TARGETS, asker(vendor.impl, 1_000n * RP));
     for (const score of scores) {
       expect(score).toMatchObject({ cases: GOLDEN_SET.length, passed: GOLDEN_SET.length });
       expect(score.failures).toEqual({});
@@ -55,7 +62,7 @@ describe('runEval', () => {
       'catatan-calon-mitra': `Seorang ${wording} dengan nomor [TELEPON_1] dan email [EMAIL_1] ingin berkunjung.`,
     };
     const vendor = standIn((request) => bad[caseOf(request).id] ?? 500);
-    const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], { budgetMicroIdr: 1_000n * RP, env: TEST_ENV, fetchImpl: vendor.impl });
+    const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], asker(vendor.impl, 1_000n * RP));
     expect(score).toMatchObject({
       passed: 0,
       failures: {
@@ -70,13 +77,7 @@ describe('runEval', () => {
 
   it('stops spending at its budget', async () => {
     const vendor = standIn((request) => caseOf(request).example);
-    const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], {
-      // Each call reserves the most it could cost (about Rp35 here, at 4,096 output tokens) and
-      // settles at Rp3,30, so Rp40 has room for two calls and no more.
-      budgetMicroIdr: 40n * RP,
-      env: TEST_ENV,
-      fetchImpl: vendor.impl,
-    });
+    const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], asker(vendor.impl, 40n * RP));
     expect(vendor.sent).toHaveLength(2);
     expect(score).toMatchObject({ passed: 2, failures: { capped: GOLDEN_SET.length - 2 } });
     expect(score?.costMicroIdr).toBe(2n * 3_300_000n);
@@ -85,14 +86,14 @@ describe('runEval', () => {
   it('refuses a target it cannot route to before spending anything', async () => {
     const vendor = standIn(() => 'x');
     await expect(
-      runEval(GOLDEN_SET, ['anthropic:claude-fable-5-2'], { budgetMicroIdr: RP, env: TEST_ENV, fetchImpl: vendor.impl }),
+      runEval(GOLDEN_SET, ['anthropic:claude-fable-5-2'], asker(vendor.impl, RP)),
     ).rejects.toThrow(/30-day retention/);
     expect(vendor.sent).toEqual([]);
   });
 
   it('prints names and numbers only: no question, no answer', async () => {
     const vendor = standIn((request) => caseOf(request).example);
-    const scores = await runEval(GOLDEN_SET, TARGETS, { budgetMicroIdr: 1_000n * RP, env: TEST_ENV, fetchImpl: vendor.impl });
+    const scores = await runEval(GOLDEN_SET, TARGETS, asker(vendor.impl, 1_000n * RP));
     const table = formatScores(scores);
     expect(table.split('\n')).toHaveLength(TARGETS.length + 1);
     expect(table).toContain('anthropic:claude-haiku-5-5');
@@ -115,7 +116,6 @@ describe('checkAnswer and checkGoldenSet', () => {
 
   it.each<[string, Partial<GoldenCase>]>([
     ['a repeated id', { id: GOLDEN_SET[1]!.id }],
-    ['a purpose that is not one', { purpose: 'chat bebas' }],
     ['an empty check', { mustContain: [''] }],
     ['no example', { example: ' ' }],
     ['a bad number placeholder', { numbers: { 'Omzet Bulan': { value: 1, kind: 'jumlah', label: 'x' } } }],

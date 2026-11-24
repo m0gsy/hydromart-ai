@@ -71,7 +71,7 @@ describe('renderNumbers', () => {
   });
 
   it('counts no digit inside a personal-data placeholder', () => {
-    expect(renderNumbers('Hubungi [TELEPON_1] atau [EMAIL_2].', {})).toEqual({
+    expect(renderNumbers('Hubungi [TELEPON_1] atau [EMAIL_2].', {}, new Set(['[TELEPON_1]', '[EMAIL_2]']))).toEqual({
       ok: true,
       text: 'Hubungi [TELEPON_1] atau [EMAIL_2].',
     });
@@ -84,5 +84,52 @@ describe('renderNumbers', () => {
 
   it('passes an answer with no number in it at all', () => {
     expect(renderNumbers('Datanya belum tersedia.', {})).toEqual({ ok: true, text: 'Datanya belum tersedia.' });
+  });
+});
+
+describe('renderNumbers: only this call\'s own placeholders', () => {
+  const own = new Set(['[TELEPON_1]']);
+
+  it('lets through a personal-data placeholder this call put in, in any case and spacing', () => {
+    expect(renderNumbers('Hubungi [TELEPON_1] atau [ telepon_1 ].', {}, own)).toEqual({
+      ok: true,
+      text: 'Hubungi [TELEPON_1] atau [ telepon_1 ].',
+    });
+  });
+
+  it.each(['[TELEPON_2]', '[EMAIL_1]', '[ANGKA_15]', '[NIK_1]', '[TELEPON_01]', '[KODE_1]'])(
+    'refuses %s, which this call never put in: restore() would only leave it, and the model made it up',
+    (placeholder) => {
+      expect(renderNumbers(`Hubungi ${placeholder}.`, {}, own)).toEqual({ ok: false, problem: 'stray_number' });
+    },
+  );
+
+  it('treats every personal-data placeholder as foreign when the call hid nothing', () => {
+    expect(renderNumbers('Hubungi [TELEPON_1].', {})).toEqual({ ok: false, problem: 'stray_number' });
+  });
+});
+
+describe('renderNumbers: any number character is a number', () => {
+  it.each([
+    ['superscripts', `naik ${cp(0xb2)}${cp(0x2075)} persen`],
+    ['a circled digit', `peringkat ${cp(0x2460)}`],
+    ['a roman numeral sign', `kuartal ${cp(0x2162)}`],
+    ['a vulgar fraction', `naik ${cp(0xbd)} dari target`],
+    ['a dingbat circled digit', `peringkat ${cp(0x2776)}`],
+    ['a parenthesised digit', `poin ${cp(0x2474)}`],
+    ['a digit with a full stop', `poin ${cp(0x2488)}`],
+    ['a subscript', `kadar ${cp(0x2082)}`],
+    ['mathematical bold digits', `naik ${cp(0x1d7cf)} persen`],
+    ['Arabic-Indic digits', `naik ${cp(0x0661)}${cp(0x0665)} persen`],
+    ['full-width digits', `naik ${cp(0xff11)}${cp(0xff15)} persen`],
+    ['Devanagari digits', `naik ${cp(0x0967)} persen`],
+    ['Bengali digits', `naik ${cp(0x09e7)} persen`],
+    ['an ideographic number', `naik ${cp(0x3021)} persen`],
+  ])('refuses %s', (_name, answer) => {
+    expect(renderNumbers(answer, slots)).toEqual({ ok: false, problem: 'stray_number' });
+  });
+
+  it('still passes numbers spelled as words and roman numerals in letters (documented: not caught)', () => {
+    expect(renderNumbers('naik lima belas persen pada kuartal III.', slots)).toMatchObject({ ok: true });
   });
 });
