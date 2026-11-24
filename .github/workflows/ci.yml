@@ -242,6 +242,14 @@ jobs:
           docker exec -e N8N_SETUP_ROOT=/opt/ci n8n node /opt/hydromart/bin/drift.mjs
           rc=0; docker exec n8n node /opt/hydromart/bin/drift.mjs || rc=$?
           if [ "$rc" != 1 ]; then echo "drift.mjs should have found a drift (exit 1), exited $rc"; exit 1; fi
+          # Retention (owner decision 24 Nov 2026): this test's failed runs are kept for the editor,
+          # and no successful run is left undeleted.
+          n8nsql() { docker run --rm --network host -e PGPASSWORD=n8n postgres:16-alpine psql -h localhost -U n8n -d n8n -tA -c "$1"; }
+          kept_failed="$(n8nsql "SELECT count(*) FROM execution_entity WHERE status = 'error' AND \"deletedAt\" IS NULL")"
+          kept_ok="$(n8nsql "SELECT count(*) FROM execution_entity WHERE status = 'success' AND \"deletedAt\" IS NULL")"
+          echo "n8n runs kept: failed $kept_failed, successful $kept_ok"
+          [ "$kept_failed" -ge 1 ] || { echo "a failed run should be kept"; exit 1; }
+          [ "$kept_ok" = 0 ] || { echo "no successful run should be kept"; exit 1; }
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
