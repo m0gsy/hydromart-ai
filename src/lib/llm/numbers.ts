@@ -55,8 +55,15 @@ export function checkSlots(slots: NumberSlots): void {
     }
     // Labels are written by the app, and go out without the filter (so that keys keep their
     // digits): one the filter would change holds something personal, or something odd.
-    if (hidePersonalData([slot.label]).texts[0] !== slot.label) {
-      throw new Error(`${key}: a label may hold no personal data (a phone, an email, a number, a code)`);
+    // The refusal shows the label as the filter left it (placeholders in, nothing personal out),
+    // so whoever wrote it sees which part matched; an NFKC change (a non-breaking space, an en
+    // dash, a superscript) shows up there too: write labels in plain text.
+    const hidden = hidePersonalData([slot.label]).texts[0];
+    if (hidden !== slot.label) {
+      throw new Error(
+        `${key}: a label may hold no personal data (a phone, an email, a number, a code); ` +
+          `the filter reads it as ${JSON.stringify(hidden)}`,
+      );
     }
   }
 }
