@@ -27,8 +27,9 @@ describe('/kit', () => {
 
   // axe-core on the page as served, every component and both screens at both widths. jsdom has
   // no layout and loads no stylesheet, so contrast and target size cannot be measured here:
-  // the Lighthouse step of CI's `image` job measures them on the running image.
-  it('has nothing axe-core reports', async () => {
+  // the Lighthouse step of CI's `image` job measures them on the running image. Seconds of CPU on
+  // a page this long: beside the other test files it ran past vitest's 5 s default.
+  it('has nothing axe-core reports', { timeout: 30_000 }, async () => {
     const { violations, passes } = await axe.run(document, {
       rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } },
     });

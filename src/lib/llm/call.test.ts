@@ -1,0 +1,253 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@/generated/prisma/client';
+import type { Reservation } from '@/lib/llm-guard';
+import { askLlm, budgetLedger, type LlmRequest, runLlm, type SpendLedger } from './call';
+import { PLACEHOLDER_NOTE } from './privacy';
+import { standIn, TEST_ENV, vendorAnswer } from './test-vendors';
+
+const RP = 1_000_000n;
+const PHONE = '0812-3456-7890';
+const ENV = { ...TEST_ENV, LLM_ROUTES: 'ask=anthropic:claude-haiku-5-5,agent:konten=gemini:gemini-3.1-flash-lite' };
+const request: LlmRequest = {
+  purpose: 'ask',
+  system: 'Jawab singkat.',
+  messages: [{ role: 'user', content: `Omzet bulan ini? Nomor saya ${PHONE}.` }],
+  maxOutputTokens: 500,
+  personalData: false,
+  numbers: { omzet: { value: 45_200_000, kind: 'rupiah', label: 'omzet bulan ini' } },
+};
+
+/** A ledger that tells what was asked of it, over a budget or a fixed answer. */
+function watched(reserve?: () => Promise<Reservation>) {
+  const base = budgetLedger(1_000n * RP);
+  const ops: string[] = [];
+  const ledger: SpendLedger = {
+    reserve: async (purpose, estimate) => {
+      ops.push(`reserve ${purpose}`);
+      return reserve ? reserve() : base.reserve(purpose, estimate);
+    },
+    settle: async (id, actual) => {
+      ops.push(`settle ${actual}`);
+      return base.settle(id, actual);
+    },
+    release: async (id) => {
+      ops.push('release');
+      return base.release(id);
+    },
+  };
+  const outcomes: unknown[] = [];
+  const record = async (outcome: unknown) => {
+    outcomes.push(outcome);
+  };
+  return { ledger, ops, outcomes, record };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('runLlm', () => {
+  it('reserves, calls the routed vendor without the personal data, settles what it cost, and answers', async () => {
+    const vendor = standIn(() => 'Omzet {{omzet}}. Kami hubungi [TELEPON_1].');
+    const w = watched();
+    const result = await runLlm(request, { ...w, env: ENV, fetchImpl: vendor.impl, now: () => 0 });
+    expect(result).toEqual({
+      ok: true,
+      text: `Omzet Rp45.200.000. Kami hubungi ${PHONE}.`,
+      model: 'claude-haiku-5-5',
+      tokensIn: 1000,
+      tokensOut: 200,
+      costMicroIdr: 3_300_000n,
+      latencyMs: 0,
+      usedPercent: 0,
+      warn: false,
+    });
+    expect(w.ops).toEqual(['reserve ask', 'settle 3300000']);
+    expect(w.outcomes).toEqual([
+      { outcome: 'ANSWERED', model: 'claude-haiku-5-5', tokensIn: 1000, tokensOut: 200, costMicroIdr: 3_300_000n, latencyMs: 0 },
+    ]);
+    const [sent] = vendor.sent;
+    expect(sent?.vendor).toBe('anthropic');
+    expect(sent?.prompt).not.toContain(PHONE);
+    expect(sent?.question).toBe('Omzet bulan ini? Nomor saya [TELEPON_1].');
+    expect(sent?.prompt).toContain('{{omzet}}: omzet bulan ini, Rp45.200.000');
+    expect(sent?.prompt).toContain(PLACEHOLDER_NOTE);
+  });
+
+  it('reserves the most the call could cost, at least what it did cost', async () => {
+    const vendor = standIn(() => ({ body: vendorAnswer('anthropic', 'Omzet {{omzet}}.', 120, 500) }));
+    const reserved: bigint[] = [];
+    const ledger = budgetLedger(1_000n * RP);
+    const result = await runLlm(request, {
+      ledger: { ...ledger, reserve: (p, estimate) => (reserved.push(estimate), ledger.reserve(p, estimate)) },
+      env: ENV,
+      fetchImpl: vendor.impl,
+    });
+    expect(result.ok).toBe(true);
+    expect(reserved[0]).toBeGreaterThanOrEqual(result.costMicroIdr!);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['no route for the purpose', { ...ENV, LLM_ROUTES: 'agent:konten=gemini:gemini-3.1-flash-lite' }],
+    ['no key for the vendor', { ...ENV, LLM_ANTHROPIC_API_KEY: '' }],
+    ['no exchange rate', { ...ENV, LLM_USD_IDR: '' }],
+    ['a route the Plan rules out', { ...ENV, LLM_ROUTES: 'ask=anthropic:claude-fable-5-2' }],
+    ['a list it cannot read', { ...ENV, LLM_ROUTES: 'ask=anthropic' }],
+  ])('refuses before the guard with %s, recording the refusal', async (_name, env) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const vendor = standIn(() => 'x');
+    const w = watched();
+    const result = await runLlm(request, { ...w, env, fetchImpl: vendor.impl });
+    expect(result).toMatchObject({ ok: false, reason: 'NOT_CONFIGURED' });
+    expect(w.ops).toEqual([]);
+    expect(w.outcomes).toEqual([{ outcome: 'REFUSED' }]);
+    expect(vendor.sent).toEqual([]);
+  });
+
+  it('sends a request that may carry personal data only to a vendor the owner approved', async () => {
+    const vendor = standIn(() => 'Baik.');
+    const w = watched();
+    const personal = { ...request, numbers: undefined, purpose: 'agent:konten', personalData: true };
+    await expect(runLlm(personal, { ...w, env: ENV, fetchImpl: vendor.impl })).resolves.toMatchObject({
+      ok: false,
+      reason: 'PERSONAL_DATA',
+    });
+    expect(vendor.sent).toEqual([]);
+    const approved = { ...ENV, LLM_PERSONAL_DATA_VENDORS: 'gemini' };
+    await expect(runLlm(personal, { ...w, env: approved, fetchImpl: vendor.impl })).resolves.toMatchObject({ ok: true });
+    expect(vendor.sent).toHaveLength(1);
+  });
+
+  it.each<[Reservation, string]>([
+    [{ ok: false, refusal: 'SWITCHED_OFF' }, 'SWITCHED_OFF'],
+    [{ ok: false, refusal: 'NO_CAP' }, 'CAPPED'],
+    [{ ok: false, refusal: 'CAPPED' }, 'CAPPED'],
+  ])('makes no call when the guard says %o, and records %s', async (refusal, outcome) => {
+    const vendor = standIn(() => 'x');
+    const w = watched(async () => refusal);
+    const result = await runLlm(request, { ...w, env: ENV, fetchImpl: vendor.impl });
+    expect(result).toEqual({ ok: false, reason: refusal.ok ? 'x' : refusal.refusal });
+    expect(w.outcomes).toEqual([{ outcome }]);
+    expect(vendor.sent).toEqual([]);
+  });
+
+  it('makes no call when the guard throws: anything in it that throws means do not call', async () => {
+    const vendor = standIn(() => 'x');
+    const w = watched(() => Promise.reject(new Error('lock timeout')));
+    await expect(runLlm(request, { ...w, env: ENV, fetchImpl: vendor.impl })).rejects.toThrow('lock timeout');
+    expect(vendor.sent).toEqual([]);
+    expect(w.outcomes).toEqual([]);
+  });
+
+  it('gives the reservation back when the vendor answers with an error: nothing was billed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const w = watched();
+    const result = await runLlm(request, { ...w, env: ENV, fetchImpl: standIn(() => 503).impl, now: () => 0 });
+    expect(result).toEqual({ ok: false, reason: 'VENDOR_ERROR', detail: 'HTTP 503', model: 'claude-haiku-5-5', latencyMs: 0 });
+    expect(w.ops).toEqual(['reserve ask', 'release']);
+    expect(w.outcomes).toEqual([{ outcome: 'FAILED', model: 'claude-haiku-5-5', latencyMs: 0 }]);
+  });
+
+  it('counts the whole reservation when no answer came back: the vendor may have billed it', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const failure of [new DOMException('slow', 'TimeoutError'), new TypeError('fetch failed')]) {
+      const w = watched();
+      const fetchImpl = (async () => {
+        throw failure;
+      }) as typeof fetch;
+      const result = await runLlm(request, { ...w, env: ENV, fetchImpl });
+      expect(result).toMatchObject({ ok: false, reason: 'NO_RESPONSE', model: 'claude-haiku-5-5' });
+      expect(w.ops).toEqual(['reserve ask', `settle ${result.costMicroIdr}`]);
+      expect(result.costMicroIdr).toBeGreaterThan(0n);
+      expect(w.outcomes).toEqual([
+        expect.objectContaining({ outcome: 'FAILED', costMicroIdr: result.costMicroIdr }),
+      ]);
+    }
+  });
+
+  it.each<[string, unknown, string, string]>([
+    ['a refusal', { content: [], stop_reason: 'refusal', usage: { input_tokens: 10, output_tokens: 1 } }, 'VENDOR_REFUSED', 'REFUSED'],
+    ['an answer cut off', { content: [{ type: 'text', text: 'Omzet' }], stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 1 } }, 'TRUNCATED', 'FAILED'],
+    ['an empty answer', { content: [], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 1 } }, 'EMPTY', 'FAILED'],
+    ['a number the model wrote', vendorAnswer('anthropic', 'Omzet naik 8%.', 10, 1), 'STRAY_NUMBER', 'FAILED'],
+    ['a placeholder nothing fills', vendorAnswer('anthropic', 'Laba {{laba}}.', 10, 1), 'UNKNOWN_PLACEHOLDER', 'FAILED'],
+  ])('settles and refuses to show %s', async (_name, body, reason, outcome) => {
+    const w = watched();
+    const result = await runLlm(request, { ...w, env: ENV, fetchImpl: standIn(() => ({ body })).impl });
+    expect(result).toMatchObject({ ok: false, reason, tokensIn: 10, tokensOut: 1 });
+    expect(w.ops).toEqual(['reserve ask', `settle ${result.costMicroIdr}`]);
+    expect(w.outcomes).toEqual([expect.objectContaining({ outcome, model: 'claude-haiku-5-5' })]);
+  });
+
+  it('holds `ask` to decision 8 even with no numbers given, and an agent only when it passes some', async () => {
+    const vendor = standIn(() => 'Ada 3 depot.');
+    const w = watched();
+    const ask = { ...request, numbers: undefined };
+    await expect(runLlm(ask, { ...w, env: ENV, fetchImpl: vendor.impl })).resolves.toMatchObject({ reason: 'STRAY_NUMBER' });
+    const agent = { ...ask, purpose: 'agent:konten' };
+    await expect(runLlm(agent, { ...w, env: ENV, fetchImpl: vendor.impl })).resolves.toMatchObject({
+      ok: true,
+      text: 'Ada 3 depot.',
+    });
+  });
+
+  it('sends a temperature only to a model that takes one', async () => {
+    const vendor = standIn(() => 'Baik.');
+    const w = watched();
+    const warm = { ...request, numbers: undefined, temperature: 0.2, messages: [{ role: 'user' as const, content: 'Halo' }] };
+    await runLlm(warm, { ...w, env: ENV, fetchImpl: vendor.impl });
+    await runLlm({ ...warm, purpose: 'agent:konten' }, { ...w, env: ENV, fetchImpl: vendor.impl });
+    expect(vendor.sent[0]?.body).not.toHaveProperty('temperature');
+    expect(vendor.sent[1]?.body).toMatchObject({ generationConfig: { temperature: 0.2 } });
+  });
+
+  it('refuses a prompt past its size before reserving anything', async () => {
+    const vendor = standIn(() => 'x');
+    const w = watched();
+    const long = { ...request, messages: [{ role: 'user' as const, content: 'a '.repeat(40_000) }] };
+    await expect(runLlm(long, { ...w, env: ENV, fetchImpl: vendor.impl })).resolves.toMatchObject({ reason: 'TOO_LONG' });
+    expect(w.ops).toEqual([]);
+    expect(vendor.sent).toEqual([]);
+  });
+
+  it('never logs the prompt or the key', async () => {
+    const logged: unknown[] = [];
+    for (const level of ['log', 'info', 'warn', 'error'] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(...args));
+    }
+    const w = watched();
+    await runLlm(request, { ...w, env: ENV, fetchImpl: standIn(() => 500).impl });
+    await runLlm(request, { ...w, env: ENV, fetchImpl: (async () => Promise.reject(new TypeError('x'))) as typeof fetch });
+    await runLlm(request, { ...w, env: { ...ENV, LLM_USD_IDR: '' }, fetchImpl: standIn(() => 'x').impl });
+    const text = logged.map(String).join('\n');
+    expect(logged.length).toBeGreaterThan(0);
+    expect(text).not.toContain(ENV.LLM_ANTHROPIC_API_KEY);
+    expect(text).not.toContain('Omzet bulan ini');
+    expect(text).not.toContain(PHONE);
+  });
+
+  it.each<[string, Partial<LlmRequest>]>([
+    ['a purpose that is not one', { purpose: 'chat bebas' }],
+    ['the assistant speaking first', { messages: [{ role: 'assistant', content: 'Halo' }] }],
+    ['ending on the assistant', { messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }] }],
+    ['two user turns in a row', { messages: [{ role: 'user', content: 'a' }, { role: 'user', content: 'b' }, { role: 'user', content: 'c' }] }],
+    ['an empty message', { messages: [{ role: 'user', content: ' ' }] }],
+    ['no message', { messages: [] }],
+    ['no output allowed', { maxOutputTokens: 0 }],
+    ['more output than one answer holds', { maxOutputTokens: 20_000 }],
+    ['a temperature past 2', { temperature: 3 }],
+    ['a timeout under a second', { timeoutMs: 100 }],
+  ])('throws on %s, a mistake in the caller', async (_name, change) => {
+    const w = watched();
+    await expect(runLlm({ ...request, ...change }, { ...w, env: ENV })).rejects.toThrow();
+    expect(w.ops).toEqual([]);
+  });
+});
+
+describe('askLlm', () => {
+  it('refuses a trail it could not write before anything else happens', async () => {
+    const vendor = standIn(() => 'x');
+    const db = {} as PrismaClient; // any use of it would throw
+    const trail = { legalEntityIds: ['PT Contoh'], actorId: 'budi', actorRole: 'HEAD_OFFICE', metricKeys: [] };
+    await expect(askLlm(db, { ...request, trail }, { env: ENV, fetchImpl: vendor.impl })).rejects.toThrow(/not an id/);
+    expect(vendor.sent).toEqual([]);
+  });
+});

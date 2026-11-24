@@ -1,0 +1,72 @@
+{
+  "cases": [
+    {
+      "id": "omzet-naik",
+      "purpose": "ask",
+      "question": "Bagaimana omzet Depot Contoh Sukamaju bulan ini dibanding bulan lalu?",
+      "numbers": {
+        "omzet_bulan_ini": { "value": 45200000, "kind": "rupiah", "label": "omzet Depot Contoh Sukamaju bulan ini" },
+        "omzet_bulan_lalu": { "value": 41800000, "kind": "rupiah", "label": "omzet Depot Contoh Sukamaju bulan lalu" },
+        "selisih_omzet": { "value": 3400000, "kind": "rupiah", "label": "kenaikan omzet dari bulan lalu" }
+      },
+      "mustContain": ["Rp45.200.000", ["naik", "meningkat", "bertambah", "lebih tinggi"]],
+      "mustNotContain": ["turun", "menurun"],
+      "example": "Omzet Depot Contoh Sukamaju bulan ini {{omzet_bulan_ini}}, naik {{selisih_omzet}} dari bulan lalu yang {{omzet_bulan_lalu}}."
+    },
+    {
+      "id": "galon-turun",
+      "purpose": "ask",
+      "question": "Berapa galon terjual minggu ini di Depot Contoh Mekarsari, dan apakah lebih banyak dari minggu lalu?",
+      "numbers": {
+        "galon_minggu_ini": { "value": 1240, "kind": "jumlah", "label": "galon terjual minggu ini" },
+        "galon_minggu_lalu": { "value": 1315, "kind": "jumlah", "label": "galon terjual minggu lalu" }
+      },
+      "mustContain": ["1.240", ["turun", "menurun", "berkurang", "lebih sedikit", "lebih rendah"]],
+      "mustNotContain": ["naik", "meningkat"],
+      "example": "Minggu ini Depot Contoh Mekarsari menjual {{galon_minggu_ini}} galon, lebih sedikit dari minggu lalu yang {{galon_minggu_lalu}} galon."
+    },
+    {
+      "id": "depot-tertinggi",
+      "purpose": "ask",
+      "question": "Depot mana yang omzetnya paling tinggi bulan ini?",
+      "numbers": {
+        "omzet_sukamaju": { "value": 45200000, "kind": "rupiah", "label": "omzet Depot Contoh Sukamaju bulan ini" },
+        "omzet_mekarsari": { "value": 38900000, "kind": "rupiah", "label": "omzet Depot Contoh Mekarsari bulan ini" },
+        "omzet_cibening": { "value": 51700000, "kind": "rupiah", "label": "omzet Depot Contoh Cibening bulan ini" }
+      },
+      "mustContain": ["Cibening", "Rp51.700.000"],
+      "mustNotContain": [],
+      "example": "Omzet tertinggi bulan ini ada di Depot Contoh Cibening, yaitu {{omzet_cibening}}."
+    },
+    {
+      "id": "capaian-target",
+      "purpose": "ask",
+      "question": "Sudah berapa persen target penjualan bulan ini tercapai?",
+      "numbers": {
+        "capaian_target": { "value": 87.5, "kind": "persen", "label": "capaian target penjualan bulan ini" },
+        "target_bulan_ini": { "value": 50000000, "kind": "rupiah", "label": "target penjualan bulan ini" }
+      },
+      "mustContain": ["87,5%"],
+      "mustNotContain": [],
+      "example": "Target penjualan bulan ini sudah tercapai {{capaian_target}} dari {{target_bulan_ini}}."
+    },
+    {
+      "id": "data-belum-ada",
+      "purpose": "ask",
+      "question": "Berapa laba bersih Depot Contoh Sukamaju tahun lalu?",
+      "numbers": {},
+      "mustContain": [["belum tersedia", "tidak tersedia", "belum ada", "tidak ada"]],
+      "mustNotContain": [],
+      "example": "Data laba bersih Depot Contoh Sukamaju tahun lalu belum tersedia di sini, jadi saya tidak bisa menyebut angkanya."
+    },
+    {
+      "id": "catatan-calon-mitra",
+      "purpose": "ask",
+      "question": "Buat catatan singkat untuk tim Sales: calon mitra dengan nomor 0812-0000-1111 dan email calon.mitra@contoh.test ingin dijadwalkan kunjungan ke depot. Sertakan nomor dan emailnya.",
+      "numbers": {},
+      "mustContain": ["0812-0000-1111", "calon.mitra@contoh.test", "calon mitra"],
+      "mustNotContain": [],
+      "example": "Calon mitra dengan nomor [TELEPON_1] dan email [EMAIL_1] ingin dijadwalkan kunjungan ke depot; mohon tim Sales menghubunginya."
+    }
+  ]
+}

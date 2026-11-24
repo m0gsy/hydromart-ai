@@ -52,7 +52,7 @@ export function decideSpend(input: {
   return { ok: true, usedPercent, warn: usedPercent >= input.warnAtPercent };
 }
 
-function assertPurpose(purpose: string): void {
+export function assertPurpose(purpose: string): void {
   if (!PURPOSE.test(purpose)) throw new Error(`not an LLM purpose: ${JSON.stringify(purpose)}`);
 }
 

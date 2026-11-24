@@ -143,6 +143,68 @@ included.
 | `N8N_TOKEN` | The token between this app and n8n, both ways (n8n's setup stores it as its credential). |
 | `ALERT_WEBHOOK_URL` | Where alarms go; blank sends them to the log only. |
 
+## LLM (AI-8)
+
+No vendor is chosen yet (Plan Eksekusi #6). The owner decided on 24 Nov 2026 "bisa pake semua AI,
+bisa switching, pakai semacam harness": `src/lib/llm/` calls Anthropic, OpenAI or Gemini, each
+purpose routed by configuration, with a harness to compare them. Nothing in the app calls it yet,
+and with nothing set every call is refused.
+
+- **One way to call** (`askLlm`, `call.ts`), in this order: the purpose's route, the
+  personal-data allowlist, decision 8's numbers, the personal-data filter, a reservation against
+  the month's cap (`llm-guard.ts`: the `all` and the purpose's kill switch, then the cap), the
+  call, then the money settled and the answer trail written. A guard that throws stops it before
+  the call. The reservation is the most the call could cost (every prompt byte counted as a token,
+  every allowed output token used) at the price in `prices.ts` and `LLM_USD_IDR`. A vendor that
+  answered with an error billed nothing, so the reservation is released; a call that brought no
+  readable answer back (a timeout, a dropped connection) may have been billed, so the whole
+  reservation is settled as its cost. An answer the vendor declined or cut off, or one that breaks
+  decision 8, is paid for and not shown.
+- **Vendors** (`providers.ts`): plain fetch, one request per call and no retry. Anthropic through
+  the Messages API (version `2026-10-21`) only, never Managed Agents or message threads, and never
+  Claude Fable or Mythos, which need 30-day retention (`config.ts` refuses them by name). OpenAI's
+  Chat Completions with `store: false`. Gemini's `generateContent`, the key in a header. Paid
+  accounts only, never a free tier (Gemini's lets Google use the prompts): the code cannot see an
+  account's tier, so a key must come from a paid account, and each vendor still needs its DPA,
+  transfer register entry and DPIA before real use. A temperature is sent only to a model that
+  takes one (`prices.ts`).
+- **Switching** (`LLM_ROUTES`, `config.ts`): `purpose=vendor:model`, comma separated, `*` for
+  every purpose not named. A list with any entry it cannot read refuses every call rather than
+  send one elsewhere, and a model needs a row in `prices.ts` to be routed to (a row is a price, not
+  a choice). `RouteSource` is where a setting in the database plugs in, to switch without a deploy.
+- **Personal data** (`privacy.ts`): every outgoing text is folded (NFKC, invisible marks removed,
+  dashes made hyphens), then phone numbers in their Indonesian forms, email addresses, 16-digit
+  numbers (NIK, KK, card), credentials (JWTs, keys, ids) and any other run of seven digits become
+  typed placeholders such as `[TELEPON_1]`. The answer gets the originals back from that call's
+  memory; the mapping is never logged or stored. A name, an address or a story about someone
+  cannot be recognised: a request that may hold one sets `personalData`, and only a vendor in
+  `LLM_PERSONAL_DATA_VENDORS` takes it. No prompt, answer or key is ever logged.
+- **Angka lewat penanda** (`numbers.ts`, Plan decision 8): the caller passes each number as a
+  named slot. The model sees the placeholder, the label and the value, and writes
+  `{{omzet_bulan_ini}}`, never a number; an answer with a digit outside a placeholder is refused,
+  then every placeholder is filled from the data (`Rp45.200.000`, `1.240`, `87,5%`). `ask` always
+  holds to it, with no slots when none are given.
+- **Harness** (`eval.ts`, `golden-set.json`): a case is a question, the numbers it may cite, what
+  the answer must and must not contain, and an example of a good answer. Every `vendor:model`
+  named runs every case through `runLlm`, on a budget of its own instead of the database's cap,
+  and is scored on those checks, on decision 8 and on the house rules (`scripts/repo-rules.mjs`).
+  Only aggregate numbers come out; no answer is kept. CI runs it against a stand-in for the three
+  vendors that answers each case with its example (`eval.test.ts`). The owner runs it with real
+  keys, never through CI (each call first reserves its most, about Rp35 on Haiku 5.5):
+
+```bash
+LLM_EVAL_MODELS=anthropic:claude-haiku-5-5,openai:gpt-5-nano,gemini:gemini-3.1-flash-lite \
+LLM_EVAL_BUDGET_RUPIAH=5000 LLM_USD_IDR=16500 \
+LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run llm:eval
+```
+
+| Variable | What it is |
+| --- | --- |
+| `LLM_ROUTES` | `purpose=vendor:model`, comma separated, `*` for the rest. Blank refuses every call. |
+| `LLM_ANTHROPIC_API_KEY`, `LLM_OPENAI_API_KEY`, `LLM_GEMINI_API_KEY` | Each vendor's key, from a paid account. Not the vendors' usual names: Claude Code and the vendors' own tools read those, and a key set for this app in a shell would bill them. |
+| `LLM_PERSONAL_DATA_VENDORS` | The vendors the owner approved to receive personal data, comma separated. Blank is none. |
+| `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
+
 ## Rules CI enforces
 
 - `npm run check:rules`: no emoji and no long dash anywhere; under `src/`, no Tailwind
