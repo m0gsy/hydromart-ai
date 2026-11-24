@@ -21,10 +21,12 @@ FROM n8nio/n8n:2.48.8@sha256:e0df076a41076127d5f765e05acb8ba746bddff86442a92269c
 #  - Requests from a workflow may not reach private addresses, the box's own included, except
 #    the AI web by its name (and every credential is held to its own host as well).
 #  - A run that succeeded is not kept: n8n writes it while it works, then soft-deletes it, and
-#    the hard delete runs every minute (the default is 15). A run that FAILED is kept for 72
-#    hours, to be read in the editor (Plan; owner decision 24 Nov 2026), then pruned. Such a run
-#    holds the webhook's headers, the shared token included, and the machine token a node
-#    received (15 minutes valid): both sit in n8n's database and its nightly dump that long.
+#    the hard delete runs every minute (the default is 15). A run that FAILED is kept about 72
+#    hours, to be read in the editor (Plan; owner decision 24 Nov 2026): n8n soft-deletes runs
+#    older than that on its hourly sweep and hard-deletes them an hour later, so one is gone
+#    within about 74. Such a run holds the webhook's headers (the shared token), the machine
+#    token a node received (15 minutes valid) and the event's city and province: they sit in
+#    n8n's database, and in a nightly dump taken meanwhile, that long. CI checks both rules.
 ENV NODES_INCLUDE='["n8n-nodes-base.webhook","n8n-nodes-base.httpRequest","n8n-nodes-base.errorTrigger"]' \
     N8N_PUBLIC_API_DISABLED=true \
     N8N_PUBLIC_API_SWAGGERUI_DISABLED=true \
