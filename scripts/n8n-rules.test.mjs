@@ -46,9 +46,12 @@ describe('the repository n8n/', () => {
     const input = real();
     input.summaries[FRANCHISE] = input.summaries[FRANCHISE]
       .replace('- Lonceng + push:', '1. **Lonceng  +push**:')
-      .replace('- Email:', '* `Email` (akun):')
+      .replace('- Email:', `* \`Email${String.fromCodePoint(0x200b)}\` (akun):`)
       .replace('- WhatsApp:', '2) _WhatsApp_, nanti:');
     expect(checkN8n(input)).toEqual([]);
+    const dotted = real();
+    dotted.summaries[FRANCHISE] = dotted.summaries[FRANCHISE].replace('- Email:', '- Email. Dari email hydromart');
+    expect(checkN8n(dotted)).toEqual([]);
   });
 
   it('only lists credential types setup.mjs knows how to fill', () => {

@@ -205,8 +205,8 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         const bullets = (section(summaries[file], 'Kanal') ?? '')
           .split('\n')
           .filter((l) => /^\s*(?:[-*+]|\d+[.)])\s/.test(l))
-          .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/[*`_]/g, '').replace(/\s*\+\s*/g, ' + ').replace(/\s+/g, ' ').trim().toLowerCase());
-        const names = (b, c) => b.startsWith(c) && /^(?:$|[\s:(,])/.test(b.slice(c.length));
+          .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/[*`_]|\p{Cf}/gu, '').replace(/\s*\+\s*/g, ' + ').replace(/\s+/g, ' ').trim().toLowerCase());
+        const names = (b, c) => b.startsWith(c) && /^(?:$|[\s:(,]|\.(?:\s|$))/.test(b.slice(c.length));
         const missing = STAFF_CHANNELS.filter((c) => !bullets.some((b) => names(b, c.toLowerCase())));
         if (missing.length) {
           bad(file, `raises a staff notification, so its summary's "## Kanal" needs one bullet per channel (${STAFF_CHANNELS.map((c) => `"- ${c}"`).join(', ')}; owner rule 24 Nov 2026), missing: ${missing.join(', ')}`);
