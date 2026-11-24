@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { Reservation } from '@/lib/llm-guard';
 import { askLlm, budgetLedger, type LlmRequest, runLlm, type SpendLedger } from './call';
-import { PLACEHOLDER_NOTE } from './privacy';
+import { placeholderNote } from './privacy';
 import { standIn, TEST_ENV, vendorAnswer } from './test-vendors';
 
 const RP = 1_000_000n;
@@ -69,7 +69,7 @@ describe('runLlm', () => {
     expect(sent?.prompt).not.toContain(PHONE);
     expect(sent?.question).toBe('Omzet bulan ini? Nomor saya [TELEPON_1].');
     expect(sent?.prompt).toContain('{{omzet}}: omzet bulan ini, Rp45.200.000');
-    expect(sent?.prompt).toContain(PLACEHOLDER_NOTE);
+    expect(sent?.prompt).toContain(placeholderNote(new Set(['[TELEPON_1]'])));
   });
 
   it('reserves the most the call could cost, at least what it did cost', async () => {
@@ -322,5 +322,55 @@ describe('review fixes', () => {
     const vendor = standIn(() => 'x');
     await expect(askLlm({} as PrismaClient, request, { env: ENV, fetchImpl: vendor.impl })).rejects.toThrow(/trail/);
     expect(vendor.sent).toEqual([]);
+  });
+});
+
+describe('round 2 fixes', () => {
+  it.each([400, 401, 404, 422, 429, 503, 529])('gives the reservation back on HTTP %i: turned away, nothing billed', async (status) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const w = watched();
+    const result = await runLlm(request, { ...w, env: ENV, fetchImpl: standIn(() => status).impl, now: () => 0 });
+    expect(result).toMatchObject({ ok: false, reason: 'VENDOR_ERROR', detail: `HTTP ${status}` });
+    expect(w.ops).toEqual(['reserve ask', 'release']);
+  });
+
+  it.each([408, 500, 502, 504])('counts the whole reservation on HTTP %i: the vendor may have worked on it', async (status) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const w = watched();
+    const result = await runLlm(request, { ...w, env: ENV, fetchImpl: standIn(() => status).impl, now: () => 0 });
+    expect(result).toMatchObject({ ok: false, reason: 'VENDOR_ERROR', detail: `HTTP ${status}` });
+    expect(result.costMicroIdr).toBeGreaterThan(0n);
+    expect(w.ops).toEqual(['reserve ask', `settle ${result.costMicroIdr}`]);
+  });
+
+  it('still returns a paid answer when settling or writing the trail fails after the vendor answered', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const w = watched();
+    const ledger: SpendLedger = { ...w.ledger, settle: async () => Promise.reject(new Error('db down')) };
+    const record = async () => Promise.reject(new Error('db down'));
+    const vendor = standIn(() => 'Omzet {{omzet}}.');
+    const result = await runLlm(request, { ledger, record, env: ENV, fetchImpl: vendor.impl });
+    expect(result).toMatchObject({ ok: true, text: expect.stringContaining('Rp45.200.000') });
+    expect(err).toHaveBeenCalledWith(expect.stringContaining('stale sweep'));
+  });
+
+  it('still reports a vendor error when the release itself fails, but throws when the reservation fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const w = watched();
+    const ledger: SpendLedger = { ...w.ledger, release: async () => Promise.reject(new Error('db down')) };
+    await expect(runLlm(request, { ledger, env: ENV, fetchImpl: standIn(() => 400).impl })).resolves.toMatchObject({
+      reason: 'VENDOR_ERROR',
+    });
+    const broken = watched(() => Promise.reject(new Error('lock timeout')));
+    await expect(runLlm(request, { ...broken, env: ENV, fetchImpl: standIn(() => 'x').impl })).rejects.toThrow('lock timeout');
+  });
+
+  it('names only the placeholders it holds in the note, and turns a literal one in the question into a lookalike', async () => {
+    const vendor = standIn(() => 'Omzet {{omzet}}.');
+    const asked = { ...request, messages: [{ role: 'user' as const, content: 'Apa arti [EMAIL_1]? Omzet bulan ini?' }] };
+    await runLlm(asked, { ...watched(), env: ENV, fetchImpl: vendor.impl });
+    expect(vendor.sent[0]?.prompt).toContain('(EMAIL_1)');
+    expect(vendor.sent[0]?.prompt).not.toMatch(/\[EMAIL_1\]|\[TELEPON_1\]/);
+    expect(vendor.sent[0]?.prompt).not.toContain('Penanda');
   });
 });

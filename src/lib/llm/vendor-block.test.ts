@@ -10,6 +10,8 @@ describe('the vendor block in the test setup', () => {
     'https://api.openai.com/v1/chat/completions',
     'https://generativelanguage.googleapis.com/v1beta/models/x:generateContent',
     'https://EU.API.OPENAI.COM/v1/x',
+    'https://api.openai.com./v1/x',
+    'https://api.anthropic.com.:443/v1/messages',
   ])('refuses %s, loudly, in every shape a URL takes', async (url) => {
     await expect(fetch(url, { method: 'POST' })).rejects.toThrow(/LLM vendor/);
     await expect(fetch(new URL(url))).rejects.toThrow(/LLM vendor/);

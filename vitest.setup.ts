@@ -13,7 +13,8 @@ const attempts: string[] = [];
 
 function hostOf(input: Parameters<typeof fetch>[0]): string {
   try {
-    return new URL(input instanceof Request ? input.url : String(input)).hostname.toLowerCase();
+    // A trailing dot (api.openai.com.) names the same host.
+    return new URL(input instanceof Request ? input.url : String(input)).hostname.toLowerCase().replace(/\.+$/, '');
   } catch {
     return '';
   }

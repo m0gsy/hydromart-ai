@@ -160,7 +160,10 @@ and with nothing set every call is refused.
   readable answer back (a timeout, a connection that broke after it was made) may have been
   billed, so the whole reservation is settled as its cost. A vendor never reached (no name, no
   connection, no handshake: ENOTFOUND, ECONNREFUSED, a failed connect) billed nothing either, and
-  its reservation is released. A call waits 120 seconds by default; `LLM_TIMEOUTS` sets it per
+  its reservation is released. So is one turned away with any 4xx (a 429 included) or a 503 or
+  529 (overloaded); a 408 or another 5xx may have worked on the request, and is settled in full.
+  Once the vendor has been called, a failure of our own settling or trail is logged and the
+  answer still returned; the reservation then stays until the stale sweep, counted in full. A call waits 120 seconds by default; `LLM_TIMEOUTS` sets it per
   purpose (`ask=60,agent:konten=300`, in seconds, `*` for the rest), and a request may set its
   own. `askLlm` is the only way to a vendor: `providers.ts` is imported by `call.ts` alone
   (`provider-isolation.test.ts` fails otherwise), and the harness asks through it too. An answer the vendor declined or cut off, or one that breaks
@@ -188,15 +191,19 @@ and with nothing set every call is refused.
   memory; the mapping is never logged or stored. A name, an address or a story about someone
   cannot be recognised: a request that may hold one sets `personalData`, and only a vendor in
   `LLM_PERSONAL_DATA_VENDORS` takes it. No prompt, answer or key is ever logged. Not caught, and
-  said in the file header: numbers spelled in words, `[at]` emails, PINs, grouped bank accounts,
-  a number that reads as an amount (812.345.678) or as a date and time. Every pattern runs in
+  said in the file header: numbers spelled in words, `[at]` emails, a PIN or account number with no
+  word near it and under nine digits, a number that reads as an amount (812.345.678) or as a date
+  and time. Caught by the word before them: PINs, OTPs, passwords, CVVs and account numbers
+  ("PIN: 4821", "rek BCA 123-456-7890"), and any nine digits or more in groups joined by one
+  space, dot or hyphen. A tab or a line break inside a number counts as a space, and a placeholder
+  written in the text itself is made a lookalike, so it can never be taken for this call's. Every pattern runs in
   linear time on 64 KiB of hostile text (`regex-performance.test.ts`).
 - **Angka lewat penanda** (`numbers.ts`, Plan decision 8): the caller passes each number as a
   named slot. The model sees the placeholder, the label and the value, and writes
   `{{omzet_bulan_ini}}`, never a number; an answer with any number character outside a
   placeholder (digits of any script, superscripts, circled or roman numeral signs, fractions) is
   refused, as is a personal-data placeholder this call did not put in (the model made it up).
-  The numbers block is the app's own text and goes out unfiltered. Then every placeholder is filled from the data (`Rp45.200.000`, `1.240`, `87,5%`). `ask` always
+  The numbers block is the app's own text and goes out unfiltered, so a label that the filter would change (a phone number, a code) is refused when the slots are checked. Then every placeholder is filled from the data (`Rp45.200.000`, `1.240`, `87,5%`). `ask` always
   holds to it, with no slots when none are given.
 - **Harness** (`eval.ts`, `golden-set.json`): a case is a question, the numbers it may cite, what
   the answer must and must not contain, and an example of a good answer. Every `vendor:model`

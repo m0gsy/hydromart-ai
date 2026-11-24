@@ -67,6 +67,21 @@ const hostile: Record<string, string> = {
   'arabic digits': fill(cp(0x0661)),
   'combining marks': fill(`a${cp(0x0301)}`),
   words: fill('kata '),
+  'keyword pin': fill('pin '),
+  'keyword pin and filler': fill('pin abcdefghijklmnopqrst '),
+  'keyword rek digits': fill('rek 1 '),
+  'keyword no rek': fill('no. rek '),
+  'keyword va': fill('va1-'),
+  'keyword inside words': fill('spin'),
+  'tab between digits': fill(`1${cp(9)}`),
+  'newlines between digits': fill(`1${cp(10, 10)}`),
+  'literal placeholders': fill('[TELEPON_1]'),
+  'literal placeholders spaced': fill('[ NIK_1 '),
+  'chain': fill('123-'),
+  'chain dots': fill('12.345 '),
+  'amount chain': fill('1.250.000 '),
+  'date chain': fill('24-11-2026 08.30 '),
+  'iso chain': fill('2026-11-24 '),
 };
 
 describe('every pattern reads 64 KiB of hostile text in linear time', () => {

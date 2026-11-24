@@ -133,3 +133,18 @@ describe('renderNumbers: any number character is a number', () => {
     expect(renderNumbers('naik lima belas persen pada kuartal III.', slots)).toMatchObject({ ok: true });
   });
 });
+
+describe('checkSlots: labels are app-written and must stay clean', () => {
+  const slot = (label: string): NumberSlots => ({ omzet: { value: 1, kind: 'jumlah', label } });
+
+  it.each(['omzet Depot Sukamaju bulan ini', 'galon terjual 2026', 'selisih terhadap Rp 1.250.000'])('takes %j', (label) => {
+    expect(() => numbersPrompt(slot(label))).not.toThrow();
+  });
+
+  it.each(['hubungi 0812-3456-7890', 'milik budi@contoh.test', 'rekening 123-456-7890', 'pin 4821', 'nik 3201234567890001'])(
+    'refuses %j: the filter would change it',
+    (label) => {
+      expect(() => numbersPrompt(slot(label))).toThrow(/personal data/);
+    },
+  );
+});

@@ -1,4 +1,4 @@
-import { PERSONAL_PLACEHOLDER } from './privacy';
+import { hidePersonalData, PERSONAL_PLACEHOLDER } from './privacy';
 
 /**
  * AI-8, "angka lewat penanda" (Plan Eksekusi, decision 8): a number in an AI answer always comes
@@ -52,6 +52,11 @@ export function checkSlots(slots: NumberSlots): void {
     if (!KINDS.includes(slot.kind)) throw new Error(`${key}: not a kind of number: ${JSON.stringify(slot.kind)}`);
     if (!slot.label.trim() || slot.label.length > 200 || /[\r\n]/.test(slot.label)) {
       throw new Error(`${key}: a label is one line of 1 to 200 characters`);
+    }
+    // Labels are written by the app, and go out without the filter (so that keys keep their
+    // digits): one the filter would change holds something personal, or something odd.
+    if (hidePersonalData([slot.label]).texts[0] !== slot.label) {
+      throw new Error(`${key}: a label may hold no personal data (a phone, an email, a number, a code)`);
     }
   }
 }

@@ -80,12 +80,21 @@ describeDb('AI-8: an LLM call through the guard and the trail, on real Postgres'
     expect(await trails()).toMatchObject([{ outcome: 'CAPPED' }]);
   });
 
-  it('gives the reservation back when the vendor answers with an error', async () => {
+  it('gives the reservation back when the vendor turns the request away', async () => {
     await cap(1_000n);
-    const result = await askLlm(app, { ...request, trail }, { env: ENV, fetchImpl: standIn(() => 500).impl });
+    const result = await askLlm(app, { ...request, trail }, { env: ENV, fetchImpl: standIn(() => 400).impl });
     expect(result).toMatchObject({ ok: false, reason: 'VENDOR_ERROR' });
     expect(await app.llmSpend.findMany()).toMatchObject([{ status: 'RELEASED', actualMicroIdr: null }]);
     expect(await trails()).toMatchObject([{ outcome: 'FAILED', model: 'claude-haiku-5-5', costMicroIdr: null }]);
+  });
+
+  it('counts the whole reservation when the vendor fails with a 500: it may have worked on it', async () => {
+    await cap(1_000n);
+    const result = await askLlm(app, { ...request, trail }, { env: ENV, fetchImpl: standIn(() => 500).impl });
+    expect(result).toMatchObject({ ok: false, reason: 'VENDOR_ERROR', detail: 'HTTP 500' });
+    const [spend] = await app.llmSpend.findMany();
+    expect(spend).toMatchObject({ status: 'SETTLED' });
+    expect(spend?.actualMicroIdr).toBe(spend?.reservedMicroIdr);
   });
 
   it('counts the whole reservation when no answer came back', async () => {

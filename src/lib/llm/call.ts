@@ -21,7 +21,7 @@ import {
 } from './config';
 import { checkSlots, type NumberSlots, numbersPrompt, renderNumbers } from './numbers';
 import { costMicroIdr } from './prices';
-import { hidePersonalData, PLACEHOLDER_NOTE } from './privacy';
+import { hidePersonalData, placeholderNote } from './privacy';
 import {
   type Completion,
   type LlmMessage,
@@ -51,6 +51,13 @@ const MAX_PROMPT_BYTES = 64 * 1024;
 const MAX_OUTPUT_TOKENS = 16_000;
 /** Well inside the hour after which the stale sweep frees a reservation. */
 const MAX_TIMEOUT_MS = 10 * 60_000;
+/**
+ * Whether an error status may still have been billed: a 408, or a server error other than the
+ * 503 and 529 a vendor answers when it is overloaded and takes nothing on. Every 4xx is a request
+ * turned away on its face (a 429 is a rate limit), so it is released.
+ */
+const mayHaveBilled = (status: number): boolean => status === 408 || (status >= 500 && status !== 503 && status !== 529);
+
 /** What a vendor reports about how it ran a call that needs no mention. */
 const EXPECTED_RAN = new Set(['service_tier=default', 'service_tier=standard', 'speed=standard']);
 /** Tokens a vendor adds per message and per request (roles, turn markers), on top of the text. */
@@ -218,6 +225,15 @@ async function resolveTarget(purpose: string, routes: RouteSource, env: Env) {
 
 type Target = Awaited<ReturnType<typeof resolveTarget>>;
 
+/** Runs a step of our own bookkeeping after the vendor was called: a failure is logged, never thrown. */
+async function bookkeeping(step: string, run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (error) {
+    console.error(`llm: ${step} failed after the vendor was called (${(error as Error)?.name ?? 'error'}); the reservation stays until the stale sweep`);
+  }
+}
+
 /** One LLM call through the guard; askLlm is this with the database's guard and trail. */
 export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmResult> {
   checkRequest(request);
@@ -262,7 +278,7 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
   const timeoutMs = request.timeoutMs ?? target.timeoutMs;
   const call: ProviderCall = {
     model: target.model,
-    system: join(system, numbers, hidden.count > 0 ? PLACEHOLDER_NOTE : undefined),
+    system: join(system, numbers, hidden.count > 0 ? placeholderNote(hidden.placeholders) : undefined),
     messages: request.messages.map((m, i) => ({ role: m.role, content: contents[i] ?? '' })),
     maxOutputTokens: request.maxOutputTokens,
     temperature: target.price.temperature ? request.temperature : undefined,
@@ -291,22 +307,35 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
     completion = await PROVIDERS[target.vendor].complete(call, target.key, deps.fetchImpl ?? fetch);
   } catch (error) {
     const latencyMs = since(started);
+    // From here the vendor has been called: a failure of our own bookkeeping must not lose what
+    // happened, so it is logged (see `bookkeeping`).
     if (error instanceof VendorHttpError || error instanceof VendorUnreachableError) {
-      // The vendor turned the request away, or was never reached (no name, no connection, no
-      // handshake): nothing was generated, nothing billed.
       const detail = error instanceof VendorHttpError ? `HTTP ${error.status}` : `unreachable ${error.code}`;
-      await deps.ledger.release(reservation.id);
       console.error(`llm: ${target.vendor} ${target.model}: ${detail}`);
-      await record({ outcome: 'FAILED', model: target.model, latencyMs });
-      return { ok: false, reason: 'VENDOR_ERROR', detail, model: target.model, latencyMs };
+      if (!(error instanceof VendorHttpError) || !mayHaveBilled(error.status)) {
+        // Turned away before any work (a 4xx, a 503 or 529 overload) or never reached (no name, no
+        // connection, no handshake): nothing was generated, nothing billed.
+        await bookkeeping('release', () => deps.ledger.release(reservation.id));
+        await bookkeeping('trail', () => record({ outcome: 'FAILED', model: target.model, latencyMs }));
+        return { ok: false, reason: 'VENDOR_ERROR', detail, model: target.model, latencyMs };
+      }
+      // A 408 or a 500, 502, 504: the vendor may have worked on it before it failed, so the most
+      // the call could have cost is counted, as for no answer at all.
+      await bookkeeping('settle', () => deps.ledger.settle(reservation.id, estimate));
+      await bookkeeping('trail', () => record({ outcome: 'FAILED', model: target.model, costMicroIdr: estimate, latencyMs }));
+      return { ok: false, reason: 'VENDOR_ERROR', detail, model: target.model, costMicroIdr: estimate, latencyMs };
     }
     // No answer that could be read (a timeout, a dropped connection, a body that is not the
     // vendor's): it may still have been billed, so the most it could have cost is counted.
-    await deps.ledger.settle(reservation.id, estimate);
     console.error(`llm: ${target.vendor} ${target.model} gave no usable answer (${(error as Error)?.name ?? 'error'})`);
-    await record({ outcome: 'FAILED', model: target.model, costMicroIdr: estimate, latencyMs });
+    await bookkeeping('settle', () => deps.ledger.settle(reservation.id, estimate));
+    await bookkeeping('trail', () => record({ outcome: 'FAILED', model: target.model, costMicroIdr: estimate, latencyMs }));
     return { ok: false, reason: 'NO_RESPONSE', model: target.model, costMicroIdr: estimate, latencyMs };
   }
+
+  // The answer is paid for: nothing below may lose it. If the database fails to settle or write
+  // the trail, the reservation stays RESERVED and the stale sweep (releaseStaleLlmSpend) later
+  // expires it, with the estimate counted in full until then; the answer is still returned.
 
   const spend: Spend = {
     model: target.model,
@@ -315,13 +344,13 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
     costMicroIdr: costMicroIdr(target.price, completion.tokensIn, completion.tokensOut, target.idrPerUsd),
     latencyMs: since(started),
   };
-  await deps.ledger.settle(reservation.id, spend.costMicroIdr);
+  await bookkeeping('settle', () => deps.ledger.settle(reservation.id, spend.costMicroIdr));
   // What the vendor says about where and how it ran the call, when that is not the plain default
   // (a tier, geography or speed nobody asked for). Words only: no prompt, no answer.
   const unexpected = completion.ran.filter((word) => !EXPECTED_RAN.has(word));
   if (unexpected.length > 0) console.warn(`llm: ${target.vendor} ${target.model} ran as ${unexpected.join(' ')}`);
   const fail = async (reason: LlmFailure, outcome: 'FAILED' | 'REFUSED' = 'FAILED'): Promise<LlmResult> => {
-    await record({ outcome, ...spend });
+    await bookkeeping('trail', () => record({ outcome, ...spend }));
     return { ok: false, reason, ...spend };
   };
   if (completion.stop === 'refused') return fail('VENDOR_REFUSED', 'REFUSED');
@@ -334,7 +363,7 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
     if (!rendered.ok) return fail(rendered.problem === 'stray_number' ? 'STRAY_NUMBER' : 'UNKNOWN_PLACEHOLDER');
     text = rendered.text;
   }
-  await record({ outcome: 'ANSWERED', ...spend });
+  await bookkeeping('trail', () => record({ outcome: 'ANSWERED', ...spend }));
   // The personal data back, from this call's memory: last, so its digits never meet decision 8.
   return { ok: true, text: hidden.restore(text), usedPercent: reservation.usedPercent, warn: reservation.warn, ...spend };
 }

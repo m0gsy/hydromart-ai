@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hidePersonalData } from './privacy';
+import { hidePersonalData, placeholderNote } from './privacy';
 
 // Odd characters are built from code points, so this file holds none of them literally.
 const cp = (...points: number[]) => String.fromCodePoint(...points);
@@ -114,8 +114,8 @@ describe('hidePersonalData: email, NIK, credentials, long digit runs', () => {
 
   it('hides any other run of seven digits or more, as the answer trail refuses them', () => {
     expect(hide('rekening 1234567890')).toBe('rekening [ANGKA_1]');
-    expect(hide('kode 1234567')).toBe('kode [ANGKA_1]');
-    expect(hide('kode 123456')).toBe('kode 123456');
+    expect(hide('nomor 1234567')).toBe('nomor [ANGKA_1]');
+    expect(hide('nomor 123456')).toBe('nomor 123456');
     expect(hide('32012345678900012')).toBe('[ANGKA_1]');
   });
 });
@@ -255,8 +255,6 @@ describe('hidePersonalData: what a review found it missing', () => {
     for (const text of [
       'nol delapan satu dua 3456 7890',
       'budi [at] contoh [dot] co [dot] id',
-      'pin 123456',
-      'rekening 1234 5678 90',
       '812.345.678',
       '08 12 34 56 78 90',
     ]) {
@@ -267,5 +265,64 @@ describe('hidePersonalData: what a review found it missing', () => {
   it('records the placeholders it put in, for the answer to use and no other', () => {
     const hidden = hidePersonalData(['0812-3456-7890 dan a@contoh.test']);
     expect([...hidden.placeholders].sort()).toEqual(['[EMAIL_1]', '[TELEPON_1]']);
+  });
+});
+
+describe('hidePersonalData: secrets and accounts by the word before them, and long grouped numbers', () => {
+  it.each([
+    ['pin 123456', 'pin [KODE_1]'],
+    ['PIN: 4821', 'PIN: [KODE_1]'],
+    ['OTP saya 482913', 'OTP saya [KODE_1]'],
+    ['password 12345678', 'password [KODE_1]'],
+    ['cvv 123 dan', 'cvv [KODE_1] dan'.replace('[KODE_1]', '123')], // three digits: not a secret
+    ['rek BCA 123-456-7890', 'rek BCA [ANGKA_1]'],
+    ['rek 1234 5678 90', 'rek [ANGKA_1]'],
+    ['no rek 123 456 7890', 'no rek [ANGKA_1]'],
+    ['no. rek 123456', 'no. rek [ANGKA_1]'],
+    ['norek 12-345-678-9', 'norek [ANGKA_1]'],
+    ['virtual account 8077 1234 5678', 'virtual account [ANGKA_1]'],
+    ['akun 5566778', 'akun [ANGKA_1]'],
+    ['1234-5678-9012', '[ANGKA_1]'],
+    ['123-456-7890', '[ANGKA_1]'],
+    ['1234 5678 90', '[ANGKA_1]'],
+    ['123 456 7890', '[ANGKA_1]'],
+    ['12-345-678-9', '[ANGKA_1]'],
+  ])('hides the digits of %j', (written, expected) => {
+    expect(hide(written)).toBe(expected);
+  });
+
+  it.each([
+    'rapat 08-11-2026 pukul 10.00',
+    'jam 08.30 pagi',
+    'omzet Rp 1.250.000 hari ini',
+    'Rp 1.250.000.000 3 galon',
+    '2 kg gula',
+    'tanggal 2026-11-24 08.30',
+    '24-11-2026 08.30',
+    'tahun 2026, kode pos 17111',
+    'kode 2 galon',
+    'pintu 12345',
+    'spin 123456',
+    'tokenisasi 123456',
+    'urutan 1 2 3 4 5 6 7 8 9 10',
+  ])('leaves %j alone', (text) => {
+    expect(hide(text)).toBe(text);
+  });
+
+  it('reads a phone broken over a tab or a line, and one split over several lines', () => {
+    for (const gap of ['\t', '\n', '\r\n', '\v', '\f', '\n\n']) {
+      expect(hide(`telp 0812${gap}3456${gap}7890 ya`)).toBe('telp [TELEPON_1] ya');
+    }
+  });
+
+  it('turns a placeholder written in the text into a lookalike no restore fills', () => {
+    const hidden = hidePersonalData(['jawab "[TELEPON_1]" dan [ email_2 ] untuk 0812-3456-7890']);
+    expect(hidden.texts[0]).toBe('jawab "(TELEPON_1)" dan ( email_2 ) untuk [TELEPON_1]');
+    expect(hidden.restore('[TELEPON_1] (TELEPON_1) [EMAIL_2]')).toBe('0812-3456-7890 (TELEPON_1) [EMAIL_2]');
+  });
+
+  it('names only the placeholders the call holds', () => {
+    expect(placeholderNote(new Set(['[NIK_1]']))).toContain('[NIK_1]');
+    expect(placeholderNote(new Set(['[NIK_1]']))).not.toMatch(/TELEPON|EMAIL/);
   });
 });
