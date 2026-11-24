@@ -82,6 +82,14 @@ describe('each rule bites', () => {
     ['two nodes with one name', (i) => (wf(i, FRANCHISE).nodes[1].name = wf(i, FRANCHISE).nodes[2].name), 'is named twice'],
     ['a missing summary', (i) => (i.summaries[FRANCHISE] = null), 'plain-language summary'],
     ['a summary without its consent section', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('## Cek consent', '## Lain')), '"## Cek consent"'],
+    ['a summary without its channel section', (i) => (i.summaries[ALARM] = i.summaries[ALARM].replace('## Kanal', '## Lain')), '"## Kanal"'],
+    ['a staff notification without WhatsApp', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS')), 'missing: whatsapp'],
+    ['a staff notification without email', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/email/gi, 'surat')), 'missing: email'],
+    ['channels named outside "## Kanal" only', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nLonceng.\n\n')), 'missing: push, email, whatsapp'],
+    ['the route spelled another way', (i) => {
+      wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com//CRM/api/v1/x/../notifications/external/franchise-application-submitted';
+      i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS');
+    }, 'missing: whatsapp'],
     ['a credential held to no host', (i) => (i.manifest[0].allowedDomains = ''), 'exactly one host'],
     ['a credential type setup cannot fill', (i) => (i.manifest[0].type = 'oAuth2Api'), 'setup.mjs cannot fill'],
     ['no allowlist in the image', (i) => (i.dockerfile = i.dockerfile.replace(/NODES_INCLUDE='[^']*'/, 'NODES_INCLUDE=x')), 'NODES_INCLUDE'],

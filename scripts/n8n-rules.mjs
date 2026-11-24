@@ -10,7 +10,45 @@ export const ALLOWED_ORIGINS = ['https://api.hydromart-digital.com', 'http://aiw
 export const CREDENTIAL_TYPES = ['httpHeaderAuth', 'httpCustomAuth'];
 
 /** The headings a workflow's plain-language summary (n8n/workflows/<name>.md) must have. */
-export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Template', 'Jadwal', 'Cek consent'];
+export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Kanal', 'Template', 'Jadwal', 'Cek consent'];
+
+/**
+ * hydromart-digital's machine route for notifications to its staff (crm-service). A workflow that
+ * calls it raises a staff notification, and every staff notification from n8n goes out on all
+ * three channels (owner rule, 24 Nov 2026): the bell + push, email, and WhatsApp once Meta's
+ * number and templates are ready. hydromart-digital sends them all from that one call; the
+ * summary's "## Kanal" has to say so to the process owner, naming each channel. A workflow that
+ * comes to notify staff some other way must be added here first.
+ */
+export const STAFF_NOTIFY_PREFIX = 'https://api.hydromart-digital.com/crm/api/v1/notifications/external/';
+
+/** The words "## Kanal" must hold for a staff notification: bell + push, email, WhatsApp. */
+export const STAFF_CHANNELS = ['lonceng', 'push', 'email', 'whatsapp'];
+
+/**
+ * Whether a node calls the staff notification route. The path is compared as the server routes
+ * it (dot segments resolved, case and repeated slashes folded), so a spelling of the same route
+ * does not slip past the rule.
+ */
+function notifiesStaff(n) {
+  const url = n?.parameters?.url;
+  if (typeof url !== 'string' || isExpression(url)) return false;
+  try {
+    const u = new URL(url.toLowerCase());
+    return `${u.origin}${u.pathname.replace(/\/{2,}/g, '/')}`.startsWith(STAFF_NOTIFY_PREFIX);
+  } catch {
+    return false;
+  }
+}
+
+/** The text under a summary's "## <heading>" line, up to the next "## " heading; null if absent. */
+function section(text, heading) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trimEnd() === `## ${heading}`);
+  if (start < 0) return null;
+  const end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
+}
 
 const N8N_ID = /^[A-Za-z0-9]{16}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -154,6 +192,13 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
     } else {
       for (const h of SUMMARY_HEADINGS) {
         if (!new RegExp(`^## ${h}\\s*$`, 'm').test(summaries[file])) bad(file, `its summary has no "## ${h}" section`);
+      }
+      if (Array.isArray(w.nodes) && w.nodes.some(notifiesStaff)) {
+        const kanal = (section(summaries[file], 'Kanal') ?? '').toLowerCase();
+        const missing = STAFF_CHANNELS.filter((c) => !kanal.includes(c));
+        if (missing.length) {
+          bad(file, `raises a staff notification, so its summary's "## Kanal" must name every channel (lonceng + push, email, WhatsApp; owner rule 24 Nov 2026), missing: ${missing.join(', ')}`);
+        }
       }
     }
 
