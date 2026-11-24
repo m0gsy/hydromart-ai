@@ -45,7 +45,7 @@ describe('the repository n8n/', () => {
   it('takes the channel bullets in any Markdown list form', () => {
     const input = real();
     input.summaries[FRANCHISE] = input.summaries[FRANCHISE]
-      .replace('- Lonceng + push:', '1. **Lonceng  +  push**:')
+      .replace('- Lonceng + push:', '1. **Lonceng  +push**:')
       .replace('- Email:', '* `Email` (akun):')
       .replace('- WhatsApp:', '2) _WhatsApp_, nanti:');
     expect(checkN8n(input)).toEqual([]);
@@ -96,6 +96,7 @@ describe('each rule bites', () => {
     ['a staff notification without email', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/email/gi, 'surat')), 'missing: Email'],
     ['channels only named in passing, as a denial', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nTidak lewat lonceng, push, email, atau WhatsApp.\n\n')), 'missing: Lonceng + push, Email, WhatsApp'],
     ['a bullet whose name only starts like a channel', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('- Email:', '- Emailnya:')), 'missing: Email'],
+    ['a channel name joined to a suffix', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('- Email:', '- Email-nya:').replace('- WhatsApp:', '- WhatsApp/SMS:')), 'missing: Email, WhatsApp'],
     ['channel bullets outside "## Kanal"', (i) => {
       i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nLihat di bawah.\n\n');
       i.summaries[FRANCHISE] += '\n- Lonceng + push: ya.\n- Email: ya.\n- WhatsApp: ya.\n';
