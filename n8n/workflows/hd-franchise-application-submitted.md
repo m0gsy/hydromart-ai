@@ -13,8 +13,20 @@ ini. Kalau n8n sedang mati atau gagal, web AI mencoba lagi sampai berhasil.
 Akun yang boleh meninjau lamaran waralaba, yaitu peran yang memegang hak `franchiseApplications`
 di Peran & hak akses (/hq/access). Sekarang: HEAD_OFFICE dan DIREKTUR. Sales ikut menerima begitu
 perannya diberi hak itu; supaya muncul di lonceng, peran itu juga perlu hak `opsNotif`.
-SUPER_ADMIN melihatnya di lonceng tetapi tidak dikirimi push. Setiap penerima bisa mematikan
-push-nya lewat saklar "Lamaran waralaba baru" di /hq/profile; baris di lonceng tetap ada.
+SUPER_ADMIN melihatnya di lonceng tetapi tidak dikirimi push.
+
+## Kanal
+
+Setiap notifikasi ke staf dari n8n keluar lewat tiga kanal (aturan pemilik, 24 Nov 2026).
+Ketiganya dikirim hydromart-digital sendiri; n8n hanya memanggil satu alamat notifikasinya.
+
+- Lonceng + push: baris di lonceng aplikasi hydromart dan push ke HP penerima.
+- Email: dari email hydromart ke alamat email akun penerima.
+- WhatsApp: menunggu nomor dan template Meta. Begitu siap, ikut terkirim tanpa mengubah
+  workflow ini.
+
+Setiap penerima bisa mematikan push dan email lewat saklar "Lamaran waralaba baru" di
+/hq/profile (saklar WhatsApp datang bersama WhatsApp); baris di lonceng tetap ada.
 
 ## Template
 

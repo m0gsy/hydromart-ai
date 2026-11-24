@@ -42,6 +42,18 @@ describe('the repository n8n/', () => {
     expect(checkN8n(input)).toEqual([]);
   });
 
+  it('takes the channel bullets in any Markdown list form', () => {
+    const input = real();
+    input.summaries[FRANCHISE] = input.summaries[FRANCHISE]
+      .replace('- Lonceng + push:', '1. **Lonceng  +push**:')
+      .replace('- Email:', `* \`Email${String.fromCodePoint(0x200b)}\` (akun):`)
+      .replace('- WhatsApp:', '2) _WhatsApp_, nanti:');
+    expect(checkN8n(input)).toEqual([]);
+    const dotted = real();
+    dotted.summaries[FRANCHISE] = dotted.summaries[FRANCHISE].replace('- Email:', '- Email. Dari email hydromart');
+    expect(checkN8n(dotted)).toEqual([]);
+  });
+
   it('only lists credential types setup.mjs knows how to fill', () => {
     const setup = read('n8n/bin/setup.mjs');
     for (const type of CREDENTIAL_TYPES) expect(setup).toContain(`case '${type}':`);
@@ -82,6 +94,25 @@ describe('each rule bites', () => {
     ['two nodes with one name', (i) => (wf(i, FRANCHISE).nodes[1].name = wf(i, FRANCHISE).nodes[2].name), 'is named twice'],
     ['a missing summary', (i) => (i.summaries[FRANCHISE] = null), 'plain-language summary'],
     ['a summary without its consent section', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('## Cek consent', '## Lain')), '"## Cek consent"'],
+    ['a summary without its channel section', (i) => (i.summaries[ALARM] = i.summaries[ALARM].replace('## Kanal', '## Lain')), '"## Kanal"'],
+    ['a staff notification without WhatsApp', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
+    ['a staff notification without email', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/email/gi, 'surat')), 'missing: Email'],
+    ['channels only named in passing, as a denial', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nTidak lewat lonceng, push, email, atau WhatsApp.\n\n')), 'missing: Lonceng + push, Email, WhatsApp'],
+    ['a bullet whose name only starts like a channel', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('- Email:', '- Emailnya:')), 'missing: Email'],
+    ['a channel name joined to a suffix', (i) => (i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace('- Email:', '- Email-nya:').replace('- WhatsApp:', '- WhatsApp/SMS:')), 'missing: Email, WhatsApp'],
+    ['channel bullets outside "## Kanal"', (i) => {
+      i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/^## Kanal$[\s\S]*?(?=^## Template$)/m, '## Kanal\n\nLihat di bawah.\n\n');
+      i.summaries[FRANCHISE] += '\n- Lonceng + push: ya.\n- Email: ya.\n- WhatsApp: ya.\n';
+    }, 'missing: Lonceng + push, Email, WhatsApp'],
+    ['the route spelled another way', (i) => {
+      wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com//CRM/api/v1/x/../notifications/external/franchise-application-submitted';
+      i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS');
+    }, 'missing: WhatsApp'],
+    ['the route without its trailing slash', (i) => {
+      wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com/crm/api/v1/notifications/external';
+      i.summaries[FRANCHISE] = i.summaries[FRANCHISE].replace(/WhatsApp/g, 'SMS');
+    }, 'missing: WhatsApp'],
+    ['a percent-encoded URL', (i) => (wf(i, FRANCHISE).nodes[2].parameters.url = 'https://api.hydromart-digital.com/crm/api/v1/%6Eotifications/external/franchise-application-submitted'), 'without percent-encoding'],
     ['a credential held to no host', (i) => (i.manifest[0].allowedDomains = ''), 'exactly one host'],
     ['a credential type setup cannot fill', (i) => (i.manifest[0].type = 'oAuth2Api'), 'setup.mjs cannot fill'],
     ['no allowlist in the image', (i) => (i.dockerfile = i.dockerfile.replace(/NODES_INCLUDE='[^']*'/, 'NODES_INCLUDE=x')), 'NODES_INCLUDE'],

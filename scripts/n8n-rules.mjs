@@ -10,7 +10,48 @@ export const ALLOWED_ORIGINS = ['https://api.hydromart-digital.com', 'http://aiw
 export const CREDENTIAL_TYPES = ['httpHeaderAuth', 'httpCustomAuth'];
 
 /** The headings a workflow's plain-language summary (n8n/workflows/<name>.md) must have. */
-export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Template', 'Jadwal', 'Cek consent'];
+export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Kanal', 'Template', 'Jadwal', 'Cek consent'];
+
+/**
+ * hydromart-digital's machine route for notifications to its staff (crm-service). A workflow that
+ * calls it raises a staff notification, and every staff notification from n8n goes out on all
+ * three channels (owner rule, 24 Nov 2026): the bell + push, email, and WhatsApp once Meta's
+ * number and templates are ready. hydromart-digital sends them all from that one call; the
+ * summary's "## Kanal" has to say so to the process owner, naming each channel. A workflow that
+ * comes to notify staff some other way must be added here first.
+ */
+export const STAFF_NOTIFY_PREFIX = 'https://api.hydromart-digital.com/crm/api/v1/notifications/external/';
+
+/**
+ * The bullets "## Kanal" must start, one per channel, for a staff notification. A fixed form,
+ * so a summary cannot pass by naming a channel in passing ("tidak lewat email").
+ */
+export const STAFF_CHANNELS = ['Lonceng + push', 'Email', 'WhatsApp'];
+
+/**
+ * Whether a node calls the staff notification route. Dot segments, case and repeated slashes are
+ * folded and the route's own address counts without its trailing slash, so another spelling of
+ * it does not slip past the rule (percent-encoding is refused for every URL, further down).
+ */
+function notifiesStaff(n) {
+  const url = n?.parameters?.url;
+  if (typeof url !== 'string' || isExpression(url)) return false;
+  try {
+    const u = new URL(url.toLowerCase());
+    return `${u.origin}${u.pathname.replace(/\/{2,}/g, '/')}/`.startsWith(STAFF_NOTIFY_PREFIX);
+  } catch {
+    return false;
+  }
+}
+
+/** The text under a summary's "## <heading>" line, up to the next "## " heading; null if absent. */
+function section(text, heading) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trimEnd() === `## ${heading}`);
+  if (start < 0) return null;
+  const end = lines.findIndex((l, i) => i > start && l.startsWith('## '));
+  return lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
+}
 
 const N8N_ID = /^[A-Za-z0-9]{16}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -155,6 +196,22 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
       for (const h of SUMMARY_HEADINGS) {
         if (!new RegExp(`^## ${h}\\s*$`, 'm').test(summaries[file])) bad(file, `its summary has no "## ${h}" section`);
       }
+      if (Array.isArray(w.nodes) && w.nodes.some(notifiesStaff)) {
+        // A bullet names a channel when its text (Markdown emphasis dropped, spaces folded)
+        // starts with the channel's name followed by the end, a space, ":", "(" or ",":
+        // "- Email (akun):" does, "- Emailnya:" and "- Email-nya:" do not. The lint holds the
+        // form; whether a bullet tells the truth (WhatsApp is not live until Meta is ready, and
+        // its bullet should say so) is for the PR review.
+        const bullets = (section(summaries[file], 'Kanal') ?? '')
+          .split('\n')
+          .filter((l) => /^\s*(?:[-*+]|\d+[.)])\s/.test(l))
+          .map((l) => l.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/[*`_]|\p{Cf}/gu, '').replace(/\s*\+\s*/g, ' + ').replace(/\s+/g, ' ').trim().toLowerCase());
+        const names = (b, c) => b.startsWith(c) && /^(?:$|[\s:(,]|\.(?:\s|$))/.test(b.slice(c.length));
+        const missing = STAFF_CHANNELS.filter((c) => !bullets.some((b) => names(b, c.toLowerCase())));
+        if (missing.length) {
+          bad(file, `raises a staff notification, so its summary's "## Kanal" needs one bullet per channel (${STAFF_CHANNELS.map((c) => `"- ${c}"`).join(', ')}; owner rule 24 Nov 2026), missing: ${missing.join(', ')}`);
+        }
+      }
     }
 
     // Settings: a successful run not kept, a failed one kept (72 hours, the image's prune), a
@@ -235,6 +292,8 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
           bad(file, `${label} may only call ${ALLOWED_ORIGINS.join(' or ')}`);
         } else {
           url = new URL(p.url);
+          // Written out plainly: an encoded character hides what the server routes to.
+          if (p.url.includes('%')) bad(file, `${label} url must be written out plainly, without percent-encoding`);
         }
         const o = isObject(p.options) ? p.options : {};
         if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > 30_000) bad(file, `${label} needs options.timeout of at most 30000 ms`);

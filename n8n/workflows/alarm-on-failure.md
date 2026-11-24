@@ -9,8 +9,13 @@ penanganan kegagalannya.
 
 ## Penerima
 
-On-call, lewat kanal alarm yang sama dengan alarm hydromart-digital lainnya. n8n tidak memegang
-kanal alarm sendiri: ia melapor ke web AI, dan web AI yang mengirim alarm.
+On-call.
+
+## Kanal
+
+Kanal alarm yang sama dengan alarm hydromart-digital lainnya. n8n tidak memegang kanal alarm
+sendiri: ia melapor ke web AI, dan web AI yang mengirim alarm. Ini bukan notifikasi ke staf,
+jadi tidak lewat lonceng, email, atau WhatsApp.
 
 ## Template
 

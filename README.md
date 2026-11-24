@@ -121,10 +121,15 @@ section 4: n8n has no public route).
   failed one is kept about 72 hours (gone within ~74) to be read in the editor (it holds the webhook's headers, the shared
   token included, and the machine token a node received).
 - `n8n/workflows/*.json` with a plain-language summary beside each (`*.md`: pemicu, penerima,
-  template, jadwal, cek consent). `npm run check:n8n` holds them to `scripts/n8n-rules.mjs`:
+  kanal, template, jadwal, cek consent). `npm run check:n8n` holds them to `scripts/n8n-rules.mjs`:
   allowlisted nodes, only hydromart-digital's API and the AI web as destinations, credentials
   from `n8n/credentials.json` held to their own host, the alarm workflow on every failure,
-  successful runs not kept and failed ones kept, no secret written out.
+  successful runs not kept and failed ones kept, no secret written out, no percent-encoded URL.
+  A workflow that calls hydromart-digital's staff notification route must list all three
+  channels as bullets under "Kanal" (`- Lonceng + push`, `- Email`, `- WhatsApp`):
+  every staff notification from n8n goes out by bell + push, email and WhatsApp (owner rule,
+  24 Nov 2026; WhatsApp once Meta's number and templates are ready), all sent by
+  hydromart-digital from that one call.
 - `n8n/bin/setup.mjs`: a one-shot run of the image while n8n is stopped. It stores the
   credentials from its environment (`N8N_SETUP_AIWEB_TOKEN`, `N8N_SETUP_MACHINE_ACCOUNT_ID`,
   `N8N_SETUP_MACHINE_SECRET`; n8n encrypts them), unpublishes everything, imports the workflows
