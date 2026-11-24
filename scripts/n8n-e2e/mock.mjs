@@ -15,7 +15,7 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, alerts: [] };
 
 function readJson(req) {
   return new Promise((resolve) => {
@@ -61,8 +61,14 @@ createServer(async (req, res) => {
       calls.refusedNotifications += 1;
       return send(res, 401, { message: 'Invalid or expired access token.' });
     }
+    // As crm-service: the summary of today in WIB only, and the eventId naming that day.
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+    if (body?.date !== today || body?.eventId !== `morning-summary:${today}`) {
+      calls.refusedMorningSummaries += 1;
+      return send(res, 400, { message: 'date must be today in Asia/Jakarta' });
+    }
     calls.morningSummaries.push({ workflow: req.headers['x-workflow'] ?? null, body });
-    return send(res, 200, { date: body?.date, recipients: 1, notified: 1, nothingWaiting: 0, whatsapp: 'pending' });
+    return send(res, 200, { date: body.date, recipients: 1, notified: 1, nothingWaiting: 0, whatsapp: 'pending' });
   }
   if (req.method === 'POST' && req.url === '/alert') {
     calls.alerts.push(body);

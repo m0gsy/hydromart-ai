@@ -134,6 +134,15 @@ describe('each rule bites', () => {
     ['a schedule without its hour', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour, 'write out its hour'],
     ['a schedule with two rules', (i) => node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval.push({ field: 'days', triggerAtHour: 19 }), 'exactly one schedule rule'],
     ['a morning summary without WhatsApp', (i) => (i.summaries[MORNING] = i.summaries[MORNING].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
+    ['a schedule rule without its field', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].field, 'not unset'],
+    ['a cron schedule', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval = [{ field: 'cronExpression', expression: '* * * * *' }]), 'not cronExpression'],
+    ['an hour past 23', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour = 24), 'write out its hour'],
+    ['a minute past 59', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtMinute = 60), 'triggerAtMinute must be 0 to 59'],
+    ['a misspelt schedule key', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHours = 7), 'sets triggerAtHours'],
+    ['a zero day interval', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].daysInterval = 0), 'daysInterval must be a whole number from 1'],
+    ['two schedules in one workflow', (i) => wf(i, MORNING).nodes.push({ ...structuredClone(node(i, MORNING, 'n8n-nodes-base.scheduleTrigger')), id: '0b9f6f8e-3c4a-4d4e-9d1b-1a2b3c4d5e6f', name: 'Lagi' }), 'more than one Schedule Trigger'],
+    ['endless retries', (i) => (wf(i, MORNING).nodes[2].maxTries = 50), 'maxTries must be 2 to 5'],
+    ['a long wait between retries', (i) => (wf(i, MORNING).nodes[2].waitBetweenTries = 60000), 'waitBetweenTries must be 0 to 5000 ms'],
   ];
 
   it.each(cases)('%s', (_name, breakIt, expected) => {

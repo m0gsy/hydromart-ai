@@ -38,10 +38,16 @@ paling banyak menunggu.
 
 ## Jadwal
 
-Setiap hari pukul 07.00 WIB. Kalau gagal, n8n mencoba lagi dua kali dengan jeda 5 detik; kalau
-masih gagal, alarm workflow gagal berbunyi. Mengulang di hari yang sama aman: hydromart-digital
-mencatat satu ringkasan per orang per hari, jadi tidak ada yang terkirim dua kali. Alamatnya
-menolak tanggal selain hari ini (WIB).
+Setiap hari pukul 07.00 WIB. Kalau gagal (termasuk saat ditolak, misalnya akun mesin n8n belum
+punya hak `morningSummaryNotify`), n8n mencoba lagi dua kali dengan jeda 5 detik; kalau masih
+gagal, alarm workflow gagal berbunyi. Mengulang di hari yang sama aman: hydromart-digital mencatat
+satu ringkasan per orang per hari, jadi tidak ada yang terkirim dua kali. Alamatnya menolak
+tanggal selain hari ini (WIB), jadi pengulangan harus di hari yang sama.
+
+Batasnya: kalau n8n sedang mati atau dimulai ulang tepat pukul 07.00 (misalnya saat deploy), n8n
+tidak menyusulkan jadwal yang terlewat dan tidak ada alarm, karena tidak ada run yang gagal.
+Ringkasan hari itu tidak terkirim. Untuk mengirimnya, jalankan workflow ini sekali dari editor
+n8n pada hari yang sama.
 
 ## Cek consent
 

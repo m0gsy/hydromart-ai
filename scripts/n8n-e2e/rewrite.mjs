@@ -19,7 +19,7 @@ for (const file of readdirSync(join(out, 'workflows')).filter((f) => f.endsWith(
   for (const n of w.nodes) {
     if (n.type === 'n8n-nodes-base.scheduleTrigger') n.parameters.rule.interval = [{ field: 'minutes', minutesInterval: 1 }];
   }
-  writeFileSync(path, JSON.stringify(w, null, 2));
+  writeFileSync(path, `${JSON.stringify(w, null, 2)}\n`);
 }
 const hosts = { [new URL(PROD_API).hostname]: new URL(api).hostname, [new URL(PROD_AIWEB).hostname]: new URL(aiweb).hostname };
 const manifest = JSON.parse(readFileSync(join(out, 'credentials.json'), 'utf8')).map((c) => ({
