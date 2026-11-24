@@ -118,7 +118,7 @@ section 4: n8n has no public route).
   the nodes in `NODES_INCLUDE` are loaded (no Code, command, SSH or file node); no public API,
   community packages, telemetry or AI features; requests from a workflow may not reach private
   addresses but the AI web's; a successful run is not kept (the hard delete runs every minute), a
-  failed one is kept 72 hours to be read in the editor (it holds the webhook's headers, the shared
+  failed one is kept about 72 hours (gone within ~74) to be read in the editor (it holds the webhook's headers, the shared
   token included, and the machine token a node received).
 - `n8n/workflows/*.json` with a plain-language summary beside each (`*.md`: pemicu, penerima,
   template, jadwal, cek consent). `npm run check:n8n` holds them to `scripts/n8n-rules.mjs`:
