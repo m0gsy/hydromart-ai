@@ -117,13 +117,14 @@ section 4: n8n has no public route).
 - `n8n/Dockerfile`: n8n 2.48.8 pinned by digest, with its configuration locked in the image. Only
   the nodes in `NODES_INCLUDE` are loaded (no Code, command, SSH or file node); no public API,
   community packages, telemetry or AI features; requests from a workflow may not reach private
-  addresses but the AI web's; no execution data is kept (n8n writes a run's data, headers with
-  the shared token included, and the hard delete runs every minute).
+  addresses but the AI web's; a successful run is not kept (the hard delete runs every minute), a
+  failed one is kept 72 hours to be read in the editor (it holds the webhook's headers, the shared
+  token included, and the machine token a node received).
 - `n8n/workflows/*.json` with a plain-language summary beside each (`*.md`: pemicu, penerima,
   template, jadwal, cek consent). `npm run check:n8n` holds them to `scripts/n8n-rules.mjs`:
   allowlisted nodes, only hydromart-digital's API and the AI web as destinations, credentials
   from `n8n/credentials.json` held to their own host, the alarm workflow on every failure,
-  nothing kept, no secret written out.
+  successful runs not kept and failed ones kept, no secret written out.
 - `n8n/bin/setup.mjs`: a one-shot run of the image while n8n is stopped. It stores the
   credentials from its environment (`N8N_SETUP_AIWEB_TOKEN`, `N8N_SETUP_MACHINE_ACCOUNT_ID`,
   `N8N_SETUP_MACHINE_SECRET`; n8n encrypts them), unpublishes everything, imports the workflows

@@ -45,7 +45,9 @@ export const REQUIRED_ENV = {
   N8N_SSRF_PROTECTION_ENABLED: 'true',
   N8N_SSRF_ALLOWED_HOSTNAMES: 'aiweb',
   EXECUTIONS_DATA_SAVE_ON_SUCCESS: 'none',
-  EXECUTIONS_DATA_SAVE_ON_ERROR: 'none',
+  // A failed run is kept for the editor, 72 hours at most (owner decision 24 Nov 2026).
+  EXECUTIONS_DATA_SAVE_ON_ERROR: 'all',
+  EXECUTIONS_DATA_MAX_AGE: '72',
   EXECUTIONS_DATA_SAVE_ON_PROGRESS: 'false',
   EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS: 'false',
   EXECUTIONS_DATA_PRUNE: 'true',
@@ -155,13 +157,14 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
       }
     }
 
-    // Settings: nothing kept, a bounded run, the WIB clock, and failures alarmed.
+    // Settings: a successful run not kept, a failed one kept (72 hours, the image's prune), a
+    // bounded run, the WIB clock, and failures alarmed.
     const s = isObject(w.settings) ? w.settings : {};
     if (!isObject(w.settings)) bad(file, 'has no settings');
     if (s.executionOrder !== 'v1') bad(file, 'settings.executionOrder must be "v1"');
     if (s.saveDataSuccessExecution !== 'none') bad(file, 'settings.saveDataSuccessExecution must be "none"');
-    if (s.saveDataErrorExecution !== 'none') {
-      bad(file, 'settings.saveDataErrorExecution must be "none": n8n keeps the request headers, the shared token included');
+    if (s.saveDataErrorExecution !== 'all') {
+      bad(file, 'settings.saveDataErrorExecution must be "all": a failed run is kept 72 hours to be read in the editor');
     }
     if (s.saveManualExecutions !== false) bad(file, 'settings.saveManualExecutions must be false');
     if (s.saveExecutionProgress !== false) bad(file, 'settings.saveExecutionProgress must be false');

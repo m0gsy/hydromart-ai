@@ -20,10 +20,11 @@ FROM n8nio/n8n:2.48.8@sha256:e0df076a41076127d5f765e05acb8ba746bddff86442a92269c
 #    license renewal.
 #  - Requests from a workflow may not reach private addresses, the box's own included, except
 #    the AI web by its name (and every credential is held to its own host as well).
-#  - No execution data kept: n8n writes a run while it works, then soft-deletes it; the
-#    hard delete runs every minute (the default is 15), so the shared token in a webhook's
-#    headers and the machine token in a node's output live about a minute in the database.
-#    A failure reaches on-call through the alarm workflow and the AI web instead.
+#  - A run that succeeded is not kept: n8n writes it while it works, then soft-deletes it, and
+#    the hard delete runs every minute (the default is 15). A run that FAILED is kept for 72
+#    hours, to be read in the editor (Plan; owner decision 24 Nov 2026), then pruned. Such a run
+#    holds the webhook's headers, the shared token included, and the machine token a node
+#    received (15 minutes valid): both sit in n8n's database and its nightly dump that long.
 ENV NODES_INCLUDE='["n8n-nodes-base.webhook","n8n-nodes-base.httpRequest","n8n-nodes-base.errorTrigger"]' \
     N8N_PUBLIC_API_DISABLED=true \
     N8N_PUBLIC_API_SWAGGERUI_DISABLED=true \
@@ -48,7 +49,7 @@ ENV NODES_INCLUDE='["n8n-nodes-base.webhook","n8n-nodes-base.httpRequest","n8n-n
     N8N_SSRF_PROTECTION_ENABLED=true \
     N8N_SSRF_ALLOWED_HOSTNAMES=aiweb \
     EXECUTIONS_DATA_SAVE_ON_SUCCESS=none \
-    EXECUTIONS_DATA_SAVE_ON_ERROR=none \
+    EXECUTIONS_DATA_SAVE_ON_ERROR=all \
     EXECUTIONS_DATA_SAVE_ON_PROGRESS=false \
     EXECUTIONS_DATA_SAVE_MANUAL_EXECUTIONS=false \
     EXECUTIONS_DATA_PRUNE=true \
