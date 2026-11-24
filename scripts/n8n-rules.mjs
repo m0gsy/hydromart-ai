@@ -53,6 +53,16 @@ function section(text, heading) {
   return lines.slice(start + 1, end < 0 ? undefined : end).join('\n');
 }
 
+/**
+ * The keys n8n's Schedule Trigger reads for a rule firing at most once a day, per field
+ * (n8n-nodes-base.scheduleTrigger 1.2, n8n 2.48).
+ */
+export const SCHEDULE_KEYS = {
+  days: ['field', 'daysInterval', 'triggerAtHour', 'triggerAtMinute'],
+  weeks: ['field', 'weeksInterval', 'triggerAtDay', 'triggerAtHour', 'triggerAtMinute'],
+  months: ['field', 'monthsInterval', 'triggerAtDayOfMonth', 'triggerAtHour', 'triggerAtMinute'],
+};
+
 const N8N_ID = /^[A-Za-z0-9]{16}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HOST = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/;
@@ -327,7 +337,48 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         }
       }
 
+      // A schedule (AI-9's morning summary) fires at a written-out hour, on the workflow's WIB
+      // clock, at most once a day: a faster one would call hydromart over and over for a
+      // notification it files once a day, and a computed one cannot be read here. Only the
+      // keys n8n's Schedule Trigger reads for that field may be set (CI also checks them
+      // against the node the image loads, scripts/n8n-e2e/node-params.mjs): a misspelt key is
+      // dropped by n8n, which then fires on its default.
+      if (n.type === 'n8n-nodes-base.scheduleTrigger') {
+        const intervals = Array.isArray(p.rule?.interval) ? p.rule.interval : [];
+        if (intervals.length !== 1) bad(file, `${label} must hold exactly one schedule rule`);
+        for (const r of intervals) {
+          const keys = SCHEDULE_KEYS[r?.field];
+          if (!keys) {
+            bad(file, `${label} may fire at most once a day (field days, weeks or months), not ${r?.field ?? 'unset'}`);
+            continue;
+          }
+          const stray = Object.keys(r).filter((k) => !keys.includes(k));
+          if (stray.length) bad(file, `${label} sets ${stray.join(', ')}, which a ${r.field} rule does not read`);
+          const every = r[`${r.field}Interval`];
+          if (every !== undefined && (!Number.isInteger(every) || every < 1)) bad(file, `${label} ${r.field}Interval must be a whole number from 1`);
+          if (!Number.isInteger(r.triggerAtHour) || r.triggerAtHour < 0 || r.triggerAtHour > 23) {
+            bad(file, `${label} must write out its hour (triggerAtHour 0 to 23)`);
+          }
+          if (r.triggerAtMinute !== undefined && (!Number.isInteger(r.triggerAtMinute) || r.triggerAtMinute < 0 || r.triggerAtMinute > 59)) {
+            bad(file, `${label} triggerAtMinute must be 0 to 59`);
+          }
+        }
+      }
+
+      // A retried node is retried a bounded number of times, briefly: within n8n's own limits
+      // (5 tries, 5 s apart), so a run ends well inside its executionTimeout and alarms.
+      if (n.retryOnFail === true) {
+        if (!Number.isInteger(n.maxTries) || n.maxTries < 2 || n.maxTries > 5) bad(file, `${label} retries: maxTries must be 2 to 5`);
+        if (!Number.isInteger(n.waitBetweenTries) || n.waitBetweenTries < 0 || n.waitBetweenTries > 5000) {
+          bad(file, `${label} retries: waitBetweenTries must be 0 to 5000 ms`);
+        }
+      }
+
       if (n.type === 'n8n-nodes-base.errorTrigger' && w.id !== alarmId) bad(file, `${label}: only the alarm workflow may hold an Error Trigger`);
+    }
+
+    if (nodes.filter((n) => n?.type === 'n8n-nodes-base.scheduleTrigger').length > 1) {
+      bad(file, 'holds more than one Schedule Trigger: one schedule per workflow');
     }
 
     // Connections name real nodes.

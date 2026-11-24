@@ -20,6 +20,7 @@ function real() {
 
 const FRANCHISE = 'n8n/workflows/hd-franchise-application-submitted.json';
 const ALARM = 'n8n/workflows/alarm-on-failure.json';
+const MORNING = 'n8n/workflows/hd-morning-summary.json';
 const wf = (input, file) => input.workflows.find((w) => w.file === file).json;
 const node = (input, file, type) => wf(input, file).nodes.find((n) => n.type === type);
 const whys = (input) => checkN8n(input).map((v) => `${v.file}: ${v.why}`);
@@ -30,7 +31,7 @@ describe('the repository n8n/', () => {
   });
 
   it('reads the node allowlist from the image', () => {
-    expect(nodesInclude(real().dockerfile)).toEqual(['n8n-nodes-base.webhook', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.errorTrigger']);
+    expect(nodesInclude(real().dockerfile)).toEqual(['n8n-nodes-base.webhook', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.scheduleTrigger', 'n8n-nodes-base.errorTrigger']);
     for (const [key, value] of Object.entries(REQUIRED_ENV)) expect(imageEnv(real().dockerfile)[key]).toBe(value);
     expect(nodesInclude('FROM x')).toBeNull();
     expect(nodesInclude("ENV NODES_INCLUDE='[not json'")).toBeNull();
@@ -129,6 +130,19 @@ describe('each rule bites', () => {
     ['an extra SSRF key', (i) => (i.dockerfile += '\nENV N8N_SSRF_ALLOWED_IP_RANGES=10.0.0.0/8\n'), 'widens the SSRF guard'],
     ['a loaded node no workflow uses', (i) => (i.dockerfile = i.dockerfile.replace('"n8n-nodes-base.errorTrigger"]', '"n8n-nodes-base.errorTrigger","n8n-nodes-base.set"]')), 'which no workflow uses'],
     ['a workflow that is not JSON', (i) => (i.workflows[0].json = 'Unexpected token'), 'is not JSON'],
+    ['a schedule faster than daily', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].field = 'minutes'), 'at most once a day'],
+    ['a schedule without its hour', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour, 'write out its hour'],
+    ['a schedule with two rules', (i) => node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval.push({ field: 'days', triggerAtHour: 19 }), 'exactly one schedule rule'],
+    ['a morning summary without WhatsApp', (i) => (i.summaries[MORNING] = i.summaries[MORNING].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
+    ['a schedule rule without its field', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].field, 'not unset'],
+    ['a cron schedule', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval = [{ field: 'cronExpression', expression: '* * * * *' }]), 'not cronExpression'],
+    ['an hour past 23', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour = 24), 'write out its hour'],
+    ['a minute past 59', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtMinute = 60), 'triggerAtMinute must be 0 to 59'],
+    ['a misspelt schedule key', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHours = 7), 'sets triggerAtHours'],
+    ['a zero day interval', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].daysInterval = 0), 'daysInterval must be a whole number from 1'],
+    ['two schedules in one workflow', (i) => wf(i, MORNING).nodes.push({ ...structuredClone(node(i, MORNING, 'n8n-nodes-base.scheduleTrigger')), id: '0b9f6f8e-3c4a-4d4e-9d1b-1a2b3c4d5e6f', name: 'Lagi' }), 'more than one Schedule Trigger'],
+    ['endless retries', (i) => (wf(i, MORNING).nodes[2].maxTries = 50), 'maxTries must be 2 to 5'],
+    ['a long wait between retries', (i) => (wf(i, MORNING).nodes[2].waitBetweenTries = 60000), 'waitBetweenTries must be 0 to 5000 ms'],
   ];
 
   it.each(cases)('%s', (_name, breakIt, expected) => {

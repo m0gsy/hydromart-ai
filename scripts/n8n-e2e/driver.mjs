@@ -5,6 +5,8 @@
 //
 // and the failure path: a notification that fails makes the workflow fail, n8n's alarm workflow
 // reports to the AI web, and the AI web posts the alarm to the alert webhook (the mock again).
+// Then AI-9's scheduled morning summary (every minute in the test copy, rewrite.mjs): a machine
+// token, then one call carrying only the WIB date.
 //
 // Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL. Exit 0 when every check held.
 import { createHmac, randomUUID } from 'node:crypto';
@@ -81,6 +83,17 @@ await sleep(5000);
 check((await calls()).notifications.filter((n) => n.body.eventId === ok.eventId).length === 1, 'a repeat is not sent again');
 
 check((await deliver(application('Bekasi'), { secret: 'x'.repeat(40) })) === 401, 'a wrong signature is refused (401)');
+
+// AI-9: hydromart-digital counts each person's queue and sends; n8n sends the day and nothing else.
+const wibDate = (at) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(at);
+const summoned = await waitFor('the morning summary', (c) => c.morningSummaries.length > 0, 150_000);
+const morning = summoned.morningSummaries.at(-1);
+check(
+  [wibDate(new Date()), wibDate(new Date(Date.now() - 180_000))].includes(morning.body?.date) &&
+    JSON.stringify(morning.body) === JSON.stringify({ eventId: `morning-summary:${morning.body.date}`, date: morning.body.date }),
+  `n8n asked for the morning summary of today in WIB and sent nothing else: ${JSON.stringify(morning.body)}`,
+);
+check(morning.workflow === 'hd-morning-summary', 'the morning summary named its workflow in X-Workflow');
 
 // Only an alarm that arrives after this delivery counts. The AI web holds one alarm per workflow
 // per 10 minutes, so on a fresh stack (CI) this is the first one; run again within 10 minutes and

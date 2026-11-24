@@ -227,12 +227,16 @@ jobs:
           docker exec n8n n8n export:nodes --output=/tmp/nodes.json > /dev/null
           loaded=" $(docker exec n8n node -e 'console.log([...new Set(JSON.parse(require("fs").readFileSync("/tmp/nodes.json", "utf8")).map((n) => n.name))].sort().join(" "))') "
           echo "nodes loaded:$loaded"
-          for t in n8n-nodes-base.webhook n8n-nodes-base.httpRequest n8n-nodes-base.errorTrigger; do
+          for t in n8n-nodes-base.webhook n8n-nodes-base.httpRequest n8n-nodes-base.scheduleTrigger n8n-nodes-base.errorTrigger; do
             case "$loaded" in *" $t "*) ;; *) echo "not loaded: $t"; exit 1 ;; esac
           done
           for t in n8n-nodes-base.code n8n-nodes-base.executeCommand n8n-nodes-base.ssh n8n-nodes-base.readWriteFile; do
             case "$loaded" in *" $t "*) echo "loaded, and must not be: $t"; exit 1 ;; esac
           done
+          # AI-9: the copy fires every minute, so the schedule the server runs is held to the
+          # Schedule Trigger this image loads instead (a key n8n does not read would be dropped).
+          docker exec n8n cat /tmp/nodes.json > /tmp/nodes.json
+          node scripts/n8n-e2e/node-params.mjs /tmp/nodes.json n8n/workflows
           if ! AIWEB_URL=http://localhost:3000 MOCK_URL=http://localhost:9911 HD_EVENT_SECRET="$E2E_HD_EVENT_SECRET" \
             node scripts/n8n-e2e/driver.mjs; then
             docker logs --tail 80 n8n; docker logs --tail 80 ai; cat /tmp/mock.log; exit 1

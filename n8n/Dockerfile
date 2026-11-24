@@ -27,7 +27,7 @@ FROM n8nio/n8n:2.48.8@sha256:e0df076a41076127d5f765e05acb8ba746bddff86442a92269c
 #    within about 74. Such a run holds the webhook's headers (the shared token), the machine
 #    token a node received (15 minutes valid) and the event's city and province: they sit in
 #    n8n's database, and in a nightly dump taken meanwhile, that long. CI checks both rules.
-ENV NODES_INCLUDE='["n8n-nodes-base.webhook","n8n-nodes-base.httpRequest","n8n-nodes-base.errorTrigger"]' \
+ENV NODES_INCLUDE='["n8n-nodes-base.webhook","n8n-nodes-base.httpRequest","n8n-nodes-base.scheduleTrigger","n8n-nodes-base.errorTrigger"]' \
     N8N_PUBLIC_API_DISABLED=true \
     N8N_PUBLIC_API_SWAGGERUI_DISABLED=true \
     N8N_COMMUNITY_PACKAGES_ENABLED=false \
