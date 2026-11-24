@@ -129,7 +129,9 @@ section 4: n8n has no public route).
   channels as bullets under "Kanal" (`- Lonceng + push`, `- Email`, `- WhatsApp`):
   every staff notification from n8n goes out by bell + push, email and WhatsApp (owner rule,
   24 Nov 2026; WhatsApp once Meta's number and templates are ready), all sent by
-  hydromart-digital from that one call.
+  hydromart-digital from that one call. A Schedule Trigger fires at most once a day, at a
+  written-out hour on the workflow's WIB clock (AI-9's morning summary, 07.00 WIB: n8n sends
+  only the day; hydromart-digital counts each person's waiting approvals and sends them).
 - `n8n/bin/setup.mjs`: a one-shot run of the image while n8n is stopped. It stores the
   credentials from its environment (`N8N_SETUP_AIWEB_TOKEN`, `N8N_SETUP_MACHINE_ACCOUNT_ID`,
   `N8N_SETUP_MACHINE_SECRET`; n8n encrypts them), unpublishes everything, imports the workflows

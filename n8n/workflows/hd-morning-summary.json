@@ -1,0 +1,94 @@
+{
+  "id": "hdmorningsummary",
+  "name": "Ringkasan pagi: persetujuan yang menunggu Direksi",
+  "nodes": [
+    {
+      "id": "52af9a35-f45a-4c2e-87d7-76fd0816387b",
+      "name": "Setiap pagi 07.00 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "days", "daysInterval": 1, "triggerAtHour": 7, "triggerAtMinute": 0 }]
+        }
+      }
+    },
+    {
+      "id": "e0c64be3-d43a-4871-af7d-8e4b75d222a0",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [260, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": { "id": "hdmachine0000001", "name": "hydromart-digital (akun mesin n8n)" }
+      }
+    },
+    {
+      "id": "32885879-5a28-491a-9756-2549877b85f8",
+      "name": "Minta hydromart mengirim ringkasan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [520, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/morning-summary",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $json.accessToken }}" },
+            { "name": "X-Workflow", "value": "hd-morning-summary" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'morning-summary:' + $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd'), date: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap pagi 07.00 WIB": {
+      "main": [[{ "node": "Token akun mesin", "type": "main", "index": 0 }]]
+    },
+    "Token akun mesin": {
+      "main": [[{ "node": "Minta hydromart mengirim ringkasan", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 180,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

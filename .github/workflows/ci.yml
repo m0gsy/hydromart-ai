@@ -227,7 +227,7 @@ jobs:
           docker exec n8n n8n export:nodes --output=/tmp/nodes.json > /dev/null
           loaded=" $(docker exec n8n node -e 'console.log([...new Set(JSON.parse(require("fs").readFileSync("/tmp/nodes.json", "utf8")).map((n) => n.name))].sort().join(" "))') "
           echo "nodes loaded:$loaded"
-          for t in n8n-nodes-base.webhook n8n-nodes-base.httpRequest n8n-nodes-base.errorTrigger; do
+          for t in n8n-nodes-base.webhook n8n-nodes-base.httpRequest n8n-nodes-base.scheduleTrigger n8n-nodes-base.errorTrigger; do
             case "$loaded" in *" $t "*) ;; *) echo "not loaded: $t"; exit 1 ;; esac
           done
           for t in n8n-nodes-base.code n8n-nodes-base.executeCommand n8n-nodes-base.ssh n8n-nodes-base.readWriteFile; do

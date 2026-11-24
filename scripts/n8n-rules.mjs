@@ -327,6 +327,22 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         }
       }
 
+      // A schedule (AI-9's morning summary) fires at a written-out hour, on the workflow's WIB
+      // clock, at most once a day: a faster one would call hydromart over and over for a
+      // notification it files once a day, and a computed one cannot be read here.
+      if (n.type === 'n8n-nodes-base.scheduleTrigger') {
+        const intervals = Array.isArray(p.rule?.interval) ? p.rule.interval : [];
+        if (intervals.length !== 1) bad(file, `${label} must hold exactly one schedule rule`);
+        for (const r of intervals) {
+          if (!['days', 'weeks', 'months'].includes(r?.field)) {
+            bad(file, `${label} may fire at most once a day (field days, weeks or months), not ${r?.field ?? 'unset'}`);
+          }
+          if (!Number.isInteger(r?.triggerAtHour) || r.triggerAtHour < 0 || r.triggerAtHour > 23) {
+            bad(file, `${label} must write out its hour (triggerAtHour 0 to 23)`);
+          }
+        }
+      }
+
       if (n.type === 'n8n-nodes-base.errorTrigger' && w.id !== alarmId) bad(file, `${label}: only the alarm workflow may hold an Error Trigger`);
     }
 
