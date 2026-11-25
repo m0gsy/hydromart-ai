@@ -21,6 +21,7 @@ function real() {
 const FRANCHISE = 'n8n/workflows/hd-franchise-application-submitted.json';
 const ALARM = 'n8n/workflows/alarm-on-failure.json';
 const MORNING = 'n8n/workflows/hd-morning-summary.json';
+const ACCESS = 'n8n/workflows/ai-access-request.json';
 const wf = (input, file) => input.workflows.find((w) => w.file === file).json;
 const node = (input, file, type) => wf(input, file).nodes.find((n) => n.type === type);
 const whys = (input) => checkN8n(input).map((v) => `${v.file}: ${v.why}`);
@@ -134,6 +135,7 @@ describe('each rule bites', () => {
     ['a schedule without its hour', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour, 'write out its hour'],
     ['a schedule with two rules', (i) => node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval.push({ field: 'days', triggerAtHour: 19 }), 'exactly one schedule rule'],
     ['a morning summary without WhatsApp', (i) => (i.summaries[MORNING] = i.summaries[MORNING].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
+    ['an access request without WhatsApp', (i) => (i.summaries[ACCESS] = i.summaries[ACCESS].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
     ['a schedule rule without its field', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].field, 'not unset'],
     ['a cron schedule', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval = [{ field: 'cronExpression', expression: '* * * * *' }]), 'not cronExpression'],
     ['an hour past 23', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour = 24), 'write out its hour'],

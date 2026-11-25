@@ -45,7 +45,7 @@ describe('answerView: the seven states', () => {
 
   it('403 is denied with the role and a request link', () => {
     const v = answerView({ kind: 'denied' }, ctx);
-    expect(v.status).toMatchObject({ state: 'denied', role: 'HEAD_OFFICE', requestHref: '/minta-akses?untuk=omzet' });
+    expect(v.status).toMatchObject({ state: 'denied', role: 'HEAD_OFFICE', requestHref: '/minta-akses?untuk=money' });
   });
 
   it('an API in trouble with nothing remembered is empty and says it is not zero', () => {

@@ -7,6 +7,8 @@
  * Fields this code does not know are ignored, as the contract asks of receivers.
  */
 
+import { GROUPS } from '@/lib/access-request/target';
+
 /** One event's envelope, as recorded at the ingress. Its `data` is read, never stored whole. */
 export type HdEnvelope = {
   /** The delivery id: one per receiver endpoint, the same on its retries and replays. */
@@ -19,7 +21,7 @@ export type HdEnvelope = {
 
 export type ParsedDelivery =
   /** A workflow takes it: recorded PENDING with exactly `payload`, which is what n8n gets. */
-  | { kind: 'known'; envelope: HdEnvelope; payload: Record<string, string> }
+  | { kind: 'known'; envelope: HdEnvelope; payload: Record<string, string | string[]> }
   /** A well-formed envelope no workflow takes (`unknownEvent`), or whose data breaks the
    * contract: recorded IGNORED with no data at all (so a replay is still a repeat) and answered
    * 2xx. */
@@ -32,7 +34,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // RFC 3339 as the producer writes it (toISOString), with or without fractions, Z or an offset.
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
 
-type Reader = (data: Record<string, unknown>, eventId: string) => Record<string, string> | string;
+type Reader = (data: Record<string, unknown>, eventId: string) => Record<string, string | string[]> | string;
 
 /**
  * Text as hydromart-digital's notification route takes it (its contracts/ai-v1/
@@ -68,6 +70,24 @@ const READERS: Record<string, Reader> = {
     if (!cleanCity) return 'city has nothing visible';
     if (!cleanProvince) return 'province has nothing visible';
     return { applicationId: applicationId.toLowerCase(), city: cleanCity, province: cleanProvince };
+  },
+  // Raised by this app itself (src/lib/access-request/request.ts), not by hydromart-digital: ids
+  // only, and what the route hydromart-digital offers takes.
+  'ai.access_requested': (data, eventId) => {
+    const { requesterAccountId, legalEntityIds, group } = data;
+    if (typeof requesterAccountId !== 'string' || !UUID.test(requesterAccountId)) return 'requesterAccountId is not a UUID';
+    if (!/^ai-access-request:[0-9a-f-]{36}$/i.test(eventId) || !UUID.test(eventId.slice('ai-access-request:'.length))) {
+      return 'eventId does not name a request';
+    }
+    const payload: Record<string, string | string[]> = { requesterAccountId: requesterAccountId.toLowerCase() };
+    if (typeof group === 'string' && Object.hasOwn(GROUPS, group)) payload.group = group;
+    if (Array.isArray(legalEntityIds) && legalEntityIds.length > 0) {
+      const ids = legalEntityIds.map((id) => (typeof id === 'string' && UUID.test(id) ? id.toLowerCase() : null));
+      if (ids.length > 20 || ids.includes(null) || new Set(ids).size !== ids.length) return 'legalEntityIds are not 1 to 20 distinct UUIDs';
+      payload.legalEntityIds = ids as string[];
+    }
+    if (!payload.group && !payload.legalEntityIds) return 'asks for neither a group nor a legal entity';
+    return payload;
   },
 };
 

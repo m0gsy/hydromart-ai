@@ -1,23 +1,44 @@
 import type { Metadata } from 'next';
 
 import { Link } from '@/components/ui';
+import { MAX_REASON } from '@/lib/access-request/request';
+import { describeTarget, parseTarget, targetParam } from '@/lib/access-request/target';
 import { requireSession } from '@/lib/auth/session';
+
+import { submitRequest } from './actions';
+import { RequestForm } from './request-form';
 
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = { title: 'Minta akses' };
 
-/** AI-7b placeholder: the request form and its storage are the next PR. */
-export default async function MintaAksesPage() {
-  const session = await requireSession('/minta-akses');
+/**
+ * AI-7d: where a denied state's "Minta akses" leads (`?untuk=` one data group, or the ids of
+ * legal entities). Nothing is asked for here that the link did not name.
+ */
+export default async function MintaAksesPage({ searchParams }: { searchParams?: Promise<{ untuk?: string | string[] }> }) {
+  // The query is read first only so a sign-in that runs out comes back to this very request.
+  const untuk = (await searchParams)?.untuk;
+  const session = await requireSession(typeof untuk === 'string' ? `/minta-akses?${new URLSearchParams({ untuk })}` : '/minta-akses');
+  const target = parseTarget(untuk);
   return (
     <main className="mx-auto max-w-2xl px-5 py-7">
       <p className="type-kicker text-label">Minta akses</p>
-      <h1 className="type-display mt-2">Permintaan akses belum bisa dikirim dari sini.</h1>
-      <p className="mt-4 text-text-2">
-        Alur permintaan akses menyusul di pembaruan berikutnya. Sementara itu, hubungi pemilik datanya langsung. Peran Anda saat ini:{' '}
-        {session.role}.
-      </p>
+      {target ? (
+        <>
+          <h1 className="type-display mt-2">Minta akses ke {describeTarget(target)}.</h1>
+          <p className="mt-4 text-text-2">
+            Peran Anda saat ini, {session.role}, belum boleh membaca ini. Permintaan dikirim sebagai notifikasi ke orang yang
+            bisa memberi akses. Satu permintaan yang sama hanya bisa dikirim sekali sehari, dan paling banyak 3 permintaan per jam.
+          </p>
+          <RequestForm action={submitRequest} untuk={targetParam(target)} maxReason={MAX_REASON} />
+        </>
+      ) : (
+        <>
+          <h1 className="type-display mt-2">Permintaan tidak dikenali.</h1>
+          <p className="mt-4 text-text-2">Buka lagi dari tombol Minta akses di data yang tertutup untuk Anda.</p>
+        </>
+      )}
       <div className="mt-6">
         <Link variant="action" href="/">
           Kembali ke Ringkasan

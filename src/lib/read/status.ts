@@ -36,7 +36,19 @@ export const TROUBLE_TEXT: Record<Trouble, string> = {
   jawaban: 'menjawab dengan bentuk yang tidak terbaca',
 };
 
-export const requestHref = (asking: string) => `/minta-akses?${new URLSearchParams({ untuk: asking })}`;
+/**
+ * The data group "Minta akses" asks for, from what the screen was reading (AI-7d: the form takes
+ * one of hydromart-digital's nine group names, not a sentence). Money and orders are money;
+ * anything this does not recognise is the depot scope, which every read needs.
+ */
+export function groupFor(asking: string): string {
+  if (/omzet|pesanan|laba|biaya/i.test(asking)) return 'money';
+  if (/galon/i.test(asking)) return 'gallons';
+  if (/pelanggan/i.test(asking)) return 'customers';
+  return 'scope';
+}
+
+export const requestHref = (asking: string) => `/minta-akses?${new URLSearchParams({ untuk: groupFor(asking) })}`;
 
 export const staleLabel = (readAt: number, now: number) => `Basi: data per ${wibClock(readAt)}, ${span(now - readAt)}`;
 

@@ -64,7 +64,7 @@ type Claimed = {
   event_id: string;
   event: string;
   occurred_at: Date;
-  data: Record<string, string>;
+  data: Record<string, string | string[]>;
 };
 
 export type ForwardDeps = {

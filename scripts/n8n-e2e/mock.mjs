@@ -6,6 +6,9 @@
 //                                          the notification route; city "GAGAL" answers 500
 //   POST /crm/api/v1/notifications/external/morning-summary
 //                                          AI-9's trigger, as crm-service answers it
+//   POST /crm/api/v1/notifications/external/ai-access-requested
+//                                          AI-7d's trigger as crm-service takes it: ids only, and the
+//                                          first try of each eventId answers 503 (the retry path)
 //   POST /alert                            the alert webhook the AI web posts to
 //   GET  /calls                            what arrived, for the driver to check
 //
@@ -15,7 +18,7 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, accessRequests: [], accessAttempts: [], alerts: [] };
 
 function readJson(req) {
   return new Promise((resolve) => {
@@ -69,6 +72,27 @@ createServer(async (req, res) => {
     }
     calls.morningSummaries.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { date: body.date, recipients: 1, notified: 1, nothingWaiting: 0, whatsapp: 'pending' });
+  }
+  if (req.method === 'POST' && req.url === '/crm/api/v1/notifications/external/ai-access-requested') {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    // As crm-service: only these fields (a name or a sentence is a 400), and the first try of an
+    // eventId is a 503, so the driver sees the same event retried and completed.
+    const known = ['eventId', 'requesterAccountId', 'legalEntityIds', 'group'];
+    if (!body || Object.keys(body).some((k) => !known.includes(k)) || !/^ai-access-request:/.test(String(body.eventId))) {
+      calls.accessAttempts.push({ eventId: body?.eventId ?? null, status: 400 });
+      return send(res, 400, { message: 'VALIDATION_ERROR' });
+    }
+    const tries = calls.accessAttempts.filter((a) => a.eventId === body.eventId).length;
+    if (tries === 0) {
+      calls.accessAttempts.push({ eventId: body.eventId, status: 503 });
+      return send(res, 503, { message: 'simulated outage' });
+    }
+    calls.accessAttempts.push({ eventId: body.eventId, status: 200 });
+    calls.accessRequests.push({ workflow: req.headers['x-workflow'] ?? null, body });
+    return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
   }
   if (req.method === 'POST' && req.url === '/alert') {
     calls.alerts.push(body);

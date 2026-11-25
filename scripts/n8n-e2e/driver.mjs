@@ -8,7 +8,11 @@
 // Then AI-9's scheduled morning summary (every minute in the test copy, rewrite.mjs): a machine
 // token, then one call carrying only the WIB date.
 //
-// Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL. Exit 0 when every check held.
+// AI-7d: an access request the AI web raised itself (CI writes the row and its event into the
+// database before this runs): n8n sends the ids only, retries after a 503 and finishes on the 200.
+//
+// Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL, and for the access request ACCESS_EVENT_ID,
+// ACCESS_REQUESTER_ID, ACCESS_REASON_MARK (the text of the reason, which must never travel). Exit 0 when every check held.
 import { createHmac, randomUUID } from 'node:crypto';
 
 const AIWEB = process.env.AIWEB_URL || 'http://localhost:3000';
@@ -84,6 +88,24 @@ check((await calls()).notifications.filter((n) => n.body.eventId === ok.eventId)
 
 check((await deliver(application('Bekasi'), { secret: 'x'.repeat(40) })) === 401, 'a wrong signature is refused (401)');
 
+// AI-7d: the access request. The mock answers the first try 503, so the AI web's forwarder retries
+// the same event (30 s later) and the second run ends well.
+const ACCESS_EVENT = process.env.ACCESS_EVENT_ID;
+if (!ACCESS_EVENT) throw new Error('ACCESS_EVENT_ID is not set');
+const requested = await waitFor('the access request', (c) => c.accessRequests.some((r) => r.body.eventId === ACCESS_EVENT), 180_000);
+const access = requested.accessRequests.find((r) => r.body.eventId === ACCESS_EVENT);
+check(
+  JSON.stringify(access.body) ===
+    JSON.stringify({ eventId: ACCESS_EVENT, requesterAccountId: process.env.ACCESS_REQUESTER_ID, group: 'money' }),
+  `n8n sent the access request with ids only: ${JSON.stringify(access.body)}`,
+);
+check(!JSON.stringify(requested).includes(process.env.ACCESS_REASON_MARK ?? 'no-mark'), 'the reason a person typed never reached hydromart');
+check(access.workflow === 'hd-ai-access-requested', 'the access request named its workflow in X-Workflow');
+check(
+  JSON.stringify(requested.accessAttempts.filter((a) => a.eventId === ACCESS_EVENT).map((a) => a.status)) === '[503,200]',
+  'a 503 was retried with the same eventId and then went through (200)',
+);
+
 // AI-9: hydromart-digital counts each person's queue and sends; n8n sends the day and nothing else.
 const wibDate = (at) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(at);
 const summoned = await waitFor('the morning summary', (c) => c.morningSummaries.length > 0, 150_000);
@@ -101,8 +123,8 @@ check(morning.workflow === 'hd-morning-summary', 'the morning summary named its 
 const before = (await calls()).alerts.length;
 const failing = application('GAGAL');
 check((await deliver(failing)) === 204, 'an event whose notification will fail is still taken (204)');
-const alarmed = await waitFor('the alarm', (c) => c.alerts.slice(before).some((a) => String(a?.text).includes('failed')));
-const alarm = alarmed.alerts.slice(before).find((a) => String(a?.text).includes('failed'));
+const alarmed = await waitFor('the alarm', (c) => c.alerts.slice(before).some((a) => String(a?.text).includes('failed') && String(a?.text).includes('Lamaran waralaba baru')));
+const alarm = alarmed.alerts.slice(before).find((a) => String(a?.text).includes('failed') && String(a?.text).includes('Lamaran waralaba baru'));
 check(String(alarm.text).includes('Lamaran waralaba baru'), `the alarm names the workflow: ${alarm.text}`);
 check(alarm.text === alarm.content, 'the alarm carries the same text for Slack and Discord');
 

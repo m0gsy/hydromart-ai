@@ -17,7 +17,6 @@ vi.mock('next/navigation', () => ({
 
 import { DepotBody } from './depot/[id]/depot-body';
 import { LigaBody } from './liga/liga-body';
-import MintaAksesPage from './minta-akses/page';
 import HomePage from './page';
 import DepotPage from './depot/[id]/page';
 import LigaPage from './liga/page';
@@ -304,11 +303,6 @@ describe('the other two pages', () => {
     log.mockRestore();
   });
 
-  it('Minta akses says the request flow comes next, and stores nothing', async () => {
-    serve({});
-    expect(await html(MintaAksesPage())).toContain('Alur permintaan akses menyusul');
-    expect(calls).toHaveLength(0);
-  });
 
   it('while loading, a still frame says so (the Memuat state)', async () => {
     const text = await html(LoadingFrame());
