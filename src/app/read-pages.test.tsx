@@ -311,7 +311,8 @@ describe('Liga', () => {
 
   it('a remembered target answer for the running month does not drive the pace: usual, and the notice', async () => {
     healthy(withTargets({ [D1]: 29 }));
-    await html(LigaPageBody());
+    // The first load drives the pace; with the guard removed the replayed answer would too (checked by hand: this test fails then).
+    expect(await html(LigaPageBody())).toContain('dari target (laju; 29% dari target bulan ini)');
     healthy({ [T]: () => ({ status: 503, body: {} }) });
     const text = await html(LigaPageBody());
     expect(text).toContain('Target bulan ini belum bisa dibaca, jadi semua depot dibandingkan dengan biasanya.');
