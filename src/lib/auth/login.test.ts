@@ -84,7 +84,7 @@ describe('sameText', () => {
 
 describe('cookies', () => {
   it('carry __Host- and Secure over https, and are HttpOnly and SameSite=Lax at path / either way', () => {
-    expect(cookieNames(true)).toEqual({ login: '__Host-hm_ai_login', session: '__Host-hm_ai_session', ticket: '__Host-hm_ai_ticket' });
+    expect(cookieNames(true)).toEqual({ login: '__Host-hm_ai_login', session: '__Host-hm_ai_session', ticket: '__Host-hm_ai_ticket', reauth: '__Host-hm_ai_reauth' });
     expect(cookieNames(false).session).toBe('hm_ai_session');
     expect(cookieOptions(true, 900)).toEqual({ httpOnly: true, secure: true, sameSite: 'lax', path: '/', maxAge: 900 });
     expect(cookieOptions(false, 0)).toMatchObject({ secure: false, maxAge: 0 });

@@ -9,17 +9,17 @@
 // - Disembunyikan (hidden): the data exists but is closed to this role for privacy.
 // - Ditolak (denied): this role has no access; there is a button to ask for it.
 import { ClockIcon, CheckIcon, EyeOffIcon, LockIcon, PauseIcon } from './icons';
-import { Button } from './ui';
+import { Button, Link } from './ui';
 
 export type DataStatus =
   | { state: 'normal' }
   | { state: 'loading'; label: string; sources?: string }
   | { state: 'empty'; title?: string; reason: React.ReactNode }
-  | { state: 'stale'; label: string; action?: string }
+  | { state: 'stale'; label: string; action?: string; /** Where "Muat ulang" goes: the page itself. */ href?: string }
   | { state: 'partial'; label: string }
   /** `partial`: only some fields are closed; the component shows the rest with those masked. */
   | { state: 'hidden'; title?: string; reason?: React.ReactNode; partial?: boolean }
-  | { state: 'denied'; role: string; title?: string; reason: React.ReactNode };
+  | { state: 'denied'; role: string; title?: string; reason: React.ReactNode; /** Where "Minta akses" goes; without it the kit shows a button only. */ requestHref?: string };
 
 export const NORMAL: DataStatus = { state: 'normal' };
 
@@ -122,13 +122,19 @@ export function HiddenNote({ title = 'Disembunyikan demi privasi', children }: {
   );
 }
 
-export function DeniedNote({ title, children }: { title: string; children: React.ReactNode }) {
+export function DeniedNote({ title, children, requestHref }: { title: string; children: React.ReactNode; requestHref?: string }) {
   return (
     <Note title={title} icon={<LockIcon />} look="border-dashed border-ink">
       {children}
       {/* The request is recorded and sent by the PR that owns the data; here it is the button. */}
       <div className="mt-4">
-        <Button variant="secondary">Minta akses</Button>
+        {requestHref ? (
+          <Link variant="action" arrow href={requestHref}>
+            Minta akses
+          </Link>
+        ) : (
+          <Button variant="secondary">Minta akses</Button>
+        )}
       </div>
     </Note>
   );
@@ -164,7 +170,11 @@ export function DataState({ status, children }: { status: DataStatus; children?:
           {children}
           {/* Fetching again is the page's job (a refresh); the kit shows where it sits. */}
           <div>
-            <Button variant="link">{status.action ?? 'Muat ulang'}</Button>
+            {status.href ? (
+              <Link href={status.href}>{status.action ?? 'Muat ulang'}</Link>
+            ) : (
+              <Button variant="link">{status.action ?? 'Muat ulang'}</Button>
+            )}
           </div>
         </div>
       );
@@ -185,6 +195,10 @@ export function DataState({ status, children }: { status: DataStatus; children?:
         </div>
       );
     case 'denied':
-      return <DeniedNote title={status.title ?? `Akses ditolak untuk peran ${status.role}`}>{status.reason}</DeniedNote>;
+      return (
+        <DeniedNote title={status.title ?? `Akses ditolak untuk peran ${status.role}`} requestHref={status.requestHref}>
+          {status.reason}
+        </DeniedNote>
+      );
   }
 }

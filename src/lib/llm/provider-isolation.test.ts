@@ -97,6 +97,7 @@ describe('the guard is the only way to a vendor', () => {
       'src/lib/llm/provider-isolation.test.ts',
       'src/app/masuk/kode/code-step.test.ts',
       'src/app/masuk/sign-in.test.ts',
+      'src/app/read-pages.test.tsx',
     ]);
     expect(sources.filter((s) => replaces.test(s.text) && !allowed.has(s.path)).map((s) => s.path)).toEqual([]);
   });

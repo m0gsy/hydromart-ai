@@ -174,6 +174,8 @@ export async function completeSignIn(
     console.warn(`sign-in: the token from handoff/token does not verify (${reason})`);
     return { location: failPath(reason, login.n), cookies: [spent] };
   }
+  // The 401 guard (hm_ai_reauth) is left to run out its minute: clearing it here would let a
+  // token the read API keeps refusing go round the sign-in for ever.
   const cookies: CookieWrite[] = [spent, { name: names.session, value: result.accessToken, maxAge: result.expiresIn }];
   // The ticket spares the authenticator step for 12 hours, in this browser only: kept beside
   // the session rather than per person on this server, so another browser of the same person

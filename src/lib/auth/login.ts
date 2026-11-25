@@ -91,10 +91,13 @@ export function safeNext(raw: string | null | undefined): string {
   return path.length > MAX_NEXT ? '/' : path;
 }
 
-/** The three cookies. Over https they carry __Host-: Secure, Path=/, and no other site may set them. */
-export function cookieNames(secure: boolean): { login: string; session: string; ticket: string } {
+/** How long a refused token may not start another sign-in (the read API answered 401 once). */
+export const REAUTH_MAX_AGE = 60;
+
+/** The cookies. Over https they carry __Host-: Secure, Path=/, and no other site may set them. */
+export function cookieNames(secure: boolean): { login: string; session: string; ticket: string; reauth: string } {
   const name = (base: string) => (secure ? `__Host-${base}` : base);
-  return { login: name('hm_ai_login'), session: name('hm_ai_session'), ticket: name('hm_ai_ticket') };
+  return { login: name('hm_ai_login'), session: name('hm_ai_session'), ticket: name('hm_ai_ticket'), reauth: name('hm_ai_reauth') };
 }
 
 /**

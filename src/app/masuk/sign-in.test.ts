@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as signOut } from '@/app/api/keluar/route';
 import { GET as callback } from '@/app/masuk/callback/route';
 import { GET as start } from '@/app/masuk/route';
+import { GET as again } from '@/app/masuk/ulang/route';
 import { decodeLogin, encodeLogin, newPkce } from '@/lib/auth/login';
 import { fakeFetch, testSigner } from '@/lib/auth/test-tokens';
 
@@ -143,5 +144,57 @@ describe('POST /api/keluar', () => {
     );
     expect(res.status).toBe(403);
     expect(res.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe('GET /masuk/ulang (the read API refused a token that verified here)', () => {
+  it('the first time signs in again and leaves a one-minute HttpOnly mark; the second goes to the failure page', async () => {
+    const first = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`));
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toBe('/masuk?next=%2Fliga');
+    const line = setCookies(first)['__Host-hm_ai_reauth'];
+    expect(line?.split('; ')).toEqual(expect.arrayContaining(['Max-Age=60', 'HttpOnly', 'Secure', 'Path=/']));
+
+    const second = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`, { headers: { cookie: '__Host-hm_ai_reauth=1' } }));
+    expect(second.headers.get('location')).toBe('/masuk/gagal?alasan=mati&next=%2Fliga');
+    expect(setCookies(second)['__Host-hm_ai_reauth']).toBeUndefined();
+  });
+
+  it('holds across a successful sign-in: 401, sign-in, 401 again inside the minute fails; after the minute it signs in again', async () => {
+    const { verifier, state } = newPkce();
+    const code = newPkce().state;
+    // 1. the first 401: the mark is set and the browser goes to sign in
+    const first = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`));
+    expect(first.headers.get('location')).toBe('/masuk?next=%2Fliga');
+    // 2. the sign-in succeeds (the browser still holds the mark) and must not clear it
+    const login = encodeLogin({ v: verifier, s: state, n: '/liga' });
+    const back = await callback(
+      new NextRequest(`${AI}/masuk/callback?${new URLSearchParams({ code, state })}`, {
+        headers: { cookie: `__Host-hm_ai_login=${login}; __Host-hm_ai_reauth=1` },
+      }),
+    );
+    expect(setCookies(back)['__Host-hm_ai_session']).toBeDefined();
+    expect(setCookies(back)['__Host-hm_ai_reauth']).toBeUndefined();
+    // 3. the API refuses the new token too, inside the minute: the failure page, not another round
+    const second = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`, { headers: { cookie: '__Host-hm_ai_reauth=1' } }));
+    expect(second.headers.get('location')).toBe('/masuk/gagal?alasan=mati&next=%2Fliga');
+    // 4. a minute later the mark is gone, so a new 401 signs in again
+    const later = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`));
+    expect(later.headers.get('location')).toBe('/masuk?next=%2Fliga');
+  });
+
+  it('answers a router fetch plainly: no mark, no redirect, so the router falls back to a hard navigation', async () => {
+    for (const header of ['rsc', 'next-router-state-tree', 'next-router-prefetch']) {
+      const res = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`, { headers: { [header]: '1' } }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('location')).toBeNull();
+      expect(res.headers.get('content-type')).toBe('text/plain');
+      expect(res.headers.getSetCookie()).toEqual([]);
+    }
+  });
+
+  it('never sends the browser anywhere but a page of this app', async () => {
+    const res = await again(new NextRequest(`${AI}/masuk/ulang?next=https%3A%2F%2Fevil.example`));
+    expect(res.headers.get('location')).toBe('/masuk?next=%2F');
   });
 });

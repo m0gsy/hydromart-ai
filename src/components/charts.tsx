@@ -73,7 +73,16 @@ export type RankedItem = {
  * Ranked bars: name, bar, value, and a dashed line at the 100% target. `league` greys every bar
  * but the current one. Names sit above the bar, or beside it where there is room.
  */
-export function RankedBars({ items, league = false }: { items: RankedItem[]; league?: boolean }) {
+export function RankedBars({
+  items,
+  league = false,
+  line = 'target 100%',
+}: {
+  items: RankedItem[];
+  league?: boolean;
+  /** What the dashed 100% line stands for. */
+  line?: string;
+}) {
   const top = Math.max(100, ...items.map((i) => i.value));
   // The bar may use the row less the room its label needs.
   const at = (v: number) => `calc((100% - 3.5rem) * ${v / top})`;
@@ -100,7 +109,7 @@ export function RankedBars({ items, league = false }: { items: RankedItem[]; lea
       </ol>
       <p className="type-caption mt-2 flex items-center gap-2 text-label">
         <span aria-hidden="true" className="h-3 border-l-2 border-dashed border-ink" />
-        garis putus = target 100%
+        garis putus = {line}
       </p>
     </div>
   );
