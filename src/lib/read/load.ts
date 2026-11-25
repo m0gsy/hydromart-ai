@@ -127,7 +127,7 @@ export function readerFor(session: Session, fetchImpl?: typeof fetch): { reader:
   const cfg = authConfig();
   if (!cfg) redirect('/masuk/gagal?alasan=setelan');
   return {
-    reader: createReader({ apiUrl: cfg.apiUrl, token: session.token, account: `${session.sub}|${session.role}|${session.depotId ?? ''}`, fetchImpl }),
+    reader: createReader({ apiUrl: cfg.apiUrl, token: session.token, tokenId: session.exp, account: `${session.sub}|${session.role}|${session.depotId ?? ''}`, fetchImpl }),
     webOrigin: cfg.webOrigin,
   };
 }

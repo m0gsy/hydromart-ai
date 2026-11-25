@@ -160,6 +160,29 @@ describe('GET /masuk/ulang (the read API refused a token that verified here)', (
     expect(setCookies(second)['__Host-hm_ai_reauth']).toBeUndefined();
   });
 
+  it('holds across a successful sign-in: 401, sign-in, 401 again inside the minute fails; after the minute it signs in again', async () => {
+    const { verifier, state } = newPkce();
+    const code = newPkce().state;
+    // 1. the first 401: the mark is set and the browser goes to sign in
+    const first = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`));
+    expect(first.headers.get('location')).toBe('/masuk?next=%2Fliga');
+    // 2. the sign-in succeeds (the browser still holds the mark) and must not clear it
+    const login = encodeLogin({ v: verifier, s: state, n: '/liga' });
+    const back = await callback(
+      new NextRequest(`${AI}/masuk/callback?${new URLSearchParams({ code, state })}`, {
+        headers: { cookie: `__Host-hm_ai_login=${login}; __Host-hm_ai_reauth=1` },
+      }),
+    );
+    expect(setCookies(back)['__Host-hm_ai_session']).toBeDefined();
+    expect(setCookies(back)['__Host-hm_ai_reauth']).toBeUndefined();
+    // 3. the API refuses the new token too, inside the minute: the failure page, not another round
+    const second = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`, { headers: { cookie: '__Host-hm_ai_reauth=1' } }));
+    expect(second.headers.get('location')).toBe('/masuk/gagal?alasan=mati&next=%2Fliga');
+    // 4. a minute later the mark is gone, so a new 401 signs in again
+    const later = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`));
+    expect(later.headers.get('location')).toBe('/masuk?next=%2Fliga');
+  });
+
   it('never sends the browser anywhere but a page of this app', async () => {
     const res = await again(new NextRequest(`${AI}/masuk/ulang?next=https%3A%2F%2Fevil.example`));
     expect(res.headers.get('location')).toBe('/masuk?next=%2F');

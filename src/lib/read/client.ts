@@ -56,6 +56,9 @@ export class LastGood {
 }
 
 
+// A change of a person's legal-entity grant shows after at most 5 minutes (the reuse below) and
+// mode gangguan may show figures read under the old grant for up to 24 h (the last-good cache):
+// both are kept short of the 15-minute token only by the scope answer, and accepted.
 /** What a failed call falls back to (24 h). */
 export const lastGood = new LastGood();
 /** Settled answers (their period ended before today in WIB) reused for a few minutes. */
@@ -67,6 +70,8 @@ const inflight = new Map<string, Promise<Outcome<unknown>>>();
 type Options = {
   apiUrl: string;
   token: string;
+  /** Tells one token of an account from another (its expiry): they never share an in-flight fetch. */
+  tokenId?: string | number;
   /** Whose answers these are (account, role, depot): the caches never mix people or scopes. */
   account: string;
   fetchImpl?: typeof fetch;
@@ -160,10 +165,11 @@ export function createReader(opts: Options) {
     const key = `${opts.account}|${url.pathname}?${url.searchParams}`;
     const reused = fresh.get(key, now());
     if (reused) return Promise.resolve({ kind: 'ok', data: reused.data as T });
-    const running = inflight.get(key);
+    const flight = `${key}|${opts.tokenId ?? ''}`;
+    const running = inflight.get(flight);
     if (running) return running as Promise<Outcome<T>>;
-    const call = fetchOnce(url, key, valid).finally(() => inflight.delete(key));
-    inflight.set(key, call);
+    const call = fetchOnce(url, key, valid).finally(() => inflight.delete(flight));
+    inflight.set(flight, call);
     return call;
   }
 

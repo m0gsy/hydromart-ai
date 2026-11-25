@@ -201,4 +201,12 @@ describe('fewer calls', () => {
     await r.answer(P, query);
     expect(r.api.calls).toHaveLength(2);
   });
+
+  it('does not share an in-flight fetch between two tokens of one account', async () => {
+    const api = fakeApi({ [P]: () => ({ body: envelope({ metricId: 'P-01', value: 1, period: { unit: 'day', from: '2026-11-18', to: '2026-11-18' } }) }) });
+    const make = (tokenId: number) =>
+      createReader({ apiUrl: 'https://api.example.test', token: 't', tokenId, account: 'a|R|', fetchImpl: api.impl, now: () => NOW, cache: new LastGood(), fresh: new LastGood() });
+    await Promise.all([make(1).answer(P, query), make(2).answer(P, query)]);
+    expect(api.calls).toHaveLength(2);
+  });
 });
