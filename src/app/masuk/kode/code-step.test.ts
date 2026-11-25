@@ -83,6 +83,7 @@ describe('the authenticator step (submitCode)', () => {
     expect(h.sets.map((s) => [s.name, s.maxAge])).toEqual([
       ['__Host-hm_ai_login', 0],
       ['__Host-hm_ai_session', 900],
+      ['__Host-hm_ai_reauth', 0],
       ['__Host-hm_ai_ticket', 43200],
     ]);
   });

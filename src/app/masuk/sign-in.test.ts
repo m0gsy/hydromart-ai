@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST as signOut } from '@/app/api/keluar/route';
 import { GET as callback } from '@/app/masuk/callback/route';
 import { GET as start } from '@/app/masuk/route';
+import { GET as again } from '@/app/masuk/ulang/route';
 import { decodeLogin, encodeLogin, newPkce } from '@/lib/auth/login';
 import { fakeFetch, testSigner } from '@/lib/auth/test-tokens';
 
@@ -143,5 +144,24 @@ describe('POST /api/keluar', () => {
     );
     expect(res.status).toBe(403);
     expect(res.headers.getSetCookie()).toEqual([]);
+  });
+});
+
+describe('GET /masuk/ulang (the read API refused a token that verified here)', () => {
+  it('the first time signs in again and leaves a one-minute HttpOnly mark; the second goes to the failure page', async () => {
+    const first = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`));
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toBe('/masuk?next=%2Fliga');
+    const line = setCookies(first)['__Host-hm_ai_reauth'];
+    expect(line?.split('; ')).toEqual(expect.arrayContaining(['Max-Age=60', 'HttpOnly', 'Secure', 'Path=/']));
+
+    const second = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`, { headers: { cookie: '__Host-hm_ai_reauth=1' } }));
+    expect(second.headers.get('location')).toBe('/masuk/gagal?alasan=mati&next=%2Fliga');
+    expect(setCookies(second)['__Host-hm_ai_reauth']).toBeUndefined();
+  });
+
+  it('never sends the browser anywhere but a page of this app', async () => {
+    const res = await again(new NextRequest(`${AI}/masuk/ulang?next=https%3A%2F%2Fevil.example`));
+    expect(res.headers.get('location')).toBe('/masuk?next=%2F');
   });
 });

@@ -124,6 +124,7 @@ describe('completeSignIn', () => {
     expect(step.cookies).toEqual([
       { name: '__Host-hm_ai_login', value: '', maxAge: 0 },
       { name: '__Host-hm_ai_session', value: expect.any(String), maxAge: 900 },
+      { name: '__Host-hm_ai_reauth', value: '', maxAge: 0 },
       { name: '__Host-hm_ai_ticket', value: TICKET, maxAge: 43200 },
     ]);
   });

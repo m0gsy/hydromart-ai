@@ -4,6 +4,7 @@
 //
 // One attempt per call, no retries: a 429 or a 5xx answered again at once is how a struggling
 // API stays struggling. The answer is an outcome, never a throw, so a page decides what to say.
+import { wibDate } from './format';
 import type { Answer } from './types';
 
 export const TIMEOUT_MS = 8_000;
@@ -54,45 +55,50 @@ export class LastGood {
   }
 }
 
-/** When the API first stopped answering, until it answers again; per server process. */
-export const outage: { since: number | null; clear(): void } = {
-  since: null,
-  clear() {
-    this.since = null;
-  },
-};
 
+/** What a failed call falls back to (24 h). */
 export const lastGood = new LastGood();
+/** Settled answers (their period ended before today in WIB) reused for a few minutes. */
+export const FRESH_TTL_MS = 5 * 60_000;
+export const freshAnswers = new LastGood(CACHE_MAX, FRESH_TTL_MS);
+/** Identical calls in flight at once share one fetch. */
+const inflight = new Map<string, Promise<Outcome<unknown>>>();
 
 type Options = {
   apiUrl: string;
   token: string;
-  /** Whose answers these are: the cache never mixes people. */
+  /** Whose answers these are (account, role, depot): the caches never mix people or scopes. */
   account: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
   timeoutMs?: number;
   signal?: AbortSignal;
   cache?: LastGood;
+  fresh?: LastGood;
 };
 
 const STATUSES = new Set(['ok', 'belum_ada', 'ditahan']);
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+const nullableText = (v: unknown) => v === null || typeof v === 'string';
 
-/** Whether a body is an answer envelope: enough to trust the fields the pages read. */
+/** Whether a body is an answer envelope: enough to trust every field the pages read. */
 export function isAnswer(body: unknown): body is Answer {
-  if (typeof body !== 'object' || body === null) return false;
-  const b = body as Record<string, unknown>;
-  const period = b.period as Record<string, unknown> | null;
+  if (!isObject(body)) return false;
+  const { period, scope, depots } = body;
   return (
-    typeof b.metricId === 'string' &&
-    typeof b.status === 'string' &&
-    STATUSES.has(b.status) &&
-    typeof b.asOf === 'string' &&
-    !Number.isNaN(Date.parse(b.asOf)) &&
-    typeof period === 'object' &&
-    period !== null &&
+    typeof body.metricId === 'string' &&
+    typeof body.status === 'string' &&
+    STATUSES.has(body.status) &&
+    typeof body.asOf === 'string' &&
+    !Number.isNaN(Date.parse(body.asOf)) &&
+    isObject(period) &&
     typeof period.from === 'string' &&
-    typeof period.to === 'string'
+    typeof period.to === 'string' &&
+    isObject(scope) &&
+    (body.reason === undefined || typeof body.reason === 'string') &&
+    (depots === undefined ||
+      (Array.isArray(depots) &&
+        depots.every((d) => isObject(d) && typeof d.depotId === 'string' && nullableText(d.code) && nullableText(d.label))))
   );
 }
 
@@ -103,12 +109,14 @@ export function createReader(opts: Options) {
   const doFetch = opts.fetchImpl ?? fetch;
   const now = opts.now ?? Date.now;
   const cache = opts.cache ?? lastGood;
+  const fresh = opts.fresh ?? freshAnswers;
   const base = new URL(opts.apiUrl);
 
-  async function get<T>(path: string, params: Record<string, string>, valid: (b: unknown) => b is T): Promise<Outcome<T>> {
-    const url = new URL(path, base);
-    for (const [k, v] of Object.entries(params).sort(([a], [b]) => a.localeCompare(b))) url.searchParams.set(k, v);
-    const key = `${opts.account}|${url.pathname}?${url.searchParams}`;
+  async function fetchOnce<T>(
+    url: URL,
+    key: string,
+    valid: (b: unknown) => b is T,
+  ): Promise<Outcome<T>> {
     const signal = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
     let trouble: Trouble;
     try {
@@ -122,22 +130,41 @@ export function createReader(opts: Options) {
       if (res.ok) {
         const body: unknown = await res.json().catch(() => null);
         if (valid(body)) {
-          cache.set(key, body, now());
-          outage.clear();
+          const answer = isAnswer(body) ? body : null;
+          // Only a real number is worth remembering: a belum_ada must not replace the last good one.
+          if (!answer || answer.status === 'ok') cache.set(key, body, now());
+          // A day that has ended does not change: reuse it for a few minutes.
+          if (answer?.status === 'ok' && answer.period.to < wibDate(now())) fresh.set(key, body, now());
           return { kind: 'ok', data: body };
         }
-        trouble = 'jawaban';
-      } else {
-        trouble = troubleOf(res.status);
+        console.warn(`read API: ${url.pathname} answered with a body this app does not understand`);
+        return { kind: 'trouble', why: 'jawaban' };
+      }
+      trouble = troubleOf(res.status);
+      if (trouble === 'jawaban') {
+        // A refusal of our own request is a bug here, not an outage: say so, never show old numbers.
+        console.warn(`read API: ${url.pathname} refused the request (${res.status})`);
+        return { kind: 'trouble', why: 'jawaban' };
       }
     } catch (error) {
       trouble = (error as Error)?.name === 'TimeoutError' || (error as Error)?.name === 'AbortError' ? 'timeout' : 'jaringan';
     }
-    // The API answered wrongly or not at all (a 400 of ours counts: nothing here is trustworthy).
-    outage.since ??= now();
     const kept = cache.get(key, now());
     if (kept) return { kind: 'cached', data: kept.data as T, at: kept.at, why: trouble };
     return { kind: 'trouble', why: trouble };
+  }
+
+  function get<T>(path: string, params: Record<string, string>, valid: (b: unknown) => b is T): Promise<Outcome<T>> {
+    const url = new URL(path, base);
+    for (const [k, v] of Object.entries(params).sort(([a], [b]) => a.localeCompare(b))) url.searchParams.set(k, v);
+    const key = `${opts.account}|${url.pathname}?${url.searchParams}`;
+    const reused = fresh.get(key, now());
+    if (reused) return Promise.resolve({ kind: 'ok', data: reused.data as T });
+    const running = inflight.get(key);
+    if (running) return running as Promise<Outcome<T>>;
+    const call = fetchOnce(url, key, valid).finally(() => inflight.delete(key));
+    inflight.set(key, call);
+    return call;
   }
 
   return {

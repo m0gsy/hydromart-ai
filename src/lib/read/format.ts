@@ -93,3 +93,6 @@ export function span(ms: number): string {
   const minutes = Math.max(0, Math.round(ms / 60_000));
   return minutes < 60 ? `${minutes} menit` : `${Math.round(minutes / 60)} jam`;
 }
+
+/** A depot id as the API writes it: nothing else is put into a path. */
+export const isUuid = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);

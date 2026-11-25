@@ -24,7 +24,8 @@ export default async function Home() {
   const d = await loadRingkasan(run);
 
   const omzet = d.series['P-01'];
-  const net = omzet.split ? networkUsual(omzet.split, omzet.past).pct : null;
+  // A headline built from a remembered answer would read as fresh: keep it neutral then.
+  const net = omzet.split && !omzet.view.remembered ? networkUsual(omzet.split, omzet.past).pct : null;
   const depots = d.scope.depots;
   const rows = leagueOf(omzet, depots);
   const { top, bottom } = topBottom(rows);
@@ -33,6 +34,8 @@ export default async function Home() {
   const noLeague = (
     <EmptyNote title="Belum ada depot yang bisa diperingkat">Alasan tiap depot ada di bawah.</EmptyNote>
   );
+  const allInTop = <EmptyNote title="Semua depot yang diperingkat sudah ada di daftar teratas" />;
+  const ranked = rows.filter((r) => r.pct !== null).length;
 
   return (
     <Frame section="Ringkasan" run={run} navLabel="Bagian">
@@ -93,7 +96,7 @@ export default async function Home() {
         <section>
           <h2 className="type-h2">Siapa terbawah kemarin?</h2>
           <p className="mt-1 mb-4 text-text-2">3 depot dengan omzet paling rendah dari biasanya.</p>
-          <DataPanel status={omzet.view.status}>{bottom.length > 0 ? <LeagueBars rows={bottom} /> : noLeague}</DataPanel>
+          <DataPanel status={omzet.view.status}>{bottom.length > 0 ? <LeagueBars rows={bottom} /> : ranked > 0 ? allInTop : noLeague}</DataPanel>
         </section>
         <div className="@min-[64rem]:col-span-2">
           <NotRanked rows={rows} />

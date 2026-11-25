@@ -30,10 +30,10 @@ export type View<T = Answer> = {
 
 export const TROUBLE_TEXT: Record<Trouble, string> = {
   timeout: 'tidak menjawab dalam 8 detik',
-  dibatasi: 'terlalu banyak permintaan, coba lagi sebentar lagi',
+  dibatasi: 'terlalu banyak permintaan, coba lagi sebentar',
   server: 'sedang bermasalah',
   jaringan: 'tidak bisa dihubungi',
-  jawaban: 'menjawab dengan bentuk yang tidak dikenal',
+  jawaban: 'menjawab dengan bentuk yang tidak terbaca',
 };
 
 export const requestHref = (asking: string) => `/minta-akses?${new URLSearchParams({ untuk: asking })}`;
@@ -57,7 +57,7 @@ function without<T>(o: Outcome<T>, ctx: Ctx): View<T> {
   }
   const why = o.kind === 'trouble' ? TROUBLE_TEXT[o.why] : 'tidak bisa dihubungi';
   return {
-    status: { state: 'empty', title: 'Gagal dimuat, bukan nol', reason: `Aplikasi Ops HYDROMART ${why}, jadi ${ctx.asking} belum bisa ditampilkan.` },
+    status: { state: 'empty', title: 'Gagal dimuat, bukan nol', reason: `Aplikasi Ops HYDROMART: ${why}. ${ctx.asking} belum bisa ditampilkan.` },
     data: null,
     asOf: null,
     remembered: false,

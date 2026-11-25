@@ -2,15 +2,16 @@
 //   Ringkasan  19  scope 1, three metrics x (yesterday + 4 same weekdays) = 15, today so far 1,
 //                  pelanggan baru for the last settled month 1, pending approvals 1.
 //   Liga        6  scope 1, omzet x 5.
-//   Depot      16  scope 1, three metrics x 5.
+//   Depot      16  scope 1, three metrics x 5 (1 for an id outside the scope, 0 for a bad id).
+// A day that has ended is reused for 5 minutes (client.ts), so a tour of the pages repeats little.
 // Nothing here is cached except the last-good answer a failed call falls back to (client.ts).
 import { redirect } from 'next/navigation';
 
 import { authConfig } from '@/lib/auth/config';
 import type { Session } from '@/lib/auth/session';
 
-import { createReader, outage, type Outcome, type Reader } from './client';
-import { addDays, lastSettledMonth, wibDate } from './format';
+import { createReader, type Outcome, type Reader, type Trouble } from './client';
+import { addDays, isUuid, lastSettledMonth, wibDate } from './format';
 import { comparisonDays, splitOf, type Split } from './league';
 import { answerView, plainView, type Ctx, type View } from './status';
 import { isPending, type Answer, type PendingApprovals } from './types';
@@ -44,6 +45,8 @@ export class Run {
   /** What could not be read (the API in trouble), for the banner. */
   readonly troubles = new Set<string>();
   readonly asOfs: number[] = [];
+  /** The first trouble this load met, and when: the banner is about this load, not the process. */
+  firstTrouble: { why: Trouble; at: number } | null = null;
   readonly ctx: Omit<Ctx, 'asking'>;
   constructor(
     private reader: Reader,
@@ -56,8 +59,13 @@ export class Run {
 
   private check<T>(what: string, o: Outcome<T>): Outcome<T> {
     // 401: the token is no good. Round the sign-in again, as every page's session check does.
-    if (o.kind === 'expired') redirect(`/masuk?${new URLSearchParams({ next: this.here })}`);
-    if (o.kind === 'cached' || o.kind === 'trouble') this.troubles.add(what);
+    // The route remembers a first try for a minute and then stops, so a token the API keeps
+    // refusing cannot loop through hydromart-digital for ever.
+    if (o.kind === 'expired') redirect(`/masuk/ulang?${new URLSearchParams({ next: this.here })}`);
+    if (o.kind === 'cached' || o.kind === 'trouble') {
+      this.troubles.add(what);
+      this.firstTrouble ??= { why: o.why, at: Date.now() };
+    }
     return o;
   }
 
@@ -98,11 +106,6 @@ export class Run {
     return { view, depots: depotsOf(view.data) };
   }
 
-  /** "Since when": the first failure this process has seen, else now. */
-  get since(): number {
-    return outage.since ?? this.now;
-  }
-
   /** Oldest "data per" among the answers shown: the honest one for the whole page. */
   get dataAt(): number {
     return this.asOfs.length > 0 ? Math.min(...this.asOfs) : this.now;
@@ -124,7 +127,7 @@ export function readerFor(session: Session, fetchImpl?: typeof fetch): { reader:
   const cfg = authConfig();
   if (!cfg) redirect('/masuk/gagal?alasan=setelan');
   return {
-    reader: createReader({ apiUrl: cfg.apiUrl, token: session.token, account: session.sub, fetchImpl }),
+    reader: createReader({ apiUrl: cfg.apiUrl, token: session.token, account: `${session.sub}|${session.role}|${session.depotId ?? ''}`, fetchImpl }),
     webOrigin: cfg.webOrigin,
   };
 }
@@ -162,13 +165,16 @@ export async function loadLeague(run: Run) {
   return { day, scope, omzet };
 }
 
-export async function loadDepot(run: Run) {
+/**
+ * One depot: the scope first, and the 15 split calls only for a depot the person may read. An id
+ * that is not a UUID makes no call at all.
+ */
+export async function loadDepot(run: Run, id: string) {
   const day = yesterdayOf(run.now);
-  const [scope, omzet, pesanan, galon] = await Promise.all([
-    run.scope(day),
-    run.series('P-01', day),
-    run.series('P-07', day),
-    run.series('G-01', day),
-  ]);
-  return { day, scope, series: { 'P-01': omzet, 'P-07': pesanan, 'G-01': galon } };
+  if (!isUuid(id)) return { day, scope: null, depot: null, series: null };
+  const scope = await run.scope(day);
+  const depot = scope.depots.find((d) => d.depotId === id.toLowerCase()) ?? null;
+  if (!depot) return { day, scope, depot: null, series: null };
+  const [omzet, pesanan, galon] = await Promise.all([run.series('P-01', day), run.series('P-07', day), run.series('G-01', day)]);
+  return { day, scope, depot, series: { 'P-01': omzet, 'P-07': pesanan, 'G-01': galon } };
 }

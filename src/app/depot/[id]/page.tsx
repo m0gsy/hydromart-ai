@@ -4,7 +4,7 @@ import { DataPanel } from '@/components/cards';
 import { Chip, EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
-import { count, dayLabel, percent } from '@/lib/read/format';
+import { count, dayLabel, isUuid, percent } from '@/lib/read/format';
 import { loadDepot, readerFor, Run } from '@/lib/read/load';
 import { requestHref } from '@/lib/read/status';
 
@@ -14,20 +14,18 @@ export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = { title: 'Depot' };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** AI-7b: one depot from the split answers. A depot outside the caller's scope is a denied state. */
 export default async function DepotPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const here = UUID.test(id) ? `/depot/${id}` : '/liga';
+  const here = isUuid(id) ? `/depot/${id}` : '/liga';
   const session = await requireSession(here);
   const { reader } = readerFor(session);
   const run = new Run(reader, Date.now(), session.role, here);
-  const d = await loadDepot(run);
+  const d = await loadDepot(run, id);
 
-  const depot = UUID.test(id) ? d.scope.depots.find((x) => x.depotId === id.toLowerCase()) : undefined;
-  const code = d.scope.view.data?.depots?.find((x) => x.depotId === depot?.depotId)?.code ?? null;
-  const rows = depot ? leagueOf(d.series['P-01'], d.scope.depots) : [];
+  const { depot, series } = d;
+  const code = d.scope?.view.data?.depots?.find((x) => x.depotId === depot?.depotId)?.code ?? null;
+  const rows = depot && series && d.scope ? leagueOf(series['P-01'], d.scope.depots) : [];
   const mine = rows.find((r) => r.depotId === depot?.depotId);
   const ranked = rows.filter((r) => r.pct !== null);
 
@@ -36,9 +34,9 @@ export default async function DepotPage({ params }: { params: Promise<{ id: stri
       <p className="mt-4">
         <Link href="/liga">Semua depot</Link> / {depot?.name ?? 'Depot'}
       </p>
-      {!depot ? (
+      {!depot || !series ? (
         <section className="mt-4">
-          {d.scope.view.data === null ? (
+          {d.scope && d.scope.view.data === null ? (
             // The scope answer itself is missing: say why instead of guessing who may read what.
             <DataPanel title="Depot ini" status={d.scope.view.status} />
           ) : (
@@ -67,7 +65,7 @@ export default async function DepotPage({ params }: { params: Promise<{ id: stri
               {(['P-01', 'P-07', 'G-01'] as const).map((metric) => (
                 <Kpi
                   key={metric}
-                  series={d.series[metric]}
+                  series={series[metric]}
                   day={d.day}
                   pick={(s) => s.byDepot.get(depot.depotId)}
                   missing="Depot ini tidak ada di jawaban kemarin. Ini bukan nol."
@@ -78,7 +76,7 @@ export default async function DepotPage({ params }: { params: Promise<{ id: stri
           <section className={`mt-8 ${SECTION}`}>
             <h2 className="type-h2">Di mana posisi depot ini di liga kemarin?</h2>
             <div className="mt-3">
-              <DataPanel status={d.series['P-01'].view.status}>
+              <DataPanel status={series['P-01'].view.status}>
                 <p className="mb-4 text-text-2">
                   {mine?.rank != null
                     ? `Peringkat ${mine.rank} dari ${count(ranked.length, 'depot')} yang diperingkat.`

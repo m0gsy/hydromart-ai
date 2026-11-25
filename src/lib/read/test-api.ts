@@ -17,7 +17,7 @@ export const DEPOTS = [
 
 export function envelope(over: Partial<Answer> & { metricId: string }): Answer {
   return {
-    period: { unit: 'day', from: '2026-11-17', to: '2026-11-17' },
+    period: { unit: 'day', from: '2026-11-18', to: '2026-11-18' },
     scope: { depotIds: DEPOTS.map((d) => d.depotId), legalEntityIds: [] },
     value: null,
     status: 'ok',
@@ -86,7 +86,7 @@ export function healthyRoutes(yesterday: Record<string, number>, base: Record<st
     [P]: (q) => (q.get('split') ? money(q) : { body: envelope({ metricId: 'P-01', period: { unit: 'day', from: day(q), to: day(q) }, value: 1_660_000 }) }),
     [G]: money,
     [C]: () => ({ body: envelope({ metricId: 'C-01', period: { unit: 'month', from: '2026-10-01', to: '2026-10-31' }, value: 21, unit: 'orang' }) }),
-    [SCOPE]: () => ({ body: envelope({ metricId: 'meta.scope', unit: 'depot', value: DEPOTS.length, depots: DEPOTS }) }),
+    [SCOPE]: (q) => ({ body: envelope({ metricId: 'meta.scope', period: { unit: 'day', from: day(q), to: day(q) }, unit: 'depot', value: DEPOTS.length, depots: DEPOTS }) }),
     [APPROVALS]: () => ({ body: PENDING }),
     ...extra,
   } satisfies Record<string, Route>;

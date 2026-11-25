@@ -20,6 +20,7 @@ import DepotPage from './depot/[id]/page';
 import LigaPage from './liga/page';
 import MintaAksesPage from './minta-akses/page';
 import PageLoading from './loading';
+import { LeagueTable } from './screens';
 
 const G_ALL = '/dashboard/api/v1/ai/read/gallons';
 const YESTERDAY = { [D1]: 80_000, [D2]: 130_000, [D4]: 100_000 }; // Kemang (D3) has no data yesterday
@@ -90,6 +91,8 @@ describe('Ringkasan', () => {
     expect(text).toContain('Depot Bintara');
     expect(text).toContain('130%');
     expect(text).toContain('Depot Kemang tidak diperingkat (tidak ada data kemarin)');
+    // Three ranked: all of them are in the top list, and the bottom panel says so.
+    expect(text).toContain('Semua depot yang diperingkat sudah ada di daftar teratas');
     expect(text).toContain('21 orang');
     expect(text).toContain('Oktober 2026');
     expect(document.querySelector('a[href="/liga"]')).not.toBeNull();
@@ -130,7 +133,7 @@ describe('Ringkasan', () => {
 
   it('sends the browser round the sign-in on a 401', async () => {
     healthy({ [SCOPE]: () => ({ status: 401, body: {} }) });
-    await expect(Home()).rejects.toThrow('REDIRECT /masuk?next=%2F');
+    await expect(Home()).rejects.toThrow('REDIRECT /masuk/ulang?next=%2F');
   });
 
   it('with the API down and nothing remembered: a banner and kosong, no number', async () => {
@@ -150,8 +153,10 @@ describe('Ringkasan', () => {
     const text = await html(Home());
     expect(text).toContain('Mode gangguan');
     expect(text).toContain('Basi: data per 09.30 WIB, 1 jam');
-    // The numbers stay, the banner says what is down.
-    expect(text).toContain('Omzet kemarin, Selasa 17 Nov, 78% dari biasanya.');
+    // The numbers stay, marked basi; the headline is not built from them.
+    expect(text).not.toContain('Omzet kemarin, Selasa 17 Nov,');
+    expect(text).toContain('Ringkasan kemarin, Selasa 17 Nov.');
+    expect(text).toContain('Rp310.000');
     expect(text).toContain('omzet (P-01)');
   });
 
@@ -161,6 +166,67 @@ describe('Ringkasan', () => {
     document.title = 'Ringkasan | HYDROMART AI';
     const { violations } = await axe.run(document, { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
     expect(violations.map((v) => `${v.id}: ${v.help} ${v.nodes[0]?.target.join(' ')} ${v.nodes[0]?.html.slice(0, 200)}`)).toEqual([]);
+  });
+});
+
+describe('fewer calls', () => {
+  it('a tour of Ringkasan, Liga and Depot reads the ended days once; a repeat reads only today and approvals', async () => {
+    healthy();
+    await html(Home());
+    expect(calls).toHaveLength(19);
+    await html(LigaPage());
+    await html(idPage(D2));
+    expect(calls).toHaveLength(19);
+    await html(Home());
+    expect(calls).toHaveLength(21);
+    expect(calls.slice(19).map((c) => c.path).sort()).toEqual([P, APPROVALS]);
+  });
+
+  it('a depot id that is not a UUID makes no call, and one outside the scope only the scope call', async () => {
+    healthy();
+    await html(idPage('bukan-id'));
+    expect(calls).toHaveLength(0);
+    await html(idPage('99999999-9999-4999-8999-999999999999'));
+    expect(calls.map((c) => c.path)).toEqual([SCOPE]);
+  });
+});
+
+describe('trouble', () => {
+  it('a 429 is worded as too many requests, and the banner belongs to that load only', async () => {
+    const limited = { status: 429, body: {} };
+    serve({ [P]: () => limited, [SCOPE]: () => limited, [APPROVALS]: () => limited, [C]: () => limited, [G_ALL]: () => limited });
+    const text = await html(Home());
+    expect(text).toContain('terlalu banyak permintaan, coba lagi sebentar');
+    expect(text).not.toContain('tidak menjawab');
+    account = 'staff-other';
+    healthy();
+    expect(await html(Home())).not.toContain('Mode gangguan');
+  });
+
+  it('an answer with a malformed depot list is a trouble, not a crash', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    healthy({ [SCOPE]: () => ({ body: { ...envelope({ metricId: 'meta.scope', unit: 'depot' }), depots: [{ depotId: 7 }] } }) });
+    const text = await html(Home());
+    expect(text).toContain('Mode gangguan');
+    expect(text).toContain('menjawab dengan bentuk yang tidak terbaca');
+    warn.mockRestore();
+  });
+
+  it('a malformed approvals list is a trouble too', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    healthy({ [APPROVALS]: () => ({ body: { queues: [{ key: 'leave', href: '/x', count: 1, oldestAt: 'nonsense' }] } }) });
+    expect(await html(Home())).toContain('Mode gangguan');
+    warn.mockRestore();
+  });
+});
+
+describe('LeagueTable', () => {
+  it('links only depot ids that are UUIDs', () => {
+    const row = { depotId: 'x"><b>', name: 'Aneh', value: 1, avg: 1, days: 4, pct: 100, why: null, rank: 1 };
+    document.body.innerHTML = renderToStaticMarkup(<LeagueTable rows={[row, { ...row, depotId: D1, name: 'Baik' }]} />);
+    const hrefs = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+    expect(hrefs.every((h) => h === `/depot/${D1}`)).toBe(true);
+    expect(document.body.textContent).toContain('Aneh');
   });
 });
 

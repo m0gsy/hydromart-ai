@@ -1,13 +1,15 @@
 // The pieces of the three screens (Ringkasan, Liga, Depot), from what lib/read loaded. Server
 // components: numbers come from the read API; the only arithmetic here is the average and
 // the division behind "% dari biasanya" (lib/read/league.ts).
+import type { Trouble } from '@/lib/read/client';
+import { TROUBLE_TEXT } from '@/lib/read/status';
 import { Decision, DenseTable, KpiCard } from '@/components/cards';
 import { RankedBars } from '@/components/charts';
 import { Chip, DataState, Note, type DataStatus } from '@/components/data-state';
 import { WarningIcon } from '@/components/icons';
 import { Masthead, type NavItem } from '@/components/shell';
 import { Link } from '@/components/ui';
-import { addDays, change, count, dayLabel, dayMonth, longDate, percent, rupiah, wibClock, wibDate, weekdayName } from '@/lib/read/format';
+import { addDays, change, count, dayLabel, dayMonth, isUuid, longDate, percent, rupiah, wibClock, wibDate, weekdayName } from '@/lib/read/format';
 import { comparisonDays, leagueRows, percentOfUsual, usual, WEEKS_BACK, type LeagueRow, type Split } from '@/lib/read/league';
 import type { Run, Series, SplitMetric } from '@/lib/read/load';
 import type { PendingApprovals } from '@/lib/read/types';
@@ -33,7 +35,7 @@ export function Frame({ section, run, navLabel, children }: { section: string; r
         metaShort={`${dayLabel(today)} · data per ${at}`}
         navLabel={navLabel}
       />
-      {run.troubles.size > 0 ? <Outage since={run.since} what={[...run.troubles]} /> : null}
+      {run.firstTrouble ? <Outage since={run.firstTrouble.at} why={run.firstTrouble.why} what={[...run.troubles]} /> : null}
       <main>{children}</main>
       <Footer role={run.ctx.role} />
     </div>
@@ -41,12 +43,13 @@ export function Frame({ section, run, navLabel, children }: { section: string; r
 }
 
 /** Mode gangguan: what is down and since when; what is shown instead is marked basi. */
-export function Outage({ since, what }: { since: number; what: string[] }) {
+export function Outage({ since, why, what }: { since: number; why: Trouble; what: string[] }) {
   return (
     <div className="mt-4">
       <Note title="Mode gangguan: sebagian data tidak bisa dibaca" icon={<WarningIcon />} look="border-attention-fill bg-attention-bg">
         <p>
-          Aplikasi Ops HYDROMART tidak menjawab sejak {wibClock(since)}. Yang gagal dimuat: {what.join(', ')}.
+          Data dari Aplikasi Ops HYDROMART tidak bisa dibaca sejak {wibClock(since)}: {TROUBLE_TEXT[why]}. Yang gagal dimuat:{' '}
+          {what.join(', ')}.
         </p>
         <p className="mt-1">
           Angka yang masih ada adalah jawaban baik terakhir dan ditandai basi dengan waktunya. Yang belum pernah terbaca ditulis
@@ -169,7 +172,7 @@ export function LeagueTable({ rows }: { rows: LeagueRow[] }) {
       rows={rows.map((r) => ({
         id: r.depotId,
         cells: {
-          depot: <Link href={`/depot/${r.depotId}`}>{r.name}</Link>,
+          depot: isUuid(r.depotId) ? <Link href={`/depot/${r.depotId}`}>{r.name}</Link> : r.name,
           rank: r.rank ?? '-',
           value: r.value === null ? 'tidak ada data' : rupiah(r.value),
           avg: r.avg === null ? 'belum ada' : rupiah(r.avg),

@@ -33,8 +33,13 @@ export function isPending(body: unknown): body is PendingApprovals {
     Array.isArray(queues) &&
     queues.every(
       (q) =>
-        typeof q === 'object' && q !== null && typeof q.key === 'string' && typeof q.href === 'string' &&
-        (q.count === null || Number.isInteger(q.count)),
+        typeof q === 'object' &&
+        q !== null &&
+        typeof q.key === 'string' &&
+        typeof q.href === 'string' &&
+        (q.count === null || Number.isInteger(q.count)) &&
+        (q.oldestAt === null || (typeof q.oldestAt === 'string' && !Number.isNaN(Date.parse(q.oldestAt)))) &&
+        (q.error === undefined || q.error === 'unavailable'),
     )
   );
 }

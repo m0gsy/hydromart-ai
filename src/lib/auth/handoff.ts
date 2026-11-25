@@ -174,7 +174,12 @@ export async function completeSignIn(
     console.warn(`sign-in: the token from handoff/token does not verify (${reason})`);
     return { location: failPath(reason, login.n), cookies: [spent] };
   }
-  const cookies: CookieWrite[] = [spent, { name: names.session, value: result.accessToken, maxAge: result.expiresIn }];
+  // A new token: the read API gets another chance, so the 401 guard is lifted.
+  const cookies: CookieWrite[] = [
+    spent,
+    { name: names.session, value: result.accessToken, maxAge: result.expiresIn },
+    { name: names.reauth, value: '', maxAge: 0 },
+  ];
   // The ticket spares the authenticator step for 12 hours, in this browser only: kept beside
   // the session rather than per person on this server, so another browser of the same person
   // still asks for the code.
