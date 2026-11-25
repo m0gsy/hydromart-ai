@@ -280,6 +280,7 @@ export function Footer({ role }: { role: string }) {
 export function LoadingFrame() {
   return (
     <main className="mx-auto max-w-2xl px-5 py-7">
+      <h1 className="sr-only">Memuat</h1>
       <Loading label="Memuat data" sources="Aplikasi Ops HYDROMART" />
     </main>
   );

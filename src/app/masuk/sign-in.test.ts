@@ -183,6 +183,16 @@ describe('GET /masuk/ulang (the read API refused a token that verified here)', (
     expect(later.headers.get('location')).toBe('/masuk?next=%2Fliga');
   });
 
+  it('answers a router fetch plainly: no mark, no redirect, so the router falls back to a hard navigation', async () => {
+    for (const header of ['rsc', 'next-router-state-tree', 'next-router-prefetch']) {
+      const res = await again(new NextRequest(`${AI}/masuk/ulang?next=%2Fliga`, { headers: { [header]: '1' } }));
+      expect(res.status).toBe(200);
+      expect(res.headers.get('location')).toBeNull();
+      expect(res.headers.get('content-type')).toBe('text/plain');
+      expect(res.headers.getSetCookie()).toEqual([]);
+    }
+  });
+
   it('never sends the browser anywhere but a page of this app', async () => {
     const res = await again(new NextRequest(`${AI}/masuk/ulang?next=https%3A%2F%2Fevil.example`));
     expect(res.headers.get('location')).toBe('/masuk?next=%2F');

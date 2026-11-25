@@ -22,6 +22,7 @@ import HomePage from './page';
 import DepotPage from './depot/[id]/page';
 import LigaPage from './liga/page';
 import { RingkasanBody } from './ringkasan-body';
+import PageError from './error';
 import { LeagueTable, LoadingFrame } from './screens';
 
 const session = () => ({ sub: account, role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' });
@@ -294,6 +295,15 @@ describe('Depot', () => {
 });
 
 describe('the other two pages', () => {
+  it('a page that fails to load says so in plain words, with no details and a way to retry', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const text = await html(<PageError error={Object.assign(new Error('secret detail'), { digest: 'd1' })} reset={() => {}} />);
+    expect(text).toContain('Halaman ini gagal dimuat.');
+    expect(text).toContain('Muat lagi');
+    expect(text).not.toContain('secret detail');
+    log.mockRestore();
+  });
+
   it('Minta akses says the request flow comes next, and stores nothing', async () => {
     serve({});
     expect(await html(MintaAksesPage())).toContain('Alur permintaan akses menyusul');
@@ -301,7 +311,9 @@ describe('the other two pages', () => {
   });
 
   it('while loading, a still frame says so (the Memuat state)', async () => {
-    expect(await html(LoadingFrame())).toContain('Memuat data');
+    const text = await html(LoadingFrame());
+    expect(text).toContain('Memuat data');
+    expect(document.querySelector('h1')?.textContent).toBe('Memuat');
   });
 });
 
