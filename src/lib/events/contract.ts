@@ -30,6 +30,8 @@ export type ParsedDelivery =
    * producer would only send the identical body again) and reported. */
   | { kind: 'unusable'; reason: string };
 
+/** hydromart-digital's account ids are v4: its notification route refuses any other. */
+const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // RFC 3339 as the producer writes it (toISOString), with or without fractions, Z or an offset.
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
@@ -75,7 +77,7 @@ const READERS: Record<string, Reader> = {
   // only, and what the route hydromart-digital offers takes.
   'ai.access_requested': (data, eventId) => {
     const { requesterAccountId, legalEntityIds, group } = data;
-    if (typeof requesterAccountId !== 'string' || !UUID.test(requesterAccountId)) return 'requesterAccountId is not a UUID';
+    if (typeof requesterAccountId !== 'string' || !UUID4.test(requesterAccountId)) return 'requesterAccountId is not a v4 UUID';
     if (!/^ai-access-request:[0-9a-f-]{36}$/i.test(eventId) || !UUID.test(eventId.slice('ai-access-request:'.length))) {
       return 'eventId does not name a request';
     }
@@ -98,8 +100,14 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Reads a verified body. Never throws. */
-export function parseDelivery(rawBody: string): ParsedDelivery {
+/**
+ * Events this app raises itself (src/lib/access-request/request.ts). They are never taken from
+ * hydromart-digital's signed deliveries, which would skip the limits the AI web puts on them.
+ */
+const INTERNAL_ONLY: readonly string[] = ['ai.access_requested'];
+
+/** Reads a verified body. `from`: the signed ingress, or this app's own outbox (never throws either way). */
+export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'ingress'): ParsedDelivery {
   let body: unknown;
   try {
     body = JSON.parse(rawBody);
@@ -121,6 +129,9 @@ export function parseDelivery(rawBody: string): ParsedDelivery {
   if (!isObject(data)) return { kind: 'unusable', reason: 'data is not an object' };
 
   const envelope: HdEnvelope = { deliveryId: id.toLowerCase(), event, occurredAt: new Date(occurredAt), eventId };
+  if (from === 'ingress' && INTERNAL_ONLY.includes(event)) {
+    return { kind: 'ignored', envelope, reason: 'this event is raised by the AI web itself, not by hydromart-digital', unknownEvent: false };
+  }
   const read = Object.prototype.hasOwnProperty.call(READERS, event) ? READERS[event] : undefined;
   if (!read) return { kind: 'ignored', envelope, reason: 'no workflow takes this event', unknownEvent: true };
   const payload = read(data, eventId);

@@ -4,42 +4,30 @@ import type { Target } from './target';
 /**
  * AI-7d: records a "Minta akses" and raises its event, in one transaction. The event is the
  * ordinary `hd_events` row the forwarder (src/lib/events/forward.ts) hands to n8n, so a request
- * can never exist without its event, nor an event without its request. It carries ids only:
- * the reason a person typed stays in `access_requests` and goes nowhere else.
+ * can never exist without its event, nor an event without its request. Ids only: no free text
+ * is asked for or kept.
  */
 export const ACCESS_EVENT = 'ai.access_requested';
-export const MAX_REASON = 300;
 const PER_HOUR = 3;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// hydromart-digital's notification route takes a v4 account id and nothing else.
+const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export type Outcome = { status: 'sent'; eventId: string } | { status: 'again' } | { status: 'limit' } | { status: 'refused' };
 
-/** Text as a person typed it, for storing: control characters out, trimmed; null when nothing is left. */
-export function cleanReason(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const text = raw
-    .replace(/\p{Cf}+/gu, '')
-    .replace(/[^\S\n]+/g, ' ')
-    .replace(/[^\P{Cc}\n]/gu, '')
-    .trim();
-  return text ? Array.from(text).slice(0, MAX_REASON).join('') : null;
-}
-
 /**
  * `again`: the same person asked for the same thing in the last 24 hours. `limit`: three requests
- * in the last hour already. `refused`: the signed-in account is not a hydromart-digital account id.
+ * in the last hour already. `refused`: the signed-in account is not a v4 account id of hydromart-digital.
  * One person's requests are counted under a lock, so two taps cannot both pass the limit.
  */
 export async function recordAccessRequest(
   db: Pick<PrismaClient, '$transaction'>,
   who: { sub: string; role: string },
   target: Target,
-  reason: string | null,
   now: Date = new Date(),
 ): Promise<Outcome> {
-  if (!UUID.test(who.sub)) return { status: 'refused' };
+  if (!UUID4.test(who.sub)) return { status: 'refused' };
   const requesterId = who.sub.toLowerCase();
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`access-request:${requesterId}`}, 0))`;
@@ -66,7 +54,6 @@ export async function recordAccessRequest(
         requesterRole: who.role.slice(0, 100),
         dataGroup: target.group,
         legalEntityIds: target.legalEntityIds,
-        reason,
         createdAt: now,
         eventId,
       },

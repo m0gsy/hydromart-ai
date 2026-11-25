@@ -19,7 +19,7 @@ export type DataStatus =
   | { state: 'partial'; label: string }
   /** `partial`: only some fields are closed; the component shows the rest with those masked. */
   | { state: 'hidden'; title?: string; reason?: React.ReactNode; partial?: boolean }
-  | { state: 'denied'; role: string; title?: string; reason: React.ReactNode; /** Where "Minta akses" goes; without it the kit shows a button only. */ requestHref?: string };
+  | { state: 'denied'; role: string; title?: string; reason: React.ReactNode; /** Where "Minta akses" goes; without it the kit shows a button only. */ requestHref?: string | null };
 
 export const NORMAL: DataStatus = { state: 'normal' };
 
@@ -122,11 +122,12 @@ export function HiddenNote({ title = 'Disembunyikan demi privasi', children }: {
   );
 }
 
-export function DeniedNote({ title, children, requestHref }: { title: string; children: React.ReactNode; requestHref?: string }) {
+export function DeniedNote({ title, children, requestHref }: { title: string; children: React.ReactNode; requestHref?: string | null }) {
   return (
     <Note title={title} icon={<LockIcon />} look="border-dashed border-ink">
       {children}
-      {/* The request is recorded and sent by the PR that owns the data; here it is the button. */}
+      {/* `null`: a denial a request cannot lift (hydromart's own approval rights), so no button. */}
+      {requestHref === null ? null : (
       <div className="mt-4">
         {requestHref ? (
           <Link variant="action" arrow href={requestHref}>
@@ -136,6 +137,7 @@ export function DeniedNote({ title, children, requestHref }: { title: string; ch
           <Button variant="secondary">Minta akses</Button>
         )}
       </div>
+      )}
     </Note>
   );
 }

@@ -92,9 +92,9 @@ first, for example `postgresql://ai:ai@localhost:5433/ai` after `npm run db:up`.
 A denied state's "Minta akses" opens `/minta-akses?untuk=`, one of hydromart-digital's nine data
 groups (scope, money, stock, loyalty, franchise, hr, customers, delivery, gallons) or 1 to 20
 legal entity ids; anything else is "permintaan tidak dikenali". The form's server action writes
-the request to `access_requests` (the optional reason of at most 300 characters stays there and
-goes to no one) and, in the same transaction, an `hd_events` row `ai-access-request:<id>` of kind
-`ai.access_requested` with only `{ requesterAccountId, group | legalEntityIds }`. The forwarder
+the request to `access_requests` (who, their role, what; no free text is asked for or kept) and, in the same transaction, an `hd_events` row `ai-access-request:<id>` of kind
+`ai.access_requested` with only `{ requesterAccountId (a v4 uuid), group | legalEntityIds }`; the signed ingress refuses that
+kind from hydromart-digital. The forwarder
 hands it to n8n's `ai-access-request` workflow like any event, and that calls hydromart-digital's
 `POST /crm/api/v1/notifications/external/ai-access-requested` (machine scope
 `aiAccessRequestNotify`), which writes the text and tells the people who can grant access. Per

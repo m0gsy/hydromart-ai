@@ -8,8 +8,8 @@ Seorang staf menekan "Minta akses" di web AI, di data yang tertutup untuk perann
 mencatat permintaan itu di databasenya sendiri, lalu dalam transaksi yang sama membuat event
 `ai.access_requested` dan meneruskannya ke workflow ini. Kalau n8n sedang mati atau gagal, web AI
 mencoba lagi sampai berhasil. Event hanya membawa id: id permintaan, akun yang meminta, serta
-badan hukum atau kelompok data yang diminta. Alasan yang diketik peminta tidak ikut; alasan itu
-hanya tersimpan di web AI.
+badan hukum atau kelompok data yang diminta. Tidak ada teks bebas: peminta tidak diminta
+mengetik alasan.
 
 ## Penerima
 

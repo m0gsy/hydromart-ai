@@ -137,6 +137,22 @@ describe('Ringkasan', () => {
     expect(ask?.textContent).toContain('Minta akses');
   });
 
+  it('asks for the group each card read, and for none when the approval rights of hydromart-digital said no', async () => {
+    const asked = async (path: string) => {
+      account = `staff-${(n += 1)}`; // the reader remembers answers per account
+      healthy({ [path]: () => ({ status: 403, body: {} }) });
+      await html(Home());
+      return [...new Set([...document.querySelectorAll('a[href^="/minta-akses"]')].map((a) => a.getAttribute('href')))];
+    };
+    expect(await asked(P)).toEqual(['/minta-akses?untuk=money']);
+    expect(await asked(G_ALL)).toEqual(['/minta-akses?untuk=gallons']);
+    expect(await asked(C)).toEqual(['/minta-akses?untuk=customers']);
+    // The pending-approvals card is hydromart's own permission, not an AI legal entity grant.
+    expect(await asked(APPROVALS)).toEqual([]);
+    expect(document.body.textContent).toContain('tidak boleh membaca persetujuan yang menunggu Anda.');
+    expect(document.body.textContent).not.toContain('Minta akses');
+  });
+
   it('sends the browser round the sign-in on a 401', async () => {
     healthy({ [SCOPE]: () => ({ status: 401, body: {} }) });
     await expect(Home()).rejects.toThrow('REDIRECT /masuk/ulang?next=%2F');
@@ -280,7 +296,7 @@ describe('Depot', () => {
     for (const id of ['99999999-9999-4999-8999-999999999999', 'bukan-id', '../../etc']) {
       const text = await html(idPage(id));
       expect(text).toContain('Depot ini di luar cakupan Anda');
-      expect(document.querySelector('a[href^="/minta-akses"]')).not.toBeNull();
+      expect(document.querySelector('a[href^="/minta-akses"]')?.getAttribute('href')).toBe('/minta-akses?untuk=scope');
     }
   });
 

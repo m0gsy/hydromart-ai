@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 
 import { Link } from '@/components/ui';
-import { MAX_REASON } from '@/lib/access-request/request';
 import { describeTarget, parseTarget, targetParam } from '@/lib/access-request/target';
 import { requireSession } from '@/lib/auth/session';
 
@@ -17,7 +16,8 @@ export const metadata: Metadata = { title: 'Minta akses' };
  * legal entities). Nothing is asked for here that the link did not name.
  */
 export default async function MintaAksesPage({ searchParams }: { searchParams?: Promise<{ untuk?: string | string[] }> }) {
-  // The query is read first only so a sign-in that runs out comes back to this very request.
+  // The one exception to "requireSession first": the query is read first, and only so that a
+  // sign-in that runs out comes back to this very request. No data is read before the session.
   const untuk = (await searchParams)?.untuk;
   const session = await requireSession(typeof untuk === 'string' ? `/minta-akses?${new URLSearchParams({ untuk })}` : '/minta-akses');
   const target = parseTarget(untuk);
@@ -31,7 +31,7 @@ export default async function MintaAksesPage({ searchParams }: { searchParams?: 
             Peran Anda saat ini, {session.role}, belum boleh membaca ini. Permintaan dikirim sebagai notifikasi ke orang yang
             bisa memberi akses. Satu permintaan yang sama hanya bisa dikirim sekali sehari, dan paling banyak 3 permintaan per jam.
           </p>
-          <RequestForm action={submitRequest} untuk={targetParam(target)} maxReason={MAX_REASON} />
+          <RequestForm action={submitRequest} untuk={targetParam(target)} />
         </>
       ) : (
         <>

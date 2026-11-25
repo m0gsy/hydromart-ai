@@ -158,8 +158,7 @@ enum HdEventState {
   IGNORED
 }
 
-/// AI-7d: someone pressed "Minta akses". The request, with the reason the person typed, which
-/// stays here and goes to no one else (n8n and hydromart-digital are only given ids). Written in
+/// AI-7d: someone pressed "Minta akses". Ids only, no free text. Written in
 /// the same transaction as its `hd_events` row, `ai.access_requested:<id>`, which carries the
 /// request to n8n. The app may add rows, never change or delete them.
 model AccessRequest {
@@ -170,8 +169,6 @@ model AccessRequest {
   /// What was asked for: one data group (scope, money, ...) or legal entities, never both.
   dataGroup      String?  @map("data_group")
   legalEntityIds String[] @map("legal_entity_ids") @db.Uuid
-  /// As the person wrote it, at most 300 characters, or null.
-  reason         String?
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   /// `ai-access-request:<id>`: the id of the event raised for it, and what hydromart-digital dedupes on.
   eventId        String   @unique @map("event_id")

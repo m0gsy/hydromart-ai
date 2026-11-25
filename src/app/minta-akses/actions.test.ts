@@ -37,9 +37,9 @@ beforeEach(() => {
 describe('submitRequest', () => {
   it('records the request for the session person and says it was sent, then hands the event over', async () => {
     record.mockResolvedValue({ status: 'sent', eventId: 'ai-access-request:abc' });
-    const state = await submitRequest(idle, form({ untuk: 'money', alasan: ' perlu untuk rapat ' }));
-    expect(state).toEqual({ kind: 'sent', message: 'Permintaan terkirim. Pemberi akses akan menerima notifikasi.' });
-    expect(record).toHaveBeenCalledWith({ tag: 'db' }, expect.objectContaining({ sub: '11111111-1111-4111-8111-111111111111', role: 'FINANCE' }), { group: 'money', legalEntityIds: [] }, 'perlu untuk rapat');
+    const state = await submitRequest(idle, form({ untuk: 'money' }));
+    expect(state).toEqual({ kind: 'sent', message: 'Permintaan tercatat dan sedang dikirim ke pemberi akses.' });
+    expect(record).toHaveBeenCalledWith({ tag: 'db' }, expect.objectContaining({ sub: '11111111-1111-4111-8111-111111111111', role: 'FINANCE' }), { group: 'money', legalEntityIds: [] });
     await later[0]!();
     expect(forward).toHaveBeenCalledWith({ db: { tag: 'db' }, n8n }, { eventId: 'ai-access-request:abc' });
   });
@@ -54,15 +54,14 @@ describe('submitRequest', () => {
 
   it('says "sudah diminta hari ini" and the hourly limit, and hands nothing over', async () => {
     record.mockResolvedValueOnce({ status: 'again' }).mockResolvedValueOnce({ status: 'limit' });
-    expect(await submitRequest(idle, form({ untuk: 'money' }))).toMatchObject({ kind: 'again', message: expect.stringContaining('Sudah diminta hari ini') });
+    expect(await submitRequest(idle, form({ untuk: 'money' }))).toMatchObject({ kind: 'again', message: 'Permintaan untuk data ini sudah tercatat hari ini.' });
     expect(await submitRequest(idle, form({ untuk: 'money' }))).toMatchObject({ kind: 'limit', message: expect.stringContaining('3 permintaan') });
     expect(later).toEqual([]);
   });
 
-  it('refuses a target it does not know, and a reason over 300 characters, without recording', async () => {
+  it('refuses a target it does not know, without recording', async () => {
     expect(await submitRequest(idle, form({ untuk: 'omzet' }))).toMatchObject({ kind: 'error', message: expect.stringContaining('tidak dikenali') });
     expect(await submitRequest(idle, form({}))).toMatchObject({ kind: 'error' });
-    expect(await submitRequest(idle, form({ untuk: 'money', alasan: 'x'.repeat(301) }))).toMatchObject({ kind: 'error', message: 'Alasan paling banyak 300 karakter.' });
     expect(record).not.toHaveBeenCalled();
   });
 

@@ -2,7 +2,7 @@
 
 import { after } from 'next/server';
 
-import { cleanReason, MAX_REASON, recordAccessRequest } from '@/lib/access-request/request';
+import { recordAccessRequest } from '@/lib/access-request/request';
 import { parseTarget } from '@/lib/access-request/target';
 import { requireSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
@@ -12,11 +12,10 @@ import { forwardDue } from '@/lib/events/forward';
 export type RequestState = { kind: 'idle' | 'sent' | 'again' | 'limit' | 'error'; message: string | null };
 
 const MESSAGES = {
-  sent: 'Permintaan terkirim. Pemberi akses akan menerima notifikasi.',
-  again: 'Sudah diminta hari ini. Pemberi akses sudah menerima permintaan Anda; coba lagi besok bila belum ada kabar.',
+  sent: 'Permintaan tercatat dan sedang dikirim ke pemberi akses.',
+  again: 'Permintaan untuk data ini sudah tercatat hari ini.',
   limit: 'Sudah 3 permintaan dalam 1 jam terakhir. Coba lagi nanti.',
   unknown: 'Permintaan tidak dikenali. Buka lagi dari tombol Minta akses.',
-  long: `Alasan paling banyak ${MAX_REASON} karakter.`,
   failed: 'Permintaan belum tercatat. Coba lagi sebentar.',
 } as const;
 
@@ -31,12 +30,10 @@ export async function submitRequest(_previous: RequestState, form: FormData): Pr
   const untuk = form.get('untuk');
   const target = parseTarget(typeof untuk === 'string' ? untuk : undefined);
   if (!target) return { kind: 'error', message: MESSAGES.unknown };
-  const raw = form.get('alasan');
-  if (typeof raw === 'string' && Array.from(raw).length > MAX_REASON) return { kind: 'error', message: MESSAGES.long };
 
   let outcome;
   try {
-    outcome = await recordAccessRequest(prisma, session, target, cleanReason(raw));
+    outcome = await recordAccessRequest(prisma, session, target);
   } catch (error) {
     console.error('minta akses: could not record a request', error);
     return { kind: 'error', message: MESSAGES.failed };

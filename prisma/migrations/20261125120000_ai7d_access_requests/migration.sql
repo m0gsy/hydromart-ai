@@ -8,7 +8,6 @@ CREATE TABLE "access_requests" (
     "requester_role" TEXT NOT NULL,
     "data_group" TEXT,
     "legal_entity_ids" UUID[],
-    "reason" TEXT,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "event_id" TEXT NOT NULL,
 
@@ -23,7 +22,7 @@ CREATE INDEX "access_requests_requester_id_created_at_idx" ON "access_requests"(
 
 -- What the table holds true whoever writes: a request asks for one data group (the nine
 -- hydromart-digital's route takes) or for 1 to 20 legal entities, never both and never nothing;
--- the reason is short; the event id names the request. Prisma leaves list columns nullable.
+-- the event id names the request. Prisma leaves list columns nullable.
 ALTER TABLE "access_requests" ADD CONSTRAINT "access_requests_shape" CHECK (
   "legal_entity_ids" IS NOT NULL
   AND cardinality("legal_entity_ids") <= 20
@@ -33,7 +32,6 @@ ALTER TABLE "access_requests" ADD CONSTRAINT "access_requests_shape" CHECK (
     OR ("data_group" IS NULL AND cardinality("legal_entity_ids") BETWEEN 1 AND 20)
   )
   AND char_length("requester_role") BETWEEN 1 AND 100
-  AND ("reason" IS NULL OR char_length("reason") BETWEEN 1 AND 300)
   AND "event_id" = 'ai-access-request:' || "id"::text
 );
 

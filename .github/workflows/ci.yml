@@ -237,16 +237,14 @@ jobs:
           # Schedule Trigger this image loads instead (a key n8n does not read would be dropped).
           docker exec n8n cat /tmp/nodes.json > /tmp/nodes.json
           node scripts/n8n-e2e/node-params.mjs /tmp/nodes.json n8n/workflows
-          # AI-7d: what the AI web writes when someone presses "Minta akses": the request (with a
-          # reason that must never travel) and its event, as the migrated tables take them.
+          # AI-7d: what the AI web writes when someone presses "Minta akses": the request and its event, as the migrated tables take them.
           access_id="$(cat /proc/sys/kernel/random/uuid)"
           requester_id=22222222-3333-4444-8555-666666666666
-          reason_mark=RAHASIA-ALASAN-CI
           docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 \
-            -c "INSERT INTO access_requests (id, requester_id, requester_role, data_group, legal_entity_ids, reason, event_id) VALUES ('$access_id', '$requester_id', 'HEAD_OFFICE', 'money', '{}', '$reason_mark', 'ai-access-request:$access_id')" \
+            -c "INSERT INTO access_requests (id, requester_id, requester_role, data_group, legal_entity_ids, event_id) VALUES ('$access_id', '$requester_id', 'HEAD_OFFICE', 'money', '{}', 'ai-access-request:$access_id')" \
             -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-access-request:$access_id', 'ai.access_requested', '$access_id', now(), jsonb_build_object('requesterAccountId', '$requester_id', 'group', 'money'), 'PENDING')"
           if ! AIWEB_URL=http://localhost:3000 MOCK_URL=http://localhost:9911 HD_EVENT_SECRET="$E2E_HD_EVENT_SECRET" \
-            ACCESS_EVENT_ID="ai-access-request:$access_id" ACCESS_REQUESTER_ID="$requester_id" ACCESS_REASON_MARK="$reason_mark" \
+            ACCESS_EVENT_ID="ai-access-request:$access_id" ACCESS_REQUESTER_ID="$requester_id" \
             node scripts/n8n-e2e/driver.mjs; then
             docker logs --tail 80 n8n; docker logs --tail 80 ai; cat /tmp/mock.log; exit 1
           fi

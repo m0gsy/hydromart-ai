@@ -42,7 +42,7 @@ export async function receiveDelivery(
     return 401;
   }
 
-  const parsed = parseDelivery(rawBody.toString('utf8'));
+  const parsed = parseDelivery(rawBody.toString('utf8'), 'ingress');
   if (parsed.kind === 'unusable') {
     // Signed by hydromart-digital and still not an event: a bug on one side or the other.
     deps.alarmLater(`hydromart-digital sent a signed delivery that is not an event (${parsed.reason}); it was dropped`);

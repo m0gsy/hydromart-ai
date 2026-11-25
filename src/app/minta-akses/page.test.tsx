@@ -33,20 +33,18 @@ beforeAll(() => {
 });
 
 describe('Minta akses', () => {
-  it('checks the session first, and comes back to this very request after a sign-in', async () => {
+  it('checks the session before any data is read (the query is read first only to return to it), and comes back to this very request after a sign-in', async () => {
     await show('money');
     expect(requireSession).toHaveBeenLastCalledWith('/minta-akses?untuk=money');
   });
 
-  it('says in plain Indonesian what is asked for, with a labelled optional reason of at most 300 characters', async () => {
+  it('says in plain Indonesian what is asked for, asks for no free text, and carries the target in the form', async () => {
     const text = await show('money');
     expect(text).toContain('Minta akses ke data keuangan.');
     expect(text).toContain('FINANCE');
-    const area = document.querySelector('textarea');
-    expect(area?.getAttribute('maxlength')).toBe('300');
-    expect(document.querySelector(`label[for="${area?.id}"]`)?.textContent).toContain('Alasan');
+    expect(document.querySelector('textarea, input:not([type="hidden"])')).toBeNull();
     expect(document.querySelector('input[name="untuk"]')?.getAttribute('value')).toBe('money');
-    expect(text).toContain('tidak ikut dikirim');
+    expect(document.querySelector('button[type="submit"]')?.textContent).toBe('Kirim permintaan');
   });
 
   it('names legal entities by count, and carries their ids in the form', async () => {
@@ -78,7 +76,7 @@ describe('the form', () => {
     const host = document.createElement('div');
     document.body.replaceChildren(host);
     const root = createRoot(host);
-    await act(async () => root.render(<RequestForm action={action} untuk="money" maxReason={300} />));
+    await act(async () => root.render(<RequestForm action={action} untuk="money" />));
     const form = host.querySelector('form')!;
     await act(async () => {
       form.requestSubmit();
@@ -88,8 +86,8 @@ describe('the form', () => {
 
   it('announces the answer in a status region: sent, already asked today, over the limit', async () => {
     for (const [state, text] of [
-      [{ kind: 'sent', message: 'Permintaan terkirim. Pemberi akses akan menerima notifikasi.' }, 'Permintaan terkirim. Pemberi akses akan menerima notifikasi.'],
-      [{ kind: 'again', message: 'Sudah diminta hari ini. Coba besok.' }, 'Sudah diminta hari ini'],
+      [{ kind: 'sent', message: 'Permintaan tercatat dan sedang dikirim ke pemberi akses.' }, 'Permintaan tercatat dan sedang dikirim ke pemberi akses.'],
+      [{ kind: 'again', message: 'Permintaan untuk data ini sudah tercatat hari ini.' }, 'sudah tercatat hari ini'],
       [{ kind: 'limit', message: 'Sudah 3 permintaan dalam 1 jam terakhir. Coba lagi nanti.' }, '3 permintaan'],
     ] as [RequestState, string][]) {
       const { host, action, root } = await submitWith(state);
@@ -102,10 +100,10 @@ describe('the form', () => {
     }
   });
 
-  it('puts an error on the reason field, where it is announced', async () => {
-    const { host, root } = await submitWith({ kind: 'error', message: 'Alasan paling banyak 300 karakter.' });
-    expect(host.textContent).toContain('Alasan paling banyak 300 karakter.');
-    expect(host.querySelector('textarea')?.getAttribute('aria-invalid')).toBe('true');
+  it('announces an error as an alert', async () => {
+    const { host, root } = await submitWith({ kind: 'error', message: 'Permintaan belum tercatat. Coba lagi sebentar.' });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Permintaan belum tercatat. Coba lagi sebentar.');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('');
     await act(async () => root.unmount());
   });
 });

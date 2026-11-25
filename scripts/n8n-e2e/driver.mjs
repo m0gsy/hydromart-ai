@@ -12,7 +12,7 @@
 // database before this runs): n8n sends the ids only, retries after a 503 and finishes on the 200.
 //
 // Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL, and for the access request ACCESS_EVENT_ID,
-// ACCESS_REQUESTER_ID, ACCESS_REASON_MARK (the text of the reason, which must never travel). Exit 0 when every check held.
+// ACCESS_REQUESTER_ID. Exit 0 when every check held.
 import { createHmac, randomUUID } from 'node:crypto';
 
 const AIWEB = process.env.AIWEB_URL || 'http://localhost:3000';
@@ -97,9 +97,8 @@ const access = requested.accessRequests.find((r) => r.body.eventId === ACCESS_EV
 check(
   JSON.stringify(access.body) ===
     JSON.stringify({ eventId: ACCESS_EVENT, requesterAccountId: process.env.ACCESS_REQUESTER_ID, group: 'money' }),
-  `n8n sent the access request with ids only: ${JSON.stringify(access.body)}`,
+  `n8n sent the access request with exactly the ids: ${JSON.stringify(access.body)}`,
 );
-check(!JSON.stringify(requested).includes(process.env.ACCESS_REASON_MARK ?? 'no-mark'), 'the reason a person typed never reached hydromart');
 check(access.workflow === 'hd-ai-access-requested', 'the access request named its workflow in X-Workflow');
 check(
   JSON.stringify(requested.accessAttempts.filter((a) => a.eventId === ACCESS_EVENT).map((a) => a.status)) === '[503,200]',

@@ -135,4 +135,17 @@ describe('receiveDelivery', () => {
     await expect(receiveDelivery(raw, headers, d)).resolves.toBe(503);
     expect(calls.forwardLater).not.toHaveBeenCalled();
   });
+
+  it('records an event the AI web raises itself as ignored, with no data, and alarms: hydromart-digital cannot send it', async () => {
+    const { d, calls } = deps();
+    const id = '11111111-1111-4111-8111-111111111111';
+    const { raw, headers } = delivery(event({ event: 'ai.access_requested', eventId: `ai-access-request:${APP}`, data: { requesterAccountId: id, group: 'money' } }));
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ event: 'ai.access_requested', state: 'IGNORED', data: {} })],
+      skipDuplicates: true,
+    });
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+    expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+  });
 });
