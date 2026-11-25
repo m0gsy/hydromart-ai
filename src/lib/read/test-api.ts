@@ -53,6 +53,7 @@ export function fakeApi(routes: Record<string, Route>) {
 export const P = '/dashboard/api/v1/ai/read/money';
 export const G = '/dashboard/api/v1/ai/read/gallons';
 export const C = '/dashboard/api/v1/ai/read/customers';
+export const T = '/dashboard/api/v1/ai/read/targets';
 export const SCOPE = '/dashboard/api/v1/ai/read/scope';
 export const APPROVALS = '/dashboard/api/v1/dashboard/pending-approvals';
 
@@ -86,6 +87,7 @@ export function healthyRoutes(yesterday: Record<string, number>, base: Record<st
     [P]: (q) => (q.get('split') ? money(q) : { body: envelope({ metricId: 'P-01', period: { unit: 'day', from: day(q), to: day(q) }, value: 1_660_000 }) }),
     [G]: money,
     [C]: () => ({ body: envelope({ metricId: 'C-01', period: { unit: 'month', from: '2026-10-01', to: '2026-10-31' }, value: 21, unit: 'orang' }) }),
+    [T]: () => ({ body: envelope({ metricId: 'T-01', period: { unit: 'month', from: '2026-11-01', to: '2026-11-30' }, value: { target: null, actual: 0, pct: null, byDepot: DEPOTS.map((d) => ({ depotId: d.depotId, target: null, actual: 0, pct: null })) } }) }),
     [SCOPE]: (q) => ({ body: envelope({ metricId: 'meta.scope', period: { unit: 'day', from: day(q), to: day(q) }, unit: 'depot', value: DEPOTS.length, depots: DEPOTS }) }),
     [APPROVALS]: () => ({ body: PENDING }),
     ...extra,

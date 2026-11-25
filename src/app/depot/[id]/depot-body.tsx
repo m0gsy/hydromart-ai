@@ -49,7 +49,9 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
           <div className="mt-2 flex flex-wrap gap-2">{code ? <Chip kind="plain">{code}</Chip> : null}</div>
           <h1 className="type-h2 mt-2 @min-[48rem]:type-display">
             {depot.name}:{' '}
-            {mine?.pct != null ? `omzet kemarin ${percent(mine.pct)} dari biasanya.` : 'omzet kemarin belum bisa dibandingkan.'}
+            {mine?.pct != null
+              ? `omzet kemarin ${percent(mine.pct)} ${mine.basis === 'target' ? 'dari target (laju)' : 'dari biasanya'}.`
+              : 'omzet kemarin belum bisa dibandingkan.'}
           </h1>
           <section className={`mt-8 ${SECTION}`}>
             <h2 className="type-h2">Bagaimana depot ini kemarin, {dayLabel(d.day)}?</h2>

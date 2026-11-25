@@ -14,6 +14,9 @@ const two = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2, maximumFr
 /** Today (or the day of an instant) in WIB, as YYYY-MM-DD. */
 export const wibDate = (at: Date | number): string => new Date(new Date(at).getTime() + WIB_MS).toISOString().slice(0, 10);
 
+/** How much of its WIB day an instant has gone through (0 at midnight up to 1). */
+export const wibDayFraction = (at: Date | number): number => ((new Date(at).getTime() + WIB_MS) % 86_400_000) / 86_400_000;
+
 /** "09.30 WIB" for an instant. */
 export const wibClock = (at: Date | number): string =>
   `${new Date(new Date(at).getTime() + WIB_MS).toISOString().slice(11, 16).replace(':', '.')} WIB`;

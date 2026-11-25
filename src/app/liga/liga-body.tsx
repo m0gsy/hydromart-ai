@@ -18,9 +18,15 @@ export async function LigaBody({ session }: { session: Session }) {
     <Frame section="Liga depot" run={run} navLabel="Bagian">
       <h1 className="type-display mt-4">Liga depot kemarin, {dayLabel(d.day)}.</h1>
       <p className="mt-1 text-text-2">
-        Peringkat menurut omzet dibanding biasanya depot itu sendiri: rata-rata hari yang sama 4 minggu sebelumnya. Tidak ada target
-        penjualan.
+        Peringkat menurut omzet dibanding biasanya depot itu sendiri: rata-rata hari yang sama 4 minggu sebelumnya. Depot yang punya
+        target bulan ini dinilai dari laju omzet bulan ini terhadap targetnya (100% = sesuai target); depot tanpa target tetap
+        dibanding biasanya.
       </p>
+      {d.omzet.targetsDown ? (
+        <p className="type-caption mt-1 text-label">
+          Target bulan ini belum bisa dibaca, jadi semua depot dibandingkan dengan biasanya.
+        </p>
+      ) : null}
       <section className="mt-6">
         <h2 className="type-h2">Siapa memimpin dan siapa di dasar?</h2>
         <div className="mt-3">
@@ -40,7 +46,7 @@ export async function LigaBody({ session }: { session: Session }) {
       <section className="mt-8 border-t border-ink pt-4">
         <h2 className="type-h3">Angka tiap depot</h2>
         <div className="mt-3">
-          <DataPanel status={d.omzet.view.status} source={`% omzet ${dayLabel(d.day)} dari biasanya · Sumber: Aplikasi Ops HYDROMART (P-01)`}>
+          <DataPanel status={d.omzet.view.status} source={`% omzet ${dayLabel(d.day)} dari biasanya atau dari target (laju) · Sumber: Aplikasi Ops HYDROMART (P-01)`}>
             <LeagueTable rows={rows} />
           </DataPanel>
         </div>

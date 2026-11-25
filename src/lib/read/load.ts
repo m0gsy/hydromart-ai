@@ -1,8 +1,8 @@
 // What each page reads from the API, and in how many calls (per page load, all in parallel):
-//   Ringkasan  19  scope 1, three metrics x (yesterday + 4 same weekdays) = 15, today so far 1,
+//   Ringkasan  20  scope 1, three metrics x (yesterday + 4 same weekdays) = 15, omzet target 1, today so far 1,
 //                  pelanggan baru for the last settled month 1, pending approvals 1.
-//   Liga        6  scope 1, omzet x 5.
-//   Depot      16  scope 1, three metrics x 5 (1 for an id outside the scope, 0 for a bad id).
+//   Liga        7  scope 1, omzet x 5, omzet target 1.
+//   Depot      17  scope 1, three metrics x 5, omzet target 1 (1 for an id outside the scope, 0 for a bad id).
 // A day that has ended is reused for 5 minutes (client.ts), so a tour of the pages repeats little.
 // Nothing here is cached except the last-good answer a failed call falls back to (client.ts).
 import { redirect } from 'next/navigation';
@@ -12,13 +12,13 @@ import type { Session } from '@/lib/auth/session';
 
 import { createReader, type Outcome, type Reader, type Trouble } from './client';
 import { addDays, isUuid, lastSettledMonth, wibDate } from './format';
-import { comparisonDays, splitOf, type Split } from './league';
+import { comparisonDays, isRunningMonth, monthShare, splitOf, targetsOf, type Split, type Targets } from './league';
 import type { Group } from '@/lib/access-request/target';
 import { answerView, plainView, type Ctx, type View } from './status';
 import { isPending, type Answer, type PendingApprovals } from './types';
 
 const BASE = '/dashboard/api/v1';
-const PATHS = { P: `${BASE}/ai/read/money`, G: `${BASE}/ai/read/gallons`, C: `${BASE}/ai/read/customers` } as const;
+const PATHS = { P: `${BASE}/ai/read/money`, G: `${BASE}/ai/read/gallons`, C: `${BASE}/ai/read/customers`, T: `${BASE}/ai/read/targets` } as const;
 export const SCOPE_PATH = `${BASE}/ai/read/scope`;
 export const APPROVALS_PATH = `${BASE}/dashboard/pending-approvals`;
 
@@ -37,6 +37,12 @@ export type Series = {
   split: Split | null;
   /** The four same weekdays back (one to four weeks); null where that day has no answer. */
   past: (Split | null)[];
+  /** Omzet only: each depot's month-to-date percent of its T-01 target; null where the target answer is not usable. */
+  targets: Targets | null;
+  /** Omzet only: how much of the target's month has gone by (see monthShare); null = target not used yet. */
+  targetShare: number | null;
+  /** Omzet only: the targets could not be read (down or held), so every depot is on "% dari biasanya". */
+  targetsDown: boolean;
 };
 
 export type Depot = { depotId: string; name: string };
@@ -89,15 +95,26 @@ export class Run {
   async series(metric: SplitMetric, day: string): Promise<Series> {
     const { name, path, group } = METRICS[metric];
     const days = [day, ...comparisonDays(day)];
-    const [first, ...rest] = await Promise.all(
-      days.map((date) => this.answer(`${name} (${metric})`, path, { metric, period: 'day', date, split: 'depot' })),
-    );
+    // Omzet's league also wants the month's target, in the same parallel round (one call, split by depot).
+    const [first, ...more] = await Promise.all([
+      ...days.map((date) => this.answer(`${name} (${metric})`, path, { metric, period: 'day', date, split: 'depot' })),
+      ...(metric === 'P-01' ? [this.answer('target omzet (T-01)', PATHS.T, { metric: 'T-01', period: 'month', date: day, split: 'depot' })] : []),
+    ]);
+    const rest = more.slice(0, days.length - 1);
+    const t = metric === 'P-01' ? more[days.length - 1] : undefined;
+    // A remembered answer for a month still running is stale for a pace: only a closed month's may stand.
+    const ta = t && (t.kind === 'ok' || (t.kind === 'cached' && !isRunningMonth(day, this.now))) ? t.data : null;
+    const targets = targetsOf(ta);
     const view = this.view(first as Outcome<Answer>, `${name} per depot`, group);
     return {
       metric,
       view,
       split: splitOf(view.data),
       past: rest.map((o) => splitOf(o.kind === 'ok' || o.kind === 'cached' ? o.data : null)),
+      targets,
+      targetShare: monthShare(day, this.now),
+      // belum_ada is an answer ("no target set anywhere"), not a failure.
+      targetsDown: metric === 'P-01' && targets === null && ta?.status !== 'belum_ada',
     };
   }
 
