@@ -29,20 +29,29 @@ export const STAFF_NOTIFY_PREFIX = 'https://api.hydromart-digital.com/crm/api/v1
 export const STAFF_CHANNELS = ['Lonceng + push', 'Email', 'WhatsApp'];
 
 /**
+ * The one route that reaches CUSTOMERS, not staff (hydromart-digital HD-18): in-app inbox and
+ * push for a customer who has not switched them off, WhatsApp 'pending' until per-number consent.
+ * It is not held to the three staff channels, but its summary must say it is opt-in.
+ */
+export const CUSTOMER_NOTIFY_ROUTE = `${STAFF_NOTIFY_PREFIX}customer-reminders`;
+
+/**
  * Whether a node calls the staff notification route. Dot segments, case and repeated slashes are
  * folded and the route's own address counts without its trailing slash, so another spelling of
  * it does not slip past the rule (percent-encoding is refused for every URL, further down).
  */
-function notifiesStaff(n) {
+function foldedUrl(n) {
   const url = n?.parameters?.url;
-  if (typeof url !== 'string' || isExpression(url)) return false;
+  if (typeof url !== 'string' || isExpression(url)) return null;
   try {
     const u = new URL(url.toLowerCase());
-    return `${u.origin}${u.pathname.replace(/\/{2,}/g, '/')}/`.startsWith(STAFF_NOTIFY_PREFIX);
+    return `${u.origin}${u.pathname.replace(/\/{2,}/g, '/')}/`;
   } catch {
-    return false;
+    return null;
   }
 }
+const notifiesCustomers = (n) => foldedUrl(n)?.startsWith(`${CUSTOMER_NOTIFY_ROUTE}/`) ?? false;
+const notifiesStaff = (n) => (foldedUrl(n)?.startsWith(STAFF_NOTIFY_PREFIX) ?? false) && !notifiesCustomers(n);
 
 /** The text under a summary's "## <heading>" line, up to the next "## " heading; null if absent. */
 function section(text, heading) {
@@ -59,6 +68,8 @@ function section(text, heading) {
  */
 export const SCHEDULE_KEYS = {
   days: ['field', 'daysInterval', 'triggerAtHour', 'triggerAtMinute'],
+  // Not more often than every 10 minutes (HD-18's unpaid-order reminder is the one that needs it).
+  minutes: ['field', 'minutesInterval'],
   weeks: ['field', 'weeksInterval', 'triggerAtDay', 'triggerAtHour', 'triggerAtMinute'],
   months: ['field', 'monthsInterval', 'triggerAtDayOfMonth', 'triggerAtHour', 'triggerAtMinute'],
 };
@@ -206,6 +217,15 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
       for (const h of SUMMARY_HEADINGS) {
         if (!new RegExp(`^## ${h}\\s*$`, 'm').test(summaries[file])) bad(file, `its summary has no "## ${h}" section`);
       }
+      if (Array.isArray(w.nodes) && w.nodes.some(notifiesCustomers)) {
+        // Customers are not staff: their reminders go out only as the customer allowed (in-app
+        // inbox and push, each switchable off) and WhatsApp waits for consent. The summary must
+        // say so, so nobody reads it as the staff rule's three always-on channels.
+        const kanal = section(summaries[file], 'Kanal') ?? '';
+        if (!/opt-in/i.test(kanal) || !/whatsapp/i.test(kanal)) {
+          bad(file, 'raises a customer reminder, so its summary\'s "## Kanal" must say the channels are opt-in and what WhatsApp does (HD-18)');
+        }
+      }
       if (Array.isArray(w.nodes) && w.nodes.some(notifiesStaff)) {
         // A bullet names a channel when its text (Markdown emphasis dropped, spaces folded)
         // starts with the channel's name followed by the end, a space, ":", "(" or ",":
@@ -349,13 +369,17 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         for (const r of intervals) {
           const keys = SCHEDULE_KEYS[r?.field];
           if (!keys) {
-            bad(file, `${label} may fire at most once a day (field days, weeks or months), not ${r?.field ?? 'unset'}`);
+            bad(file, `${label} may fire at most once a day (field days, weeks or months; or minutes, every 10 or more), not ${r?.field ?? 'unset'}`);
             continue;
           }
           const stray = Object.keys(r).filter((k) => !keys.includes(k));
           if (stray.length) bad(file, `${label} sets ${stray.join(', ')}, which a ${r.field} rule does not read`);
           const every = r[`${r.field}Interval`];
           if (every !== undefined && (!Number.isInteger(every) || every < 1)) bad(file, `${label} ${r.field}Interval must be a whole number from 1`);
+          if (r.field === 'minutes') {
+            if (!Number.isInteger(every) || every < 10 || every > 59) bad(file, `${label} minutesInterval must be 10 to 59: faster would call hydromart over and over`);
+            continue;
+          }
           if (!Number.isInteger(r.triggerAtHour) || r.triggerAtHour < 0 || r.triggerAtHour > 23) {
             bad(file, `${label} must write out its hour (triggerAtHour 0 to 23)`);
           }
@@ -377,8 +401,9 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
       if (n.type === 'n8n-nodes-base.errorTrigger' && w.id !== alarmId) bad(file, `${label}: only the alarm workflow may hold an Error Trigger`);
     }
 
-    if (nodes.filter((n) => n?.type === 'n8n-nodes-base.scheduleTrigger').length > 1) {
-      bad(file, 'holds more than one Schedule Trigger: one schedule per workflow');
+    // HD-18's reminders are three schedules of one workflow (one per kind); no more than that.
+    if (nodes.filter((n) => n?.type === 'n8n-nodes-base.scheduleTrigger').length > 3) {
+      bad(file, 'holds more than three Schedule Triggers');
     }
 
     // Connections name real nodes.

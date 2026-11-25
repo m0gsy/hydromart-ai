@@ -1,0 +1,143 @@
+{
+  "id": "hdmaintenancedue",
+  "name": "Perawatan alat jatuh tempo",
+  "nodes": [
+    {
+      "id": "19554d76-99da-4aac-ba48-9f1d5756e9f4",
+      "name": "Setiap pagi 07.30 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 7,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e9ebb59d-4788-4b16-bd49-df84d7347f75",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "47bc4bd9-d6c3-4c23-ae5e-992df2d486e0",
+      "name": "Minta hydromart menjalankan cek perawatan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/maintenance-due",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-maintenance-due"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ date: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap pagi 07.30 WIB": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin": {
+      "main": [
+        [
+          {
+            "node": "Minta hydromart menjalankan cek perawatan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 180,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

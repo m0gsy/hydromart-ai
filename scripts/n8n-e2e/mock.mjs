@@ -6,6 +6,10 @@
 //                                          the notification route; city "GAGAL" answers 500
 //   POST /crm/api/v1/notifications/external/morning-summary
 //                                          AI-9's trigger, as crm-service answers it
+//   POST /crm/api/v1/notifications/external/customer-reminders
+//                                          HD-18's trigger: {kind, date} only, today in WIB
+//   POST /crm/api/v1/notifications/external/maintenance-due
+//                                          HD-15's sweep trigger: {date} only, today in WIB
 //   POST /crm/api/v1/notifications/external/ai-access-requested
 //                                          AI-7d's trigger as crm-service takes it: ids only, and the
 //                                          first try of each eventId answers 503 (the retry path)
@@ -18,7 +22,10 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, accessRequests: [], accessAttempts: [], alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], alerts: [] };
+
+// The driver flips which reminder kind answers truncated: true (none at first): POST /mode.
+let truncatedKind = null;
 
 function readJson(req) {
   return new Promise((resolve) => {
@@ -73,6 +80,28 @@ createServer(async (req, res) => {
     calls.morningSummaries.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { date: body.date, recipients: 1, notified: 1, nothingWaiting: 0, whatsapp: 'pending' });
   }
+  if (req.method === 'POST' && ['customer-reminders', 'maintenance-due'].some((r) => req.url === `/crm/api/v1/notifications/external/${r}`)) {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    // As crm-service: only the listed fields, and the date of today in WIB.
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date());
+    const reminders = req.url.endsWith('customer-reminders');
+    const kinds = ['SUBSCRIPTION_TOMORROW', 'POINTS_EXPIRING', 'UNPAID_ORDER'];
+    const keys = reminders ? ['kind', 'date'] : ['date'];
+    if (!body || Object.keys(body).sort().join() !== keys.sort().join() || body.date !== today || (reminders && !kinds.includes(body.kind))) {
+      return send(res, 400, { message: 'VALIDATION_ERROR' });
+    }
+    (reminders ? calls.reminders : calls.maintenance).push({ workflow: req.headers['x-workflow'] ?? null, body });
+    return send(
+      res,
+      200,
+      reminders
+        ? { kind: body.kind, date: body.date, candidates: 0, ...(body.kind === 'SUBSCRIPTION_TOMORROW' ? {} : { truncated: body.kind === truncatedKind }), notified: 0, skipped: 0, whatsapp: 'pending' }
+        : { date: body.date, depots: 0, items: 0, notified: 0, remindLater: 0, whatsapp: 'pending' },
+    );
+  }
   if (req.method === 'POST' && req.url === '/crm/api/v1/notifications/external/ai-access-requested') {
     if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
       calls.refusedNotifications += 1;
@@ -93,6 +122,10 @@ createServer(async (req, res) => {
     calls.accessAttempts.push({ eventId: body.eventId, status: 200 });
     calls.accessRequests.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
+  }
+  if (req.method === 'POST' && req.url === '/mode') {
+    truncatedKind = body?.truncatedKind ?? null;
+    return send(res, 204);
   }
   if (req.method === 'POST' && req.url === '/alert') {
     calls.alerts.push(body);

@@ -116,6 +116,46 @@ check(
 );
 check(morning.workflow === 'hd-morning-summary', 'the morning summary named its workflow in X-Workflow');
 
+// HD-18 and HD-15: each reminder kind and the maintenance sweep send their own trigger, today's
+// WIB date only (all three schedules fire every minute in the test copy).
+const triggered = await waitFor(
+  'the reminders and the maintenance sweep',
+  (c) => new Set(c.reminders.map((r) => r.body.kind)).size === 3 && c.maintenance.length > 0,
+  150_000,
+);
+check(
+  triggered.reminders.every((r) => r.workflow === 'hd-customer-reminders') && triggered.maintenance.every((m) => m.workflow === 'hd-maintenance-due'),
+  'the reminders and the maintenance sweep named their workflows in X-Workflow',
+);
+check(
+  triggered.reminders.every((r) => r.body.date === wibDate(new Date()) || r.body.date === wibDate(new Date(Date.now() - 180_000))),
+  'each reminder kind was triggered with today in WIB',
+);
+
+// Truncation alarm. The AI web alarms once per workflow per 10 minutes, so the two halves run in
+// order, never together. First, no kind is truncated: SUBSCRIPTION_TOMORROW answers with no
+// truncated field at all and must not throw in the If node, UNPAID_ORDER answers false. After two
+// more rounds of calls (every kind, every minute) and a settle, no alarm may name the reminders.
+const reminderAlarms = (c) => c.alerts.filter((a) => String(a?.text).includes('Pengingat pelanggan')).map((a) => String(a.text));
+const perKind = (c, kind) => c.reminders.filter((r) => r.body.kind === kind).length;
+const kinds = ['SUBSCRIPTION_TOMORROW', 'POINTS_EXPIRING', 'UNPAID_ORDER'];
+const base = await calls();
+const baseline = Object.fromEntries(kinds.map((k) => [k, perKind(base, k)]));
+const rounds = await waitFor('two more rounds of reminders', (c) => kinds.every((k) => perKind(c, k) >= baseline[k] + 2), 200_000);
+await sleep(20_000);
+const quiet = await calls();
+check(
+  reminderAlarms(rounds).length === 0 && reminderAlarms(quiet).length === 0,
+  `no alarm while nothing is truncated, a missing truncated field included: ${reminderAlarms(quiet).join(' | ')}`,
+);
+// Then POINTS_EXPIRING answers truncated: true, and only its stop node raises the alarm.
+await fetch(`${MOCK}/mode`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ truncatedKind: 'POINTS_EXPIRING' }) });
+const truncatedAlarm = await waitFor('the truncated-reminder alarm', (c) => reminderAlarms(c).length > 0, 150_000);
+check(
+  reminderAlarms(truncatedAlarm).every((t) => t.includes('(POINTS_EXPIRING)')),
+  `the truncated kind alarmed: ${reminderAlarms(truncatedAlarm).join(' | ')}`,
+);
+
 // Only an alarm that arrives after this delivery counts. The AI web holds one alarm per workflow
 // per 10 minutes, so on a fresh stack (CI) this is the first one; run again within 10 minutes and
 // this step waits out its timeout.

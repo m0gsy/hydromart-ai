@@ -1,0 +1,527 @@
+{
+  "id": "hdcustomerremind",
+  "name": "Pengingat pelanggan: langganan, poin, pesanan belum dibayar",
+  "nodes": [
+    {
+      "id": "f4b8988e-1f3f-4331-a114-b3a4171f2e9a",
+      "name": "Setiap hari 17.00 WIB: langganan besok",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 17,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "f0220974-fcc3-48f4-977c-07b9d4215e93",
+      "name": "Token akun mesin (SUBSCRIPTION_TOMORROW)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "58df6f69-3c0d-4eca-8781-9e24c26d72e2",
+      "name": "Minta hydromart mengirim pengingat (SUBSCRIPTION_TOMORROW)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/customer-reminders",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-customer-reminders"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'SUBSCRIPTION_TOMORROW', date: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "23eca228-d981-44b9-837a-ba0552940331",
+      "name": "Terpotong? (SUBSCRIPTION_TOMORROW)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c7562d89-23eb-46f6-9b3d-c9be516faeec",
+              "leftValue": "={{ $json.truncated === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a6a8a9dd-7f77-4487-811a-dd2a83b681a9",
+      "name": "Bunyikan alarm: terpotong (SUBSCRIPTION_TOMORROW)",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "errorMessage": "Pengingat SUBSCRIPTION_TOMORROW terpotong: lebih banyak yang jatuh tempo daripada satu jawaban muat. Tick berikutnya mengambil sisanya."
+      }
+    },
+    {
+      "id": "5a8ceeb3-611f-4bd8-b7c6-9090f61cec81",
+      "name": "Setiap hari 10.00 WIB: poin hampir hangus",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "b6bb5135-1de3-454b-804c-846010f4183f",
+      "name": "Token akun mesin (POINTS_EXPIRING)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "f6cced16-63f1-4e65-bd46-1a5552967401",
+      "name": "Minta hydromart mengirim pengingat (POINTS_EXPIRING)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/customer-reminders",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-customer-reminders"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'POINTS_EXPIRING', date: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "ebeb2129-cfb7-482e-a212-2cce66bb1aa9",
+      "name": "Terpotong? (POINTS_EXPIRING)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6d48124b-830b-4f67-b1df-c43bf2013a8d",
+              "leftValue": "={{ $json.truncated === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "50d4bf42-6119-455b-9021-ddc4c14b39f9",
+      "name": "Bunyikan alarm: terpotong (POINTS_EXPIRING)",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        300
+      ],
+      "parameters": {
+        "errorMessage": "Pengingat POINTS_EXPIRING terpotong: lebih banyak yang jatuh tempo daripada satu jawaban muat. Tick berikutnya mengambil sisanya."
+      }
+    },
+    {
+      "id": "9be75a35-9da1-4a7b-b56b-56bed3df1f5a",
+      "name": "Setiap 10 menit: pesanan belum dibayar",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        600
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 10
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "0f43fdc3-383c-43d3-a66d-ad6b68c0f419",
+      "name": "Token akun mesin (UNPAID_ORDER)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        600
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "3d56b662-d385-4000-8538-dc266b00480d",
+      "name": "Minta hydromart mengirim pengingat (UNPAID_ORDER)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        600
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/customer-reminders",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-customer-reminders"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ kind: 'UNPAID_ORDER', date: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap hari 17.00 WIB: langganan besok": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin (SUBSCRIPTION_TOMORROW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin (SUBSCRIPTION_TOMORROW)": {
+      "main": [
+        [
+          {
+            "node": "Minta hydromart mengirim pengingat (SUBSCRIPTION_TOMORROW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Minta hydromart mengirim pengingat (SUBSCRIPTION_TOMORROW)": {
+      "main": [
+        [
+          {
+            "node": "Terpotong? (SUBSCRIPTION_TOMORROW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Terpotong? (SUBSCRIPTION_TOMORROW)": {
+      "main": [
+        [
+          {
+            "node": "Bunyikan alarm: terpotong (SUBSCRIPTION_TOMORROW)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Setiap hari 10.00 WIB: poin hampir hangus": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin (POINTS_EXPIRING)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin (POINTS_EXPIRING)": {
+      "main": [
+        [
+          {
+            "node": "Minta hydromart mengirim pengingat (POINTS_EXPIRING)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Minta hydromart mengirim pengingat (POINTS_EXPIRING)": {
+      "main": [
+        [
+          {
+            "node": "Terpotong? (POINTS_EXPIRING)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Terpotong? (POINTS_EXPIRING)": {
+      "main": [
+        [
+          {
+            "node": "Bunyikan alarm: terpotong (POINTS_EXPIRING)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Setiap 10 menit: pesanan belum dibayar": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin (UNPAID_ORDER)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin (UNPAID_ORDER)": {
+      "main": [
+        [
+          {
+            "node": "Minta hydromart mengirim pengingat (UNPAID_ORDER)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 180,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

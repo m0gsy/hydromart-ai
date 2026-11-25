@@ -86,6 +86,24 @@ describe('receiveDelivery', () => {
     expect(calls.alarmLater).not.toHaveBeenCalled();
   });
 
+  it('records a valid order or stock event as received, hands nothing to n8n and raises no alarm (HD-17 part B)', async () => {
+    const { d, calls } = deps();
+    const itemId = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+    const stock = event({
+      event: 'stock.low',
+      eventId: `stock.low:${APP}:${itemId}:2026-11-25`,
+      data: { depotId: APP, itemId, itemType: 'GALON', productId: null, onHand: 2, reorderPoint: 10, unit: 'pcs', occurredAt: '2026-11-25T03:00:00.000Z' },
+    });
+    const { raw, headers } = delivery(stock);
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ event: 'stock.low', state: 'IGNORED', data: {} })],
+      skipDuplicates: true,
+    });
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+    expect(calls.alarmLater).not.toHaveBeenCalled();
+  });
+
   it('keeps a known event whose data breaks the contract as IGNORED, and tells on-call once', async () => {
     const { d, calls } = deps();
     const { raw, headers } = delivery(event({ data: { applicationId: 'x', city: 'B', province: 'J' } }));
