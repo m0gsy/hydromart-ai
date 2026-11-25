@@ -30,7 +30,7 @@ describe('parseDelivery', () => {
       },
       payload: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat' },
     });
-    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested']);
+    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested']); // the three HD-17 events have no workflow
   });
 
   it('cleans city and province as the notification route does, and cuts them to 100 characters', () => {
@@ -123,5 +123,61 @@ describe('parseDelivery', () => {
     expect(parseDelivery(body)).toMatchObject({ kind: 'ignored', unknownEvent: false });
     expect(parseDelivery(body, 'ingress')).toMatchObject({ kind: 'ignored' });
     expect(parseDelivery(body, 'internal')).toMatchObject({ kind: 'known' });
+  });
+});
+
+// HD-17 part B: three events read exactly per events.openapi.json, recorded and never forwarded.
+describe('order and stock events (record only)', () => {
+  const ORDER = '5b2f6c1e-4d3a-4e8b-a7c5-1f0e2d3c4b5a';
+  const DEPOT = '9a1e2d4c-8b7a-4f60-9e21-5c4b3a291807';
+  const ITEM = '1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
+  const TRANSITION = '2d3e4f50-6b7c-4d8e-9f0a-1b2c3d4e5f60';
+  const AT = '2026-11-25T03:00:00.000Z';
+  const make = (event: string, eventId: string, data: Record<string, unknown>) =>
+    JSON.stringify({ id: '7d0c8a52-5f5e-4c51-9a4e-2b9e0f6f3a11', event, occurredAt: AT, eventId, data });
+  const created = (data: Record<string, unknown> = {}, eventId = `order.created:${ORDER}`) =>
+    make('order.created', eventId, { orderId: ORDER, depotId: DEPOT, channel: 'ONLINE', status: 'CREATED', occurredAt: AT, ...data });
+  const changed = (data: Record<string, unknown> = {}, eventId = `order.status_changed:${ORDER}:${TRANSITION}`) =>
+    make('order.status_changed', eventId, { orderId: ORDER, depotId: null, channel: 'WALK_IN', status: 'COMPLETED', from: 'DELIVERED', to: 'COMPLETED', occurredAt: AT, ...data });
+  const stock = (data: Record<string, unknown> = {}, eventId = `stock.low:${DEPOT}:${ITEM}:2026-11-25`) =>
+    make('stock.low', eventId, { depotId: DEPOT, itemId: ITEM, itemType: 'GALON', productId: null, onHand: 3, reorderPoint: 10, unit: 'pcs', occurredAt: AT, ...data });
+
+  const recorded = { kind: 'ignored', unknownEvent: true, reason: 'no workflow takes this event yet' };
+
+  it('accepts the contract examples, records them, and has no workflow take them', () => {
+    expect(parseDelivery(created())).toMatchObject(recorded);
+    expect(parseDelivery(created({ depotId: null, status: 'SOME_FUTURE_STATUS' }))).toMatchObject(recorded);
+    expect(parseDelivery(changed())).toMatchObject(recorded);
+    // out of order: a "to" that no state machine would reach from "from" is still valid
+    expect(parseDelivery(changed({ status: 'CREATED', from: 'COMPLETED', to: 'CREATED' }))).toMatchObject(recorded);
+    expect(parseDelivery(stock())).toMatchObject(recorded);
+    expect(parseDelivery(stock({ productId: ORDER }))).toMatchObject(recorded);
+    expect(KNOWN_EVENTS).not.toContain('order.created');
+    expect(KNOWN_EVENTS).not.toContain('stock.low');
+  });
+
+  it('refuses data or an eventId that breaks the contract, as an alarm-worthy ignore', () => {
+    const cases: [string, string][] = [
+      [created({ orderId: 'x' }), 'orderId is not a UUID'],
+      [created({ depotId: 'x' }), 'depotId is not a UUID or null'],
+      [created({ channel: 'POS' }), 'channel is not ONLINE or WALK_IN'],
+      [created({ occurredAt: 'yesterday' }), 'occurredAt is not a date-time'],
+      [created({ status: 7 }), 'status is not a status'],
+      [created({}, `order.created:${DEPOT}`), 'eventId does not name the order'],
+      [changed({}, `order.status_changed:${ORDER}`), 'eventId does not name the order and its transition'],
+      [changed({}, `order.status_changed:${DEPOT}:${TRANSITION}`), 'eventId does not name the order and its transition'],
+      [changed({ from: '' }), 'from, to or status is not a status'],
+      [changed({ status: 'CANCELLED' }), 'status is not the same as to'],
+      [stock({ depotId: ORDER }), 'eventId does not name the depot and the item'],
+      [stock({}, `stock.low:${DEPOT}:${ITEM}:2026-13-45`), 'eventId date is not a calendar date'],
+      [stock({}, `stock.low:${DEPOT}:${ITEM}`), 'eventId does not name the depot and the item'],
+      [stock({ productId: 'x' }), 'productId is not a UUID or null'],
+      [stock({ onHand: 1.5 }), 'onHand is not an integer'],
+      [stock({ reorderPoint: 0 }), 'reorderPoint is not an integer of at least 1'],
+      [stock({ unit: 5 }), 'unit is not text'],
+    ];
+    for (const [body, reason] of cases) {
+      expect(parseDelivery(body)).toMatchObject({ kind: 'ignored', unknownEvent: false, reason: `data breaks the contract: ${reason}` });
+    }
   });
 });

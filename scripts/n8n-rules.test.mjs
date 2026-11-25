@@ -21,18 +21,34 @@ function real() {
 const FRANCHISE = 'n8n/workflows/hd-franchise-application-submitted.json';
 const ALARM = 'n8n/workflows/alarm-on-failure.json';
 const MORNING = 'n8n/workflows/hd-morning-summary.json';
+const CUSTOMER = 'n8n/workflows/hd-customer-reminders.json';
+const MAINT = 'n8n/workflows/hd-maintenance-due.json';
 const ACCESS = 'n8n/workflows/ai-access-request.json';
 const wf = (input, file) => input.workflows.find((w) => w.file === file).json;
 const node = (input, file, type) => wf(input, file).nodes.find((n) => n.type === type);
 const whys = (input) => checkN8n(input).map((v) => `${v.file}: ${v.why}`);
 
 describe('the repository n8n/', () => {
+  it('holds the three reminder schedules and the daily maintenance sweep, each calling its own route', () => {
+    const input = real();
+    const rules = wf(input, CUSTOMER).nodes.filter((n) => n.type === 'n8n-nodes-base.scheduleTrigger').map((n) => n.parameters.rule.interval[0]);
+    expect(rules).toEqual([
+      { field: 'days', daysInterval: 1, triggerAtHour: 17, triggerAtMinute: 0 },
+      { field: 'days', daysInterval: 1, triggerAtHour: 10, triggerAtMinute: 0 },
+      { field: 'minutes', minutesInterval: 10 },
+    ]);
+    const bodies = wf(input, CUSTOMER).nodes.filter((n) => n.parameters.url?.endsWith('/customer-reminders')).map((n) => /kind: '([A-Z_]+)'/.exec(n.parameters.jsonBody)[1]);
+    expect(bodies).toEqual(['SUBSCRIPTION_TOMORROW', 'POINTS_EXPIRING', 'UNPAID_ORDER']);
+    expect(node(input, MAINT, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval).toEqual([{ field: 'days', daysInterval: 1, triggerAtHour: 7, triggerAtMinute: 30 }]);
+    expect(wf(input, MAINT).nodes[2].parameters.url).toBe('https://api.hydromart-digital.com/crm/api/v1/notifications/external/maintenance-due');
+  });
+
   it('meets every rule', () => {
     expect(checkN8n(real())).toEqual([]);
   });
 
   it('reads the node allowlist from the image', () => {
-    expect(nodesInclude(real().dockerfile)).toEqual(['n8n-nodes-base.webhook', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.scheduleTrigger', 'n8n-nodes-base.errorTrigger']);
+    expect(nodesInclude(real().dockerfile)).toEqual(['n8n-nodes-base.webhook', 'n8n-nodes-base.httpRequest', 'n8n-nodes-base.scheduleTrigger', 'n8n-nodes-base.errorTrigger', 'n8n-nodes-base.if', 'n8n-nodes-base.stopAndError']);
     for (const [key, value] of Object.entries(REQUIRED_ENV)) expect(imageEnv(real().dockerfile)[key]).toBe(value);
     expect(nodesInclude('FROM x')).toBeNull();
     expect(nodesInclude("ENV NODES_INCLUDE='[not json'")).toBeNull();
@@ -129,9 +145,9 @@ describe('each rule bites', () => {
     ['headers given as JSON', (i) => (wf(i, FRANCHISE).nodes[2].parameters.specifyHeaders = 'json'), 'one by one'],
     ['a query string', (i) => (wf(i, FRANCHISE).nodes[2].parameters.sendQuery = true), 'query string'],
     ['an extra SSRF key', (i) => (i.dockerfile += '\nENV N8N_SSRF_ALLOWED_IP_RANGES=10.0.0.0/8\n'), 'widens the SSRF guard'],
-    ['a loaded node no workflow uses', (i) => (i.dockerfile = i.dockerfile.replace('"n8n-nodes-base.errorTrigger"]', '"n8n-nodes-base.errorTrigger","n8n-nodes-base.set"]')), 'which no workflow uses'],
+    ['a loaded node no workflow uses', (i) => (i.dockerfile = i.dockerfile.replace('"n8n-nodes-base.stopAndError"]', '"n8n-nodes-base.stopAndError","n8n-nodes-base.set"]')), 'which no workflow uses'],
     ['a workflow that is not JSON', (i) => (i.workflows[0].json = 'Unexpected token'), 'is not JSON'],
-    ['a schedule faster than daily', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].field = 'minutes'), 'at most once a day'],
+    ['a schedule faster than daily', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].field = 'hours'), 'at most once a day'],
     ['a schedule without its hour', (i) => delete node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHour, 'write out its hour'],
     ['a schedule with two rules', (i) => node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval.push({ field: 'days', triggerAtHour: 19 }), 'exactly one schedule rule'],
     ['a morning summary without WhatsApp', (i) => (i.summaries[MORNING] = i.summaries[MORNING].replace(/WhatsApp/g, 'SMS')), 'missing: WhatsApp'],
@@ -142,7 +158,12 @@ describe('each rule bites', () => {
     ['a minute past 59', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtMinute = 60), 'triggerAtMinute must be 0 to 59'],
     ['a misspelt schedule key', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].triggerAtHours = 7), 'sets triggerAtHours'],
     ['a zero day interval', (i) => (node(i, MORNING, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval[0].daysInterval = 0), 'daysInterval must be a whole number from 1'],
-    ['two schedules in one workflow', (i) => wf(i, MORNING).nodes.push({ ...structuredClone(node(i, MORNING, 'n8n-nodes-base.scheduleTrigger')), id: '0b9f6f8e-3c4a-4d4e-9d1b-1a2b3c4d5e6f', name: 'Lagi' }), 'more than one Schedule Trigger'],
+    ['four schedules in one workflow', (i) => wf(i, MORNING).nodes.push(...['a', 'b', 'c'].map((name, k) => ({ ...structuredClone(node(i, MORNING, 'n8n-nodes-base.scheduleTrigger')), id: `0b9f6f8e-3c4a-4d4e-9d1b-1a2b3c4d5e6${k}`, name }))), 'more than three Schedule Triggers'],
+    ['a schedule every minute', (i) => (node(i, CUSTOMER, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval = [{ field: 'minutes', minutesInterval: 1 }]), 'minutesInterval must be 10 to 59'],
+    ['a minutes schedule with an hour', (i) => (node(i, CUSTOMER, 'n8n-nodes-base.scheduleTrigger').parameters.rule.interval = [{ field: 'minutes', minutesInterval: 10, triggerAtHour: 3 }]), 'sets triggerAtHour'],
+    ['customer reminders that do not say opt-in', (i) => (i.summaries[CUSTOMER] = i.summaries[CUSTOMER].replace(/opt-in/g, 'otomatis')), 'must say the channels are opt-in'],
+    ['customer reminders that do not mention WhatsApp', (i) => (i.summaries[CUSTOMER] = i.summaries[CUSTOMER].replace(/WhatsApp/g, 'SMS')), 'must say the channels are opt-in'],
+    ['a maintenance sweep without email', (i) => (i.summaries[MAINT] = i.summaries[MAINT].replace('- Email:', '- Surel:')), 'missing: Email'],
     ['endless retries', (i) => (wf(i, MORNING).nodes[2].maxTries = 50), 'maxTries must be 2 to 5'],
     ['a long wait between retries', (i) => (wf(i, MORNING).nodes[2].waitBetweenTries = 60000), 'waitBetweenTries must be 0 to 5000 ms'],
   ];

@@ -54,6 +54,21 @@ export function oneLine(value: string, max = 100): string {
   return Array.from(clean).slice(0, max).join('').trim();
 }
 
+const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && !Number.isNaN(Date.parse(v));
+/** An order status or another enum the contract says may grow: any short plain string. */
+const isStatus = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(v);
+
+/** The fields order.created and order.status_changed share, or why they break the contract. */
+function readOrderCommon(data: Record<string, unknown>): { orderId: string; channel: string; depotId?: string } | string {
+  const { orderId, depotId, channel, occurredAt } = data;
+  if (!isUuid(orderId)) return 'orderId is not a UUID';
+  if (depotId !== null && !isUuid(depotId)) return 'depotId is not a UUID or null';
+  if (channel !== 'ONLINE' && channel !== 'WALK_IN') return 'channel is not ONLINE or WALK_IN';
+  if (!isDateTime(occurredAt)) return 'occurredAt is not a date-time';
+  return { orderId: orderId.toLowerCase(), channel, ...(depotId === null ? {} : { depotId: (depotId as string).toLowerCase() }) };
+}
+
 /**
  * The closed list of events a workflow takes, each with what it reads from `data`. A reader
  * answers the payload n8n gets, or why the data breaks the contract. Only these fields travel
@@ -91,10 +106,67 @@ const READERS: Record<string, Reader> = {
     if (!payload.group && !payload.legalEntityIds) return 'asks for neither a group nor a legal entity';
     return payload;
   },
+  // HD-17 part B (events.openapi.json). Order statuses are plain strings (the list may grow) and
+  // events may arrive out of order, so nothing here asks what status an order "should" be in.
+  'order.created': (data, eventId) => {
+    const common = readOrderCommon(data);
+    if (typeof common === 'string') return common;
+    if (eventId.toLowerCase() !== `order.created:${common.orderId}`) return 'eventId does not name the order';
+    if (!isStatus(data.status)) return 'status is not a status';
+    return { ...common, status: data.status };
+  },
+  'order.status_changed': (data, eventId) => {
+    const common = readOrderCommon(data);
+    if (typeof common === 'string') return common;
+    const m = /^order\.status_changed:([0-9a-f-]{36}):([0-9a-f-]{36})$/i.exec(eventId);
+    if (!m || m[1]!.toLowerCase() !== common.orderId || !UUID.test(m[2]!)) return 'eventId does not name the order and its transition';
+    const { status, from, to } = data;
+    if (!isStatus(from) || !isStatus(to) || !isStatus(status)) return 'from, to or status is not a status';
+    if (status !== to) return 'status is not the same as to';
+    return { ...common, status, from, to, transitionId: m[2]!.toLowerCase() };
+  },
+  'stock.low': (data, eventId) => {
+    const { depotId, itemId, itemType, productId, onHand, reorderPoint, unit, occurredAt } = data;
+    if (!isUuid(depotId)) return 'depotId is not a UUID';
+    if (!isUuid(itemId)) return 'itemId is not a UUID';
+    const m = /^stock\.low:([0-9a-f-]{36}):([0-9a-f-]{36}):(\d{4}-\d{2}-\d{2})$/i.exec(eventId);
+    if (!m || m[1]!.toLowerCase() !== depotId.toLowerCase() || m[2]!.toLowerCase() !== itemId.toLowerCase()) {
+      return 'eventId does not name the depot and the item';
+    }
+    const day = m[3]!;
+    if (Number.isNaN(Date.parse(`${day}T00:00:00Z`)) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) {
+      return 'eventId date is not a calendar date';
+    }
+    if (!isStatus(itemType)) return 'itemType is not text';
+    if (productId !== null && !isUuid(productId)) return 'productId is not a UUID or null';
+    if (!Number.isInteger(onHand)) return 'onHand is not an integer';
+    if (!Number.isInteger(reorderPoint) || (reorderPoint as number) < 1) return 'reorderPoint is not an integer of at least 1';
+    if (!isStatus(unit)) return 'unit is not text';
+    if (!isDateTime(occurredAt)) return 'occurredAt is not a date-time';
+    const payload: Record<string, string> = {
+      depotId: depotId.toLowerCase(),
+      itemId: itemId.toLowerCase(),
+      itemType,
+      onHand: String(onHand),
+      reorderPoint: String(reorderPoint),
+      unit,
+      day,
+    };
+    if (productId !== null) payload.productId = (productId as string).toLowerCase();
+    return payload;
+  },
 };
 
+/**
+ * Events whose data is read and checked above but that no n8n workflow takes yet (HD-17 part B).
+ * They are recorded IGNORED with no data, answered 2xx and never handed to n8n, so a missing
+ * webhook (a 404) can neither retry them for ever nor raise an alarm. Adding a workflow for one
+ * means deleting it here: workflows.test.ts fails until the two agree.
+ */
+const RECORD_ONLY: readonly string[] = ['order.created', 'order.status_changed', 'stock.low'];
+
 /** The events n8n has a workflow for; its webhook is `hd/<event>` (n8n/workflows). */
-export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS);
+export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS).filter((e) => !RECORD_ONLY.includes(e));
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -137,6 +209,9 @@ export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'i
   const payload = read(data, eventId);
   if (typeof payload === 'string') {
     return { kind: 'ignored', envelope, reason: `data breaks the contract: ${payload}`, unknownEvent: false };
+  }
+  if (RECORD_ONLY.includes(event)) {
+    return { kind: 'ignored', envelope, reason: 'no workflow takes this event yet', unknownEvent: true };
   }
   return { kind: 'known', envelope, payload };
 }

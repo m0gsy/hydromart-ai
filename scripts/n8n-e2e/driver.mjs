@@ -116,6 +116,22 @@ check(
 );
 check(morning.workflow === 'hd-morning-summary', 'the morning summary named its workflow in X-Workflow');
 
+// HD-18 and HD-15: each reminder kind and the maintenance sweep send their own trigger, today's
+// WIB date only (all three schedules fire every minute in the test copy).
+const triggered = await waitFor(
+  'the reminders and the maintenance sweep',
+  (c) => new Set(c.reminders.map((r) => r.body.kind)).size === 3 && c.maintenance.length > 0,
+  150_000,
+);
+check(
+  triggered.reminders.every((r) => r.workflow === 'hd-customer-reminders') && triggered.maintenance.every((m) => m.workflow === 'hd-maintenance-due'),
+  'the reminders and the maintenance sweep named their workflows in X-Workflow',
+);
+check(
+  triggered.reminders.every((r) => r.body.date === wibDate(new Date()) || r.body.date === wibDate(new Date(Date.now() - 180_000))),
+  'each reminder kind was triggered with today in WIB',
+);
+
 // Only an alarm that arrives after this delivery counts. The AI web holds one alarm per workflow
 // per 10 minutes, so on a fresh stack (CI) this is the first one; run again within 10 minutes and
 // this step waits out its timeout.
