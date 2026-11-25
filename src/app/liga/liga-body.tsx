@@ -11,7 +11,7 @@ export async function LigaBody({ session }: { session: Session }) {
   const { reader } = readerFor(session);
   const run = new Run(reader, Date.now(), session.role, '/liga');
   const d = await loadLeague(run);
-  const rows = leagueOf(d.omzet, d.scope.depots, d.day);
+  const rows = leagueOf(d.omzet, d.scope.depots);
   const ranked = rows.filter((r) => r.pct !== null);
 
   return (

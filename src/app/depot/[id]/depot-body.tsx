@@ -17,7 +17,7 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
 
   const { depot, series } = d;
   const code = d.scope?.view.data?.depots?.find((x) => x.depotId === depot?.depotId)?.code ?? null;
-  const rows = depot && series && d.scope ? leagueOf(series['P-01'], d.scope.depots, d.day) : [];
+  const rows = depot && series && d.scope ? leagueOf(series['P-01'], d.scope.depots) : [];
   const mine = rows.find((r) => r.depotId === depot?.depotId);
   const ranked = rows.filter((r) => r.pct !== null);
 

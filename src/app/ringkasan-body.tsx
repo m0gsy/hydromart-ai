@@ -18,7 +18,7 @@ export async function RingkasanBody({ session }: { session: Session }) {
   // A headline built from a remembered answer would read as fresh: keep it neutral then.
   const net = omzet.split && !omzet.view.remembered ? networkUsual(omzet.split, omzet.past).pct : null;
   const depots = d.scope.depots;
-  const rows = leagueOf(omzet, depots, d.day);
+  const rows = leagueOf(omzet, depots);
   const { top, bottom } = topBottom(rows);
   const soFar = d.sofar.data?.value;
   const people = d.customers.data?.value;

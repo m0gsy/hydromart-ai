@@ -12,7 +12,7 @@ import type { Session } from '@/lib/auth/session';
 
 import { createReader, type Outcome, type Reader, type Trouble } from './client';
 import { addDays, isUuid, lastSettledMonth, wibDate } from './format';
-import { comparisonDays, splitOf, targetsOf, type Split, type Targets } from './league';
+import { comparisonDays, isRunningMonth, monthShare, splitOf, targetsOf, type Split, type Targets } from './league';
 import type { Group } from '@/lib/access-request/target';
 import { answerView, plainView, type Ctx, type View } from './status';
 import { isPending, type Answer, type PendingApprovals } from './types';
@@ -39,6 +39,8 @@ export type Series = {
   past: (Split | null)[];
   /** Omzet only: each depot's month-to-date percent of its T-01 target; null where the target answer is not usable. */
   targets: Targets | null;
+  /** Omzet only: how much of the target's month has gone by (see monthShare); null = target not used yet. */
+  targetShare: number | null;
   /** Omzet only: the targets could not be read (down or held), so every depot is on "% dari biasanya". */
   targetsDown: boolean;
 };
@@ -100,7 +102,8 @@ export class Run {
     ]);
     const rest = more.slice(0, days.length - 1);
     const t = metric === 'P-01' ? more[days.length - 1] : undefined;
-    const ta = t && (t.kind === 'ok' || t.kind === 'cached') ? t.data : null;
+    // A remembered answer for a month still running is stale for a pace: only a closed month's may stand.
+    const ta = t && (t.kind === 'ok' || (t.kind === 'cached' && !isRunningMonth(day, this.now))) ? t.data : null;
     const targets = targetsOf(ta);
     const view = this.view(first as Outcome<Answer>, `${name} per depot`, group);
     return {
@@ -109,6 +112,7 @@ export class Run {
       split: splitOf(view.data),
       past: rest.map((o) => splitOf(o.kind === 'ok' || o.kind === 'cached' ? o.data : null)),
       targets,
+      targetShare: monthShare(day, this.now),
       // belum_ada is an answer ("no target set anywhere"), not a failure.
       targetsDown: metric === 'P-01' && targets === null && ta?.status !== 'belum_ada',
     };

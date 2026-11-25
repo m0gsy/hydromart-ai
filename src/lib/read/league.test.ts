@@ -99,10 +99,28 @@ describe('the league against a target', () => {
   const targetAnswer = (byDepot: { depotId: string; pct: number | null }[]) =>
     envelope({ metricId: 'T-01', value: { target: null, actual: 0, pct: null, byDepot: byDepot.map((r) => ({ ...r, target: r.pct === null ? null : 1, actual: 0 })) } });
 
-  it('takes the month share as the day of the month over its length', () => {
-    expect(monthShare('2026-11-15')).toBe(0.5);
-    expect(monthShare('2026-02-14')).toBe(0.5);
-    expect(monthShare('2026-11-30')).toBe(1);
+  // 15 Nov 2026 12.00 WIB = 05:00Z
+  const at = (iso: string) => Date.parse(iso);
+  const NOON_15 = at('2026-11-15T05:00:00Z');
+
+  it('takes the share as the time elapsed through now in WIB, over the month', () => {
+    // 14 whole days + half of the 15th, of 30
+    expect(monthShare('2026-11-14', NOON_15)).toBeCloseTo(14.5 / 30, 10);
+    expect(monthShare('2026-02-14', at('2026-02-15T05:00:00Z'))).toBeCloseTo(14.5 / 28, 10);
+  });
+
+  it('is the whole month for a closed one (today is the 1st, the day was last month)', () => {
+    expect(monthShare('2026-10-31', at('2026-11-01T02:30:00Z'))).toBe(1);
+    expect(monthShare('2026-12-31', at('2027-01-02T02:30:00Z'))).toBe(1);
+  });
+
+  it('is not used until three full days of a running month are behind us', () => {
+    expect(monthShare('2026-11-01', at('2026-11-02T02:30:00Z'))).toBeNull();
+    expect(monthShare('2026-11-02', at('2026-11-03T16:59:00Z'))).toBeNull();
+  });
+
+  it('starts at the 4th (WIB)', () => {
+    expect(monthShare('2026-11-03', at('2026-11-04T02:30:00Z'))).toBeCloseTo((3 + 9.5 / 24) / 30, 10);
   });
 
   it('reads only depots with a pct from an ok answer', () => {
@@ -115,7 +133,7 @@ describe('the league against a target', () => {
 
   it('uses the pace for a depot with a target (100 = on track) and usual for one without', () => {
     // 15 of 30 days gone: 50% of target is exactly on track, 30% is 60% of the pace.
-    const rows = leagueRows(depots, y, past, new Map([[D1, 50], [D4, 30]]), '2026-11-15');
+    const rows = leagueRows(depots, y, past, new Map([[D1, 50], [D4, 30]]), 0.5);
     const by = Object.fromEntries(rows.map((r) => [r.name, r]));
     expect([by.Alfa!.basis, by.Alfa!.pct, by.Alfa!.targetPct]).toEqual(['target', 100, 50]);
     expect([by.Delta!.basis, by.Delta!.pct]).toEqual(['target', 60]);
@@ -125,14 +143,34 @@ describe('the league against a target', () => {
   });
 
   it('ranks a depot on its target even with too few comparison days, but not one with no data yesterday', () => {
-    const rows = leagueRows(depots, yesterday({ [D1]: 80 }), [null, null, null, null], new Map([[D1, 50], [D2, 50]]), '2026-11-15');
+    const rows = leagueRows(depots, yesterday({ [D1]: 80 }), [null, null, null, null], new Map([[D1, 50], [D2, 50]]), 0.5);
     expect(rows.find((r) => r.name === 'Alfa')?.pct).toBe(100);
     expect(rows.find((r) => r.name === 'Beta')?.pct).toBeNull();
   });
 
   it('is plain usual for everyone when there are no targets', () => {
-    const rows = leagueRows(depots, y, past, null, '2026-11-15');
+    const rows = leagueRows(depots, y, past, null, 0.5);
     expect(rows.every((r) => r.basis === 'usual')).toBe(true);
     expect(rows.map((r) => r.name)).toEqual(['Beta', 'Gamma', 'Alfa', 'Delta']);
+  });
+
+  it('stays on usual without a usable share (early month, or a non-finite one), never NaN', () => {
+    const t = new Map([[D1, 50]]);
+    for (const share of [null, 0, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const rows = leagueRows(depots, y, past, t, share);
+      expect(rows.every((r) => r.basis === 'usual' && Number.isFinite(r.pct))).toBe(true);
+    }
+  });
+
+  it('on a closed month the pct is the whole-month percent (share 1)', () => {
+    const rows = leagueRows(depots, y, past, new Map([[D1, 87]]), 1);
+    expect(rows.find((r) => r.name === 'Alfa')).toMatchObject({ basis: 'target', pct: 87, targetPct: 87 });
+  });
+
+  it('a pct of 0 is a real 0% pace, a null pct is no target', () => {
+    const t = targetsOf(targetAnswer([{ depotId: D1, pct: 0 }, { depotId: D2, pct: null }]))!;
+    const rows = leagueRows(depots, y, past, t, 0.5);
+    expect(rows.find((r) => r.name === 'Alfa')).toMatchObject({ basis: 'target', pct: 0 });
+    expect(rows.find((r) => r.name === 'Beta')?.basis).toBe('usual');
   });
 });

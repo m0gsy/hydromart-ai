@@ -274,19 +274,48 @@ describe('Liga', () => {
     }),
   });
 
-  it('ranks a depot with a target on its pace (17 Nov is 17/30 of the month), the others on usual', async () => {
-    // Alfa: 34% of target by 17/30 of the month = 60% of the pace; Bintara has no target: 130% of usual.
-    healthy(withTargets({ [D1]: 34, [D2]: null }));
+  it('ranks a depot with a target on its pace (09.30 on the 18th: 17.4 of 30 days gone), the others on usual', async () => {
+    // Alfa: 29% of target by 58% of the month = 50% of the pace; Bintara has no target: 130% of usual.
+    healthy(withTargets({ [D1]: 29, [D2]: null }));
     const text = await html(LigaPageBody());
     expect(calls.filter((c) => c.path === T).map((c) => [c.query.get('metric'), c.query.get('period'), c.query.get('date'), c.query.get('split')])).toEqual([
       ['T-01', 'month', '2026-11-17', 'depot'],
     ]);
-    expect(text).toContain('60% dari target (laju; 34% dari target bulan ini)');
-    expect(text).toContain('34% dari target (laju)');
+    expect(text).toContain('50% dari target (laju; 29% dari target bulan ini)');
     expect(text).toContain('130%');
     expect(text).not.toContain('Target bulan ini belum bisa dibaca');
     const ranks = [...document.querySelectorAll('tbody tr')].map((tr) => [tr.querySelector('td, th')?.textContent, tr.textContent]);
     expect(ranks[0]?.[0]).toBe('Depot Bintara');
+  });
+
+  it('falls back to usual, with no notice, while the month is under three full days old or when no target is set', async () => {
+    vi.setSystemTime(Date.parse('2026-11-03T02:30:00Z'));
+    healthy(withTargets({ [D1]: 29 }));
+    let text = await html(LigaPageBody());
+    expect(text).not.toContain('dari target (laju;');
+    expect(text).not.toContain('Target bulan ini belum bisa dibaca');
+    healthy({ [T]: () => ({ body: envelope({ metricId: 'T-01', status: 'belum_ada', reason: 'Belum ada target bulan ini', value: null }) }) });
+    vi.setSystemTime(NOW);
+    text = await html(LigaPageBody());
+    expect(text).not.toContain('dari target (laju;');
+    expect(text).not.toContain('Target bulan ini belum bisa dibaca');
+  });
+
+  it('a closed month (today is the 1st) counts whole: its percent of target is the pace', async () => {
+    vi.setSystemTime(Date.parse('2026-12-01T02:30:00Z'));
+    healthy(withTargets({ [D1]: 87 }));
+    const text = await html(LigaPageBody());
+    expect(text).toContain('87% dari target (laju; 87% dari target bulan ini)');
+    expect(calls.find((c) => c.path === T)?.query.get('date')).toBe('2026-11-30');
+  });
+
+  it('a remembered target answer for the running month does not drive the pace: usual, and the notice', async () => {
+    healthy(withTargets({ [D1]: 29 }));
+    await html(LigaPageBody());
+    healthy({ [T]: () => ({ status: 503, body: {} }) });
+    const text = await html(LigaPageBody());
+    expect(text).toContain('Target bulan ini belum bisa dibaca, jadi semua depot dibandingkan dengan biasanya.');
+    expect(text).not.toContain('dari target (laju;');
   });
 
   it('falls back to usual for every depot, and says so, when the target call fails', async () => {

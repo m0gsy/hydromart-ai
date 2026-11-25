@@ -262,8 +262,8 @@ export function Approvals({
 }
 
 /** The league of one omzet series: every depot with its percent, or none while the answer has no numbers. */
-export function leagueOf(series: Series, depots: { depotId: string; name: string }[], day: string): LeagueRow[] {
-  return series.split ? leagueRows(depots, series.split, series.past, series.targets, day) : [];
+export function leagueOf(series: Series, depots: { depotId: string; name: string }[]): LeagueRow[] {
+  return series.split ? leagueRows(depots, series.split, series.past, series.targets, series.targetShare) : [];
 }
 
 const PLAIN_LINK =
