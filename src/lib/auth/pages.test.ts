@@ -25,4 +25,16 @@ describe('pages behind the sign-in', () => {
     );
     expect(staticOnes.map((path) => relative(APP, path))).toEqual([]);
   });
+
+  // A loading.tsx wraps its pages in a Suspense boundary, and Next then answers 200 with the
+  // loading shell before the page can redirect: a signed-out request would no longer be a 307
+  // (CI smoke test). Pages put their own Suspense after requireSession instead.
+  it('have no loading.tsx above them', () => {
+    const found = (function walk(dir: string): string[] {
+      return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? walk(join(dir, e.name)) : e.name === 'loading.tsx' ? [join(dir, e.name)] : [],
+      );
+    })(APP);
+    expect(found.map((p) => relative(APP, p))).toEqual([]);
+  });
 });

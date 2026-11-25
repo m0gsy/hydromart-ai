@@ -15,12 +15,18 @@ vi.mock('next/navigation', () => ({
   },
 }));
 
-import Home from './page';
+import { DepotBody } from './depot/[id]/depot-body';
+import { LigaBody } from './liga/liga-body';
+import MintaAksesPage from './minta-akses/page';
+import HomePage from './page';
 import DepotPage from './depot/[id]/page';
 import LigaPage from './liga/page';
-import MintaAksesPage from './minta-akses/page';
-import PageLoading from './loading';
-import { LeagueTable } from './screens';
+import { RingkasanBody } from './ringkasan-body';
+import { LeagueTable, LoadingFrame } from './screens';
+
+const session = () => ({ sub: account, role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' });
+const Home = () => RingkasanBody({ session: session() });
+const LigaPageBody = () => LigaBody({ session: session() });
 
 const G_ALL = '/dashboard/api/v1/ai/read/gallons';
 const YESTERDAY = { [D1]: 80_000, [D2]: 130_000, [D4]: 100_000 }; // Kemang (D3) has no data yesterday
@@ -40,7 +46,7 @@ async function html(page: Promise<React.ReactNode> | React.ReactNode): Promise<s
   document.body.innerHTML = markup;
   return document.body.textContent ?? '';
 }
-const idPage = (id: string) => DepotPage({ params: Promise.resolve({ id }) });
+const idPage = (id: string) => DepotBody({ session: session(), id });
 
 beforeAll(() => {
   process.env.AI_WEB_URL = 'https://ai.example.test';
@@ -174,7 +180,7 @@ describe('fewer calls', () => {
     healthy();
     await html(Home());
     expect(calls).toHaveLength(19);
-    await html(LigaPage());
+    await html(LigaPageBody());
     await html(idPage(D2));
     expect(calls).toHaveLength(19);
     await html(Home());
@@ -233,7 +239,7 @@ describe('LeagueTable', () => {
 describe('Liga', () => {
   it('reads omzet five times and the scope once, and ranks every depot it can', async () => {
     healthy();
-    const text = await html(LigaPage());
+    const text = await html(LigaPageBody());
     expect(calls).toHaveLength(6);
     expect(text).toContain('3 depot diperingkat dari 4 depot');
     expect(text).toContain('Tidak ada target');
@@ -243,7 +249,7 @@ describe('Liga', () => {
 
   it('has nothing axe-core reports', { timeout: 30_000 }, async () => {
     healthy();
-    await html(LigaPage());
+    await html(LigaPageBody());
     document.title = 'Liga depot | HYDROMART AI';
     const { violations } = await axe.run(document, { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
     expect(violations.map((v) => `${v.id}: ${v.help} ${v.nodes[0]?.target.join(' ')} ${v.nodes[0]?.html.slice(0, 200)}`)).toEqual([]);
@@ -295,6 +301,22 @@ describe('the other two pages', () => {
   });
 
   it('while loading, a still frame says so (the Memuat state)', async () => {
-    expect(await html(PageLoading())).toContain('Memuat data');
+    expect(await html(LoadingFrame())).toContain('Memuat data');
+  });
+});
+
+describe('the session comes before anything streams or loads', () => {
+  it('a signed-out request is a redirect from every read page, with no read of the API', async () => {
+    healthy();
+    vi.resetModules();
+    const session = await import('@/lib/auth/session');
+    const spy = vi.spyOn(session, 'requireSession').mockImplementation(async (here: string) => {
+      throw new Error(`REDIRECT /masuk?next=${encodeURIComponent(here)}`);
+    });
+    await expect(HomePage()).rejects.toThrow('REDIRECT /masuk?next=%2F');
+    await expect(LigaPage()).rejects.toThrow('REDIRECT /masuk?next=%2Fliga');
+    await expect(DepotPage({ params: Promise.resolve({ id: D1 }) })).rejects.toThrow('REDIRECT');
+    expect(calls).toHaveLength(0);
+    spy.mockRestore();
   });
 });

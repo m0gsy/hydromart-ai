@@ -5,7 +5,7 @@ import type { Trouble } from '@/lib/read/client';
 import { TROUBLE_TEXT } from '@/lib/read/status';
 import { Decision, DenseTable, KpiCard } from '@/components/cards';
 import { RankedBars } from '@/components/charts';
-import { Chip, DataState, Note, type DataStatus } from '@/components/data-state';
+import { Chip, DataState, Loading, Note, type DataStatus } from '@/components/data-state';
 import { WarningIcon } from '@/components/icons';
 import { Masthead, type NavItem } from '@/components/shell';
 import { Link } from '@/components/ui';
@@ -273,5 +273,14 @@ export function Footer({ role }: { role: string }) {
         </button>
       </form>
     </footer>
+  );
+}
+
+/** While a page waits for the read API: a still frame, never a number (the Memuat state). */
+export function LoadingFrame() {
+  return (
+    <main className="mx-auto max-w-2xl px-5 py-7">
+      <Loading label="Memuat data" sources="Aplikasi Ops HYDROMART" />
+    </main>
   );
 }

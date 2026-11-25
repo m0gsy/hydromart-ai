@@ -1,12 +1,10 @@
 import type { Metadata } from 'next';
+import { Suspense } from 'react';
 
-import { DataPanel } from '@/components/cards';
-import { EmptyNote } from '@/components/data-state';
 import { requireSession } from '@/lib/auth/session';
-import { count, dayLabel } from '@/lib/read/format';
-import { loadLeague, readerFor, Run } from '@/lib/read/load';
 
-import { Frame, leagueOf, LeagueBars, LeagueTable, NotRanked } from '../screens';
+import { LoadingFrame } from '../screens';
+import { LigaBody } from './liga-body';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,43 +13,9 @@ export const metadata: Metadata = { title: 'Liga depot' };
 /** AI-7b: every readable depot, ranked by omzet against its own usual. */
 export default async function LigaPage() {
   const session = await requireSession('/liga');
-  const { reader } = readerFor(session);
-  const run = new Run(reader, Date.now(), session.role, '/liga');
-  const d = await loadLeague(run);
-  const rows = leagueOf(d.omzet, d.scope.depots);
-  const ranked = rows.filter((r) => r.pct !== null);
-
   return (
-    <Frame section="Liga depot" run={run} navLabel="Bagian">
-      <h1 className="type-display mt-4">Liga depot kemarin, {dayLabel(d.day)}.</h1>
-      <p className="mt-1 text-text-2">
-        Peringkat menurut omzet dibanding biasanya depot itu sendiri: rata-rata hari yang sama 4 minggu sebelumnya. Tidak ada target
-        penjualan.
-      </p>
-      <section className="mt-6">
-        <h2 className="type-h2">Siapa memimpin dan siapa di dasar?</h2>
-        <div className="mt-3">
-          <DataPanel status={d.omzet.view.status}>
-            <p className="mb-4 text-text-2">
-              {count(ranked.length, 'depot')} diperingkat dari {count(rows.length, 'depot')} dalam cakupan Anda.
-            </p>
-            {ranked.length > 0 ? (
-              <LeagueBars rows={ranked} />
-            ) : (
-              <EmptyNote title="Belum ada depot yang bisa diperingkat">Alasan tiap depot ada di bawah.</EmptyNote>
-            )}
-            <NotRanked rows={rows} />
-          </DataPanel>
-        </div>
-      </section>
-      <section className="mt-8 border-t border-ink pt-4">
-        <h2 className="type-h3">Angka tiap depot</h2>
-        <div className="mt-3">
-          <DataPanel status={d.omzet.view.status} source={`% omzet ${dayLabel(d.day)} dari biasanya · Sumber: Aplikasi Ops HYDROMART (P-01)`}>
-            <LeagueTable rows={rows} />
-          </DataPanel>
-        </div>
-      </section>
-    </Frame>
+    <Suspense fallback={<LoadingFrame />}>
+      <LigaBody session={session} />
+    </Suspense>
   );
 }
