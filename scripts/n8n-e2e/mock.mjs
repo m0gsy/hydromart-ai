@@ -24,6 +24,9 @@ const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
 const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], alerts: [] };
 
+// The driver flips which reminder kind answers truncated: true (none at first): POST /mode.
+let truncatedKind = null;
+
 function readJson(req) {
   return new Promise((resolve) => {
     let raw = '';
@@ -95,7 +98,7 @@ createServer(async (req, res) => {
       res,
       200,
       reminders
-        ? { kind: body.kind, date: body.date, candidates: 0, ...(body.kind === 'SUBSCRIPTION_TOMORROW' ? {} : { truncated: body.kind === 'POINTS_EXPIRING' }), notified: 0, skipped: 0, whatsapp: 'pending' }
+        ? { kind: body.kind, date: body.date, candidates: 0, ...(body.kind === 'SUBSCRIPTION_TOMORROW' ? {} : { truncated: body.kind === truncatedKind }), notified: 0, skipped: 0, whatsapp: 'pending' }
         : { date: body.date, depots: 0, items: 0, notified: 0, remindLater: 0, whatsapp: 'pending' },
     );
   }
@@ -119,6 +122,10 @@ createServer(async (req, res) => {
     calls.accessAttempts.push({ eventId: body.eventId, status: 200 });
     calls.accessRequests.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
+  }
+  if (req.method === 'POST' && req.url === '/mode') {
+    truncatedKind = body?.truncatedKind ?? null;
+    return send(res, 204);
   }
   if (req.method === 'POST' && req.url === '/alert') {
     calls.alerts.push(body);

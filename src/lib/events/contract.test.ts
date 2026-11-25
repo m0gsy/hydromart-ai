@@ -164,6 +164,7 @@ describe('order and stock events (record only)', () => {
       [created({ occurredAt: 'yesterday' }), 'occurredAt is not a date-time'],
       [created({ status: 7 }), 'status is not a status'],
       [created({}, `order.created:${DEPOT}`), 'eventId does not name the order'],
+      [changed({}, `order.status_changed:${ORDER}:${TRANSITION.toUpperCase()}`), 'eventId does not name the order and its transition'],
       [changed({}, `order.status_changed:${ORDER}`), 'eventId does not name the order and its transition'],
       [changed({}, `order.status_changed:${DEPOT}:${TRANSITION}`), 'eventId does not name the order and its transition'],
       [changed({ from: '' }), 'from, to or status is not a status'],
