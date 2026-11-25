@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { comparisonDays, leagueRows, networkUsual, splitOf, topBottom, usual } from './league';
+import { comparisonDays, leagueRows, monthShare, networkUsual, splitOf, targetsOf, topBottom, usual } from './league';
 import { D1, D2, D3, D4, envelope, split } from './test-api';
 
 const depots = [
@@ -89,5 +89,50 @@ describe('the network against its own usual', () => {
     const past = [day({ [D1]: 100 }), day({ [D1]: 100 }), day({ [D1]: 100 }), day({ [D1]: 100 })];
     expect(networkUsual(yesterday({ [D1]: 99 }), past).pct).toBe(99);
     expect(networkUsual(yesterday({ [D1]: 99 }), [null, null, null, null]).pct).toBeNull();
+  });
+});
+
+describe('the league against a target', () => {
+  const full = { [D1]: 100, [D2]: 100, [D3]: 100, [D4]: 100 };
+  const past = [day(full), day(full), null, null];
+  const y = yesterday({ [D1]: 80, [D2]: 130, [D3]: 100, [D4]: 50 });
+  const targetAnswer = (byDepot: { depotId: string; pct: number | null }[]) =>
+    envelope({ metricId: 'T-01', value: { target: null, actual: 0, pct: null, byDepot: byDepot.map((r) => ({ ...r, target: r.pct === null ? null : 1, actual: 0 })) } });
+
+  it('takes the month share as the day of the month over its length', () => {
+    expect(monthShare('2026-11-15')).toBe(0.5);
+    expect(monthShare('2026-02-14')).toBe(0.5);
+    expect(monthShare('2026-11-30')).toBe(1);
+  });
+
+  it('reads only depots with a pct from an ok answer', () => {
+    const t = targetsOf(targetAnswer([{ depotId: D1, pct: 40 }, { depotId: D2, pct: null }]));
+    expect([...t!]).toEqual([[D1, 40]]);
+    expect(targetsOf(envelope({ metricId: 'T-01', status: 'belum_ada', reason: 'x' }))).toBeNull();
+    expect(targetsOf(envelope({ metricId: 'T-01', value: 5 }))).toBeNull();
+    expect(targetsOf(null)).toBeNull();
+  });
+
+  it('uses the pace for a depot with a target (100 = on track) and usual for one without', () => {
+    // 15 of 30 days gone: 50% of target is exactly on track, 30% is 60% of the pace.
+    const rows = leagueRows(depots, y, past, new Map([[D1, 50], [D4, 30]]), '2026-11-15');
+    const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+    expect([by.Alfa!.basis, by.Alfa!.pct, by.Alfa!.targetPct]).toEqual(['target', 100, 50]);
+    expect([by.Delta!.basis, by.Delta!.pct]).toEqual(['target', 60]);
+    expect([by.Beta!.basis, by.Beta!.pct]).toEqual(['usual', 130]);
+    // One ranking over both kinds of number: Beta 130, Gamma 100 (usual), Alfa 100 (target), Delta 60.
+    expect(rows.map((r) => [r.name, r.rank])).toEqual([['Beta', 1], ['Alfa', 2], ['Gamma', 2], ['Delta', 4]]);
+  });
+
+  it('ranks a depot on its target even with too few comparison days, but not one with no data yesterday', () => {
+    const rows = leagueRows(depots, yesterday({ [D1]: 80 }), [null, null, null, null], new Map([[D1, 50], [D2, 50]]), '2026-11-15');
+    expect(rows.find((r) => r.name === 'Alfa')?.pct).toBe(100);
+    expect(rows.find((r) => r.name === 'Beta')?.pct).toBeNull();
+  });
+
+  it('is plain usual for everyone when there are no targets', () => {
+    const rows = leagueRows(depots, y, past, null, '2026-11-15');
+    expect(rows.every((r) => r.basis === 'usual')).toBe(true);
+    expect(rows.map((r) => r.name)).toEqual(['Beta', 'Gamma', 'Alfa', 'Delta']);
   });
 });

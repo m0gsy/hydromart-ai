@@ -131,12 +131,15 @@ export function LeagueBars({ rows, current }: { rows: LeagueRow[]; current?: str
   return (
     <RankedBars
       league
-      line="biasanya (100%)"
+      line="biasanya / sesuai laju target (100%)"
       items={rows.map((r) => ({
         name: `${r.rank}. ${r.name}`,
         value: r.pct as number,
         label: percent(r.pct as number),
-        note: `omzet ${rupiah(r.value as number)}, biasanya ${rupiah(r.avg as number)}`,
+        note:
+          r.basis === 'target'
+            ? `omzet ${rupiah(r.value as number)}, bulan ini ${percent(r.targetPct as number)} dari target (laju)`
+            : `omzet ${rupiah(r.value as number)}, biasanya ${rupiah(r.avg as number)}`,
         current: r.depotId === current,
       }))}
     />
@@ -167,7 +170,7 @@ export function LeagueTable({ rows }: { rows: LeagueRow[] }) {
         { key: 'rank', label: 'Peringkat', numeric: true },
         { key: 'value', label: 'Omzet kemarin', numeric: true },
         { key: 'avg', label: 'Biasanya', numeric: true },
-        { key: 'pct', label: '% dari biasanya', numeric: true },
+        { key: 'pct', label: '% dari biasanya / % dari target (laju)', numeric: true },
       ]}
       rows={rows.map((r) => ({
         id: r.depotId,
@@ -176,7 +179,14 @@ export function LeagueTable({ rows }: { rows: LeagueRow[] }) {
           rank: r.rank ?? '-',
           value: r.value === null ? 'tidak ada data' : rupiah(r.value),
           avg: r.avg === null ? 'belum ada' : rupiah(r.avg),
-          pct: r.pct === null ? <Chip kind="empty">Tidak diperingkat</Chip> : percent(r.pct),
+          pct:
+            r.pct === null ? (
+              <Chip kind="empty">Tidak diperingkat</Chip>
+            ) : r.basis === 'target' ? (
+              `${percent(r.pct)} dari target (laju; ${percent(r.targetPct as number)} dari target bulan ini)`
+            ) : (
+              percent(r.pct)
+            ),
         },
       }))}
     />
@@ -252,8 +262,8 @@ export function Approvals({
 }
 
 /** The league of one omzet series: every depot with its percent, or none while the answer has no numbers. */
-export function leagueOf(series: Series, depots: { depotId: string; name: string }[]): LeagueRow[] {
-  return series.split ? leagueRows(depots, series.split, series.past) : [];
+export function leagueOf(series: Series, depots: { depotId: string; name: string }[], day: string): LeagueRow[] {
+  return series.split ? leagueRows(depots, series.split, series.past, series.targets, day) : [];
 }
 
 const PLAIN_LINK =

@@ -18,7 +18,7 @@ export async function RingkasanBody({ session }: { session: Session }) {
   // A headline built from a remembered answer would read as fresh: keep it neutral then.
   const net = omzet.split && !omzet.view.remembered ? networkUsual(omzet.split, omzet.past).pct : null;
   const depots = d.scope.depots;
-  const rows = leagueOf(omzet, depots);
+  const rows = leagueOf(omzet, depots, d.day);
   const { top, bottom } = topBottom(rows);
   const soFar = d.sofar.data?.value;
   const people = d.customers.data?.value;
@@ -81,12 +81,12 @@ export async function RingkasanBody({ session }: { session: Session }) {
       <div className={`mt-8 grid gap-8 @min-[64rem]:grid-cols-2 ${SECTION}`}>
         <section>
           <h2 className="type-h2">Siapa teratas kemarin?</h2>
-          <p className="mt-1 mb-4 text-text-2">3 depot dengan omzet paling tinggi dari biasanya.</p>
+          <p className="mt-1 mb-4 text-text-2">3 depot dengan omzet paling tinggi dari biasanya atau dari laju targetnya.</p>
           <DataPanel status={omzet.view.status}>{top.length > 0 ? <LeagueBars rows={top} /> : noLeague}</DataPanel>
         </section>
         <section>
           <h2 className="type-h2">Siapa terbawah kemarin?</h2>
-          <p className="mt-1 mb-4 text-text-2">3 depot dengan omzet paling rendah dari biasanya.</p>
+          <p className="mt-1 mb-4 text-text-2">3 depot dengan omzet paling rendah dari biasanya atau dari laju targetnya.</p>
           <DataPanel status={omzet.view.status}>{bottom.length > 0 ? <LeagueBars rows={bottom} /> : ranked > 0 ? allInTop : noLeague}</DataPanel>
         </section>
         <div className="@min-[64rem]:col-span-2">

@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { envelope, fakeApi, healthyRoutes, APPROVALS, C, D1, D2, D3, D4, NOW, P, SCOPE } from '@/lib/read/test-api';
+import { envelope, fakeApi, healthyRoutes, type Route, APPROVALS, C, D1, D2, D3, D4, NOW, P, SCOPE, T } from '@/lib/read/test-api';
 
 let account = 'staff-0';
 vi.mock('@/lib/auth/session', () => ({
@@ -65,10 +65,10 @@ afterEach(() => {
 });
 
 describe('Ringkasan', () => {
-  it('reads what it says it reads: 19 calls, all with the person token, none from the browser', async () => {
+  it('reads what it says it reads: 20 calls, all with the person token, none from the browser', async () => {
     healthy();
     await html(Home());
-    expect(calls).toHaveLength(19);
+    expect(calls).toHaveLength(20);
     expect(calls.every((c) => c.auth === 'Bearer jwt-of-the-person')).toBe(true);
     const paths = (p: string) => calls.filter((c) => c.path === p);
     expect(paths(SCOPE)).toHaveLength(1);
@@ -192,16 +192,17 @@ describe('Ringkasan', () => {
 });
 
 describe('fewer calls', () => {
-  it('a tour of Ringkasan, Liga and Depot reads the ended days once; a repeat reads only today and approvals', async () => {
+  it('a tour of Ringkasan, Liga and Depot reads the ended days once; a repeat reads only today, the target and approvals', async () => {
     healthy();
     await html(Home());
-    expect(calls).toHaveLength(19);
+    expect(calls).toHaveLength(20);
     await html(LigaPageBody());
     await html(idPage(D2));
-    expect(calls).toHaveLength(19);
+    // The running month's target is not a settled answer: each page asks for it again.
+    expect(calls).toHaveLength(22);
     await html(Home());
-    expect(calls).toHaveLength(21);
-    expect(calls.slice(19).map((c) => c.path).sort()).toEqual([P, APPROVALS]);
+    expect(calls).toHaveLength(25);
+    expect(calls.slice(22).map((c) => c.path).sort()).toEqual([P, T, APPROVALS]);
   });
 
   it('a depot id that is not a UUID makes no call, and one outside the scope only the scope call', async () => {
@@ -244,7 +245,7 @@ describe('trouble', () => {
 
 describe('LeagueTable', () => {
   it('links only depot ids that are UUIDs', () => {
-    const row = { depotId: 'x"><b>', name: 'Aneh', value: 1, avg: 1, days: 4, pct: 100, why: null, rank: 1 };
+    const row = { depotId: 'x"><b>', name: 'Aneh', value: 1, avg: 1, days: 4, pct: 100, basis: 'usual' as const, targetPct: null, why: null, rank: 1 };
     document.body.innerHTML = renderToStaticMarkup(<LeagueTable rows={[row, { ...row, depotId: D1, name: 'Baik' }]} />);
     const hrefs = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(hrefs.every((h) => h === `/depot/${D1}`)).toBe(true);
@@ -253,14 +254,47 @@ describe('LeagueTable', () => {
 });
 
 describe('Liga', () => {
-  it('reads omzet five times and the scope once, and ranks every depot it can', async () => {
+  it('reads omzet five times, its target and the scope once, and ranks every depot it can', async () => {
     healthy();
     const text = await html(LigaPageBody());
-    expect(calls).toHaveLength(6);
+    expect(calls).toHaveLength(7);
     expect(text).toContain('3 depot diperingkat dari 4 depot');
-    expect(text).toContain('Tidak ada target');
+    expect(text).toContain('dibanding biasanya');
     expect(text).toContain('Depot Kemang tidak diperingkat (tidak ada data kemarin)');
     expect(document.querySelector(`a[href="/depot/${D1}"]`)?.textContent).toBe('Depot Galaxy');
+  });
+
+  const withTargets = (byDepot: Record<string, number | null>): Record<string, Route> => ({
+    [T]: () => ({
+      body: envelope({
+        metricId: 'T-01',
+        period: { unit: 'month', from: '2026-11-01', to: '2026-11-30' },
+        value: { target: null, actual: 0, pct: null, byDepot: Object.entries(byDepot).map(([depotId, pct]) => ({ depotId, target: pct === null ? null : 1, actual: 0, pct })) },
+      }),
+    }),
+  });
+
+  it('ranks a depot with a target on its pace (17 Nov is 17/30 of the month), the others on usual', async () => {
+    // Alfa: 34% of target by 17/30 of the month = 60% of the pace; Bintara has no target: 130% of usual.
+    healthy(withTargets({ [D1]: 34, [D2]: null }));
+    const text = await html(LigaPageBody());
+    expect(calls.filter((c) => c.path === T).map((c) => [c.query.get('metric'), c.query.get('period'), c.query.get('date'), c.query.get('split')])).toEqual([
+      ['T-01', 'month', '2026-11-17', 'depot'],
+    ]);
+    expect(text).toContain('60% dari target (laju; 34% dari target bulan ini)');
+    expect(text).toContain('34% dari target (laju)');
+    expect(text).toContain('130%');
+    expect(text).not.toContain('Target bulan ini belum bisa dibaca');
+    const ranks = [...document.querySelectorAll('tbody tr')].map((tr) => [tr.querySelector('td, th')?.textContent, tr.textContent]);
+    expect(ranks[0]?.[0]).toBe('Depot Bintara');
+  });
+
+  it('falls back to usual for every depot, and says so, when the target call fails', async () => {
+    healthy({ [T]: () => ({ status: 503, body: {} }) });
+    const text = await html(LigaPageBody());
+    expect(text).toContain('Target bulan ini belum bisa dibaca, jadi semua depot dibandingkan dengan biasanya.');
+    expect(text).not.toContain('dari target (laju;');
+    expect(text).toContain('3 depot diperingkat dari 4 depot');
   });
 
   it('has nothing axe-core reports', { timeout: 30_000 }, async () => {
@@ -273,10 +307,10 @@ describe('Liga', () => {
 });
 
 describe('Depot', () => {
-  it('shows that depot with its own numbers from the split answers (16 calls)', async () => {
+  it('shows that depot with its own numbers from the split answers (17 calls)', async () => {
     healthy();
     const text = await html(idPage(D2));
-    expect(calls).toHaveLength(16);
+    expect(calls).toHaveLength(17);
     expect(text).toContain('Depot Bintara: omzet kemarin 130% dari biasanya.');
     expect(text).toContain('Rp130.000');
     expect(text).toContain('Peringkat 1 dari 3 depot');
