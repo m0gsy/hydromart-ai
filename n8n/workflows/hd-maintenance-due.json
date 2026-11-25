@@ -3,7 +3,7 @@
   "name": "Perawatan alat jatuh tempo",
   "nodes": [
     {
-      "id": "d8a84ae9-459f-45b2-a3dd-79bfc0cbf9f1",
+      "id": "19554d76-99da-4aac-ba48-9f1d5756e9f4",
       "name": "Setiap pagi 07.30 WIB",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
@@ -25,7 +25,7 @@
       }
     },
     {
-      "id": "39bb6238-0a34-4343-8de5-11ee9afec396",
+      "id": "e9ebb59d-4788-4b16-bd49-df84d7347f75",
       "name": "Token akun mesin",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -62,7 +62,7 @@
       }
     },
     {
-      "id": "20c2c7af-ae15-4d35-b1f1-e54fc7736d90",
+      "id": "47bc4bd9-d6c3-4c23-ae5e-992df2d486e0",
       "name": "Minta hydromart menjalankan cek perawatan",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,

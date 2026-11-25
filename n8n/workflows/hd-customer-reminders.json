@@ -3,7 +3,7 @@
   "name": "Pengingat pelanggan: langganan, poin, pesanan belum dibayar",
   "nodes": [
     {
-      "id": "5c7460ac-88c9-4830-b3b9-86528e3a7176",
+      "id": "f4b8988e-1f3f-4331-a114-b3a4171f2e9a",
       "name": "Setiap hari 17.00 WIB: langganan besok",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
@@ -25,7 +25,7 @@
       }
     },
     {
-      "id": "3107d2e8-bf0a-4316-9f99-078312e05e25",
+      "id": "f0220974-fcc3-48f4-977c-07b9d4215e93",
       "name": "Token akun mesin (SUBSCRIPTION_TOMORROW)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -62,7 +62,7 @@
       }
     },
     {
-      "id": "0f64edb4-a0f9-4ce3-ab92-81ac43e42dc3",
+      "id": "58df6f69-3c0d-4eca-8781-9e24c26d72e2",
       "name": "Minta hydromart mengirim pengingat (SUBSCRIPTION_TOMORROW)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -105,7 +105,7 @@
       }
     },
     {
-      "id": "127ded3f-d0e7-422a-b644-2fef96ae66fb",
+      "id": "23eca228-d981-44b9-837a-ba0552940331",
       "name": "Terpotong? (SUBSCRIPTION_TOMORROW)",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -118,13 +118,13 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict",
+            "typeValidation": "loose",
             "version": 2
           },
           "conditions": [
             {
-              "id": "1b101333-cf1a-4032-a83a-2c86e31628fc",
-              "leftValue": "={{ $json.truncated }}",
+              "id": "c7562d89-23eb-46f6-9b3d-c9be516faeec",
+              "leftValue": "={{ $json.truncated === true }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -139,7 +139,7 @@
       }
     },
     {
-      "id": "54bdbc05-5e77-4a3b-ab83-e8aee45fae7c",
+      "id": "a6a8a9dd-7f77-4487-811a-dd2a83b681a9",
       "name": "Bunyikan alarm: terpotong (SUBSCRIPTION_TOMORROW)",
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
@@ -152,7 +152,7 @@
       }
     },
     {
-      "id": "c7312cca-dd1b-459d-b0bc-c9d46369fd63",
+      "id": "5a8ceeb3-611f-4bd8-b7c6-9090f61cec81",
       "name": "Setiap hari 10.00 WIB: poin hampir hangus",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
@@ -174,7 +174,7 @@
       }
     },
     {
-      "id": "a17c84c4-cd1c-4b19-a9f5-a04e04393d35",
+      "id": "b6bb5135-1de3-454b-804c-846010f4183f",
       "name": "Token akun mesin (POINTS_EXPIRING)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -211,7 +211,7 @@
       }
     },
     {
-      "id": "65cb2b44-92b1-42f6-a588-90af17e4dd91",
+      "id": "f6cced16-63f1-4e65-bd46-1a5552967401",
       "name": "Minta hydromart mengirim pengingat (POINTS_EXPIRING)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -254,7 +254,7 @@
       }
     },
     {
-      "id": "5a1d3bdc-44a5-4712-8083-881f30b190ec",
+      "id": "ebeb2129-cfb7-482e-a212-2cce66bb1aa9",
       "name": "Terpotong? (POINTS_EXPIRING)",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -267,13 +267,13 @@
           "options": {
             "caseSensitive": true,
             "leftValue": "",
-            "typeValidation": "strict",
+            "typeValidation": "loose",
             "version": 2
           },
           "conditions": [
             {
-              "id": "f2bc9936-b0cd-4c49-a98a-acf9aa92e5aa",
-              "leftValue": "={{ $json.truncated }}",
+              "id": "6d48124b-830b-4f67-b1df-c43bf2013a8d",
+              "leftValue": "={{ $json.truncated === true }}",
               "rightValue": "",
               "operator": {
                 "type": "boolean",
@@ -288,7 +288,7 @@
       }
     },
     {
-      "id": "e113232e-053b-4981-9444-1045b66d9d68",
+      "id": "50d4bf42-6119-455b-9021-ddc4c14b39f9",
       "name": "Bunyikan alarm: terpotong (POINTS_EXPIRING)",
       "type": "n8n-nodes-base.stopAndError",
       "typeVersion": 1,
@@ -301,7 +301,7 @@
       }
     },
     {
-      "id": "0ca82029-5c5c-4d26-bd51-4414bfd1e191",
+      "id": "9be75a35-9da1-4a7b-b56b-56bed3df1f5a",
       "name": "Setiap 10 menit: pesanan belum dibayar",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
@@ -321,7 +321,7 @@
       }
     },
     {
-      "id": "3f1cc4e3-2d3e-4cbd-b26d-abe34175fc32",
+      "id": "0f43fdc3-383c-43d3-a66d-ad6b68c0f419",
       "name": "Token akun mesin (UNPAID_ORDER)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -358,7 +358,7 @@
       }
     },
     {
-      "id": "988edc96-49a4-4536-b2fc-b191d542d447",
+      "id": "3d56b662-d385-4000-8538-dc266b00480d",
       "name": "Minta hydromart mengirim pengingat (UNPAID_ORDER)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
@@ -398,53 +398,6 @@
             }
           }
         }
-      }
-    },
-    {
-      "id": "ff8174f4-4604-4f01-abe2-cbf2dfb58e60",
-      "name": "Terpotong? (UNPAID_ORDER)",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2.2,
-      "position": [
-        780,
-        600
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "leftValue": "",
-            "typeValidation": "strict",
-            "version": 2
-          },
-          "conditions": [
-            {
-              "id": "e3f94d78-1f36-41dc-9896-114be185e777",
-              "leftValue": "={{ $json.truncated }}",
-              "rightValue": "",
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ],
-          "combinator": "and"
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "a1f0574a-61e7-4530-9802-20800674dc90",
-      "name": "Bunyikan alarm: terpotong (UNPAID_ORDER)",
-      "type": "n8n-nodes-base.stopAndError",
-      "typeVersion": 1,
-      "position": [
-        1040,
-        600
-      ],
-      "parameters": {
-        "errorMessage": "Pengingat UNPAID_ORDER terpotong: lebih banyak yang jatuh tempo daripada satu jawaban muat. Tick berikutnya mengambil sisanya."
       }
     }
   ],
@@ -553,28 +506,6 @@
         [
           {
             "node": "Minta hydromart mengirim pengingat (UNPAID_ORDER)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Minta hydromart mengirim pengingat (UNPAID_ORDER)": {
-      "main": [
-        [
-          {
-            "node": "Terpotong? (UNPAID_ORDER)",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Terpotong? (UNPAID_ORDER)": {
-      "main": [
-        [
-          {
-            "node": "Bunyikan alarm: terpotong (UNPAID_ORDER)",
             "type": "main",
             "index": 0
           }

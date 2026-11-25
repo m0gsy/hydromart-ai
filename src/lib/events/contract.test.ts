@@ -175,6 +175,9 @@ describe('order and stock events (record only)', () => {
       [stock({ onHand: 1.5 }), 'onHand is not an integer'],
       [stock({ reorderPoint: 0 }), 'reorderPoint is not an integer of at least 1'],
       [stock({ unit: 5 }), 'unit is not text'],
+      [created({ orderId: ORDER.toUpperCase() }, `order.created:${ORDER.toUpperCase()}`), 'orderId is not a UUID'],
+      [created({}, `order.created:${ORDER.toUpperCase()}`), 'eventId does not name the order'],
+      [stock({}, `stock.low:${DEPOT.toUpperCase()}:${ITEM}:2026-11-25`), 'eventId does not name the depot and the item'],
     ];
     for (const [body, reason] of cases) {
       expect(parseDelivery(body)).toMatchObject({ kind: 'ignored', unknownEvent: false, reason: `data breaks the contract: ${reason}` });

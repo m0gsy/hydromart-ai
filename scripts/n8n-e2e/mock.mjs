@@ -95,7 +95,7 @@ createServer(async (req, res) => {
       res,
       200,
       reminders
-        ? { kind: body.kind, date: body.date, candidates: 0, truncated: false, notified: 0, skipped: 0, whatsapp: 'pending' }
+        ? { kind: body.kind, date: body.date, candidates: 0, ...(body.kind === 'SUBSCRIPTION_TOMORROW' ? {} : { truncated: body.kind === 'POINTS_EXPIRING' }), notified: 0, skipped: 0, whatsapp: 'pending' }
         : { date: body.date, depots: 0, items: 0, notified: 0, remindLater: 0, whatsapp: 'pending' },
     );
   }

@@ -132,6 +132,20 @@ check(
   'each reminder kind was triggered with today in WIB',
 );
 
+// The mock answers POINTS_EXPIRING with truncated: true, SUBSCRIPTION_TOMORROW with no truncated
+// field at all and UNPAID_ORDER with false: only the first may raise the alarm, and the absent
+// field must not throw in the If node.
+const truncatedAlarm = await waitFor(
+  'the truncated-reminder alarm',
+  (c) => c.alerts.some((a) => String(a?.text).includes('Pengingat pelanggan') && String(a?.text).includes('(POINTS_EXPIRING)')),
+  150_000,
+);
+const reminderAlerts = truncatedAlarm.alerts.filter((a) => String(a?.text).includes('Pengingat pelanggan')).map((a) => String(a.text));
+check(
+  reminderAlerts.every((t) => t.includes('(POINTS_EXPIRING)') && !t.includes('SUBSCRIPTION_TOMORROW') && !t.includes('UNPAID_ORDER')),
+  `only the truncated kind alarmed: ${reminderAlerts.join(' | ')}`,
+);
+
 // Only an alarm that arrives after this delivery counts. The AI web holds one alarm per workflow
 // per 10 minutes, so on a fresh stack (CI) this is the first one; run again within 10 minutes and
 // this step waits out its timeout.

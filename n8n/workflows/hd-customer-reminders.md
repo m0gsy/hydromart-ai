@@ -49,10 +49,15 @@ workflow gagal berbunyi. Mengulang aman: hydromart-digital tidak mengirim pengin
 dua kali (jawabannya menghitungnya sebagai `skipped`). `skipped` dan `notified: 0` adalah jawaban
 biasa, bukan kegagalan. Alamatnya menolak tanggal selain hari ini (WIB).
 
-Kalau jawabannya `truncated: true`, artinya batas satu jawaban tercapai (200 pesanan, 1000
-langganan, atau 500 kelompok poin): run itu sengaja dibuat gagal supaya alarm berbunyi, dan
-hydromart-digital sudah mengirim bagian pertama; tick berikutnya mengambil sisanya. Web AI hanya
-meneruskan satu alarm per workflow tiap 10 menit, jadi antrean panjang tidak membanjiri on-call.
+Mengulang saat 503 aman: hydromart-digital menghapus duplikat per (jenis, rujukan), jadi pengulangan
+dengan isi yang sama tidak mengirim apa pun dua kali.
+
+Kalau jawabannya `truncated: true` untuk langganan besok atau poin hampir hangus, artinya batas
+satu jawaban tercapai (1000 langganan atau 500 kelompok poin): run itu sengaja dibuat gagal supaya
+alarm berbunyi, dan hydromart-digital sudah mengirim bagian pertama. Jawaban tanpa `truncated`
+dianggap tidak terpotong. Untuk pesanan belum dibayar (tiap 10 menit, batas 200 pesanan) terpotong
+tidak membunyikan alarm: antrean yang panjang akan membunyikannya tiap 10 menit, jadi hydromart
+hanya mencatat peringatan di lognya dan tick berikutnya mengambil sisanya.
 
 Batasnya: kalau n8n mati saat jadwal harian (17.00 atau 10.00), jadwal yang terlewat tidak
 disusulkan dan tidak ada alarm. Pengingat harian hari itu tidak terkirim; jalankan sekali dari

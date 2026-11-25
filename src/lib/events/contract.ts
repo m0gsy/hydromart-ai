@@ -54,7 +54,9 @@ export function oneLine(value: string, max = 100): string {
   return Array.from(clean).slice(0, max).join('').trim();
 }
 
-const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
+/** The new events' ids are lowercase only (the contract's pattern is [0-9a-f-]): an uppercase one is refused. */
+const LUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const isUuid = (v: unknown): v is string => typeof v === 'string' && LUUID.test(v);
 const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && !Number.isNaN(Date.parse(v));
 /** An order status or another enum the contract says may grow: any short plain string. */
 const isStatus = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(v);
@@ -66,7 +68,7 @@ function readOrderCommon(data: Record<string, unknown>): { orderId: string; chan
   if (depotId !== null && !isUuid(depotId)) return 'depotId is not a UUID or null';
   if (channel !== 'ONLINE' && channel !== 'WALK_IN') return 'channel is not ONLINE or WALK_IN';
   if (!isDateTime(occurredAt)) return 'occurredAt is not a date-time';
-  return { orderId: orderId.toLowerCase(), channel, ...(depotId === null ? {} : { depotId: (depotId as string).toLowerCase() }) };
+  return { orderId: orderId, channel, ...(depotId === null ? {} : { depotId: (depotId as string) }) };
 }
 
 /**
@@ -111,7 +113,7 @@ const READERS: Record<string, Reader> = {
   'order.created': (data, eventId) => {
     const common = readOrderCommon(data);
     if (typeof common === 'string') return common;
-    if (eventId.toLowerCase() !== `order.created:${common.orderId}`) return 'eventId does not name the order';
+    if (eventId !== `order.created:${common.orderId}`) return 'eventId does not name the order';
     if (!isStatus(data.status)) return 'status is not a status';
     return { ...common, status: data.status };
   },
@@ -119,18 +121,18 @@ const READERS: Record<string, Reader> = {
     const common = readOrderCommon(data);
     if (typeof common === 'string') return common;
     const m = /^order\.status_changed:([0-9a-f-]{36}):([0-9a-f-]{36})$/i.exec(eventId);
-    if (!m || m[1]!.toLowerCase() !== common.orderId || !UUID.test(m[2]!)) return 'eventId does not name the order and its transition';
+    if (!m || m[1] !== common.orderId || !LUUID.test(m[2]!)) return 'eventId does not name the order and its transition';
     const { status, from, to } = data;
     if (!isStatus(from) || !isStatus(to) || !isStatus(status)) return 'from, to or status is not a status';
     if (status !== to) return 'status is not the same as to';
-    return { ...common, status, from, to, transitionId: m[2]!.toLowerCase() };
+    return { ...common, status, from, to, transitionId: m[2]! };
   },
   'stock.low': (data, eventId) => {
     const { depotId, itemId, itemType, productId, onHand, reorderPoint, unit, occurredAt } = data;
     if (!isUuid(depotId)) return 'depotId is not a UUID';
     if (!isUuid(itemId)) return 'itemId is not a UUID';
     const m = /^stock\.low:([0-9a-f-]{36}):([0-9a-f-]{36}):(\d{4}-\d{2}-\d{2})$/i.exec(eventId);
-    if (!m || m[1]!.toLowerCase() !== depotId.toLowerCase() || m[2]!.toLowerCase() !== itemId.toLowerCase()) {
+    if (!m || m[1] !== depotId || m[2] !== itemId) {
       return 'eventId does not name the depot and the item';
     }
     const day = m[3]!;
@@ -144,15 +146,15 @@ const READERS: Record<string, Reader> = {
     if (!isStatus(unit)) return 'unit is not text';
     if (!isDateTime(occurredAt)) return 'occurredAt is not a date-time';
     const payload: Record<string, string> = {
-      depotId: depotId.toLowerCase(),
-      itemId: itemId.toLowerCase(),
+      depotId,
+      itemId,
       itemType,
       onHand: String(onHand),
       reorderPoint: String(reorderPoint),
       unit,
       day,
     };
-    if (productId !== null) payload.productId = (productId as string).toLowerCase();
+    if (productId !== null) payload.productId = productId as string;
     return payload;
   },
 };
