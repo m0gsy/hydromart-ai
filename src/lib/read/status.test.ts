@@ -43,9 +43,17 @@ describe('answerView: the seven states', () => {
     expect(old.data?.value).toBe(5);
   });
 
-  it('403 is denied with the role and a request link', () => {
-    const v = answerView({ kind: 'denied' }, ctx);
-    expect(v.status).toMatchObject({ state: 'denied', role: 'HEAD_OFFICE', requestHref: '/minta-akses?untuk=omzet' });
+  it('403 is denied with the role and a request link to the group the screen read', () => {
+    const v = answerView({ kind: 'denied' }, { ...ctx, group: 'money' });
+    expect(v.status).toMatchObject({ state: 'denied', role: 'HEAD_OFFICE', requestHref: '/minta-akses?untuk=money' });
+    expect(answerView({ kind: 'denied' }, { ...ctx, group: 'gallons' }).status).toMatchObject({ requestHref: '/minta-akses?untuk=gallons' });
+  });
+
+  it('a 403 that no AI access grant lifts has its reason and no link to ask', () => {
+    for (const v of [answerView({ kind: 'denied' }, ctx), plainView({ kind: 'denied' }, ctx)]) {
+      expect(v.status).toMatchObject({ state: 'denied', requestHref: null });
+      expect(JSON.stringify(v.status)).not.toContain('Minta akses');
+    }
   });
 
   it('an API in trouble with nothing remembered is empty and says it is not zero', () => {

@@ -39,7 +39,7 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
                 role: session.role,
                 title: 'Depot ini di luar cakupan Anda',
                 reason: 'Anda tidak punya akses ke depot ini, atau depotnya tidak ada.',
-                requestHref: requestHref('depot ini'),
+                requestHref: requestHref('scope'),
               }}
             />
           )}

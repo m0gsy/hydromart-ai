@@ -30,7 +30,7 @@ describe('parseDelivery', () => {
       },
       payload: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat' },
     });
-    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted']);
+    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested']);
   });
 
   it('cleans city and province as the notification route does, and cuts them to 100 characters', () => {
@@ -93,5 +93,35 @@ describe('parseDelivery', () => {
       kind: 'ignored',
       unknownEvent: true,
     });
+  });
+
+  it('reads an access request into ids only, and refuses what the hydromart route would', () => {
+    const REQ = '11111111-1111-4111-8111-111111111111';
+    const ENT = '22222222-2222-4222-8222-222222222222';
+    const ask = (data: Record<string, unknown>, eventId = `ai-access-request:${APP}`) =>
+      parseDelivery(envelope({ event: 'ai.access_requested', eventId }, { city: undefined, province: undefined, applicationId: undefined, ...data }), 'internal');
+    expect(ask({ requesterAccountId: REQ.toUpperCase(), group: 'money', reason: 'never forwarded' })).toMatchObject({
+      kind: 'known',
+      payload: { requesterAccountId: REQ, group: 'money' },
+    });
+    expect(ask({ requesterAccountId: REQ, legalEntityIds: [ENT] })).toMatchObject({ kind: 'known', payload: { requesterAccountId: REQ, legalEntityIds: [ENT] } });
+    for (const [data, eventId] of [
+      [{ requesterAccountId: 'staff-1', group: 'money' }, undefined],
+      [{ requesterAccountId: '11111111-1111-1111-8111-111111111111', group: 'money' }, undefined], // not a v4 uuid
+      [{ requesterAccountId: REQ }, undefined],
+      [{ requesterAccountId: REQ, group: 'omzet' }, undefined],
+      [{ requesterAccountId: REQ, legalEntityIds: [ENT, ENT] }, undefined],
+      [{ requesterAccountId: REQ, legalEntityIds: ['x'] }, undefined],
+      [{ requesterAccountId: REQ, group: 'money' }, 'ai-access-request:not-a-uuid'],
+    ] as const) {
+      expect(ask({ ...data }, eventId)).toMatchObject({ kind: 'ignored', unknownEvent: false });
+    }
+  });
+
+  it('never takes an internal-only event from the signed ingress', () => {
+    const body = envelope({ event: 'ai.access_requested', eventId: `ai-access-request:${APP}` }, { requesterAccountId: '11111111-1111-4111-8111-111111111111', group: 'money' });
+    expect(parseDelivery(body)).toMatchObject({ kind: 'ignored', unknownEvent: false });
+    expect(parseDelivery(body, 'ingress')).toMatchObject({ kind: 'ignored' });
+    expect(parseDelivery(body, 'internal')).toMatchObject({ kind: 'known' });
   });
 });

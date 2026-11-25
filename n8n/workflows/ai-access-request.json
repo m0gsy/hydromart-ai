@@ -1,0 +1,95 @@
+{
+  "id": "aiaccessreq00001",
+  "name": "Permintaan akses web AI: kabari pemberi akses",
+  "nodes": [
+    {
+      "id": "0b6f4a1e-2f58-4d0e-9a53-6c1d8e7f2a10",
+      "name": "Event dari web AI",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [0, 0],
+      "webhookId": "7a3d9f20-5e14-4c8b-b6a2-0d1e4f8c9a35",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hd-ai-access-requested",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "noData",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "aiwebtoken000001", "name": "Web AI (token bersama)" }
+      }
+    },
+    {
+      "id": "5c9e7d3a-41b2-4f86-8d0a-b3e2f1a49c27",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [260, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": { "id": "hdmachine0000001", "name": "hydromart-digital (akun mesin n8n)" }
+      }
+    },
+    {
+      "id": "e41a8c52-7d36-4b19-a0f5-2c8d9b6e3f71",
+      "name": "Beri tahu pemberi akses",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [520, 0],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/ai-access-requested",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $json.accessToken }}" },
+            { "name": "X-Workflow", "value": "hd-ai-access-requested" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: $('Event dari web AI').first().json.body.eventId, requesterAccountId: $('Event dari web AI').first().json.body.data.requesterAccountId, legalEntityIds: $('Event dari web AI').first().json.body.data.legalEntityIds, group: $('Event dari web AI').first().json.body.data.group }) }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Event dari web AI": {
+      "main": [[{ "node": "Token akun mesin", "type": "main", "index": 0 }]]
+    },
+    "Token akun mesin": {
+      "main": [[{ "node": "Beri tahu pemberi akses", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 60,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

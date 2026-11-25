@@ -1,4 +1,5 @@
 // Outcome of a read -> the kit's DataStatus (the seven states), and what to say beside it.
+import type { Group } from '@/lib/access-request/target';
 import type { DataStatus } from '@/components/data-state';
 
 import type { Outcome, Trouble } from './client';
@@ -14,6 +15,11 @@ export type Ctx = {
   role: string;
   /** What "Minta akses" asks for, for the placeholder route. */
   asking: string;
+  /**
+   * The AI data group "Minta akses" asks for (hydromart-digital's legal entity AI access). Absent:
+   * the denial is not one that grant can lift, so the state shows its reason and no link.
+   */
+  group?: Group;
   /** This page, for "Muat ulang". */
   here: string;
 };
@@ -36,7 +42,7 @@ export const TROUBLE_TEXT: Record<Trouble, string> = {
   jawaban: 'menjawab dengan bentuk yang tidak terbaca',
 };
 
-export const requestHref = (asking: string) => `/minta-akses?${new URLSearchParams({ untuk: asking })}`;
+export const requestHref = (group: Group) => `/minta-akses?${new URLSearchParams({ untuk: group })}`;
 
 export const staleLabel = (readAt: number, now: number) => `Basi: data per ${wibClock(readAt)}, ${span(now - readAt)}`;
 
@@ -47,8 +53,8 @@ function without<T>(o: Outcome<T>, ctx: Ctx): View<T> {
       status: {
         state: 'denied',
         role: ctx.role,
-        reason: `Peran ${ctx.role} tidak boleh membaca ${ctx.asking}. Minta akses ke pemilik datanya.`,
-        requestHref: requestHref(ctx.asking),
+        reason: `Peran ${ctx.role} tidak boleh membaca ${ctx.asking}.${ctx.group ? ' Minta akses ke pemilik datanya.' : ''}`,
+        requestHref: ctx.group ? requestHref(ctx.group) : null,
       },
       data: null,
       asOf: null,

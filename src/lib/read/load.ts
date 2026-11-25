@@ -13,6 +13,7 @@ import type { Session } from '@/lib/auth/session';
 import { createReader, type Outcome, type Reader, type Trouble } from './client';
 import { addDays, isUuid, lastSettledMonth, wibDate } from './format';
 import { comparisonDays, splitOf, type Split } from './league';
+import type { Group } from '@/lib/access-request/target';
 import { answerView, plainView, type Ctx, type View } from './status';
 import { isPending, type Answer, type PendingApprovals } from './types';
 
@@ -23,9 +24,9 @@ export const APPROVALS_PATH = `${BASE}/dashboard/pending-approvals`;
 
 /** The metrics of the three money and gallon cards, as the people of the business say them. */
 export const METRICS = {
-  'P-01': { name: 'omzet', path: PATHS.P },
-  'P-07': { name: 'pesanan', path: PATHS.P },
-  'G-01': { name: 'galon terjual', path: PATHS.G },
+  'P-01': { name: 'omzet', path: PATHS.P, group: 'money' },
+  'P-07': { name: 'pesanan', path: PATHS.P, group: 'money' },
+  'G-01': { name: 'galon terjual', path: PATHS.G, group: 'gallons' },
 } as const;
 export type SplitMetric = keyof typeof METRICS;
 
@@ -73,8 +74,8 @@ export class Run {
     return this.check(what, await this.reader.answer(path, params));
   }
 
-  view(o: Outcome<Answer>, asking: string): View<Answer> {
-    const v = answerView(o, { ...this.ctx, asking });
+  view(o: Outcome<Answer>, asking: string, group: Group): View<Answer> {
+    const v = answerView(o, { ...this.ctx, asking, group });
     if (v.asOf !== null) this.asOfs.push(v.asOf);
     return v;
   }
@@ -86,12 +87,12 @@ export class Run {
 
   /** A metric split by depot for a day and the four same weekdays before it. */
   async series(metric: SplitMetric, day: string): Promise<Series> {
-    const { name, path } = METRICS[metric];
+    const { name, path, group } = METRICS[metric];
     const days = [day, ...comparisonDays(day)];
     const [first, ...rest] = await Promise.all(
       days.map((date) => this.answer(`${name} (${metric})`, path, { metric, period: 'day', date, split: 'depot' })),
     );
-    const view = this.view(first as Outcome<Answer>, `${name} per depot`);
+    const view = this.view(first as Outcome<Answer>, `${name} per depot`, group);
     return {
       metric,
       view,
@@ -102,7 +103,7 @@ export class Run {
 
   /** The depots the person may read on `day`, named. */
   async scope(day: string): Promise<{ view: View<Answer>; depots: Depot[] }> {
-    const view = this.view(await this.answer('daftar depot', SCOPE_PATH, { period: 'day', date: day }), 'daftar depot');
+    const view = this.view(await this.answer('daftar depot', SCOPE_PATH, { period: 'day', date: day }), 'daftar depot', 'scope');
     return { view, depots: depotsOf(view.data) };
   }
 
@@ -153,8 +154,8 @@ export async function loadRingkasan(run: Run) {
     month,
     scope,
     series: { 'P-01': omzet, 'P-07': pesanan, 'G-01': galon },
-    sofar: run.view(sofar, 'omzet hari ini'),
-    customers: run.view(customers, 'pelanggan baru bulan lalu'),
+    sofar: run.view(sofar, 'omzet hari ini', 'money'),
+    customers: run.view(customers, 'pelanggan baru bulan lalu', 'customers'),
     approvals,
   };
 }
