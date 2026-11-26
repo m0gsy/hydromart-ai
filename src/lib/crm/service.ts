@@ -44,7 +44,8 @@ export type CrmError =
   | 'NOT_PENDING'
   | 'SAME_PERSON'
   | 'NO_ACTIVE_CONSENT'
-  | 'PROSPECT_SIGNED';
+  | 'PROSPECT_SIGNED'
+  | 'HANDOVER_STATE';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });
@@ -233,6 +234,21 @@ export async function changeStage(ctx: Ctx, prospectId: string, change: StageCha
 
 // ---- prospectus handover ----------------------------------------------------------------
 
+/**
+ * The handover triggers of the database refuse what the services already check for, and say so
+ * when a writer got round them or two writers raced. Such a refusal is a state the screen can
+ * word (HANDOVER_STATE), not a failure.
+ */
+const HANDOVER_REFUSAL = /prospectus handover|handover it replaces|a correction is decided|by correction, not/;
+async function handoverGuard<T>(work: () => Promise<T>): Promise<T | Fail> {
+  try {
+    return await work();
+  } catch (error) {
+    if (HANDOVER_REFUSAL.test((error as Error)?.message ?? '')) return fail('HANDOVER_STATE');
+    throw error;
+  }
+}
+
 export type Handover = { handedOn: string; versionLabel: string; sha256: string; receiptRef: string };
 
 function badHandover(h: Handover, today: string): boolean {
@@ -255,7 +271,7 @@ function badHandover(h: Handover, today: string): boolean {
 export async function recordProspectus(ctx: Ctx, prospectId: string, h: Handover): Promise<Ok<{ handoverId: string }> | Fail> {
   const at = nowOf(ctx);
   if (badId(ctx.actor, prospectId) || badHandover(h, wibDate(at))) return fail('INVALID');
-  return run(ctx, async (tx) => {
+  return handoverGuard(() => run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
     if (['WON', 'LOST', 'ONBOARDING'].includes(p.stage)) return fail('PROSPECT_CLOSED');
@@ -270,14 +286,14 @@ export async function recordProspectus(ctx: Ctx, prospectId: string, h: Handover
       await history(tx, p, 'STAGE', ctx.actor, { from: p.stage, to: 'PRESENTATION', note: 'prospektus diserahkan' }, at);
     }
     return { ok: true, handoverId: row.id };
-  });
+  }));
 }
 
 /** A different date or document for the locked handover: a new row that a second person approves. */
 export async function requestProspectusCorrection(ctx: Ctx, prospectId: string, h: Handover): Promise<Ok<{ handoverId: string }> | Fail> {
   const at = nowOf(ctx);
   if (badId(ctx.actor, prospectId) || badHandover(h, wibDate(at))) return fail('INVALID');
-  return run(ctx, async (tx) => {
+  return handoverGuard(() => run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
     if (['WON', 'LOST', 'ONBOARDING'].includes(p.stage)) return fail('PROSPECT_CLOSED');
@@ -290,14 +306,14 @@ export async function requestProspectusCorrection(ctx: Ctx, prospectId: string, 
     });
     await history(tx, p, 'PROSPECTUS', ctx.actor, { from: active.handedOn, to: h.handedOn, note: 'koreksi diajukan' }, at);
     return { ok: true, handoverId: row.id };
-  });
+  }));
 }
 
 /** The second person's decision. The approver must not be whoever asked for the correction. */
 export async function decideProspectusCorrection(ctx: Ctx, handoverId: string, approve: boolean): Promise<Ok | Fail> {
   const at = nowOf(ctx);
   if (badId(ctx.actor, handoverId)) return fail('INVALID');
-  return run(ctx, async (tx) => {
+  return handoverGuard(() => run(ctx, async (tx) => {
     const row = await tx.prospectusHandover.findUnique({ where: { id: handoverId } });
     if (!row) return fail('NOT_FOUND');
     const p = await lockProspect(tx, row.prospectId);
@@ -316,7 +332,7 @@ export async function decideProspectusCorrection(ctx: Ctx, handoverId: string, a
     }
     await history(tx, p, 'PROSPECTUS', ctx.actor, { from: old?.handedOn, to: pending.handedOn, note: approve ? 'koreksi disetujui' : 'koreksi ditolak' }, at);
     return { ok: true };
-  });
+  }));
 }
 
 // ---- checklist, follow-ups, notes -------------------------------------------------------

@@ -237,6 +237,15 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: q } })).lostAt).toEqual(new Date('2026-01-01T00:00:00Z'));
     });
 
+    it('stamps lost_at on a prospect inserted already LOST, too', async () => {
+      const row = await withLegalEntities(db.app, [A], (tx) =>
+        tx.prospect.create({ data: { legalEntityId: A, fullName: 'Lama Kalah', city: 'Bogor', source: 'OTHER', picAccountId: ANNA, createdBy: ANNA, stage: 'LOST' } }),
+      );
+      const stored = await db.superuser.prospect.findUniqueOrThrow({ where: { id: row.id } });
+      expect(stored.lostAt).not.toBeNull();
+      expect(Math.abs(stored.lostAt!.getTime() - Date.now())).toBeLessThan(60_000);
+    });
+
     it('keeps the ladder: skips only among the early stages, recordProspectus moves into PRESENTATION', async () => {
       const p = await make('081234567890');
       expect(await changeStage(ctx(), p, { to: 'CONSULTATION' })).toEqual({ ok: true });
@@ -367,6 +376,19 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       if (!('handoverId' in second)) throw new Error('no second correction');
       expect(await decideProspectusCorrection(ctx({ actor: BUDI }), second.handoverId, true)).toEqual({ ok: true });
       expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['SUPERSEDED', 'SUPERSEDED', 'ACTIVE']);
+    });
+
+    it('answers HANDOVER_STATE, not an exception, when the row a correction replaces was superseded behind its back', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      const asked = await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-10' });
+      if (!('handoverId' in asked)) throw new Error('no correction');
+      // A raw statement is allowed to supersede it while the correction waits (the trigger checks that).
+      await withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(`UPDATE prospectus_handovers SET status = 'SUPERSEDED' WHERE status = 'ACTIVE'`));
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), asked.handoverId, false)).toEqual({ ok: false, error: 'HANDOVER_STATE' });
+      expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['SUPERSEDED', 'PENDING_CORRECTION']);
+      // Approving it still lands the new date.
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), asked.handoverId, true)).toEqual({ ok: true });
     });
 
     it('is never deleted by the app role, and still goes with its prospect', async () => {

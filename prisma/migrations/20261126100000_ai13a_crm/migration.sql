@@ -323,6 +323,12 @@ BEGIN
          SELECT 1 FROM "prospectus_handovers" WHERE "status" = 'PENDING_CORRECTION' AND "supersedes_id" = OLD."id") THEN
       RAISE EXCEPTION 'a prospectus handover is superseded only by a pending correction' USING ERRCODE = '23514';
     END IF;
+    -- A correction is refused only while the row it replaces is still ACTIVE: if that row was
+    -- superseded behind its back, the correction can no longer be decided as it was asked.
+    IF OLD."status" = 'PENDING_CORRECTION' AND NEW."status" = 'REJECTED' AND NOT EXISTS (
+         SELECT 1 FROM "prospectus_handovers" WHERE "id" = OLD."supersedes_id" AND "status" = 'ACTIVE') THEN
+      RAISE EXCEPTION 'a correction is decided only while the handover it replaces is active' USING ERRCODE = '23514';
+    END IF;
     IF OLD."status" = 'PENDING_CORRECTION' AND (NEW."approved_by" IS NULL OR NEW."approved_at" IS NULL) THEN
       RAISE EXCEPTION 'a correction is decided with who approved it and when' USING ERRCODE = '23514';
     END IF;
@@ -497,7 +503,7 @@ END $$;
 CREATE TRIGGER "crm_note_legal_entity" AFTER INSERT ON "prospects"
   FOR EACH ROW EXECUTE FUNCTION "crm_note_legal_entity"();
 
--- A prospect that becomes LOST gets its lost_at from the database's clock, whoever wrote it, so
+-- A prospect that is LOST, on insert or when it becomes so, gets its lost_at from the database's clock, whoever wrote it, so
 -- the retention clock always starts (the purge still falls back to updated_at).
 CREATE FUNCTION "prospect_lost_at"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
@@ -506,5 +512,5 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER "prospect_lost_at" BEFORE UPDATE OF "stage" ON "prospects"
+CREATE TRIGGER "prospect_lost_at" BEFORE INSERT OR UPDATE OF "stage" ON "prospects"
   FOR EACH ROW EXECUTE FUNCTION "prospect_lost_at"();
