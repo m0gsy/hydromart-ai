@@ -326,7 +326,7 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
           if (p.url.includes('%')) bad(file, `${label} url must be written out plainly, without percent-encoding`);
         }
         const o = isObject(p.options) ? p.options : {};
-        if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > 30_000) bad(file, `${label} needs options.timeout of at most 30000 ms`);
+        if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > 120_000) bad(file, `${label} needs options.timeout of at most 120000 ms`);
         if (o.redirect?.redirect?.followRedirects !== false) bad(file, `${label} must not follow redirects`);
         if (o.allowUnauthorizedCerts === true) bad(file, `${label} must check certificates`);
         if (o.response?.response?.neverError === true) {

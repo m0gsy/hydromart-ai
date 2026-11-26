@@ -1,0 +1,149 @@
+{
+  "id": "aisalesweekly001",
+  "name": "Laporan Sales mingguan",
+  "nodes": [
+    {
+      "id": "6a1f2c0e-3b57-4d8a-9c41-0d5e7a2b8f31",
+      "name": "Setiap Senin 07.00 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "weeks", "weeksInterval": 1, "triggerAtDay": [1], "triggerAtHour": 7, "triggerAtMinute": 0 }]
+        }
+      }
+    },
+    {
+      "id": "b3d94e17-5a62-4f0b-8e2d-71c9a4e6d052",
+      "name": "Hitung laporan di web AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [260, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://aiweb:3000/api/internal/n8n/sales-weekly",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'sales-weekly:' + $now.setZone('Asia/Jakarta').startOf('week').minus({ weeks: 1 }).toFormat('yyyy-MM-dd'), weekStart: $now.setZone('Asia/Jakarta').startOf('week').minus({ weeks: 1 }).toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 120000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": { "id": "aiwebtoken000001", "name": "Web AI (token bersama)" }
+      }
+    },
+    {
+      "id": "0e7c5a92-8d14-4b36-a1f7-c2b9d6e4a173",
+      "name": "Ada laporan?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [520, 0],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            {
+              "id": "f4a81d63-2c95-4e07-b8a3-5d1e9c7a2b40",
+              "leftValue": "={{ Array.isArray($json.legalEntityIds) && $json.legalEntityIds.length > 0 }}",
+              "rightValue": "",
+              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "d82b6f04-1a39-4c75-9e58-3f0a7b1c9d26",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [780, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": { "id": "hdmachine0000001", "name": "hydromart-digital (akun mesin n8n)" }
+      }
+    },
+    {
+      "id": "7c05e3b8-4f21-4a69-b0d7-8e6a1f9c3d54",
+      "name": "Minta hydromart memberi tahu pembaca laporan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [1040, 0],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/sales-weekly-ready",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $json.accessToken }}" },
+            { "name": "X-Workflow", "value": "ai-sales-weekly" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'sales-weekly:' + $('Hitung laporan di web AI').item.json.weekStart, weekStart: $('Hitung laporan di web AI').item.json.weekStart, legalEntityIds: $('Hitung laporan di web AI').item.json.legalEntityIds }) }}",
+        "options": {
+          "timeout": 120000,
+          "redirect": { "redirect": { "followRedirects": false } }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap Senin 07.00 WIB": {
+      "main": [[{ "node": "Hitung laporan di web AI", "type": "main", "index": 0 }]]
+    },
+    "Hitung laporan di web AI": {
+      "main": [[{ "node": "Ada laporan?", "type": "main", "index": 0 }]]
+    },
+    "Ada laporan?": {
+      "main": [[{ "node": "Token akun mesin", "type": "main", "index": 0 }], []]
+    },
+    "Token akun mesin": {
+      "main": [[{ "node": "Minta hydromart memberi tahu pembaca laporan", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 300,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}
