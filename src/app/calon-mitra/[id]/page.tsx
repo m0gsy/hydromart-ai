@@ -1,0 +1,277 @@
+import type { Metadata } from 'next';
+
+import { EmptyNote } from '@/components/data-state';
+import { prisma } from '@/lib/db';
+import { CAPITAL, CHECKLIST_ITEM, CHECKLIST_STATUS, HISTORY_KIND, LABEL, OWNERSHIP, SOURCE, STAGE, START_PLAN } from '@/lib/crm/labels';
+import { getProspect } from '@/lib/crm/queries';
+import { dayLabel, longDate, wibClock, wibDate } from '@/lib/read/format';
+
+import {
+  addFollowUpAction,
+  addNoteAction,
+  assignPicAction,
+  changeStageAction,
+  completeFollowUpAction,
+  decideCorrectionAction,
+  purgeAction,
+  recordProspectusAction,
+  requestCorrectionAction,
+  setChecklistAction,
+  setConsentAction,
+} from '../actions';
+import { Act, Area, blocked, CrmFrame, Field, one, openCrm, Pick, Result, shortId, SubNav, Submit } from '../ui';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Calon mitra' };
+
+const at = (d: Date) => `${dayLabel(wibDate(d))}, ${wibClock(d)}`;
+const H2 = 'type-h2 mt-8 border-t border-ink pt-4';
+
+/** AI-13b: one calon mitra: who, the stage and its history, follow-ups, notes, prospectus and checklist. */
+export default async function DetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  const { id } = await params;
+  const q = (await searchParams) ?? {};
+  const { session, access } = await openCrm(`/calon-mitra/${id}`);
+  const stop = blocked(access, false);
+  if (stop || access.kind !== 'full') {
+    return (
+      <CrmFrame access={access}>
+        <div className="mt-4">{stop}</div>
+      </CrmFrame>
+    );
+  }
+  const p = await getProspect(prisma, access.legalEntities.map((e) => e.id), id);
+  const frame = (body: React.ReactNode) => (
+    <CrmFrame access={access}>
+      <SubNav access={access} current="daftar" />
+      <Result e={one(q.e)} ok={one(q.ok)} d={one(q.d)} />
+      {body}
+    </CrmFrame>
+  );
+  if (!p) return frame(<div className="mt-4"><EmptyNote title="Calon mitra tidak ditemukan di badan hukum Anda" /></div>);
+
+  const closed = p.stage === 'WON' || p.stage === 'LOST' || p.stage === 'ONBOARDING';
+  const active = p.handovers.find((h) => h.status === 'ACTIVE');
+  const pending = p.handovers.find((h) => h.status === 'PENDING_CORRECTION');
+  const label = p.scoreLabelOverride ?? p.scoreLabel;
+  const stageChoices = Object.fromEntries(Object.entries(STAGE).filter(([k]) => k !== p.stage && k !== 'ONBOARDING'));
+  const me = session.sub;
+
+  return frame(
+    <>
+      <h1 className="type-display mt-4">{p.fullName}</h1>
+      <p className="mt-1 text-text-2">
+        {STAGE[p.stage]} · {p.city}
+        {p.province ? `, ${p.province}` : ''} · sumber {SOURCE[p.source]} · PIC {p.picAccountId === me ? 'Anda' : shortId(p.picAccountId)} · label {label ? LABEL[label] : 'belum dinilai'}
+      </p>
+      <dl className="mt-4 grid max-w-3xl grid-cols-1 gap-x-8 gap-y-1 @min-[40rem]:grid-cols-2">
+        {[
+          ['Pekerjaan', p.occupation ?? 'belum diisi'],
+          ['Kisaran modal', CAPITAL[p.capitalRange]],
+          ['Lokasi', OWNERSHIP[p.locationOwnership]],
+          ['Paket diminati', p.packageInterest ?? 'belum diisi'],
+          ['Rencana mulai', START_PLAN[p.startPlan]],
+          ['Tindak lanjut berikut', p.nextFollowUpAt ? at(p.nextFollowUpAt) : 'belum dijadwalkan'],
+        ].map(([k, v]) => (
+          <div key={k} className="flex justify-between gap-4 border-b border-rule py-1">
+            <dt className="text-label">{k}</dt>
+            <dd>{v}</dd>
+          </div>
+        ))}
+      </dl>
+
+      <h2 className={H2}>Nomor WhatsApp</h2>
+      <ul className="mt-2">
+        {p.phones.map((ph) => {
+          const consented = ph.consent && !ph.withdrawnAt;
+          return (
+            <li key={ph.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-rule py-2">
+              <span>
+                {ph.e164}
+                {ph.isPrimary ? ' (utama)' : ''} · {consented ? `setuju dihubungi sejak ${at(ph.consentAt as Date)}` : ph.withdrawnAt ? `persetujuan dicabut ${at(ph.withdrawnAt)}` : 'belum ada persetujuan'}
+              </span>
+              <Act action={setConsentAction} hidden={{ id: p.id, phoneId: ph.id, give: consented ? '0' : '1' }} className="flex">
+                <Submit tone="secondary">{consented ? 'Cabut persetujuan' : 'Catat persetujuan'}</Submit>
+              </Act>
+            </li>
+          );
+        })}
+      </ul>
+
+      <h2 className={H2}>Tahap</h2>
+      {closed ? (
+        <p className="mt-2 text-text-2">
+          Tahap {STAGE[p.stage]} tidak diubah dengan tangan.
+          {p.lostReason ? ` Alasan: ${p.lostReason}` : ''}
+          {p.agreementSignedOn ? ` Perjanjian ditandatangani ${longDate(p.agreementSignedOn)}.` : ''}
+        </p>
+      ) : (
+        <Act action={changeStageAction} hidden={{ id: p.id }}>
+          <Pick label="Pindah ke tahap" name="to" options={stageChoices} />
+          <Area label="Catatan (wajib untuk mundur)" name="note" />
+          <Area label="Alasan kalah (wajib untuk Kalah)" name="lostReason" />
+          <Field label="Tanggal perjanjian ditandatangani (untuk Menang)" name="agreementSignedOn" type="date" hint="Paling cepat 14 hari kalender setelah prospektus diserahkan, dan tidak setelah hari ini." />
+          <div>
+            <Submit>Ubah tahap</Submit>
+          </div>
+        </Act>
+      )}
+
+      <h2 className={H2}>PIC</h2>
+      <Act action={assignPicAction} hidden={{ id: p.id }}>
+        <Field label="ID akun PIC baru" name="pic" hint="Kosongkan untuk menunjuk diri sendiri." />
+        <Field label="Catatan" name="note" maxLength={2000} />
+        <div>
+          <Submit tone="secondary">Ganti PIC</Submit>
+        </div>
+      </Act>
+
+      <h2 className={H2}>Tindak lanjut</h2>
+      {p.followUps.length === 0 ? <p className="mt-2 text-text-2">Belum ada tindak lanjut.</p> : null}
+      <ul className="mt-2">
+        {p.followUps.map((f) => (
+          <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-rule py-2">
+            <span>
+              {at(f.dueAt)} · {f.assignedTo === me ? 'Anda' : shortId(f.assignedTo)}
+              {f.note ? ` · ${f.note}` : ''} · {f.doneAt ? `selesai ${at(f.doneAt)}` : 'belum selesai'}
+            </span>
+            {f.doneAt ? null : (
+              <Act action={completeFollowUpAction} hidden={{ id: p.id, followUpId: f.id }} className="flex">
+                <Submit tone="secondary">Tandai selesai</Submit>
+              </Act>
+            )}
+          </li>
+        ))}
+      </ul>
+      <Act action={addFollowUpAction} hidden={{ id: p.id }}>
+        <Field label="Jadwal (WIB)" name="dueAt" type="datetime-local" required />
+        <Field label="Catatan" name="note" maxLength={2000} />
+        <div>
+          <Submit>Tambah tindak lanjut</Submit>
+        </div>
+      </Act>
+
+      <h2 className={H2}>Prospektus</h2>
+      {active ? (
+        <p className="mt-2">
+          Diserahkan {longDate(active.handedOn)} · versi {active.versionLabel} · bukti {active.receiptRef}
+          <br />
+          <span className="type-caption break-all text-label">SHA-256 {active.sha256}</span>
+        </p>
+      ) : (
+        <p className="mt-2 text-text-2">Belum ada serah terima prospektus. Mencatatnya memindahkan calon mitra ke Presentasi.</p>
+      )}
+      {pending ? (
+        <div className="mt-3 rounded-hm border border-rule p-3">
+          <p>
+            Koreksi menunggu persetujuan: tanggal {longDate(pending.handedOn)}, versi {pending.versionLabel}, bukti {pending.receiptRef}. Diajukan{' '}
+            {pending.recordedBy === me ? 'oleh Anda, jadi harus diputuskan orang lain' : `oleh ${shortId(pending.recordedBy)}`}.
+          </p>
+          {pending.recordedBy === me ? null : (
+            <div className="mt-3 flex flex-wrap gap-3">
+              <Act action={decideCorrectionAction} hidden={{ id: p.id, handoverId: pending.id, decision: 'approve' }} className="flex">
+                <Submit>Setujui koreksi</Submit>
+              </Act>
+              <Act action={decideCorrectionAction} hidden={{ id: p.id, handoverId: pending.id, decision: 'reject' }} className="flex">
+                <Submit tone="secondary">Tolak koreksi</Submit>
+              </Act>
+            </div>
+          )}
+        </div>
+      ) : null}
+      {closed || pending ? null : (
+        <Act action={active ? requestCorrectionAction : recordProspectusAction} hidden={{ id: p.id }} enctype="multipart/form-data">
+          <p className="type-caption text-label">
+            {active ? 'Tanggal serah terima terkunci. Untuk mengubahnya, ajukan koreksi yang harus disetujui orang lain.' : 'Berkas PDF dihitung SHA-256-nya di server dan tidak disimpan.'}
+          </p>
+          <Field label="Tanggal diserahkan" name="handedOn" type="date" required />
+          <Field label="Versi prospektus" name="versionLabel" required maxLength={40} />
+          <Field label="ID pesan atau tanda terima" name="receiptRef" required maxLength={200} />
+          <label className="flex flex-col gap-1">
+            <span className="type-label text-ink">Berkas PDF prospektus</span>
+            <input name="pdf" type="file" accept="application/pdf" required className="min-h-11" />
+          </label>
+          <div>
+            <Submit>{active ? 'Ajukan koreksi' : 'Catat serah terima'}</Submit>
+          </div>
+        </Act>
+      )}
+
+      <h2 className={H2}>Daftar periksa</h2>
+      <ul className="mt-2">
+        {(Object.keys(CHECKLIST_ITEM) as (keyof typeof CHECKLIST_ITEM)[]).map((item) => {
+          const row = p.checklist.find((c) => c.item === item);
+          return (
+            <li key={item} className="border-b border-rule py-2">
+              <p>
+                <strong className="font-semibold">{CHECKLIST_ITEM[item]}</strong>: {CHECKLIST_STATUS[row?.status ?? 'NOT_STARTED']}
+                {row?.note ? ` · ${row.note}` : ''}
+              </p>
+              <Act action={setChecklistAction} hidden={{ id: p.id, item }} className="mt-2 flex flex-wrap items-end gap-3">
+                <Pick label="Status" name="status" options={CHECKLIST_STATUS} defaultValue={row?.status ?? 'NOT_STARTED'} />
+                <Field label="Catatan" name="note" maxLength={2000} />
+                <Submit tone="secondary">Simpan</Submit>
+              </Act>
+            </li>
+          );
+        })}
+      </ul>
+
+      <h2 className={H2}>Catatan</h2>
+      <Act action={addNoteAction} hidden={{ id: p.id }}>
+        <Area label="Catatan baru" name="body" required />
+        <div>
+          <Submit>Simpan catatan</Submit>
+        </div>
+      </Act>
+      <ul className="mt-3">
+        {p.notes.map((n) => (
+          <li key={n.id} className="border-b border-rule py-2">
+            <p className="type-caption text-label">
+              {at(n.at)} · {n.byAccountId === me ? 'Anda' : shortId(n.byAccountId)}
+            </p>
+            <p className="whitespace-pre-wrap">{n.body}</p>
+          </li>
+        ))}
+      </ul>
+
+      <h2 className={H2}>Riwayat</h2>
+      <ol className="mt-2">
+        {p.history.map((h) => (
+          <li key={h.id} className="border-b border-rule py-2">
+            <p className="type-caption text-label">
+              {at(h.at)} · {h.byAccountId === null ? 'sistem' : h.byAccountId === me ? 'Anda' : shortId(h.byAccountId)} · {HISTORY_KIND[h.kind]}
+            </p>
+            <p>
+              {h.fromValue ? `${h.fromValue} menjadi ` : ''}
+              {h.toValue ?? ''}
+              {h.note ? ` (${h.note})` : ''}
+            </p>
+          </li>
+        ))}
+      </ol>
+
+      <h2 className={H2}>Hapus atas permintaan</h2>
+      {p.stage === 'WON' || p.stage === 'ONBOARDING' ? (
+        <p className="mt-2 text-text-2">Calon mitra yang sudah menandatangani perjanjian tidak bisa dihapus.</p>
+      ) : (
+        <Act action={purgeAction} hidden={{ id: p.id }}>
+          <p className="text-text-2">Menghapus calon mitra ini beserta nomor, catatan, riwayat, dan prospektusnya, saat itu juga. Tidak bisa dibatalkan.</p>
+          <label className="flex min-h-11 items-center gap-3">
+            <input type="checkbox" name="confirm" required className="size-5" />
+            <span>Saya yakin, hapus sekarang</span>
+          </label>
+          <div>
+            <Submit tone="secondary">Hapus calon mitra</Submit>
+          </div>
+        </Act>
+      )}
+    </>,
+  );
+}

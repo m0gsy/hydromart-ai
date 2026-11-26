@@ -1,0 +1,260 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const ME = '11111111-1111-4111-8111-111111111111';
+const ENTITY = '3f1e2d4c-8b7a-4f60-9e21-5c4b3a291807';
+const OTHER = '4f1e2d4c-8b7a-4f60-9e21-5c4b3a291808';
+const PID = '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a';
+const NAME = 'Budi Santoso Rahasia';
+const PHONE = '+6281234567890';
+
+vi.mock('next/navigation', () => ({
+  redirect: (to: string) => {
+    throw new Error(`REDIRECT ${to}`);
+  },
+}));
+vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: ME, role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
+vi.mock('@/lib/db', () => ({ prisma: {} }));
+const access = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/crm/access', () => ({ crmAccess: (...a: unknown[]) => access(...a) }));
+
+const NOW = new Date('2026-12-02T03:00:00Z');
+const SUMMARY = {
+  total: 7,
+  byStage: { NEW: 4, PRESENTATION: 3 },
+  byPic: [{ pic: ME, count: 5 }, { pic: OTHER, count: 2 }],
+  bySource: { LEAD_ADS: 6, REFERRAL: 1 },
+  weeks: [{ weekStart: '2026-11-30', source: 'LEAD_ADS', leads: 4, costIdr: 400_000, perLeadIdr: 100_000 }],
+  quality: { withSource: 100, withPic: 100, withFollowUp: 50, complete: 29 },
+};
+const ROW = {
+  id: PID, fullName: NAME, city: 'Bogor', stage: 'NEW', source: 'LEAD_ADS', picAccountId: ME, scoreValue: null, scoreLabel: null,
+  scoreLabelOverride: null, nextFollowUpAt: null, createdAt: NOW, phones: [{ e164: PHONE }],
+};
+const { listProspects, summary, getProspect } = vi.hoisted(() => ({ listProspects: vi.fn(), summary: vi.fn(), getProspect: vi.fn() }));
+vi.mock('@/lib/crm/queries', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/queries')>()), listProspects, summary, getProspect }));
+vi.mock('@/lib/crm/settings', () => ({ getThresholds: vi.fn(async () => ({ hotMin: 70, warmMin: 40 })) }));
+
+import CalonMitraPage from './page';
+import BaruPage from './baru/page';
+import DetailPage from './[id]/page';
+import RingkasanPage from './ringkasan/page';
+import SetelanPage from './setelan/page';
+import { Result } from './ui';
+
+const AXE = { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } };
+const entities = [{ id: ENTITY, name: 'PT Satu' }];
+const FULL = { kind: 'full', settings: false, legalEntities: entities };
+const AGGREGATE = { kind: 'aggregate', legalEntities: entities };
+
+async function show(node: Promise<React.ReactNode>) {
+  document.body.innerHTML = renderToStaticMarkup(<>{await node}</>);
+  return document.body.textContent ?? '';
+}
+const q = (query: Record<string, string> = {}) => Promise.resolve(query);
+const prospect = (over = {}) => ({
+  ...ROW, province: null, occupation: 'Pengusaha', capitalRange: 'R100_250M', locationOwnership: 'OWNED', packageInterest: null, startPlan: 'WITHIN_1M',
+  lostReason: null, agreementSignedOn: null, legalEntityId: ENTITY,
+  phones: [{ id: 'ph1', e164: PHONE, isPrimary: true, consent: true, consentAt: NOW, withdrawnAt: null }],
+  history: [{ id: 'h1', kind: 'STAGE', fromValue: null, toValue: 'NEW', note: null, byAccountId: ME, at: NOW }],
+  handovers: [], followUps: [], notes: [], checklist: [],
+  ...over,
+});
+
+beforeAll(() => {
+  document.documentElement.lang = 'id';
+});
+beforeEach(() => {
+  vi.clearAllMocks();
+  access.mockResolvedValue(FULL);
+  listProspects.mockResolvedValue({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME] });
+  summary.mockResolvedValue(SUMMARY);
+  getProspect.mockResolvedValue(prospect());
+});
+
+describe('who sees what', () => {
+  it('shows a person without the capability nothing but the words and the Minta akses link', async () => {
+    access.mockResolvedValue({ kind: 'none', reason: 'no-capability' });
+    for (const page of [CalonMitraPage({ searchParams: q() }), RingkasanPage(), BaruPage({}), SetelanPage({}), DetailPage({ params: Promise.resolve({ id: PID }) })]) {
+      const text = await show(page);
+      expect(text).toContain('Anda belum punya akses ke CRM calon mitra.');
+      expect(document.querySelector('a[href^="/minta-akses"]')).not.toBeNull();
+      expect(text).not.toContain(NAME);
+    }
+    for (const read of [listProspects, summary, getProspect]) expect(read).not.toHaveBeenCalled();
+    // No Calon mitra link in the navigation, since there is no access.
+    expect(document.querySelector('a[href="/calon-mitra/baru"]')).toBeNull();
+    expect(document.querySelector('nav a[href="/calon-mitra"]')).toBeNull();
+  });
+
+  it('says a role with no legal entity needs SUPER_ADMIN to set it up', async () => {
+    access.mockResolvedValue({ kind: 'none', reason: 'no-legal-entity' });
+    const text = await show(CalonMitraPage({ searchParams: q() }));
+    expect(text).toContain('Peran Anda belum diberi izin badan hukum untuk CRM calon mitra.');
+    expect(text).toContain('Minta SUPER_ADMIN mengaturnya di Akses.');
+    expect(listProspects).not.toHaveBeenCalled();
+  });
+
+  it('shows the repo\'s outage note and no data when hydromart cannot answer', async () => {
+    access.mockResolvedValue({ kind: 'unavailable' });
+    const text = await show(CalonMitraPage({ searchParams: q() }));
+    expect(text).toContain('Data calon mitra tidak bisa dibaca sekarang.');
+    expect(text).not.toContain(NAME);
+    expect(listProspects).not.toHaveBeenCalled();
+  });
+
+  it('gives an aggregate person the summary only: no name and no phone number reach the HTML', async () => {
+    access.mockResolvedValue(AGGREGATE);
+    const pages = [CalonMitraPage({ searchParams: q() }), RingkasanPage(), BaruPage({}), SetelanPage({}), DetailPage({ params: Promise.resolve({ id: PID }) })];
+    const html: string[] = [];
+    for (const page of pages) {
+      await show(page);
+      html.push(document.body.innerHTML);
+    }
+    const [list, ringkasan, ...closed] = html;
+    expect(list).toContain('7 calon mitra.');
+    expect(ringkasan).toContain('Per tahap');
+    for (const h of html) {
+      expect(h).not.toContain(NAME);
+      expect(h).not.toContain(PHONE);
+      expect(h).not.toContain('Budi');
+    }
+    for (const h of closed) expect(h).toContain('Peran Anda hanya boleh melihat ringkasan.');
+    expect(listProspects).not.toHaveBeenCalled();
+    expect(getProspect).not.toHaveBeenCalled();
+  });
+});
+
+describe('the pipeline', () => {
+  it('lists calon mitra with their stage, number, label and next follow-up, and a link to each', async () => {
+    const text = await show(CalonMitraPage({ searchParams: q({ stage: 'NEW', q: '0812' }) }));
+    expect(text).toContain('1 calon mitra.');
+    expect(text).toContain(NAME);
+    expect(text).toContain(PHONE);
+    expect(text).toContain('belum dinilai');
+    expect(text).toContain('belum dijadwalkan');
+    expect(document.querySelector(`a[href="/calon-mitra/${PID}"]`)).not.toBeNull();
+    expect(listProspects).toHaveBeenCalledWith(expect.anything(), [ENTITY], expect.objectContaining({ stage: 'NEW', q: '0812' }));
+  });
+
+  it('passes only values of the closed lists on to the query', async () => {
+    await show(CalonMitraPage({ searchParams: q({ stage: 'DROP TABLE', source: 'x', label: 'y', pic: 'not-a-uuid' }) }));
+    expect(listProspects.mock.calls[0]?.[2]).toMatchObject({ stage: undefined, source: undefined, label: undefined, pic: undefined });
+  });
+
+  it('shows the manual label in place of the score label', async () => {
+    listProspects.mockResolvedValue({ rows: [{ ...ROW, scoreLabel: 'COLD', scoreLabelOverride: 'HOT', scoreValue: 30 }], stageCounts: { NEW: 1 }, pics: [ME] });
+    expect(await show(CalonMitraPage({ searchParams: q() }))).toContain('Panas (30)');
+  });
+
+  it('puts Calon mitra in the navigation', async () => {
+    await show(CalonMitraPage({ searchParams: q() }));
+    expect(document.querySelector('nav a[href="/calon-mitra"]')).not.toBeNull();
+  });
+});
+
+describe('the summary', () => {
+  it('shows counts per stage, PIC and source, the cost per lead and the quality of the data', async () => {
+    const text = await show(RingkasanPage());
+    for (const part of ['Per tahap', 'Per PIC', 'Per sumber', 'Biaya per calon mitra', 'Rp100.000', 'Kualitas data', '29%', '50%']) expect(text).toContain(part);
+    expect(text).toContain('Anda');
+  });
+});
+
+describe('the form', () => {
+  it('asks only the lead fields, with a consent box per number and no entity picker for one entity', async () => {
+    const text = await show(BaruPage({ searchParams: q() }));
+    expect(text).toContain('Calon mitra baru.');
+    expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
+    expect(document.querySelector('select[name="legalEntityId"]')).toBeNull();
+    expect(document.querySelector('input[name="legalEntityId"]')?.getAttribute('value')).toBe(ENTITY);
+    expect([...document.querySelectorAll('select[name="capitalRange"] option')].map((o) => o.textContent)).toContain('Di atas Rp1 miliar');
+    expect(document.querySelector('input[name="capital"], input[name="amount"]')).toBeNull();
+  });
+
+  it('offers the legal entity picker only with more than one', async () => {
+    access.mockResolvedValue({ ...FULL, legalEntities: [...entities, { id: OTHER, name: 'PT Dua' }] });
+    await show(BaruPage({ searchParams: q() }));
+    expect(document.querySelector('select[name="legalEntityId"]')).not.toBeNull();
+  });
+
+  it('links a duplicate to the existing calon mitra', async () => {
+    await show(BaruPage({ searchParams: q({ dup: PID }) }));
+    expect(document.querySelector(`a[href="/calon-mitra/${PID}"]`)?.textContent).toContain('Buka calon mitra yang sudah ada');
+  });
+});
+
+describe('one calon mitra', () => {
+  it('shows who, the consent, the history and the forms for stage, follow-up, prospectus, checklist, notes and delete', async () => {
+    const text = await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    for (const part of [NAME, PHONE, 'setuju dihubungi', 'Cabut persetujuan', 'Riwayat', 'Daftar periksa', 'Belum ada serah terima prospektus', 'Hapus calon mitra']) expect(text).toContain(part);
+    expect(document.querySelector('form input[type="file"][accept="application/pdf"]')).not.toBeNull();
+    expect(document.querySelector('select[name="to"] option[value="ONBOARDING"]')).toBeNull();
+  });
+
+  it('says it is not found for an id outside the entities', async () => {
+    getProspect.mockResolvedValue(null);
+    expect(await show(DetailPage({ params: Promise.resolve({ id: PID }) }))).toContain('Calon mitra tidak ditemukan');
+  });
+
+  it('keeps the locked date: a correction waits for someone else, and the requester gets no decide buttons', async () => {
+    const handover = { id: 'a1', status: 'ACTIVE', handedOn: '2026-12-01', versionLabel: 'v1', sha256: 'a'.repeat(64), receiptRef: 'WA-1', recordedBy: ME };
+    getProspect.mockResolvedValue(prospect({ stage: 'PRESENTATION', handovers: [handover, { ...handover, id: 'a2', status: 'PENDING_CORRECTION', handedOn: '2026-12-05', recordedBy: ME }] }));
+    const text = await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    expect(text).toContain('harus diputuskan orang lain');
+    expect(text).not.toContain('Setujui koreksi');
+    getProspect.mockResolvedValue(prospect({ stage: 'PRESENTATION', handovers: [handover, { ...handover, id: 'a2', status: 'PENDING_CORRECTION', handedOn: '2026-12-05', recordedBy: OTHER }] }));
+    expect(await show(DetailPage({ params: Promise.resolve({ id: PID }) }))).toContain('Setujui koreksi');
+  });
+
+  it('refuses the deletion of a signed prospect, in words', async () => {
+    getProspect.mockResolvedValue(prospect({ stage: 'WON', agreementSignedOn: '2026-12-20' }));
+    const text = await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    expect(text).toContain('tidak bisa dihapus');
+    expect(document.querySelector('input[name="confirm"]')).toBeNull();
+  });
+});
+
+describe('the settings', () => {
+  it('lets settings access edit the thresholds, and others only read them', async () => {
+    access.mockResolvedValue({ ...FULL, settings: true });
+    await show(SetelanPage({ searchParams: q() }));
+    expect(document.querySelector('input[name="hotMin"]')?.getAttribute('value')).toBe('70');
+    access.mockResolvedValue(FULL);
+    const text = await show(SetelanPage({ searchParams: q() }));
+    expect(document.querySelector('input[name="hotMin"]')).toBeNull();
+    expect(text).toContain('Panas mulai 70, Hangat mulai 40.');
+    expect(document.querySelector('input[name="amountIdr"]')).not.toBeNull();
+  });
+});
+
+describe('the result of an action', () => {
+  it('shows only words of the tables, never the query string', () => {
+    document.body.innerHTML = renderToStaticMarkup(<Result e="<script>alert(1)</script>" ok="constructor" d="2027-01-14" />);
+    expect(document.body.textContent).toBe('');
+    document.body.innerHTML = renderToStaticMarkup(<Result e="COOLING_OFF_NOT_MET" d="2027-01-14" />);
+    expect(document.body.textContent).toContain('14 hari kalender');
+    expect(document.body.textContent).toContain('2027');
+  });
+});
+
+describe('accessibility', () => {
+  it('has nothing axe-core reports on any of the pages', { timeout: 60_000 }, async () => {
+    access.mockResolvedValue({ ...FULL, settings: true });
+    const pages = [
+      CalonMitraPage({ searchParams: q() }),
+      RingkasanPage(),
+      BaruPage({ searchParams: q({ dup: PID }) }),
+      SetelanPage({ searchParams: q() }),
+      DetailPage({ params: Promise.resolve({ id: PID }), searchParams: q({ e: 'NOTE_REQUIRED' }) }),
+    ];
+    for (const page of pages) {
+      await show(page);
+      document.title = 'Calon mitra | HYDROMART AI';
+      const { violations } = await axe.run(document, AXE);
+      expect(violations.map((v) => `${v.id}: ${v.help} ${v.nodes[0]?.html.slice(0, 160)}`)).toEqual([]);
+    }
+  });
+});

@@ -2,6 +2,7 @@ import { DataPanel } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { count, dayLabel } from '@/lib/read/format';
+import { crmAccess } from '@/lib/crm/access';
 import { loadLeague, readerFor, Run } from '@/lib/read/load';
 
 import { Frame, leagueOf, LeagueBars, LeagueTable, NotRanked } from '../screens';
@@ -10,12 +11,12 @@ import { Frame, leagueOf, LeagueBars, LeagueTable, NotRanked } from '../screens'
 export async function LigaBody({ session }: { session: Session }) {
   const { reader } = readerFor(session);
   const run = new Run(reader, Date.now(), session.role, '/liga');
-  const d = await loadLeague(run);
+  const [d, crm] = await Promise.all([loadLeague(run), crmAccess(session.token)]);
   const rows = leagueOf(d.omzet, d.scope.depots);
   const ranked = rows.filter((r) => r.pct !== null);
 
   return (
-    <Frame section="Liga depot" run={run} navLabel="Bagian">
+    <Frame section="Liga depot" run={run} navLabel="Bagian" crm={crm.kind === 'full' || crm.kind === 'aggregate'}>
       <h1 className="type-display mt-4">Liga depot kemarin, {dayLabel(d.day)}.</h1>
       <p className="mt-1 text-text-2">
         Peringkat menurut omzet dibanding biasanya depot itu sendiri: rata-rata hari yang sama 4 minggu sebelumnya. Depot yang punya
