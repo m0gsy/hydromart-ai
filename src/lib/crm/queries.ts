@@ -46,13 +46,24 @@ export function filterWhere(f: ListFilter): Prisma.ProspectWhereInput {
   return and.length ? { AND: and } : {};
 }
 
-export async function listProspects(db: PrismaClient, ids: readonly string[], f: ListFilter, take = 200) {
+export const PAGE_SIZE = 50;
+
+/** A page number from a query string: a whole number from 1, else 1. */
+export const pageOf = (raw: string | undefined): number => (raw !== undefined && /^[0-9]{1,5}$/.test(raw) && Number(raw) >= 1 ? Number(raw) : 1);
+
+/** One page (PAGE_SIZE) of the filtered list, the page clamped to the last one that exists. */
+export async function listProspects(db: PrismaClient, ids: readonly string[], f: ListFilter, page = 1) {
   return withLegalEntities(db, ids, async (tx) => {
+    const where = filterWhere(f);
+    const total = await tx.prospect.count({ where });
+    const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const shown = Math.min(Math.max(1, Math.trunc(page)), pageCount);
     const [rows, stages, pics] = await Promise.all([
       tx.prospect.findMany({
-        where: filterWhere(f),
-        orderBy: [{ nextFollowUpAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }],
-        take,
+        where,
+        orderBy: [{ nextFollowUpAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'asc' }],
+        skip: (shown - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
         select: {
           id: true,
           fullName: true,
@@ -76,6 +87,11 @@ export async function listProspects(db: PrismaClient, ids: readonly string[], f:
     ]);
     return {
       rows,
+      total,
+      page: shown,
+      pageCount,
+      from: total === 0 ? 0 : (shown - 1) * PAGE_SIZE + 1,
+      to: (shown - 1) * PAGE_SIZE + rows.length,
       stageCounts: Object.fromEntries(stages.map((s) => [s.stage, s._count._all])) as Partial<Record<ProspectStage, number>>,
       pics: pics.map((p) => p.picAccountId).sort(),
     };
@@ -121,7 +137,7 @@ export async function summary(db: PrismaClient, ids: readonly string[], now: Dat
   const since = new Date(`${firstWeek}T00:00:00+07:00`);
   return withLegalEntities(db, ids, async (tx) => {
     const open = { stage: { notIn: ['WON', 'LOST', 'ONBOARDING'] as ProspectStage[] } };
-    const [total, stages, pics, sources, recent, costs, withSource, withPic, openCount, withFollowUp, complete] = await Promise.all([
+    const [total, stages, pics, sources, recent, costs, withSource, openCount, withFollowUp, complete] = await Promise.all([
       tx.prospect.count(),
       tx.prospect.groupBy({ by: ['stage'], _count: { _all: true } }),
       tx.prospect.groupBy({ by: ['picAccountId'], _count: { _all: true } }),
@@ -129,7 +145,6 @@ export async function summary(db: PrismaClient, ids: readonly string[], now: Dat
       tx.prospect.findMany({ where: { createdAt: { gte: since } }, select: { createdAt: true, source: true }, take: 20_000 }),
       tx.leadSourceCost.findMany({ where: { weekStart: { gte: firstWeek } } }),
       tx.prospect.count({ where: { source: { not: 'OTHER' } } }),
-      Promise.resolve(0),
       tx.prospect.count({ where: open }),
       tx.prospect.count({ where: { ...open, nextFollowUpAt: { not: null } } }),
       tx.prospect.count({
@@ -165,9 +180,10 @@ export async function summary(db: PrismaClient, ids: readonly string[], now: Dat
       bySource: Object.fromEntries(sources.map((s) => [s.source, s._count._all])),
       weeks,
       quality: {
-        // "Has a source" means one that says where it came from: OTHER is the unknown.
+        // "Has a source" means one that says where it came from: OTHER does not count.
         withSource: pct(withSource, total),
-        withPic: pct(withPic, total),
+        // Counted from the PIC groups, not assumed.
+        withPic: pct(pics.reduce((n, g) => n + g._count._all, 0), total),
         // A follow-up is asked of calon mitra still open.
         withFollowUp: pct(withFollowUp, openCount),
         complete: pct(complete, total),

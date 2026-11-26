@@ -83,12 +83,15 @@ export const HISTORY_KIND: Record<HistoryKind, string> = {
   DRAFT: 'Draf depot',
   ONBOARDED: 'Onboarding',
   CONSENT: 'Persetujuan',
+  ASSESSMENT: 'Penilaian',
+  DETAILS: 'Data diubah',
 };
 
 /** Why an action was refused, in words for the person who pressed the button. */
 export const REFUSAL: Record<string, string> = {
   POINTS_INVALID: 'Poin harus bilangan bulat 0 sampai 20 untuk setiap pilihan di kelima faktor.',
   LABEL_NOTE_REQUIRED: 'Mengubah label dengan tangan wajib disertai catatan.',
+  HANDOVER_STATE: 'Status prospektus berubah saat Anda menyimpan. Muat ulang halaman dan periksa lagi.',
   FORBIDDEN: 'Peran Anda tidak boleh mengubah data calon mitra.',
   FAILED: 'Perubahan belum tersimpan. Coba lagi sebentar.',
   NOT_FOUND: 'Calon mitra tidak ditemukan di badan hukum Anda.',
@@ -133,6 +136,7 @@ export const DONE: Record<string, string> = {
   checklist: 'Daftar periksa diperbarui.',
   consent: 'Persetujuan nomor diperbarui.',
   assessment: 'Penilaian disimpan dan skor dihitung ulang.',
+  details: 'Data calon mitra diubah dan skor dihitung ulang.',
   override: 'Label diubah manual.',
   settings: 'Setelan disimpan.',
   points: 'Poin disimpan dan skor semua calon mitra dihitung ulang.',

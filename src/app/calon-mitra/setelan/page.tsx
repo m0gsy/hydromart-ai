@@ -106,7 +106,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
         </section>
       ))}
 
-      <h2 className="type-h2 mt-8 border-t border-ink pt-4">Biaya sumber per minggu</h2>
+      <h2 className="type-h2 mt-8 border-t border-ink pt-4">Biaya iklan mingguan</h2>
       <p className="mt-1 text-text-2">Biaya satu sumber untuk satu minggu (tulis tanggal Senin, atau hari mana pun di minggu itu). Mengisi ulang minggu yang sama menggantikan angkanya.</p>
       <Act action={setCostAction} className="mt-4 flex max-w-xl flex-col gap-3">
         {access.legalEntities.length > 1 ? (

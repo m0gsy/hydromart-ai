@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { prisma } from '@/lib/db';
+import { picCandidates } from '@/lib/crm/pics';
 import { summary } from '@/lib/crm/queries';
 
 import { SummaryView } from '../summary-view';
@@ -20,11 +21,11 @@ export default async function RingkasanPage() {
       </CrmFrame>
     );
   }
-  const s = await summary(prisma, access.legalEntities.map((e) => e.id), new Date());
+  const [s, people] = await Promise.all([summary(prisma, access.legalEntities.map((e) => e.id), new Date()), picCandidates(session.token)]);
   return (
     <CrmFrame access={access}>
       <SubNav access={access} current="ringkasan" />
-      <SummaryView s={s} me={session.sub} />
+      <SummaryView s={s} me={session.sub} people={people} />
     </CrmFrame>
   );
 }

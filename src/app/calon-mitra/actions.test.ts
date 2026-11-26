@@ -30,6 +30,7 @@ const svc = {
   requestPurge: vi.fn(),
   setAssessment: vi.fn(),
   overrideLabel: vi.fn(),
+  updateDetails: vi.fn(),
 };
 vi.mock('@/lib/crm/service', () => svc);
 const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn(), setPoints: vi.fn() };
@@ -57,6 +58,18 @@ beforeEach(() => {
   vi.clearAllMocks();
   access.mockResolvedValue(full());
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+describe('the file of actions', () => {
+  it('exports only async functions: SWC refuses anything else in a use server file', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('./actions.ts', import.meta.url), 'utf8');
+    const exported = source.split(String.fromCharCode(10)).filter((l) => l.startsWith('export '));
+    expect(exported.length).toBeGreaterThan(15);
+    expect(exported.filter((l) => !/^export async function |^export const [A-Za-z]+ = async [(]/.test(l))).toEqual([]);
+    for (const name of Object.keys(actions)) expect((actions as Record<string, unknown>)[name]).toBeInstanceOf(Function);
+    for (const fn of Object.values(actions)) expect((fn as { constructor: { name: string } }).constructor.name).toBe('AsyncFunction');
+  });
 });
 
 describe('who may write', () => {
@@ -97,7 +110,7 @@ describe('a new calon mitra', () => {
       fullName: 'Budi',
       capitalRange: 'R100_250M',
       source: 'REFERRAL',
-      phones: [{ number: '0812-3456-7890', consent: { source: 'CRM_SALES' } }, { number: '0813 1111 2222', consent: undefined }],
+      phones: [{ number: '0812-3456-7890', consent: { source: 'SALES', version: '2026-11-23' } }, { number: '0813 1111 2222', consent: undefined }],
     });
     expect(input.picAccountId).toBeUndefined();
   });
@@ -226,7 +239,35 @@ describe('the score', () => {
   });
 });
 
+describe('Ubah data', () => {
+  const fields = { id: PID, fullName: ' Budi ', city: 'Depok', province: '', occupation: 'Dokter', packageInterest: '', capitalRange: 'OVER_1B', locationOwnership: 'OWNED', startPlan: 'M1_3', source: 'REFERRAL' };
+  it('passes the data on with the closed lists checked, and goes back to the prospect', async () => {
+    svc.updateDetails.mockResolvedValue({ ok: true });
+    expect(await go(actions.updateDetailsAction(form(fields)))).toBe(`/calon-mitra/${PID}?ok=details`);
+    expect(svc.updateDetails).toHaveBeenCalledWith(expect.objectContaining({ actor: ME }), PID, expect.objectContaining({ fullName: 'Budi', capitalRange: 'OVER_1B', source: 'REFERRAL', province: '' }));
+  });
+  it('refuses a value outside the lists, and a person without full access', async () => {
+    expect(await go(actions.updateDetailsAction(form({ ...fields, capitalRange: 'RICH' })))).toBe(`/calon-mitra/${PID}?e=INVALID`);
+    expect(await go(actions.updateDetailsAction(form({ ...fields, source: 'x' })))).toBe(`/calon-mitra/${PID}?e=INVALID`);
+    expect(svc.updateDetails).not.toHaveBeenCalled();
+    access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
+    expect(await go(actions.updateDetailsAction(form(fields)))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+  });
+});
+
 describe('the weekly cost', () => {
+  it('is a write for full access and is refused for aggregate and for none', async () => {
+    const f = form({ legalEntityId: ENTITY, weekStart: '2026-12-01', source: 'LEAD_ADS', amountIdr: '1000' });
+    for (const answer of [{ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] }, { kind: 'none', reason: 'no-capability' }]) {
+      access.mockResolvedValue(answer);
+      expect(await go(actions.setCostAction(f))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    }
+    expect(settings.setSourceCost).not.toHaveBeenCalled();
+    access.mockResolvedValue(full());
+    settings.setSourceCost.mockResolvedValue({ ok: true });
+    expect(await go(actions.setCostAction(f))).toBe('/calon-mitra/setelan?ok=cost');
+  });
+
   it('takes a whole number of rupiah and a closed source', async () => {
     settings.setSourceCost.mockResolvedValue({ ok: true });
     const base = { legalEntityId: ENTITY, weekStart: '2026-12-01', source: 'LEAD_ADS' };

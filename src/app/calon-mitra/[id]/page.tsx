@@ -5,6 +5,8 @@ import { prisma } from '@/lib/db';
 import { advise } from '@/lib/crm/advice';
 import { CAPITAL, CHECKLIST_ITEM, CHECKLIST_STATUS, HISTORY_KIND, LABEL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, STAGE, START_PLAN } from '@/lib/crm/labels';
 import { FACTOR_NAME, type Factor } from '@/lib/crm/score';
+import { historyValue } from '@/lib/crm/history';
+import { picCandidates, picName } from '@/lib/crm/pics';
 import { getProspect } from '@/lib/crm/queries';
 import { dayLabel, longDate, wibClock, wibDate } from '@/lib/read/format';
 
@@ -22,8 +24,9 @@ import {
   setChecklistAction,
   setAssessmentAction,
   setConsentAction,
+  updateDetailsAction,
 } from '../actions';
-import { Act, Area, blocked, CrmFrame, Field, one, openCrm, Pick, Result, shortId, SubNav, Submit } from '../ui';
+import { Act, Area, blocked, CrmFrame, Field, one, openCrm, Pick, picOptions, Result, SubNav, Submit } from '../ui';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Calon mitra' };
@@ -50,7 +53,8 @@ export default async function DetailPage({
       </CrmFrame>
     );
   }
-  const p = await getProspect(prisma, access.legalEntities.map((e) => e.id), id);
+  const [p, people] = await Promise.all([getProspect(prisma, access.legalEntities.map((e) => e.id), id), picCandidates(session.token)]);
+  const nm = (account: string) => picName(people, account, session.sub);
   const frame = (body: React.ReactNode) => (
     <CrmFrame access={access}>
       <SubNav access={access} current="daftar" />
@@ -84,7 +88,7 @@ export default async function DetailPage({
       <h1 className="type-display mt-4">{p.fullName}</h1>
       <p className="mt-1 text-text-2">
         {STAGE[p.stage]} · {p.city}
-        {p.province ? `, ${p.province}` : ''} · sumber {SOURCE[p.source]} · PIC {p.picAccountId === me ? 'Anda' : shortId(p.picAccountId)} · label {label ? LABEL[label] : 'belum dinilai'}
+        {p.province ? `, ${p.province}` : ''} · sumber {SOURCE[p.source]} · PIC {nm(p.picAccountId)} · label {label ? LABEL[label] : 'belum dinilai'}
       </p>
       <dl className="mt-4 grid max-w-3xl grid-cols-1 gap-x-8 gap-y-1 @min-[40rem]:grid-cols-2">
         {[
@@ -154,6 +158,22 @@ export default async function DetailPage({
         </div>
       </Act>
 
+      <h2 className={H2}>Ubah data</h2>
+      <Act action={updateDetailsAction} hidden={{ id: p.id }} className="mt-3 flex max-w-2xl flex-col gap-3">
+        <Field label="Nama lengkap" name="fullName" required maxLength={120} defaultValue={p.fullName} />
+        <Field label="Kota" name="city" required maxLength={80} defaultValue={p.city} />
+        <Field label="Provinsi" name="province" maxLength={80} defaultValue={p.province ?? ''} />
+        <Field label="Pekerjaan" name="occupation" maxLength={80} defaultValue={p.occupation ?? ''} />
+        <Pick label="Kisaran modal" name="capitalRange" options={CAPITAL} defaultValue={p.capitalRange} />
+        <Pick label="Kepemilikan lokasi" name="locationOwnership" options={OWNERSHIP} defaultValue={p.locationOwnership} />
+        <Field label="Paket yang diminati" name="packageInterest" maxLength={60} defaultValue={p.packageInterest ?? ''} />
+        <Pick label="Rencana mulai" name="startPlan" options={START_PLAN} defaultValue={p.startPlan} />
+        <Pick label="Sumber info" name="source" options={SOURCE} defaultValue={p.source} />
+        <div>
+          <Submit tone="secondary">Simpan data</Submit>
+        </div>
+      </Act>
+
       <h2 className={H2}>Nomor WhatsApp</h2>
       <ul className="mt-2">
         {p.phones.map((ph) => {
@@ -193,7 +213,7 @@ export default async function DetailPage({
 
       <h2 className={H2}>PIC</h2>
       <Act action={assignPicAction} hidden={{ id: p.id }}>
-        <Field label="ID akun PIC baru" name="pic" hint="Kosongkan untuk menunjuk diri sendiri." />
+        <Pick label="PIC baru" name="pic" options={picOptions(people, me, p.picAccountId)} defaultValue={p.picAccountId} />
         <Field label="Catatan" name="note" maxLength={2000} />
         <div>
           <Submit tone="secondary">Ganti PIC</Submit>
@@ -206,7 +226,7 @@ export default async function DetailPage({
         {p.followUps.map((f) => (
           <li key={f.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-rule py-2">
             <span>
-              {at(f.dueAt)} · {f.assignedTo === me ? 'Anda' : shortId(f.assignedTo)}
+              {at(f.dueAt)} · {nm(f.assignedTo)}
               {f.note ? ` · ${f.note}` : ''} · {f.doneAt ? `selesai ${at(f.doneAt)}` : 'belum selesai'}
             </span>
             {f.doneAt ? null : (
@@ -239,7 +259,7 @@ export default async function DetailPage({
         <div className="mt-3 rounded-hm border border-rule p-3">
           <p>
             Koreksi menunggu persetujuan: tanggal {longDate(pending.handedOn)}, versi {pending.versionLabel}, bukti {pending.receiptRef}. Diajukan{' '}
-            {pending.recordedBy === me ? 'oleh Anda, jadi harus diputuskan orang lain' : `oleh ${shortId(pending.recordedBy)}`}.
+            {pending.recordedBy === me ? 'oleh Anda, jadi harus diputuskan orang lain' : `oleh ${nm(pending.recordedBy)}`}.
           </p>
           {pending.recordedBy === me ? null : (
             <div className="mt-3 flex flex-wrap gap-3">
@@ -302,7 +322,7 @@ export default async function DetailPage({
         {p.notes.map((n) => (
           <li key={n.id} className="border-b border-rule py-2">
             <p className="type-caption text-label">
-              {at(n.at)} · {n.byAccountId === me ? 'Anda' : shortId(n.byAccountId)}
+              {at(n.at)} · {nm(n.byAccountId)}
             </p>
             <p className="whitespace-pre-wrap">{n.body}</p>
           </li>
@@ -314,11 +334,11 @@ export default async function DetailPage({
         {p.history.map((h) => (
           <li key={h.id} className="border-b border-rule py-2">
             <p className="type-caption text-label">
-              {at(h.at)} · {h.byAccountId === null ? 'sistem' : h.byAccountId === me ? 'Anda' : shortId(h.byAccountId)} · {HISTORY_KIND[h.kind]}
+              {at(h.at)} · {h.byAccountId === null ? 'sistem' : nm(h.byAccountId)} · {HISTORY_KIND[h.kind]}
             </p>
             <p>
-              {h.fromValue ? `${h.fromValue} menjadi ` : ''}
-              {h.toValue ?? ''}
+              {h.fromValue ? `${historyValue(h.kind, h.fromValue, nm)} menjadi ` : ''}
+              {historyValue(h.kind, h.toValue, nm)}
               {h.note ? ` (${h.note})` : ''}
             </p>
           </li>

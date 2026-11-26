@@ -12,6 +12,7 @@ import {
   decideProspectusCorrection,
   overrideLabel,
   setAssessment,
+  updateDetails,
   recordProspectus,
   requestProspectusCorrection,
   requestPurge,
@@ -21,6 +22,7 @@ import {
   type Ctx,
   type NewProspect,
 } from '@/lib/crm/service';
+import { listProspects, summary } from '@/lib/crm/queries';
 import { DEFAULT_POINTS } from '@/lib/crm/score';
 import { setPoints, setThresholds } from '@/lib/crm/settings';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -614,6 +616,29 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect((await scored(id)).scoreValue).toBe(19 + 20 + 20);
     });
 
+    it('rescores 1,000 prospects of one entity in batches, in one transaction', { timeout: 60_000 }, async () => {
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO prospects (id, legal_entity_id, full_name, city, source, pic_account_id, created_by, capital_range, location_ownership, start_plan, updated_at)
+         SELECT gen_random_uuid(), '${A}', 'Calon ' || g, 'Bogor', 'OTHER', '${ANNA}', '${ANNA}', 'OVER_1B', 'OWNED', 'WITHIN_1M', now() FROM generate_series(1, 1000) g`,
+      );
+      expect(await count(db.superuser, 'prospects')).toBe(1000);
+      expect(await setPoints(ctx(), { legalEntityId: A, points: edited({ OVER_1B: 3 }) })).toEqual({ ok: true });
+      const rows = await db.superuser.$queryRaw<{ n: number; v: number; l: string }[]>`SELECT count(*)::int AS n, min(score_value)::int AS v, min(score_label::text) AS l FROM prospects WHERE score_value IS NOT NULL`;
+      expect(rows[0]).toEqual({ n: 1000, v: 43, l: 'WARM' });
+      // A second save of the same table changes nothing.
+      expect(await setPoints(ctx(), { legalEntityId: A, points: edited({ OVER_1B: 3 }) })).toEqual({ ok: true });
+      expect((await db.superuser.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM prospects WHERE score_value = 43`)[0]!.n).toBe(1000);
+    });
+
+    it('lets a concurrent assessment wait for the rescoring instead of being overwritten', async () => {
+      const id = await make('081234567890', lead);
+      await Promise.all([setPoints(ctx(), { legalEntityId: A, points: edited({ R100_250M: 20 }) }), setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'FAST' })]);
+      // Whatever the order, the stored score is the one of the final inputs and the final table.
+      const p = await scored(id);
+      expect(p.seriousness).toBe('HIGH');
+      expect(p.scoreValue).toBe(20 + 20 + 20 + 20 + 20);
+    });
+
     it('overrides the label only with a note, writes one LABEL_OVERRIDE row, and leaves the score alone', async () => {
       const id = await make('081234567890', { capitalRange: 'UNDER_100M' });
       expect(await scored(id)).toMatchObject({ scoreValue: 5, scoreLabel: 'COLD' });
@@ -628,6 +653,82 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       await overrideLabel(ctx(), id, 'WARM', 'tetap hangat');
       await setAssessment(ctx(), id, { seriousness: 'LOW', responsiveness: 'NONE' });
       expect(await scored(id)).toMatchObject({ scoreLabelOverride: 'WARM' });
+    });
+  });
+
+
+  describe('what the screens read and write (AI-13b review)', () => {
+    const scored = (id: string) => db.superuser.prospect.findUniqueOrThrow({ where: { id } });
+    const complete = { province: 'Jawa Barat', occupation: 'Pengusaha', packageInterest: 'Paket A', capitalRange: 'R100_250M', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' } as const;
+
+    it('counts the four quality values from the data, a PIC included', async () => {
+      const p1 = await make('081111111111', { ...complete, source: 'REFERRAL' });
+      await make('082222222222', { source: 'OTHER' }); // no source that says anything, nothing else
+      await make('083333333333', { source: 'LEAD_ADS' });
+      const lost = await make('084444444444', { source: 'REFERRAL' });
+      await changeStage(ctx(), lost, { to: 'LOST', lostReason: 'tidak jadi' });
+      await addFollowUp(ctx(), p1, { dueAt: new Date('2027-01-05T02:00:00Z') });
+      const s = await summary(db.app, [A], NOW);
+      expect(s.total).toBe(4);
+      // 3 of 4 have a source that is not OTHER; all 4 have a PIC; 1 of the 3 still open has a follow-up; 1 of 4 is complete.
+      expect(s.quality).toEqual({ withSource: 75, withPic: 100, withFollowUp: 33, complete: 25 });
+      expect(s.byPic).toEqual([{ pic: ANNA, count: 4 }]);
+    });
+
+    it('pages the list 50 at a time, clamps a page past the end, and keeps the filter in the count', async () => {
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO prospects (id, legal_entity_id, full_name, city, source, pic_account_id, created_by, updated_at)
+         SELECT gen_random_uuid(), '${A}', 'Calon ' || g, 'Bogor', 'OTHER', '${ANNA}', '${ANNA}', now() FROM generate_series(1, 120) g`,
+      );
+      const first = await listProspects(db.app, [A], {}, 1);
+      expect([first.rows.length, first.total, first.page, first.pageCount, first.from, first.to]).toEqual([50, 120, 1, 3, 1, 50]);
+      const last = await listProspects(db.app, [A], {}, 3);
+      expect([last.rows.length, last.from, last.to]).toEqual([20, 101, 120]);
+      const past = await listProspects(db.app, [A], {}, 99);
+      expect([past.page, past.rows.length]).toEqual([3, 20]);
+      const ids = new Set([...first.rows, ...(await listProspects(db.app, [A], {}, 2)).rows, ...last.rows].map((r) => r.id));
+      expect(ids.size).toBe(120);
+      const some = await listProspects(db.app, [A], { q: 'Calon 11' }, 1);
+      expect(some.total).toBe(11); // 11 and 110 to 119
+      expect(some.stageCounts).toEqual({ NEW: 120 });
+      const none = await listProspects(db.app, [A], { q: 'zzz' }, 1);
+      expect([none.total, none.page, none.from, none.to, none.rows.length]).toEqual([0, 1, 0, 0, 0]);
+    });
+
+    it('writes an ASSESSMENT row with from and to, and none when nothing changed', async () => {
+      const id = await make('081234567890');
+      await setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'FAST' });
+      await setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'FAST' });
+      await setAssessment(ctx(), id, { seriousness: 'LOW', responsiveness: 'FAST' });
+      const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'ASSESSMENT' } });
+      expect(rows.map((r) => [r.fromValue, r.toValue]).sort()).toEqual([['HIGH/FAST', 'LOW/FAST'], ['NOT_ASSESSED/NOT_ASSESSED', 'HIGH/FAST']].sort());
+      expect(rows.every((r) => r.byAccountId === ANNA)).toBe(true);
+    });
+
+    it('edits the data with the limits of creation, rescores at once, and records what changed without the free text', async () => {
+      const id = await make('081234567890', { capitalRange: 'UNDER_100M', locationOwnership: 'NONE' });
+      expect(await scored(id)).toMatchObject({ scoreValue: 9 }); // 5 + 4
+      const same = { fullName: 'Calon Satu', city: 'Bogor', capitalRange: 'UNDER_100M', locationOwnership: 'NONE', startPlan: 'UNDECIDED', source: 'FORM_WARALABA' } as const;
+      expect(await updateDetails(ctx(), id, same)).toEqual({ ok: true });
+      expect(await db.superuser.prospectHistory.count({ where: { prospectId: id, kind: 'DETAILS' } })).toBe(0);
+      expect(
+        await updateDetails(ctx(), id, { ...same, fullName: 'Nama Rahasia Baru', city: 'Depok', occupation: 'Dokter', capitalRange: 'OVER_1B', locationOwnership: 'OWNED', source: 'REFERRAL' }),
+      ).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ fullName: 'Nama Rahasia Baru', city: 'Depok', occupation: 'Dokter', capitalRange: 'OVER_1B', source: 'REFERRAL', scoreValue: 40 });
+      const [row] = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'DETAILS' } });
+      expect(row!.note).toBe('Nama diubah; Kota diubah; Pekerjaan diubah; Kisaran modal: Di bawah Rp100 juta menjadi Di atas Rp1 miliar; Lokasi: Belum punya lokasi menjadi Milik sendiri; Sumber: Formulir Waralaba menjadi Referensi');
+      for (const value of ['Nama Rahasia Baru', 'Depok', 'Dokter']) expect(row!.note).not.toContain(value);
+      expect(row).toMatchObject({ fromValue: null, toValue: null, byAccountId: ANNA });
+    });
+
+    it('refuses edits over the limits, for a prospect of another entity, and with a malformed id', async () => {
+      const id = await make('081234567890');
+      const ok = { fullName: 'Calon Satu', city: 'Bogor', capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', startPlan: 'UNDECIDED', source: 'OTHER' } as const;
+      for (const bad of [{ fullName: 'x'.repeat(121) }, { fullName: 'a' }, { city: 'x'.repeat(81) }, { province: 'x'.repeat(81) }, { occupation: 'x'.repeat(81) }, { packageInterest: 'x'.repeat(61) }]) {
+        expect(await updateDetails(ctx(), id, { ...ok, ...bad })).toEqual({ ok: false, error: 'INVALID' });
+      }
+      expect(await updateDetails(ctx({ legalEntityIds: [B] }), id, ok)).toEqual({ ok: false, error: 'NOT_FOUND' });
+      expect(await updateDetails(ctx(), 'nope', ok)).toEqual({ ok: false, error: 'INVALID' });
     });
   });
 

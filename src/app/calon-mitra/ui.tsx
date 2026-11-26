@@ -7,6 +7,7 @@ import { Link } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { crmAccess, type CrmAccess } from '@/lib/crm/access';
 import { DONE, REFUSAL } from '@/lib/crm/labels';
+import { shortId, type PicPerson } from '@/lib/crm/pics';
 import { longDate, wibDate } from '@/lib/read/format';
 
 import { CRM_NAV, NAV } from '../screens';
@@ -204,4 +205,12 @@ export function Act({ action, hidden = {}, children, className = 'mt-3 flex max-
   );
 }
 
-export const shortId = (id: string) => id.slice(0, 8);
+export { shortId };
+
+/** The options of a PIC picker: the caller first (as Anda), then the people hydromart lists; a current PIC it does not list keeps a short id. */
+export function picOptions(people: readonly PicPerson[], me: string, current?: string): Record<string, string> {
+  const out: Record<string, string> = { [me]: 'Anda' };
+  for (const p of people) if (p.id !== me) out[p.id] = p.fullName;
+  if (current && !(current in out)) out[current] = shortId(current);
+  return out;
+}

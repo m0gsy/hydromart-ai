@@ -10,6 +10,7 @@ import { redirect } from 'next/navigation';
 import { requireSession } from '@/lib/auth/session';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
+import { CONSENT_SOURCE, CONSENT_VERSION } from '@/lib/crm/consent';
 import { hashPdf } from '@/lib/crm/pdf';
 import {
   addFollowUp,
@@ -26,6 +27,7 @@ import {
   setAssessment,
   setChecklistItem,
   setPhoneConsent,
+  updateDetails,
   withdrawConsent,
   type CrmError,
   type Ctx,
@@ -39,7 +41,7 @@ import type { CapitalRange, Responsiveness, ScoreLabel, Seriousness, ChecklistIt
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The consent a salesperson records from the person's yes: where it was given and which wording. */
-const CONSENT = { source: 'CRM_SALES', version: 'crm-2026-11' } as const;
+const CONSENT = { source: CONSENT_SOURCE, version: CONSENT_VERSION } as const;
 
 const text = (form: FormData, key: string) => {
   const v = form.get(key);
@@ -125,7 +127,7 @@ export async function createProspectAction(form: FormData): Promise<void> {
 
 // ---- on one calon mitra -----------------------------------------------------------------
 
-export const changeStageAction = (form: FormData) =>
+export const changeStageAction = async (form: FormData) =>
   onProspect(form, 'stage', (o, id) => {
     const to = choice<ProspectStage>(Object.fromEntries(STAGES.map((s) => [s, s])), text(form, 'to'));
     if (!to) return Promise.resolve<Fail>({ ok: false, error: 'INVALID' });
@@ -137,10 +139,10 @@ export const changeStageAction = (form: FormData) =>
     });
   });
 
-export const assignPicAction = (form: FormData) =>
+export const assignPicAction = async (form: FormData) =>
   onProspect(form, 'pic', (o, id) => assignPic(o.ctx, id, text(form, 'pic') || o.ctx.actor, text(form, 'note') || undefined));
 
-export const addFollowUpAction = (form: FormData) =>
+export const addFollowUpAction = async (form: FormData) =>
   onProspect(form, 'followup', (o, id) => {
     // A date and time in WIB, from <input type="datetime-local">.
     const raw = text(form, 'dueAt');
@@ -148,11 +150,11 @@ export const addFollowUpAction = (form: FormData) =>
     return addFollowUp(o.ctx, id, { dueAt, assignedTo: text(form, 'assignedTo') || undefined, note: text(form, 'note') || undefined });
   });
 
-export const completeFollowUpAction = (form: FormData) => onProspect(form, 'followupdone', (o) => completeFollowUp(o.ctx, text(form, 'followUpId')));
+export const completeFollowUpAction = async (form: FormData) => onProspect(form, 'followupdone', (o) => completeFollowUp(o.ctx, text(form, 'followUpId')));
 
-export const addNoteAction = (form: FormData) => onProspect(form, 'note', (o, id) => addNote(o.ctx, id, text(form, 'body')));
+export const addNoteAction = async (form: FormData) => onProspect(form, 'note', (o, id) => addNote(o.ctx, id, text(form, 'body')));
 
-export const setChecklistAction = (form: FormData) =>
+export const setChecklistAction = async (form: FormData) =>
   onProspect(form, 'checklist', (o, id) => {
     const item = choice<ChecklistItem>(CHECKLIST_ITEM, text(form, 'item'));
     const status = choice<ChecklistStatus>(CHECKLIST_STATUS, text(form, 'status'));
@@ -160,7 +162,28 @@ export const setChecklistAction = (form: FormData) =>
     return setChecklistItem(o.ctx, id, item, status, text(form, 'note') || undefined);
   });
 
-export const setConsentAction = (form: FormData) =>
+/** The "Ubah data" form: the same closed lists and limits as the lead form. */
+export const updateDetailsAction = async (form: FormData) =>
+  onProspect(form, 'details', (o, id) => {
+    const capitalRange = choice<CapitalRange>(CAPITAL, text(form, 'capitalRange'));
+    const locationOwnership = choice<LocationOwnership>(OWNERSHIP, text(form, 'locationOwnership'));
+    const startPlan = choice<StartPlan>(START_PLAN, text(form, 'startPlan'));
+    const source = choice<ProspectSource>(SOURCE, text(form, 'source'));
+    if (!capitalRange || !locationOwnership || !startPlan || !source) return Promise.resolve<Fail>({ ok: false, error: 'INVALID' });
+    return updateDetails(o.ctx, id, {
+      fullName: text(form, 'fullName'),
+      city: text(form, 'city'),
+      province: text(form, 'province'),
+      occupation: text(form, 'occupation'),
+      packageInterest: text(form, 'packageInterest'),
+      capitalRange,
+      locationOwnership,
+      startPlan,
+      source,
+    });
+  });
+
+export const setConsentAction = async (form: FormData) =>
   onProspect(form, 'consent', (o) =>
     text(form, 'give') === '1' ? setPhoneConsent(o.ctx, text(form, 'phoneId'), CONSENT) : withdrawConsent(o.ctx, text(form, 'phoneId')),
   );
@@ -177,7 +200,7 @@ export async function purgeAction(form: FormData): Promise<void> {
 
 // ---- score (AI-13c) -----------------------------------------------------------------------
 
-export const setAssessmentAction = (form: FormData) =>
+export const setAssessmentAction = async (form: FormData) =>
   onProspect(form, 'assessment', (o, id) => {
     const seriousness = choice<Seriousness>(SERIOUSNESS, text(form, 'seriousness'));
     const responsiveness = choice<Responsiveness>(RESPONSIVENESS, text(form, 'responsiveness'));
@@ -186,7 +209,7 @@ export const setAssessmentAction = (form: FormData) =>
   });
 
 /** An empty choice clears the manual label, so the computed one shows again. */
-export const overrideLabelAction = (form: FormData) =>
+export const overrideLabelAction = async (form: FormData) =>
   onProspect(form, 'override', (o, id) => {
     const raw = text(form, 'label');
     const label = raw === '' ? null : (choice<ScoreLabel>(LABEL, raw) ?? undefined);
@@ -204,19 +227,19 @@ async function handoverFrom(form: FormData) {
   return { handedOn: text(form, 'handedOn'), versionLabel: text(form, 'versionLabel'), sha256, receiptRef: text(form, 'receiptRef') };
 }
 
-export const recordProspectusAction = (form: FormData) =>
+export const recordProspectusAction = async (form: FormData) =>
   onProspect(form, 'prospectus', async (o, id) => {
     const h = await handoverFrom(form);
     return h ? recordProspectus(o.ctx, id, h) : { ok: false, error: 'PDF_INVALID' as CrmError };
   });
 
-export const requestCorrectionAction = (form: FormData) =>
+export const requestCorrectionAction = async (form: FormData) =>
   onProspect(form, 'correction', async (o, id) => {
     const h = await handoverFrom(form);
     return h ? requestProspectusCorrection(o.ctx, id, h) : { ok: false, error: 'PDF_INVALID' as CrmError };
   });
 
-export const decideCorrectionAction = (form: FormData) =>
+export const decideCorrectionAction = async (form: FormData) =>
   onProspect(form, 'decided', (o) => decideProspectusCorrection(o.ctx, text(form, 'handoverId'), text(form, 'decision') === 'approve'));
 
 // ---- setelan ------------------------------------------------------------------------------
@@ -257,6 +280,10 @@ export async function resetPointsAction(form: FormData): Promise<void> {
   back(path, await attempt(() => setPoints(o.ctx, { legalEntityId: text(form, 'legalEntityId'), points: null })), 'pointsreset');
 }
 
+/**
+ * The weekly ad cost stays a `full` (prospectCrm) write on purpose, not a settings one: Marketing
+ * enters it (contract: prospectCrm). An aggregate-only person is refused like any other write.
+ */
 export async function setCostAction(form: FormData): Promise<void> {
   const o = await open('/calon-mitra/setelan');
   const path = '/calon-mitra/setelan';

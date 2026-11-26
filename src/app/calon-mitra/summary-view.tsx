@@ -6,12 +6,12 @@ import { SOURCE, STAGE, STAGES } from '@/lib/crm/labels';
 import type { Summary } from '@/lib/crm/queries';
 import { longDate, rupiah } from '@/lib/read/format';
 
-import { shortId } from './ui';
+import { picName, type PicPerson } from '@/lib/crm/pics';
 
 const H2 = 'type-h2 mt-8 border-t border-ink pt-4';
 const pct = (v: number | null) => (v === null ? 'belum ada data' : `${v}%`);
 
-export function SummaryView({ s, me }: { s: Summary; me?: string }) {
+export function SummaryView({ s, me, people = [] }: { s: Summary; me?: string; people?: PicPerson[] }) {
   if (s.total === 0) {
     return (
       <div className="mt-4">
@@ -35,10 +35,10 @@ export function SummaryView({ s, me }: { s: Summary; me?: string }) {
       <h2 className={H2}>Per PIC</h2>
       <DenseTable
         columns={[
-          { key: 'pic', label: 'PIC (ID akun)' },
+          { key: 'pic', label: 'PIC' },
           { key: 'n', label: 'Jumlah', numeric: true },
         ]}
-        rows={s.byPic.map((p) => ({ id: p.pic, cells: { pic: p.pic === me ? 'Anda' : shortId(p.pic), n: p.count } }))}
+        rows={s.byPic.map((p) => ({ id: p.pic, cells: { pic: picName(people, p.pic, me), n: p.count } }))}
       />
 
       <h2 className={H2}>Per sumber</h2>
@@ -82,7 +82,7 @@ export function SummaryView({ s, me }: { s: Summary; me?: string }) {
           { key: 'v', label: 'Persen', numeric: true },
         ]}
         rows={[
-          { id: 'source', cells: { k: 'Punya sumber yang jelas (bukan Lainnya)', v: pct(s.quality.withSource) } },
+          { id: 'source', cells: { k: 'Sumber jelas (bukan Lainnya)', v: pct(s.quality.withSource) } },
           { id: 'pic', cells: { k: 'Punya PIC', v: pct(s.quality.withPic) } },
           { id: 'fu', cells: { k: 'Yang masih berjalan punya tindak lanjut terjadwal', v: pct(s.quality.withFollowUp) } },
           { id: 'all', cells: { k: 'Semua kolom wajib terisi (provinsi, pekerjaan, paket, modal, lokasi, rencana mulai)', v: pct(s.quality.complete) } },

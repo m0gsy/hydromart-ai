@@ -2,9 +2,10 @@ import type { Metadata } from 'next';
 
 import { Link } from '@/components/ui';
 import { CAPITAL, OWNERSHIP, SOURCE, START_PLAN } from '@/lib/crm/labels';
+import { picCandidates } from '@/lib/crm/pics';
 
 import { createProspectAction } from '../actions';
-import { Act, Field, Pick, blocked, CrmFrame, one, openCrm, Result, SubNav, Submit } from '../ui';
+import { Act, Field, Pick, picOptions, blocked, CrmFrame, one, openCrm, Result, SubNav, Submit } from '../ui';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Calon mitra baru' };
@@ -24,6 +25,7 @@ export default async function BaruPage({ searchParams }: { searchParams?: Promis
     );
   }
   const dup = one(q.dup);
+  const people = await picCandidates(session.token);
   return (
     <CrmFrame access={access}>
       <SubNav access={access} current="baru" />
@@ -64,7 +66,7 @@ export default async function BaruPage({ searchParams }: { searchParams?: Promis
         <Field label="Paket yang diminati" name="packageInterest" maxLength={60} />
         <Pick label="Rencana mulai" name="startPlan" options={START_PLAN} defaultValue="UNDECIDED" />
         <Pick label="Sumber info" name="source" options={SOURCE} defaultValue="OTHER" />
-        <Field label="PIC (ID akun)" name="pic" hint={`Kosongkan untuk menunjuk diri sendiri (${session.sub.slice(0, 8)}).`} />
+        <Pick label="PIC" name="pic" options={picOptions(people, session.sub)} defaultValue={session.sub} />
         <div>
           <Submit>Simpan calon mitra</Submit>
         </div>

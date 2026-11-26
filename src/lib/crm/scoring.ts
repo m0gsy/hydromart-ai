@@ -1,7 +1,7 @@
 // AI-13c: keeping the stored score of prospects in step with their inputs, the thresholds and the
 // points table of their legal entity. Everything here takes the caller's transaction, so a score
 // is never recomputed outside the transaction that changed what it is made of.
-import type { Prisma } from '@/generated/prisma/client';
+import { Prisma } from '@/generated/prisma/client';
 
 import { computeScore, readPoints, type Points, type ScoreInput, type Thresholds } from './score';
 
@@ -26,23 +26,42 @@ export function scoreColumns(input: ScoreInput, settings: { thresholds: Threshol
 const sameFactors = (stored: unknown, next: { key: string; input: string; points: number }[]) =>
   Array.isArray(stored) && stored.length === next.length && next.every((f, i) => stored[i]?.key === f.key && stored[i]?.input === f.input && stored[i]?.points === f.points);
 
-/** Rescores every prospect of the entity whose score would change. Returns how many were rewritten. */
+/** How many rows one UPDATE ... FROM (VALUES ...) carries. */
+export const RESCORE_BATCH = 500;
+
+/**
+ * Rescores every prospect of the entity whose score would change. Returns how many were rewritten.
+ *
+ * The entity's prospects are locked FOR UPDATE first, in id order, so a setAssessment (or any
+ * writer of a prospect row) running at the same moment waits for this transaction and then
+ * rescores from the new settings, instead of being overwritten by a score computed from rows read
+ * before its write. The writes go in batches of RESCORE_BATCH, one UPDATE ... FROM (VALUES ...)
+ * each. Callers run this in a transaction with a longer timeout (SCORE_TX).
+ */
 export async function rescoreEntity(tx: Prisma.TransactionClient, legalEntityId: string, at: Date): Promise<number> {
+  await tx.$queryRaw`SELECT id FROM prospects WHERE legal_entity_id = ${legalEntityId}::uuid ORDER BY id FOR UPDATE`;
   const settings = await scoreSettings(tx, legalEntityId);
   const rows = await tx.prospect.findMany({
     where: { legalEntityId },
+    orderBy: { id: 'asc' },
     select: { id: true, capitalRange: true, locationOwnership: true, seriousness: true, startPlan: true, responsiveness: true, scoreValue: true, scoreLabel: true, scoreFactors: true },
   });
-  let changed = 0;
+  const changed: { id: string; value: number; label: string; factors: string }[] = [];
   for (const r of rows) {
     const next = computeScore(r, settings.thresholds, settings.points);
     if (r.scoreValue === next.value && r.scoreLabel === next.label && sameFactors(r.scoreFactors, next.factors)) continue;
-    await tx.prospect.update({ where: { id: r.id }, data: scoreColumns(r, settings, at) });
-    changed += 1;
+    changed.push({ id: r.id, value: next.value, label: next.label, factors: JSON.stringify(next.factors) });
   }
-  return changed;
+  for (let i = 0; i < changed.length; i += RESCORE_BATCH) {
+    const values = changed.slice(i, i + RESCORE_BATCH).map((c) => Prisma.sql`(${c.id}::uuid, ${c.value}::int, ${c.label}::"ScoreLabel", ${c.factors}::jsonb)`);
+    await tx.$executeRaw`UPDATE prospects p SET score_value = v.value, score_label = v.label, score_factors = v.factors, scored_at = ${at}::timestamptz
+      FROM (VALUES ${Prisma.join(values)}) AS v(id, value, label, factors) WHERE p.id = v.id`;
+  }
+  return changed.length;
 }
 
+/** The transaction options for work that rescores a whole entity. */
+export const SCORE_TX = { timeout: 30_000, maxWait: 10_000 } as const;
 /** Rescores one prospect. */
 export async function rescoreProspect(tx: Prisma.TransactionClient, id: string, at: Date): Promise<void> {
   const p = await tx.prospect.findUnique({ where: { id } });

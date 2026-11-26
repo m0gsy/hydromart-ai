@@ -24,6 +24,7 @@ import { addDays, wibDate } from '@/lib/read/format';
 
 import { toE164 } from './phone';
 import { rescoreProspect, scoreColumns, scoreSettings } from './scoring';
+import { CAPITAL, OWNERSHIP, SOURCE, START_PLAN } from './labels';
 import { checkStageMove, type StageError } from './stages';
 
 export type Ctx = {
@@ -72,7 +73,7 @@ async function lockProspect(tx: Prisma.TransactionClient, id: string) {
 }
 
 type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
-type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT';
+type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS';
 
 const history = (
   tx: Prisma.TransactionClient,
@@ -475,8 +476,11 @@ export async function setAssessment(ctx: Ctx, prospectId: string, a: { seriousne
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
+    const before = `${p.seriousness}/${p.responsiveness}`;
+    const after = `${a.seriousness}/${a.responsiveness}`;
     await tx.prospect.update({ where: { id: p.id }, data: { seriousness: a.seriousness, responsiveness: a.responsiveness } });
     await rescoreProspect(tx, p.id, nowOf(ctx));
+    if (before !== after) await history(tx, p, 'ASSESSMENT', ctx.actor, { from: before, to: after }, nowOf(ctx));
     return { ok: true };
   });
 }
@@ -500,6 +504,60 @@ export async function overrideLabel(ctx: Ctx, prospectId: string, label: ScoreLa
       data: label ? { scoreLabelOverride: label, overrideBy: ctx.actor, overrideAt: at } : { scoreLabelOverride: null, overrideBy: null, overrideAt: null },
     });
     await history(tx, p, 'LABEL_OVERRIDE', ctx.actor, { from: before, to: label ?? p.scoreLabel, note: clean }, at);
+    return { ok: true };
+  });
+}
+
+// ---- the data of a calon mitra ----------------------------------------------------------
+
+export type Details = {
+  fullName: string;
+  city: string;
+  province?: string;
+  occupation?: string;
+  packageInterest?: string;
+  capitalRange: CapitalRange;
+  locationOwnership: LocationOwnership;
+  startPlan: StartPlan;
+  source: ProspectSource;
+};
+
+/**
+ * Edits the lead's data with the limits of creation (here and in the database), rescores in the same
+ * transaction, and writes one DETAILS history row naming what changed: enum fields as from to
+ * (in words), free-text fields by field name only, never by value. Nothing changed, nothing written.
+ */
+export async function updateDetails(ctx: Ctx, prospectId: string, d: Details): Promise<Ok | Fail> {
+  const fullName = text(d.fullName);
+  const city = text(d.city);
+  const province = text(d.province) || null;
+  const occupation = text(d.occupation) || null;
+  const packageInterest = text(d.packageInterest) || null;
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
+  if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, province, occupation) || tooLong(60, packageInterest)) return fail('INVALID');
+  const at = nowOf(ctx);
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    const changes: string[] = [];
+    const text_ = (name: string, from: string | null, to: string | null) => from !== to && changes.push(`${name} diubah`);
+    const pick = (name: string, table: Record<string, string>, from: string, to: string) => from !== to && changes.push(`${name}: ${table[from]} menjadi ${table[to]}`);
+    text_('Nama', p.fullName, fullName);
+    text_('Kota', p.city, city);
+    text_('Provinsi', p.province, province);
+    text_('Pekerjaan', p.occupation, occupation);
+    text_('Paket diminati', p.packageInterest, packageInterest);
+    pick('Kisaran modal', CAPITAL, p.capitalRange, d.capitalRange);
+    pick('Lokasi', OWNERSHIP, p.locationOwnership, d.locationOwnership);
+    pick('Rencana mulai', START_PLAN, p.startPlan, d.startPlan);
+    pick('Sumber', SOURCE, p.source, d.source);
+    if (changes.length === 0) return { ok: true };
+    await tx.prospect.update({
+      where: { id: p.id },
+      data: { fullName, city, province, occupation, packageInterest, capitalRange: d.capitalRange, locationOwnership: d.locationOwnership, startPlan: d.startPlan, source: d.source },
+    });
+    await rescoreProspect(tx, p.id, at);
+    await history(tx, p, 'DETAILS', ctx.actor, { note: changes.join('; ') }, at);
     return { ok: true };
   });
 }

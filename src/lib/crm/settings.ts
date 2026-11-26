@@ -6,7 +6,7 @@ import { mondayOf } from './queries';
 import { type Ctx, type Fail, type Ok } from './service';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 
-import { rescoreEntity, scoreSettings } from './scoring';
+import { rescoreEntity, SCORE_TX, scoreSettings } from './scoring';
 import { parsePoints, type Points } from './score';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,7 +58,7 @@ export async function setThresholds(ctx: Ctx, input: { legalEntityId: string; ho
       update: { hotMin, warmMin, updatedBy: ctx.actor, updatedAt: at },
     });
     return rescoreEntity(tx, entity, at);
-  });
+  }, SCORE_TX);
   logRescore('thresholds', entity, n, ctx.actor);
   return { ok: true };
 }
@@ -82,7 +82,7 @@ export async function setPoints(ctx: Ctx, input: { legalEntityId: string; points
       update: { points: stored, updatedBy: ctx.actor, updatedAt: at },
     });
     return rescoreEntity(tx, entity, at);
-  });
+  }, SCORE_TX);
   logRescore(input.points === null ? 'points reset' : 'points', entity, n, ctx.actor);
   return { ok: true };
 }

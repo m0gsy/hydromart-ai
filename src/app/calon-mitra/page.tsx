@@ -6,11 +6,12 @@ import { Link } from '@/components/ui';
 import { prisma } from '@/lib/db';
 import { advise } from '@/lib/crm/advice';
 import { LABEL, SOURCE, STAGE, STAGES } from '@/lib/crm/labels';
-import { listProspects, summary, type ListFilter } from '@/lib/crm/queries';
+import { picCandidates, picName } from '@/lib/crm/pics';
+import { listProspects, pageOf, summary, type ListFilter } from '@/lib/crm/queries';
 import { dayLabel, wibClock, wibDate } from '@/lib/read/format';
 
 import { SummaryView } from './summary-view';
-import { blocked, CrmFrame, one, openCrm, Pick, Result, shortId, SubNav, Submit } from './ui';
+import { blocked, CrmFrame, one, openCrm, Pick, Result, SubNav, Submit } from './ui';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Calon mitra' };
@@ -38,7 +39,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
     return (
       <CrmFrame access={access}>
         <SubNav access={access} current="ringkasan" />
-        <SummaryView s={await summary(prisma, ids, new Date())} me={session.sub} />
+        <SummaryView s={await summary(prisma, ids, new Date())} me={session.sub} people={await picCandidates(session.token)} />
       </CrmFrame>
     );
   }
@@ -50,8 +51,16 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
     pic: UUID.test(one(q.pic) ?? '') ? one(q.pic) : undefined,
     q: one(q.q)?.slice(0, 80),
   };
-  const { rows, stageCounts, pics } = await listProspects(prisma, ids, filter);
+  const [list, people] = await Promise.all([listProspects(prisma, ids, filter, pageOf(one(q.page))), picCandidates(session.token)]);
+  const { rows, stageCounts, pics } = list;
   const total = Object.values(stageCounts).reduce((a, b) => a + b, 0);
+  /** A link to another page of the same filtered list. */
+  const pageHref = (n: number) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries({ stage: filter.stage, source: filter.source, label: filter.label, pic: filter.pic, q: filter.q })) if (v) params.set(k, v);
+    params.set('page', String(n));
+    return '/calon-mitra?' + params;
+  };
   return (
     <CrmFrame access={access}>
       <SubNav access={access} current="daftar" />
@@ -78,7 +87,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
         <Pick
           label="PIC"
           name="pic"
-          options={Object.fromEntries(pics.map((p) => [p, p === session.sub ? 'Anda' : shortId(p)]))}
+          options={Object.fromEntries(pics.map((p) => [p, picName(people, p, session.sub)]))}
           defaultValue={filter.pic ?? ''}
           empty="Semua PIC"
         />
@@ -116,7 +125,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
                   phone: r.phones[0]?.e164 ?? '-',
                   stage: STAGE[r.stage],
                   source: SOURCE[r.source],
-                  pic: r.picAccountId === session.sub ? 'Anda' : shortId(r.picAccountId),
+                  pic: picName(people, r.picAccountId, session.sub),
                   label: label ? `${LABEL[label]}${r.scoreValue !== null ? ` (${r.scoreValue})` : ''}` : 'belum dinilai',
                   saran: advise(
                     { stage: r.stage, label, createdAt: r.createdAt, openFollowUps: r.followUps.map((f) => f.dueAt), followUpsEver: r._count.followUps, handedOn: r.handovers[0]?.handedOn ?? null },
@@ -129,6 +138,23 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
           />
         )}
       </div>
+      {list.total > 0 ? (
+        <nav aria-label="Halaman daftar" className="mt-3 flex flex-wrap items-center gap-x-6">
+          <p>
+            Menampilkan {list.from}-{list.to} dari {list.total}
+          </p>
+          {list.page > 1 ? (
+            <Link variant="action" href={pageHref(list.page - 1)}>
+              Sebelumnya
+            </Link>
+          ) : null}
+          {list.page < list.pageCount ? (
+            <Link variant="action" href={pageHref(list.page + 1)}>
+              Berikutnya
+            </Link>
+          ) : null}
+        </nav>
+      ) : null}
     </CrmFrame>
   );
 }

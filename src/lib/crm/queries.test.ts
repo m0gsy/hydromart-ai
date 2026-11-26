@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filterWhere, mondayOf, searchWhere } from './queries';
+import { filterWhere, mondayOf, pageOf, searchWhere } from './queries';
 
 describe('mondayOf', () => {
   it.each([
@@ -8,6 +8,13 @@ describe('mondayOf', () => {
     ['2027-01-01', '2026-12-28'], // across a year end
     ['2028-03-01', '2028-02-28'], // a leap year
   ])('%s is in the week of %s', (day, monday) => expect(mondayOf(day)).toBe(monday));
+});
+
+describe('pageOf', () => {
+  it('takes a whole number from 1, up to five digits', () => {
+    expect([pageOf('1'), pageOf('7'), pageOf('99999')]).toEqual([1, 7, 99999]);
+  });
+  it.each([undefined, '', '0', '-1', '1.5', 'x', '1e3', '123456', ' 2', '2 '])('falls back to 1 for %j', (raw) => expect(pageOf(raw)).toBe(1));
 });
 
 describe('search', () => {

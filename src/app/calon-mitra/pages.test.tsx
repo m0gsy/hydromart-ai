@@ -37,6 +37,8 @@ const { listProspects, summary, getProspect } = vi.hoisted(() => ({ listProspect
 vi.mock('@/lib/crm/queries', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/queries')>()), listProspects, summary, getProspect }));
 const { getScoreSettings } = vi.hoisted(() => ({ getScoreSettings: vi.fn() }));
 vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
+const { picCandidates } = vi.hoisted(() => ({ picCandidates: vi.fn() }));
+vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates }));
 import { DEFAULT_POINTS } from '@/lib/crm/score';
 
 import CalonMitraPage from './page';
@@ -72,7 +74,8 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   access.mockResolvedValue(FULL);
-  listProspects.mockResolvedValue({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME] });
+  listProspects.mockResolvedValue({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 });
+  picCandidates.mockResolvedValue([{ id: OTHER, fullName: 'Sari Wulandari' }]);
   summary.mockResolvedValue(SUMMARY);
   getScoreSettings.mockResolvedValue({ thresholds: { hotMin: 70, warmMin: 40 }, points: structuredClone(DEFAULT_POINTS) });
   getProspect.mockResolvedValue(prospect());
@@ -140,7 +143,7 @@ describe('the pipeline', () => {
     expect(text).toContain('belum dinilai');
     expect(text).toContain('belum dijadwalkan');
     expect(document.querySelector(`a[href="/calon-mitra/${PID}"]`)).not.toBeNull();
-    expect(listProspects).toHaveBeenCalledWith(expect.anything(), [ENTITY], expect.objectContaining({ stage: 'NEW', q: '0812' }));
+    expect(listProspects).toHaveBeenCalledWith(expect.anything(), [ENTITY], expect.objectContaining({ stage: 'NEW', q: '0812' }), 1);
   });
 
   it('passes only values of the closed lists on to the query', async () => {
@@ -149,7 +152,7 @@ describe('the pipeline', () => {
   });
 
   it('shows the manual label in place of the score label', async () => {
-    listProspects.mockResolvedValue({ rows: [{ ...ROW, scoreLabel: 'COLD', scoreLabelOverride: 'HOT', scoreValue: 30 }], stageCounts: { NEW: 1 }, pics: [ME] });
+    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), rows: [{ ...ROW, scoreLabel: 'COLD', scoreLabelOverride: 'HOT', scoreValue: 30 }] });
     expect(await show(CalonMitraPage({ searchParams: q() }))).toContain('Panas (30)');
   });
 
@@ -221,6 +224,76 @@ describe('one calon mitra', () => {
   });
 });
 
+describe('paging, names and history in words', () => {
+  it('says which rows are shown and links the next page, keeping the filter', async () => {
+    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), total: 120, page: 2, pageCount: 3, from: 51, to: 100 });
+    const text = await show(CalonMitraPage({ searchParams: q({ stage: 'NEW', page: '2' }) }));
+    expect(text).toContain('Menampilkan 51-100 dari 120');
+    expect(document.querySelector('nav[aria-label="Halaman daftar"] a[href="/calon-mitra?stage=NEW&page=3"]')?.textContent).toBe('Berikutnya');
+    expect(document.querySelector('nav[aria-label="Halaman daftar"] a[href="/calon-mitra?stage=NEW&page=1"]')?.textContent).toBe('Sebelumnya');
+    expect(listProspects.mock.calls[0]?.[3]).toBe(2);
+  });
+
+  it('takes only a whole page number from the query', async () => {
+    for (const page of ['0', '-3', 'x', '1.5', '999999', '']) {
+      await show(CalonMitraPage({ searchParams: q({ page }) }));
+      expect(listProspects.mock.calls.at(-1)?.[3], page).toBe(1);
+    }
+  });
+
+  it('names a PIC by the name hydromart gave, Anda for the caller and a short id for anyone it does not list', async () => {
+    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), rows: [{ ...ROW, picAccountId: OTHER }, { ...ROW, id: OTHER, picAccountId: PID }], pics: [OTHER, PID, ME] });
+    const text = await show(CalonMitraPage({ searchParams: q() }));
+    expect(text).toContain('Sari Wulandari');
+    expect(text).toContain(PID.slice(0, 8));
+    expect(text).toContain('Anda');
+  });
+
+  it('offers the listed people as the PIC on the lead form, the caller first and chosen', async () => {
+    await show(BaruPage({ searchParams: q() }));
+    const options = [...document.querySelectorAll('select[name="pic"] option')].map((o) => [o.getAttribute('value'), o.textContent]);
+    expect(options).toEqual([[ME, 'Anda'], [OTHER, 'Sari Wulandari']]);
+    expect((document.querySelector('select[name="pic"]') as HTMLSelectElement).value).toBe(ME);
+  });
+
+  it('shows history through the label tables, with no raw enum name', async () => {
+    getProspect.mockResolvedValue(prospect({ history: [
+      { id: 'h1', kind: 'STAGE', fromValue: 'NEW', toValue: 'PRESENTATION', note: null, byAccountId: OTHER, at: NOW },
+      { id: 'h2', kind: 'CHECKLIST', fromValue: 'KTP_NPWP:NOT_STARTED', toValue: 'KTP_NPWP:VERIFIED', note: null, byAccountId: ME, at: NOW },
+      { id: 'h3', kind: 'CONSENT', fromValue: 'NONE', toValue: 'GIVEN', note: null, byAccountId: ME, at: NOW },
+      { id: 'h4', kind: 'LABEL_OVERRIDE', fromValue: 'COLD', toValue: 'HOT', note: 'x', byAccountId: ME, at: NOW },
+      { id: 'h5', kind: 'ASSESSMENT', fromValue: 'NOT_ASSESSED/NOT_ASSESSED', toValue: 'HIGH/FAST', note: null, byAccountId: ME, at: NOW },
+      { id: 'h6', kind: 'DETAILS', fromValue: null, toValue: null, note: 'Kota diubah', byAccountId: ME, at: NOW },
+      { id: 'h7', kind: 'PIC', fromValue: ME, toValue: OTHER, note: null, byAccountId: ME, at: NOW },
+    ] }));
+    const text = await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    for (const part of ['Baru menjadi Presentasi (prospektus diserahkan)', 'KTP dan NPWP: Terverifikasi', 'setuju dihubungi', 'Panas', 'keseriusan tinggi, respons cepat', 'Kota diubah', 'Data diubah', 'Anda menjadi Sari Wulandari', 'Sari Wulandari']) expect(text).toContain(part);
+    for (const raw of ['PRESENTATION', 'KTP_NPWP', 'VERIFIED', 'NOT_ASSESSED', 'GIVEN']) expect(text).not.toContain(raw);
+  });
+
+  it('has an Ubah data form with the lead fields filled in, closed lists for the enums', async () => {
+    await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    const form = document.querySelector('input[name="fullName"]')?.closest('form');
+    expect(form).not.toBeNull();
+    expect(form?.querySelector('input[name="city"]')?.getAttribute('value')).toBe('Bogor');
+    expect(form?.querySelector('select[name="capitalRange"]')).not.toBeNull();
+    expect(form?.querySelector('select[name="source"]')).not.toBeNull();
+  });
+
+  it('names the PIC picker options on the detail page, the current PIC kept even when unlisted', async () => {
+    getProspect.mockResolvedValue(prospect({ picAccountId: PID }));
+    await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    const options = [...document.querySelectorAll('select[name="pic"] option')].map((o) => o.textContent);
+    expect(options).toEqual(['Anda', 'Sari Wulandari', PID.slice(0, 8)]);
+  });
+
+  it('labels the summary quality measure and the ad cost section as asked', async () => {
+    expect(await show(RingkasanPage())).toContain('Sumber jelas (bukan Lainnya)');
+    access.mockResolvedValue({ ...FULL, settings: true });
+    expect(await show(SetelanPage({ searchParams: q() }))).toContain('Biaya iklan mingguan');
+  });
+});
+
 describe('the score', () => {
   it('shows the factors with their points, the assessment and manual label forms, and Saran', async () => {
     getProspect.mockResolvedValue(prospect({ createdAt: new Date('2026-11-01T00:00:00Z') }));
@@ -237,7 +310,7 @@ describe('the score', () => {
   });
 
   it('shows Saran in the list', async () => {
-    listProspects.mockResolvedValue({ rows: [{ ...ROW, createdAt: new Date('2026-11-01T00:00:00Z') }], stageCounts: { NEW: 1 }, pics: [ME] });
+    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), rows: [{ ...ROW, createdAt: new Date('2026-11-01T00:00:00Z') }] });
     expect(await show(CalonMitraPage({ searchParams: q() }))).toContain('Belum dihubungi');
   });
 });

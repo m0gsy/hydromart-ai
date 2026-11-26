@@ -260,6 +260,8 @@ enum HistoryKind {
   DRAFT
   ONBOARDED
   CONSENT
+  ASSESSMENT
+  DETAILS
 }
 
 enum HandoverStatus {

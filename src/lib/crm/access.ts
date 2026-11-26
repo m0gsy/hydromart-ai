@@ -32,15 +32,19 @@ function entitiesOf(v: unknown): LegalEntity[] | null {
   return out;
 }
 
+/** A path on hydromart's API. The base's own path prefix, if any, is kept (new URL('/x', base) would drop it). */
+export function apiUrlFor(apiUrl: string, path: string): URL {
+  const base = new URL(apiUrl);
+  return new URL(base.pathname.replace(/[/]+$/, '') + path, base);
+}
+
 type Options = { apiUrl?: string; fetchImpl?: typeof fetch; timeoutMs?: number };
 
 export async function crmAccess(token: string, opts: Options = {}): Promise<CrmAccess> {
   const apiUrl = opts.apiUrl ?? process.env.HYDROMART_API_URL;
   if (!apiUrl) return { kind: 'unavailable' };
   try {
-    // The base's own path prefix, if any, is kept (new URL('/x', base) would drop it).
-    const base = new URL(apiUrl);
-    const url = new URL(base.pathname.replace(/[/]+$/, '') + '/depot/api/v1/ai/crm/access', base);
+    const url = apiUrlFor(apiUrl, '/depot/api/v1/ai/crm/access');
     const res = await (opts.fetchImpl ?? fetch)(url, {
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       cache: 'no-store',
