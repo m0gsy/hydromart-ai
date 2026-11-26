@@ -30,11 +30,11 @@ const NOW = new Date('2026-12-31T05:00:00Z'); // 31 Dec 2026, 12.00 WIB
 const SHA = 'a'.repeat(64);
 // The retention sweep reads the database's own clock, so rows are aged against the real now.
 const month = (n: number) => new Date(Date.now() - n * 31 * 86_400_000);
-const insertHandover = (client: PrismaClient, p: string, status: string, by: string) =>
+const insertHandover = (client: PrismaClient, p: string, status: string, by: string, supersedes: string | null = null) =>
   withLegalEntities(client, [A], (tx) =>
     tx.$executeRawUnsafe(
-      `INSERT INTO prospectus_handovers (id, prospect_id, legal_entity_id, handed_on, version_label, sha256, receipt_ref, status, recorded_by)
-       VALUES (gen_random_uuid(), '${p}', '${A}', '2026-12-02', 'v', '${SHA}', 'r', '${status}', '${by}')`,
+      `INSERT INTO prospectus_handovers (id, prospect_id, legal_entity_id, handed_on, version_label, sha256, receipt_ref, status, recorded_by, supersedes_id)
+       VALUES (gen_random_uuid(), '${p}', '${A}', '2026-12-02', 'v', '${SHA}', 'r', '${status}', '${by}', ${supersedes ? `'${supersedes}'` : 'NULL'})`,
     ),
   );
 
@@ -225,6 +225,18 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await changeStage(ctx(), p, { to: 'NEW', note: 'x' })).toEqual({ ok: false, error: 'TERMINAL' });
     });
 
+    it('stamps lost_at from the database clock when a prospect becomes LOST by any writer', async () => {
+      const p = await make('081234567890');
+      await withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(`UPDATE prospects SET stage = 'LOST' WHERE id = '${p}'`));
+      const row = await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } });
+      expect(row.lostAt).not.toBeNull();
+      expect(Math.abs(row.lostAt!.getTime() - Date.now())).toBeLessThan(60_000);
+      // An explicit lost_at is kept.
+      const q = await make('082222222222');
+      await withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(`UPDATE prospects SET stage = 'LOST', lost_at = '2026-01-01T00:00:00Z' WHERE id = '${q}'`));
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: q } })).lostAt).toEqual(new Date('2026-01-01T00:00:00Z'));
+    });
+
     it('keeps the ladder: skips only among the early stages, recordProspectus moves into PRESENTATION', async () => {
       const p = await make('081234567890');
       expect(await changeStage(ctx(), p, { to: 'CONSULTATION' })).toEqual({ ok: true });
@@ -313,8 +325,10 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       const p = await make('081234567890');
       await recordProspectus(ctx(), p, handover);
       await expect(insertHandover(db.app, p, 'ACTIVE', ANNA)).rejects.toThrow(/at most one ACTIVE/);
-      await insertHandover(db.app, p, 'PENDING_CORRECTION', ANNA);
-      await expect(insertHandover(db.app, p, 'PENDING_CORRECTION', BUDI)).rejects.toThrow(/at most one PENDING_CORRECTION/);
+      const active = await db.superuser.prospectusHandover.findFirstOrThrow({ where: { prospectId: p, status: 'ACTIVE' } });
+      await expect(insertHandover(db.app, p, 'PENDING_CORRECTION', ANNA)).rejects.toThrow(/must name the active handover/);
+      await insertHandover(db.app, p, 'PENDING_CORRECTION', ANNA, active.id);
+      await expect(insertHandover(db.app, p, 'PENDING_CORRECTION', BUDI, active.id)).rejects.toThrow(/at most one PENDING_CORRECTION/);
       await expect(insertHandover(db.app, p, 'SUPERSEDED', BUDI)).rejects.toThrow(/starts ACTIVE or PENDING_CORRECTION/);
       const decide = (status: string, set = '') =>
         withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(`UPDATE prospectus_handovers SET status = '${status}'${set} WHERE status = 'PENDING_CORRECTION'`));
@@ -324,6 +338,35 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       await expect(decide('ACTIVE', `, approved_by = '${BUDI}', approved_at = now()`)).rejects.toThrow(/one active prospectus handover/);
       await decide('REJECTED', `, approved_by = '${BUDI}', approved_at = now()`);
       expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['ACTIVE', 'REJECTED']);
+    });
+
+    it('cannot be bypassed with raw statements: supersede and re-insert', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      const active = await db.superuser.prospectusHandover.findFirstOrThrow({ where: { prospectId: p, status: 'ACTIVE' } });
+      const raw = (sql: string) => withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(sql));
+      // No correction waits, so the ACTIVE row cannot be superseded, and a second ACTIVE cannot come in.
+      await expect(raw(`UPDATE prospectus_handovers SET status = 'SUPERSEDED' WHERE id = '${active.id}'`)).rejects.toThrow(/only by a pending correction/);
+      await expect(insertHandover(db.app, p, 'ACTIVE', ANNA)).rejects.toThrow(/at most one ACTIVE/);
+      // Someone else's PENDING row (another prospect's ACTIVE row) cannot be used either.
+      const other = await make('082222222222');
+      await recordProspectus(ctx(), other, handover);
+      const otherActive = await db.superuser.prospectusHandover.findFirstOrThrow({ where: { prospectId: other, status: 'ACTIVE' } });
+      await expect(insertHandover(db.app, p, 'PENDING_CORRECTION', ANNA, otherActive.id)).rejects.toThrow(/must name the active handover/);
+      expect((await db.superuser.prospectusHandover.findMany({ where: { prospectId: p } })).map((r) => [r.handedOn, r.status])).toEqual([['2026-12-01', 'ACTIVE']]);
+    });
+
+    it('after an approved correction, a new ACTIVE row still cannot be inserted, and the next correction works', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      const first = await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-10' });
+      if (!('handoverId' in first)) throw new Error('no correction');
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), first.handoverId, true)).toEqual({ ok: true });
+      await expect(insertHandover(db.app, p, 'ACTIVE', ANNA)).rejects.toThrow(/at most one ACTIVE/);
+      const second = await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-12' });
+      if (!('handoverId' in second)) throw new Error('no second correction');
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), second.handoverId, true)).toEqual({ ok: true });
+      expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['SUPERSEDED', 'SUPERSEDED', 'ACTIVE']);
     });
 
     it('is never deleted by the app role, and still goes with its prospect', async () => {
@@ -444,7 +487,9 @@ describeDb('the AI-13a CRM on real Postgres', () => {
     it('uses updated_at for a LOST prospect with no lost_at, and keeps consented leads of any age', async () => {
       const lost = await seed(A, '081000000001', true);
       const consented = await seed(A, '081000000002', true);
-      await age(lost, `stage = 'LOST', lost_at = NULL, updated_at = '${month(13).toISOString()}'`);
+      await age(lost, `stage = 'LOST'`);
+      // lost_at is filled by the database when a prospect becomes LOST: clear it without touching stage.
+      await age(lost, `lost_at = NULL, updated_at = '${month(13).toISOString()}'`);
       await age(consented, `created_at = '${month(60).toISOString()}'`);
       expect(await purgeExpired(db.app)).toBe(1);
       expect((await db.superuser.prospect.findMany()).map((r) => r.id)).toEqual([consented]);

@@ -318,6 +318,11 @@ BEGIN
       OR (OLD."status" = 'ACTIVE' AND NEW."status" = 'SUPERSEDED')) THEN
       RAISE EXCEPTION 'a prospectus handover cannot go from % to %', OLD."status", NEW."status" USING ERRCODE = '23514';
     END IF;
+    -- An ACTIVE row is superseded only by a correction that is waiting for it.
+    IF OLD."status" = 'ACTIVE' AND NOT EXISTS (
+         SELECT 1 FROM "prospectus_handovers" WHERE "status" = 'PENDING_CORRECTION' AND "supersedes_id" = OLD."id") THEN
+      RAISE EXCEPTION 'a prospectus handover is superseded only by a pending correction' USING ERRCODE = '23514';
+    END IF;
     IF OLD."status" = 'PENDING_CORRECTION' AND (NEW."approved_by" IS NULL OR NEW."approved_at" IS NULL) THEN
       RAISE EXCEPTION 'a correction is decided with who approved it and when' USING ERRCODE = '23514';
     END IF;
@@ -341,6 +346,15 @@ BEGIN
   PERFORM 1 FROM "prospects" WHERE "id" = NEW."prospect_id" FOR UPDATE;
   IF EXISTS (SELECT 1 FROM "prospectus_handovers" WHERE "prospect_id" = NEW."prospect_id" AND "status" = NEW."status") THEN
     RAISE EXCEPTION 'a prospect has at most one % prospectus handover', NEW."status" USING ERRCODE = '23514';
+  END IF;
+  -- The first handover only: once one was superseded, a new date comes by correction alone.
+  IF NEW."status" = 'ACTIVE' AND EXISTS (SELECT 1 FROM "prospectus_handovers" WHERE "prospect_id" = NEW."prospect_id" AND "status" = 'SUPERSEDED') THEN
+    RAISE EXCEPTION 'a new date for a handed over prospectus comes by correction, not by a new row' USING ERRCODE = '23514';
+  END IF;
+  -- A correction names the current ACTIVE row it replaces.
+  IF NEW."status" = 'PENDING_CORRECTION' AND NOT EXISTS (
+       SELECT 1 FROM "prospectus_handovers" WHERE "id" = NEW."supersedes_id" AND "prospect_id" = NEW."prospect_id" AND "status" = 'ACTIVE') THEN
+    RAISE EXCEPTION 'a correction must name the active handover it replaces' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
 END $$;
@@ -399,7 +413,10 @@ END $$;
 -- trigger above holds the rest) but is never deleted; and the registry below is not the app's to
 -- touch at all. The owner keeps everything, and the foreign keys' ON DELETE CASCADE runs as the
 -- owner, so deleting a prospect still takes its history and handovers with it. Role-agnostic, as
--- in AI-4.
+-- in AI-4. NOTE: these REVOKEs, and the EXECUTE grant on crm_purge_expired below, act on the roles
+-- that hold grants when this migration runs: the app role (and its default privileges) must
+-- exist before `migrate deploy`, in the order of the README's "What HD-9 has to give the
+-- database". An app role created afterwards gets no EXECUTE on the purge, and the sweep alarms.
 DO $$
 DECLARE r record;
 BEGIN
@@ -479,3 +496,15 @@ BEGIN
 END $$;
 CREATE TRIGGER "crm_note_legal_entity" AFTER INSERT ON "prospects"
   FOR EACH ROW EXECUTE FUNCTION "crm_note_legal_entity"();
+
+-- A prospect that becomes LOST gets its lost_at from the database's clock, whoever wrote it, so
+-- the retention clock always starts (the purge still falls back to updated_at).
+CREATE FUNCTION "prospect_lost_at"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW."stage" = 'LOST' AND NEW."lost_at" IS NULL THEN
+    NEW."lost_at" := now();
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "prospect_lost_at" BEFORE UPDATE OF "stage" ON "prospects"
+  FOR EACH ROW EXECUTE FUNCTION "prospect_lost_at"();

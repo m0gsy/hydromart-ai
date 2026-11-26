@@ -30,14 +30,16 @@ describe('crmAccess', () => {
     expect(await ask(answer(403, {}) as never)).toEqual({ kind: 'none', reason: 'no-capability' });
   });
 
-  it('says none, with its own reason, when there is no legal entity, and drops a name that is too long', async () => {
+  it('says none, with its own reason, when there is no legal entity, and fails closed on any malformed entry', async () => {
     for (const full of [true, false]) {
       expect(await ask(answer(200, { full, settings: false, legalEntities: [] }) as never)).toEqual({ kind: 'none', reason: 'no-legal-entity' });
     }
     const long = { id: E, name: 'x'.repeat(121) };
     const fine = { id: '4f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b91', name: 'x'.repeat(120) };
-    expect(await ask(answer(200, { full: false, legalEntities: [long, fine] }) as never)).toEqual({ kind: 'aggregate', legalEntities: [fine] });
-    expect(await ask(answer(200, { full: false, legalEntities: [long] }) as never)).toEqual({ kind: 'none', reason: 'no-legal-entity' });
+    for (const bad of [long, { id: E }, { id: E, name: 5 }, { id: 'nope', name: 'x' }, null]) {
+      expect(await ask(answer(200, { full: false, legalEntities: [fine, bad] }) as never)).toEqual({ kind: 'unavailable' });
+    }
+    expect(await ask(answer(200, { full: false, legalEntities: [fine] }) as never)).toMatchObject({ kind: 'aggregate' });
   });
 
   it('keeps a path prefix of the API address', async () => {

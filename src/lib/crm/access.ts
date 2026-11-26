@@ -26,7 +26,7 @@ function entitiesOf(v: unknown): LegalEntity[] | null {
   const out: LegalEntity[] = [];
   for (const e of v) {
     if (!isObject(e) || typeof e.id !== 'string' || !UUID.test(e.id) || typeof e.name !== 'string') return null;
-    if (e.name.length > 120) continue; // a name that long is not one: drop the entry
+    if (e.name.length > 120) return null; // not a name: the whole answer is not trusted
     out.push({ id: e.id.toLowerCase(), name: e.name });
   }
   return out;

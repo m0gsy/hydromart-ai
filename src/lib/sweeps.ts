@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { n8nConfig, type N8nConfig } from '@/lib/events/config';
 import { purgeExpired } from '@/lib/crm/purge';
+import { sendAlarm } from '@/lib/alarm';
 import { forwardDue } from '@/lib/events/forward';
 import { releaseStaleLlmSpend } from '@/lib/llm-guard';
 
@@ -36,7 +37,15 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
       }
       if (now() - purgeAt >= PURGE_EVERY_MS) {
         purgeAt = now();
-        await purgeExpired(db);
+        // A purge that cannot run (a grant missing, the function absent) must not fail quietly:
+        // personal data would then be kept past its time. On-call is told, once per attempt, with
+        // the error's name only (never its message).
+        try {
+          await purgeExpired(db);
+        } catch (error) {
+          console.error('sweep: the calon mitra purge failed', error);
+          await sendAlarm(`the calon mitra retention purge failed (${(error as Error)?.name ?? 'error'}); expired records are being kept`);
+        }
       }
     } catch (error) {
       console.error('sweep: a tick failed', error);
