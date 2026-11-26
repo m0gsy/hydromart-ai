@@ -38,6 +38,9 @@ export async function createDraft(
 
   return withLegalEntities(ctx.db, ctx.legalEntityIds, async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM prospects WHERE id = ${p.id}::uuid FOR UPDATE`;
+    // hydromart answers a replay of the same draft with 200 and the same id: there is nothing new to keep.
+    const now = await tx.prospect.findUnique({ where: { id: p.id }, select: { depotDraftId: true, depotDraftStatus: true } });
+    if (sent.kind === 'sent' && now?.depotDraftStatus === 'DRAFT' && now.depotDraftId === sent.draftId) return { ok: true as const, draftId: sent.draftId };
     if (sent.kind === 'already-onboarded') {
       // HQ activated it already: keep the depot, and the event (or its replay) moves the stage.
       await tx.prospect.update({

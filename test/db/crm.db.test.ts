@@ -828,6 +828,20 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: b } })).onboardedDepotCode).toBe('HM-015');
     });
 
+    it('lets one depot mark one calon mitra: the second answers depot_taken and stays WON', async () => {
+      const first = await won('081111111111');
+      const second = await won('082222222222');
+      expect(await onboard(first)).toBe('marked');
+      expect(await onboard(second)).toBe('depot_taken');
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: second } })).toMatchObject({ stage: 'WON', onboardedDepotId: null, depotDraftStatus: null });
+      expect(await db.superuser.prospectHistory.count({ where: { prospectId: second, kind: 'ONBOARDED' } })).toBe(0);
+      // Two calon mitra with no depot yet do not collide with each other: NULLs stay distinct.
+      await expect(db.superuser.prospect.count({ where: { onboardedDepotId: null } })).resolves.toBe(1);
+      // A draft that was never recorded here (a lost createDraft answer) does not strand the event.
+      const third = await won('083333333333');
+      expect(await onboard(third, { depotId: '9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f', depotCode: 'HM-020' })).toBe('marked');
+    });
+
     it('is idempotent: a second delivery changes nothing and writes no second row', async () => {
       const id = await won('081111111111');
       expect(await onboard(id)).toBe('marked');
@@ -896,6 +910,25 @@ describeDb('the AI-13a CRM on real Postgres', () => {
         expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).toMatchObject({ stage: 'WON', depotDraftStatus: 'ACTIVATED', onboardedDepotId: DEPOT, onboardedDepotCode: 'HM-014' });
       });
 
+      it('writes nothing for a replay: the same draft id while it is DRAFT', async () => {
+        const id = await ready();
+        expect(await send(id, reply(201, { draftId: DRAFT, status: 'DRAFT', createdAt: AT }))).toEqual({ ok: true, draftId: DRAFT });
+        const before = await db.superuser.prospect.findUniqueOrThrow({ where: { id } });
+        expect(await createDraft(ctx({ now: new Date('2027-01-02T00:00:00Z') }), 'tok', id, 'Depot Bogor', { apiUrl: API, fetchImpl: reply(200, { draftId: DRAFT, status: 'DRAFT' }) as never })).toEqual({ ok: true, draftId: DRAFT });
+        const after = await db.superuser.prospect.findUniqueOrThrow({ where: { id } });
+        expect([after.draftSentAt, after.updatedAt]).toEqual([before.draftSentAt, before.updatedAt]);
+        expect(await db.superuser.prospectHistory.count({ where: { prospectId: id, kind: 'DRAFT' } })).toBe(1);
+      });
+
+      it('records a new draft after HQ rejected the first (a different id)', async () => {
+        const id = await ready();
+        await send(id, reply(201, { draftId: DRAFT }));
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET depot_draft_status = 'REJECTED' WHERE id = '${id}'`);
+        const again = '6d6d6d6d-6d6d-4d6d-8d6d-6d6d6d6d6d6d';
+        expect(await send(id, reply(201, { draftId: again }))).toEqual({ ok: true, draftId: again });
+        expect(await db.superuser.prospectHistory.count({ where: { prospectId: id, kind: 'DRAFT' } })).toBe(2);
+      });
+
       it('calls hydromart for nothing while something is missing, and for a prospect of another entity', async () => {
         const f = reply(201, { draftId: DRAFT });
         const open = await make('081234567890');
@@ -939,7 +972,7 @@ describeDb('the AI-13a CRM on real Postgres', () => {
 
     it('imports each application once, with the stage, the range (never the amount), the consent and the importer as PIC', async () => {
       const counts = await importLegacy(ctx(), A, apps);
-      expect(counts).toEqual({ imported: 3, alreadyImported: 0, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0 });
+      expect(counts).toEqual({ total: 4, imported: 3, alreadyImported: 0, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0 });
       const rows = await db.superuser.prospect.findMany({ where: { source: 'LEGACY_APPLICATION' }, include: { phones: true, history: true }, orderBy: { fullName: 'asc' } });
       expect(rows.map((r) => [r.fullName, r.stage, r.capitalRange, r.legacyApplicationId, r.picAccountId, r.createdBy])).toEqual([
         ['Pelamar 1', 'NEW', 'R250_500M', ID(1), ANNA, ANNA],
@@ -951,7 +984,7 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(three!.phones.map((p) => [p.consent, p.consentSource])).toEqual([[false, null]]);
       expect(one!.formConsentVersion).toBe('2026-11-23');
       // QUALIFIED has its STAGE row with the note, NEW only its creation row.
-      expect(two!.history.filter((h) => h.kind === 'STAGE').map((h) => [h.fromValue, h.toValue, h.note]).sort()).toEqual([[null, 'NEW', null], ['NEW', 'QUALIFIED', 'impor lamaran lama']].sort());
+      expect(two!.history.filter((h) => h.kind === 'STAGE').map((h) => [h.fromValue, h.toValue, h.note]).sort()).toEqual([[null, 'NEW', null], ['NEW', 'QUALIFIED', 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada']].sort());
       expect(one!.history.filter((h) => h.kind === 'STAGE').map((h) => h.toValue)).toEqual(['NEW']);
       // The amount is nowhere in the row.
       expect(JSON.stringify(rows)).not.toContain('300000000');
@@ -960,16 +993,50 @@ describeDb('the AI-13a CRM on real Postgres', () => {
 
     it('is idempotent: a second run, and a run with one new application, import only what is new', async () => {
       await importLegacy(ctx(), A, apps);
-      expect(await importLegacy(ctx(), A, apps)).toEqual({ imported: 0, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0 });
-      expect(await importLegacy(ctx(), A, [...apps, app(5)])).toEqual({ imported: 1, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0 });
+      expect(await importLegacy(ctx(), A, apps)).toEqual({ total: 4, imported: 0, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0 });
+      expect(await importLegacy(ctx(), A, [...apps, app(5)])).toEqual({ total: 5, imported: 1, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0 });
       expect(await count(db.superuser, 'prospects')).toBe(4);
-      expect(await previewLegacy(ctx(), [...apps, app(6)])).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, already: 3, importable: 2 });
+      expect(await previewLegacy(ctx(), [...apps, app(6)])).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, importable: 1 });
     });
 
     it('counts a phone number the CRM already holds, and an application it cannot read, without stopping', async () => {
       await make('0812-0000-0010'); // the phone of application 1
       const counts = await importLegacy(ctx(), A, [app(1), app(2, { applicantName: 'x' }), app(3, { applicantPhoneE164: '+6521234567' })]);
-      expect(counts).toEqual({ imported: 0, alreadyImported: 0, noPhone: 1, duplicatePhone: 1, invalid: 1, failed: 0 });
+      expect(counts).toEqual({ total: 3, imported: 0, alreadyImported: 0, noPhone: 1, duplicatePhone: 1, invalid: 1, failed: 0, remaining: 0 });
+    });
+
+    it('counts the preview and the run the same way, on real rows', async () => {
+      await make('0812-0000-0010'); // the phone of application 1
+      const mixed = [app(1), app(2), app(3, { applicantName: 'x' }), app(4, { applicantPhoneE164: null }), app(5, { applicantPhoneE164: app(2).applicantPhoneE164 }), app(6)];
+      const preview = await previewLegacy(ctx(), mixed);
+      const counts = await importLegacy(ctx(), A, mixed);
+      expect(counts.imported).toBe(preview.importable);
+      expect([counts.alreadyImported, counts.noPhone, counts.duplicatePhone, counts.invalid]).toEqual([preview.alreadyImported, preview.noPhone, preview.duplicatePhone, preview.invalid]);
+      expect(counts.imported + counts.alreadyImported + counts.noPhone + counts.duplicatePhone + counts.invalid + counts.failed + counts.remaining).toBe(preview.total);
+    });
+
+    it('starts the record on the day of the application, keeps the original channel, and purges an old lead with no consent on the next sweep', async () => {
+      const old = new Date(Date.now() - 14 * 31 * 86_400_000).toISOString();
+      const recent = new Date(Date.now() - 31 * 86_400_000).toISOString();
+      const counts = await importLegacy(ctx({ now: new Date() }), A, [
+        app(1, { submittedAt: old, privacyConsentVersion: null, firstSource: 'Instagram', proposedName: 'Depot Sehat Bogor' }), // no consent, over 12 months: purged
+        app(2, { submittedAt: old }), // consented: kept
+        app(3, { submittedAt: recent, privacyConsentVersion: null }), // no consent, recent: kept
+      ]);
+      expect(counts.imported).toBe(3);
+      const first = await db.superuser.prospect.findFirstOrThrow({ where: { legacyApplicationId: ID(1) }, include: { history: true } });
+      expect(first.createdAt).toEqual(new Date(old));
+      expect(first.proposedDepotName).toBe('Depot Sehat Bogor');
+      const note = first.history.find((h) => h.kind === 'STAGE' && h.toValue === 'NEW')?.note;
+      expect(note ?? null).toBeNull(); // the NEW row has none; a PENDING application stays NEW
+      expect(await purgeExpired(db.app)).toBe(1);
+      expect((await db.superuser.prospect.findMany({ select: { legacyApplicationId: true } })).map((r) => r.legacyApplicationId).sort()).toEqual([ID(2), ID(3)]);
+    });
+
+    it('writes the original channel and the proposed name into the STAGE note of a qualified application', async () => {
+      await importLegacy(ctx(), A, [app(2, { stage: 'SURVEY', firstSource: 'Instagram', proposedName: 'Depot Sehat Bogor' }), app(3, { stage: 'SURVEY' })]);
+      const notes = await db.superuser.prospectHistory.findMany({ where: { kind: 'STAGE', toValue: 'QUALIFIED' } });
+      expect(notes.map((n) => n.note).sort()).toEqual(['impor lamaran lama; sumber awal: Instagram; usulan nama depot: Depot Sehat Bogor', 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada'].sort());
     });
 
     it('imports into the chosen entity only, as the caller\'s PIC', async () => {

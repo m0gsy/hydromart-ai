@@ -312,11 +312,14 @@ export async function importLegacyAction(form: FormData): Promise<void> {
   }
   const q = new URLSearchParams({
     ok: 'import',
+    t: String(counts.total),
     n: String(counts.imported),
     a: String(counts.alreadyImported),
     p: String(counts.noPhone),
     d: String(counts.duplicatePhone),
-    x: String(counts.invalid + counts.failed + read.dropped),
+    x: String(counts.invalid + counts.failed),
+    r: String(counts.remaining),
+    z: String(read.dropped),
   });
   redirect(`${path}?${q}`);
 }

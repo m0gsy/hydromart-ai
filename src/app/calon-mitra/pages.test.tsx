@@ -40,7 +40,7 @@ vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
 const { picCandidates } = vi.hoisted(() => ({ picCandidates: vi.fn() }));
 const { readDraft } = vi.hoisted(() => ({ readDraft: vi.fn() }));
 const { fetchLegacy, previewLegacy } = vi.hoisted(() => ({ fetchLegacy: vi.fn(), previewLegacy: vi.fn() }));
-vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, previewLegacy }));
+vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, previewLegacy, IMPORT_CAP: 200 }));
 vi.mock('@/lib/crm/draft', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/draft')>()), readDraft }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates }));
 import { DEFAULT_POINTS } from '@/lib/crm/score';
@@ -311,21 +311,23 @@ describe('the legacy import on the settings page', () => {
   });
   it('shows the counts of the dry run and the import button with the number to import', async () => {
     access.mockResolvedValue(settingsAccess);
-    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 1 });
-    previewLegacy.mockResolvedValue({ total: 7, byStage: { PENDING: 4, DOC_VERIFICATION: 2, SURVEY: 1 }, already: 3, importable: 4 });
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 1, truncated: true });
+    previewLegacy.mockResolvedValue({ total: 7, byStage: { PENDING: 4, DOC_VERIFICATION: 2, SURVEY: 1 }, alreadyImported: 3, noPhone: 1, duplicatePhone: 2, invalid: 0, importable: 1 });
     const text = await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
-    expect(text).toContain('7 lamaran terbuka: 4 Menunggu, 2 Verifikasi dokumen, 1 Survei. 3 sudah diimpor,');
-    expect(text).toContain('4 akan diimpor');
+    expect(text).toContain('7 lamaran terbuka: 4 Menunggu, 2 Verifikasi dokumen, 1 Survei.');
+    const lines = [...document.querySelectorAll('li')].map((l) => l.textContent);
+    expect(lines).toEqual(expect.arrayContaining(['1 akan diimpor', '3 sudah diimpor', '1 tanpa nomor yang bisa dipakai', '2 nomornya sudah tercatat', '0 datanya kurang']));
+    expect(text).toContain('Lebih dari 2000 lamaran terbuka; impor bertahap.');
     expect(text).toContain('1 entri tidak bisa dibaca dan dilewati');
-    expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent)).toContain('Impor 4 lamaran');
+    expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent)).toContain('Impor 1 lamaran');
   });
   it('offers no import button when nothing is left to import, and names the entity picker only for several', async () => {
     access.mockResolvedValue(settingsAccess);
-    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [], dropped: 0 });
-    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, already: 2, importable: 0 });
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [], dropped: 0, truncated: false });
+    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, alreadyImported: 2, noPhone: 0, duplicatePhone: 0, invalid: 0, importable: 0 });
     await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
     expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent).some((t) => t?.startsWith('Impor '))).toBe(false);
-    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, already: 0, importable: 2 });
+    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, alreadyImported: 0, noPhone: 0, duplicatePhone: 0, invalid: 0, importable: 2 });
     access.mockResolvedValue({ ...settingsAccess, legalEntities: [...entities, { id: OTHER, name: 'PT Dua' }] });
     await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
     expect(document.querySelectorAll('select[name="legalEntityId"]').length).toBeGreaterThan(0);
@@ -340,8 +342,10 @@ describe('the legacy import on the settings page', () => {
   });
   it('shows the result of a run as numbers, and nothing else from the query', async () => {
     access.mockResolvedValue(settingsAccess);
-    const text = await show(SetelanPage({ searchParams: q({ ok: 'import', n: '3', a: '1', p: '2', d: '0', x: '<b>9</b>' }) }));
-    expect(text).toContain('Hasil impor: 3 dibuat, 1 sudah ada, 2 tanpa nomor yang bisa dipakai, 0 nomornya sudah tercatat, 0 tidak bisa dibaca.');
+    const text = await show(SetelanPage({ searchParams: q({ ok: 'import', t: '9', n: '3', a: '1', p: '2', d: '0', x: '<b>9</b>', r: '3', z: '1' }) }));
+    expect(text).toContain('Hasil impor dari 9 lamaran: 3 dibuat, 1 sudah ada, 2 tanpa nomor yang bisa dipakai, 0 nomornya sudah tercatat, 0 datanya kurang atau gagal.');
+    expect(text).toContain('Masih tersisa 3 lamaran');
+    expect(text).toContain('1 entri dari hydromart tidak bisa dibaca');
     expect(document.body.innerHTML).not.toContain('<b>');
   });
   it('is not on the page for full access without settings, and asks hydromart nothing', async () => {
@@ -363,6 +367,11 @@ describe('the draft depot', () => {
     expect(text).toContain('Depot di hydromart');
     expect(document.querySelector('input[name="proposedName"]')?.getAttribute('value')).toBe('Depot Bogor');
     expect(text).toContain('Buat draft depot di hydromart');
+  });
+  it('pre-fills the name the applicant proposed, when there is one', async () => {
+    getProspect.mockResolvedValue(won({ proposedDepotName: 'Depot Sehat Bogor' }));
+    await page();
+    expect(document.querySelector('input[name="proposedName"]')?.getAttribute('value')).toBe('Depot Sehat Bogor');
   });
   it('lists what is missing, and offers no button', async () => {
     getProspect.mockResolvedValue(won({ checklist: verified.slice(0, 2), province: null }));

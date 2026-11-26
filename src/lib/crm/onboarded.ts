@@ -1,7 +1,10 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 
-/** 'marked': now ONBOARDING. 'already': it was. 'not_won': it is in another stage. 'unknown': no such calon mitra. */
-export type OnboardResult = 'marked' | 'already' | 'not_won' | 'unknown';
+/**
+ * 'marked': now ONBOARDING. 'already': it was. 'not_won': it is in another stage. 'depot_taken': that depot
+ * already marks another calon mitra. 'unknown': no such calon mitra.
+ */
+export type OnboardResult = 'marked' | 'already' | 'not_won' | 'depot_taken' | 'unknown';
 
 /**
  * depot.onboarded (contract section 4): the calon mitra whose depot HQ activated becomes ONBOARDING.

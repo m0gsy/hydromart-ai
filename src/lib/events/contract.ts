@@ -59,7 +59,22 @@ export function oneLine(value: string, max = 100): string {
 /** The new events' ids are lowercase only (the contract's pattern is [0-9a-f-]): an uppercase one is refused. */
 const LUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && LUUID.test(v);
-const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && !Number.isNaN(Date.parse(v));
+/**
+ * A real calendar instant, not just the shape of one: the parts are read back and must name a day
+ * that exists (2026-02-30 is refused) with an hour, minute and second in range and a plausible offset.
+ * Date.parse alone would roll the 30th of February over, and Postgres would then refuse what was accepted.
+ */
+export function isRealDateTime(v: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(v);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false;
+  if (h > 23 || mi > 59 || s > 59) return false;
+  if (m[7] !== undefined && (Number(m[7]) > 23 || Number(m[8]) > 59)) return false;
+  return !Number.isNaN(Date.parse(v));
+}
+const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && isRealDateTime(v);
 /** An order status or another enum the contract says may grow: any short plain string. */
 const isStatus = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(v);
 
@@ -218,7 +233,7 @@ export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'i
   if (typeof eventId !== 'string' || eventId.length === 0 || eventId.length > 200) {
     return { kind: 'unusable', reason: 'eventId is missing or too long' };
   }
-  if (typeof occurredAt !== 'string' || !DATE_TIME.test(occurredAt) || Number.isNaN(Date.parse(occurredAt))) {
+  if (typeof occurredAt !== 'string' || !DATE_TIME.test(occurredAt) || !isRealDateTime(occurredAt)) {
     return { kind: 'unusable', reason: 'occurredAt is not a date-time' };
   }
   if (!isObject(data)) return { kind: 'unusable', reason: 'data is not an object' };

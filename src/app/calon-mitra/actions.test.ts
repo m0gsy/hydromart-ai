@@ -260,12 +260,12 @@ describe('Ubah data', () => {
 });
 
 describe('the legacy import', () => {
-  const counts = { imported: 3, alreadyImported: 1, noPhone: 2, duplicatePhone: 1, invalid: 1, failed: 1 };
+  const counts = { total: 12, imported: 3, alreadyImported: 1, noPhone: 2, duplicatePhone: 1, invalid: 1, failed: 1, remaining: 3 };
   it('reads the applications again from hydromart, imports them into the chosen entity, and shows the counts as numbers', async () => {
     access.mockResolvedValue(full({ settings: true }));
-    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 2 });
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 2, truncated: false });
     importLegacy.mockResolvedValue(counts);
-    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY, apps: 'tampered' })))).toBe('/calon-mitra/setelan?ok=import&n=3&a=1&p=2&d=1&x=4');
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY, apps: 'tampered' })))).toBe('/calon-mitra/setelan?ok=import&t=12&n=3&a=1&p=2&d=1&x=2&r=3&z=2');
     expect(fetchLegacy).toHaveBeenCalledWith('jwt');
     expect(importLegacy).toHaveBeenCalledWith(expect.objectContaining({ actor: ME }), ENTITY, [{ id: PID }]);
   });

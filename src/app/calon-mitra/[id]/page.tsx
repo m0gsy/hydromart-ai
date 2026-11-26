@@ -386,7 +386,7 @@ export default async function DetailPage({
                 }
                 return buildDraftBody(p.id, source, defaultDepotName(p.city)) ? (
                   <Act action={createDraftAction} hidden={{ id: p.id }}>
-                    <Field label="Nama depot yang diusulkan" name="proposedName" required maxLength={80} defaultValue={defaultDepotName(p.city)} hint="3 sampai 80 karakter. Tidak ada yang dikirim ke calon mitra; HQ yang memutuskan." />
+                    <Field label="Nama depot yang diusulkan" name="proposedName" required maxLength={80} defaultValue={p.proposedDepotName ?? defaultDepotName(p.city)} hint="3 sampai 80 karakter. Tidak ada yang dikirim ke calon mitra; HQ yang memutuskan." />
                     <div>
                       <Submit>Buat draft depot di hydromart</Submit>
                     </div>

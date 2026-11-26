@@ -125,6 +125,10 @@ export type NewProspect = {
   legacyApplicationId?: string;
   /** The legacy import starts an application already in verification or survey as QUALIFIED. */
   initialStage?: 'NEW' | 'QUALIFIED';
+  /** The day the data was first held (the legacy import): the retention clock counts from it. */
+  createdAt?: Date;
+  /** The depot name an applicant proposed, 3 to 80 characters: the default of the draft form. */
+  proposedDepotName?: string;
   stageNote?: string;
   formConsentVersion?: string;
   formConsentAt?: Date;
@@ -146,6 +150,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
   if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, input.province, input.occupation) || tooLong(60, interest)) {
     return fail('INVALID');
   }
+  if (input.proposedDepotName !== undefined && (input.proposedDepotName.length < 3 || input.proposedDepotName.length > 80)) return fail('INVALID');
   if (input.phones.length === 0) return fail('PHONE_INVALID');
   const phones = new Map<string, NewProspect['phones'][number]>();
   for (const phone of input.phones) {
@@ -171,6 +176,8 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
         data: {
           ...score,
           stage: input.initialStage,
+          ...(input.createdAt ? { createdAt: input.createdAt } : {}),
+          proposedDepotName: input.proposedDepotName ?? null,
           legalEntityId: entity,
           fullName,
           city,

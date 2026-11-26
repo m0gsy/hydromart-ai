@@ -46,11 +46,22 @@ describe('fetchLegacy', () => {
   it('asks the legacy-applications route once with the person token, keeping a path prefix', async () => {
     const f = answer(200, { applications: [app()] });
     const read = await fetchWith(f);
-    expect(read).toMatchObject({ kind: 'ok', dropped: 0, apps: [{ id: ID, applicantPhoneE164: '+6281234567890', investmentAmountIdr: 300_000_000 }] });
+    expect(read).toMatchObject({ kind: 'ok', dropped: 0, truncated: false, apps: [{ id: ID, applicantPhoneE164: '+6281234567890', investmentAmountIdr: 300_000_000 }] });
     const [url, init] = f.mock.calls[0] as unknown as [URL, RequestInit];
     expect(url.href).toBe('https://api.example.test/p/depot/api/v1/ai/crm/legacy-applications');
     expect((init.headers as Record<string, string>).authorization).toBe('Bearer tok');
     expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('says when hydromart sent fewer than it has (truncated), and only for a literal true', async () => {
+    expect(await fetchWith(answer(200, { truncated: true, applications: [] }))).toMatchObject({ kind: 'ok', truncated: true });
+    for (const truncated of [false, 'true', 1, null, undefined]) expect(await fetchWith(answer(200, { truncated, applications: [] }))).toMatchObject({ kind: 'ok', truncated: false });
+  });
+
+  it('keeps the first source, as text, for the note of the import', async () => {
+    expect(await fetchWith(answer(200, { applications: [app({ firstSource: 'Instagram' }), app({ id: '4f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b91', firstSource: 5 })] }))).toMatchObject({
+      apps: [{ firstSource: 'Instagram' }, { firstSource: null }],
+    });
   });
 
   it('accepts a missing phone and amount, and drops an entry that breaks the contract, counting it', async () => {

@@ -149,6 +149,26 @@ describe('depot.onboarded (handled in the app)', () => {
   ])('refuses %s', (_name, data) => {
     expect(parseDelivery(body(data as Record<string, unknown>))).toMatchObject({ kind: 'ignored', unknownEvent: false });
   });
+  it.each([
+    '2026-02-30T03:00:00.000Z',
+    '2026-13-01T03:00:00.000Z',
+    '2026-11-31T03:00:00Z',
+    '2026-11-26T24:00:00.000Z',
+    '2026-11-26T03:60:00.000Z',
+    '2026-11-26T03:00:60.000Z',
+    '2026-11-26T03:00:00+24:00',
+    '2026-11-26T03:00:00+07:60',
+  ])('refuses an occurredAt that is not a real instant: %s', (occurredAt) => {
+    expect(parseDelivery(body({ occurredAt }))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+  it('takes a leap day and an offset', () => {
+    expect(parseDelivery(body({ occurredAt: '2028-02-29T03:00:00+07:00' }))).toMatchObject({ kind: 'handled' });
+    expect(parseDelivery(body({ occurredAt: '2026-12-31T23:59:59.999Z' }))).toMatchObject({ kind: 'handled' });
+  });
+  it('calls an envelope with an impossible time unusable', () => {
+    expect(parseDelivery(body({}), 'ingress')).toMatchObject({ kind: 'handled' });
+    expect(parseDelivery(envelope({ event: 'depot.onboarded', occurredAt: '2026-02-30T03:00:00.000Z' }))).toEqual({ kind: 'unusable', reason: 'occurredAt is not a date-time' });
+  });
   it('refuses an event id that does not name the depot', () => {
     expect(parseDelivery(body({}, `depot.onboarded:${PROSPECT}`))).toMatchObject({ kind: 'ignored', unknownEvent: false });
   });
