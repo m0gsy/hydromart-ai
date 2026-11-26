@@ -14,12 +14,17 @@ import type {
   PrismaClient,
   ProspectSource,
   ProspectStage,
+  Responsiveness,
+  ScoreLabel,
+  Seriousness,
   StartPlan,
 } from '@/generated/prisma/client';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 
 import { toE164 } from './phone';
+import { rescoreProspect, scoreColumns, scoreSettings } from './scoring';
+import { CAPITAL, OWNERSHIP, SOURCE, START_PLAN } from './labels';
 import { checkStageMove, type StageError } from './stages';
 
 export type Ctx = {
@@ -45,7 +50,9 @@ export type CrmError =
   | 'SAME_PERSON'
   | 'NO_ACTIVE_CONSENT'
   | 'PROSPECT_SIGNED'
-  | 'HANDOVER_STATE';
+  | 'HANDOVER_STATE'
+  | 'POINTS_INVALID'
+  | 'LABEL_NOTE_REQUIRED';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });
@@ -66,7 +73,7 @@ async function lockProspect(tx: Prisma.TransactionClient, id: string) {
 }
 
 type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
-type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT';
+type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS';
 
 const history = (
   tx: Prisma.TransactionClient,
@@ -143,8 +150,14 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
     return await run(ctx, async (tx) => {
       const found = await duplicate(tx);
       if (found) return { ok: false as const, duplicateOf: found.prospectId };
+      const score = scoreColumns(
+        { capitalRange: input.capitalRange ?? 'UNKNOWN', locationOwnership: input.locationOwnership ?? 'UNKNOWN', seriousness: 'NOT_ASSESSED', startPlan: input.startPlan ?? 'UNDECIDED', responsiveness: 'NOT_ASSESSED' },
+        await scoreSettings(tx, entity, true),
+        at,
+      );
       const p = await tx.prospect.create({
         data: {
+          ...score,
           legalEntityId: entity,
           fullName,
           city,
@@ -451,6 +464,104 @@ export async function requestPurge(ctx: Ctx, prospectId: string): Promise<Ok | F
     if (p.stage === 'WON' || p.stage === 'ONBOARDING') return fail('PROSPECT_SIGNED');
     await tx.prospect.delete({ where: { id: p.id } });
     console.warn('crm: purge on request', JSON.stringify({ prospectId: p.id, legalEntityId: p.legalEntityId, byAccountId: ctx.actor }));
+    return { ok: true };
+  });
+}
+
+// ---- score inputs and the manual label (AI-13c) ----------------------------------------------
+
+/** What Sales judges on the detail page: how serious and how responsive. The score is recomputed at once. */
+export async function setAssessment(ctx: Ctx, prospectId: string, a: { seriousness: Seriousness; responsiveness: Responsiveness }): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    const before = `${p.seriousness}/${p.responsiveness}`;
+    const after = `${a.seriousness}/${a.responsiveness}`;
+    await tx.prospect.update({ where: { id: p.id }, data: { seriousness: a.seriousness, responsiveness: a.responsiveness } });
+    await rescoreProspect(tx, p.id, nowOf(ctx));
+    if (before !== after) await history(tx, p, 'ASSESSMENT', ctx.actor, { from: before, to: after }, nowOf(ctx));
+    return { ok: true };
+  });
+}
+
+/**
+ * Sales sets the label by hand (or clears it with null): the note is required either way, the
+ * change is a LABEL_OVERRIDE history row from the label shown before to the label shown now, and
+ * the score itself is left as computed.
+ */
+export async function overrideLabel(ctx: Ctx, prospectId: string, label: ScoreLabel | null, note: string): Promise<Ok | Fail> {
+  const clean = text(note);
+  if (badId(ctx.actor, prospectId) || tooLong(2000, clean)) return fail('INVALID');
+  if (clean.length < 1) return fail('LABEL_NOTE_REQUIRED');
+  const at = nowOf(ctx);
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    const before = p.scoreLabelOverride ?? p.scoreLabel;
+    await tx.prospect.update({
+      where: { id: p.id },
+      data: label ? { scoreLabelOverride: label, overrideBy: ctx.actor, overrideAt: at } : { scoreLabelOverride: null, overrideBy: null, overrideAt: null },
+    });
+    await history(tx, p, 'LABEL_OVERRIDE', ctx.actor, { from: before, to: label ?? p.scoreLabel, note: clean }, at);
+    return { ok: true };
+  });
+}
+
+// ---- the data of a calon mitra ----------------------------------------------------------
+
+export type Details = {
+  fullName: string;
+  city: string;
+  province?: string;
+  occupation?: string;
+  packageInterest?: string;
+  capitalRange: CapitalRange;
+  locationOwnership: LocationOwnership;
+  startPlan: StartPlan;
+  source: ProspectSource;
+};
+
+/**
+ * Edits the lead's data with the limits of creation (here and in the database), rescores in the same
+ * transaction, and writes one DETAILS history row naming what changed: enum fields as from to
+ * (in words), free-text fields by field name only, never by value. Nothing changed, nothing written.
+ */
+export async function updateDetails(ctx: Ctx, prospectId: string, d: Details): Promise<Ok | Fail> {
+  const fullName = text(d.fullName);
+  const city = text(d.city);
+  const province = text(d.province) || null;
+  const occupation = text(d.occupation) || null;
+  const packageInterest = text(d.packageInterest) || null;
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
+  if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, province, occupation) || tooLong(60, packageInterest)) return fail('INVALID');
+  const at = nowOf(ctx);
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    // LOST and onboarded prospects are finished. A WON one may still be corrected until a depot draft
+    // has been sent (and not refused): the draft takes its city and province.
+    if (p.stage === 'LOST' || p.stage === 'ONBOARDING') return fail('PROSPECT_CLOSED');
+    if (p.stage === 'WON' && p.depotDraftStatus !== null && p.depotDraftStatus !== 'REJECTED') return fail('PROSPECT_CLOSED');
+    const changes: string[] = [];
+    const text_ = (name: string, from: string | null, to: string | null) => from !== to && changes.push(`${name} diubah`);
+    const pick = (name: string, table: Record<string, string>, from: string, to: string) => from !== to && changes.push(`${name}: ${table[from]} menjadi ${table[to]}`);
+    text_('Nama', p.fullName, fullName);
+    text_('Kota', p.city, city);
+    text_('Provinsi', p.province, province);
+    text_('Pekerjaan', p.occupation, occupation);
+    text_('Paket diminati', p.packageInterest, packageInterest);
+    pick('Kisaran modal', CAPITAL, p.capitalRange, d.capitalRange);
+    pick('Lokasi', OWNERSHIP, p.locationOwnership, d.locationOwnership);
+    pick('Rencana mulai', START_PLAN, p.startPlan, d.startPlan);
+    pick('Sumber', SOURCE, p.source, d.source);
+    if (changes.length === 0) return { ok: true };
+    await tx.prospect.update({
+      where: { id: p.id },
+      data: { fullName, city, province, occupation, packageInterest, capitalRange: d.capitalRange, locationOwnership: d.locationOwnership, startPlan: d.startPlan, source: d.source },
+    });
+    await rescoreProspect(tx, p.id, at);
+    await history(tx, p, 'DETAILS', ctx.actor, { note: changes.join('; ') }, at);
     return { ok: true };
   });
 }

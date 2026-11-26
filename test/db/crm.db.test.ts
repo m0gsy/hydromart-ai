@@ -10,6 +10,9 @@ import {
   addFollowUp,
   createProspect,
   decideProspectusCorrection,
+  overrideLabel,
+  setAssessment,
+  updateDetails,
   recordProspectus,
   requestProspectusCorrection,
   requestPurge,
@@ -19,6 +22,9 @@ import {
   type Ctx,
   type NewProspect,
 } from '@/lib/crm/service';
+import { listProspects, summary } from '@/lib/crm/queries';
+import { DEFAULT_POINTS } from '@/lib/crm/score';
+import { setPoints, setThresholds } from '@/lib/crm/settings';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -542,4 +548,253 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await db.app.prospect.count()).toBe(0);
     });
   });
+
+  describe('the score (AI-13c)', () => {
+    const scored = (id: string) => db.superuser.prospect.findUniqueOrThrow({ where: { id } });
+    const lead = { capitalRange: 'R100_250M', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' } as const; // 10 + 20 + 20
+    const both = () => ctx({ legalEntityIds: [A, B] });
+    const edited = (modal: Record<string, number>) => ({ ...structuredClone(DEFAULT_POINTS), modal: { ...DEFAULT_POINTS.modal, ...modal } });
+
+    it('scores a new calon mitra at once, with the factors it came from', async () => {
+      const p = await scored(await make('081234567890', lead));
+      expect(p).toMatchObject({ scoreValue: 50, scoreLabel: 'WARM', seriousness: 'NOT_ASSESSED', responsiveness: 'NOT_ASSESSED' });
+      expect(p.scoredAt).toEqual(NOW);
+      expect((p.scoreFactors as { key: string; points: number }[]).map((f) => [f.key, f.points])).toEqual([['modal', 10], ['lokasi', 20], ['keseriusan', 0], ['waktu', 20], ['respons', 0]]);
+    });
+
+    it('rescores when Sales assesses, and when the thresholds of the entity move around the score', async () => {
+      const id = await make('081234567890', lead);
+      expect(await setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'SLOW' })).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ scoreValue: 80, scoreLabel: 'HOT' });
+      await setAssessment(ctx(), id, { seriousness: 'MEDIUM', responsiveness: 'NOT_ASSESSED' });
+      expect(await scored(id)).toMatchObject({ scoreValue: 60, scoreLabel: 'WARM' });
+      const edge = (hot: number, warm: number) => setThresholds(ctx(), { legalEntityId: A, hotMin: hot, warmMin: warm });
+      await edge(60, 40);
+      expect((await scored(id)).scoreLabel).toBe('HOT');
+      await edge(61, 60);
+      expect((await scored(id)).scoreLabel).toBe('WARM');
+      await edge(90, 61);
+      expect((await scored(id)).scoreLabel).toBe('COLD');
+    });
+
+    it('recomputes the whole entity when thresholds or points change, and no other entity, without history rows', async () => {
+      const a1 = await make('081111111111', lead); // 50
+      const a2 = await make('082222222222', { capitalRange: 'OVER_1B', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' }); // 60
+      const b1 = await make('083333333333', { ...lead, legalEntityId: B }, both()); // 50
+      const history = await count(db.superuser, 'prospect_history');
+      expect(await setThresholds(both(), { legalEntityId: A, hotMin: 55, warmMin: 20 })).toEqual({ ok: true });
+      expect([(await scored(a1)).scoreLabel, (await scored(a2)).scoreLabel, (await scored(b1)).scoreLabel]).toEqual(['WARM', 'HOT', 'WARM']);
+      expect(await setPoints(both(), { legalEntityId: A, points: edited({ R100_250M: 20, OVER_1B: 0 }) })).toEqual({ ok: true });
+      expect([(await scored(a1)).scoreValue, (await scored(a2)).scoreValue, (await scored(b1)).scoreValue]).toEqual([60, 40, 50]);
+      expect((await scored(a1)).scoreLabel).toBe('HOT');
+      expect(await db.superuser.leadScoreSettings.findUniqueOrThrow({ where: { legalEntityId: A } })).toMatchObject({ hotMin: 55, warmMin: 20 });
+      expect(await count(db.superuser, 'prospect_history')).toBe(history);
+      // Back to the defaults: the table is gone from the row and the first scores are back.
+      expect(await setPoints(both(), { legalEntityId: A, points: null })).toEqual({ ok: true });
+      expect((await db.superuser.leadScoreSettings.findUniqueOrThrow({ where: { legalEntityId: A } })).points).toBeNull();
+      expect([(await scored(a1)).scoreValue, (await scored(a2)).scoreValue]).toEqual([50, 60]);
+    });
+
+    it('refuses a table that is not whole, and thresholds that are not ordered, changing nothing', async () => {
+      const id = await make('081234567890', lead);
+      expect(await setPoints(ctx(), { legalEntityId: A, points: edited({ OVER_1B: 21 }) })).toEqual({ ok: false, error: 'POINTS_INVALID' });
+      const missing = structuredClone(DEFAULT_POINTS) as Record<string, unknown>;
+      delete missing.respons;
+      expect(await setPoints(ctx(), { legalEntityId: A, points: missing as never })).toEqual({ ok: false, error: 'POINTS_INVALID' });
+      expect(await setThresholds(ctx(), { legalEntityId: A, hotMin: 40, warmMin: 40 })).toEqual({ ok: false, error: 'INVALID' });
+      expect(await setPoints(ctx(), { legalEntityId: B, points: null })).toEqual({ ok: false, error: 'ENTITY_NOT_ALLOWED' });
+      expect(await count(db.superuser, 'lead_score_settings')).toBe(0);
+      expect((await scored(id)).scoreValue).toBe(50);
+    });
+
+    it('reads a table with a missing option as its default', async () => {
+      const id = await make('081234567890', lead);
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO lead_score_settings (legal_entity_id, hot_min, warm_min, updated_by, points) VALUES ('${A}', 70, 40, '${ANNA}', '{"modal":{"R100_250M":19}}')`,
+      );
+      await setAssessment(ctx(), id, { seriousness: 'NOT_ASSESSED', responsiveness: 'NOT_ASSESSED' });
+      expect((await scored(id)).scoreValue).toBe(19 + 20 + 20);
+    });
+
+    it('rescores 1,000 prospects of one entity in batches, in one transaction', { timeout: 60_000 }, async () => {
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO prospects (id, legal_entity_id, full_name, city, source, pic_account_id, created_by, capital_range, location_ownership, start_plan, updated_at)
+         SELECT gen_random_uuid(), '${A}', 'Calon ' || g, 'Bogor', 'OTHER', '${ANNA}', '${ANNA}', 'OVER_1B', 'OWNED', 'WITHIN_1M', now() FROM generate_series(1, 1000) g`,
+      );
+      expect(await count(db.superuser, 'prospects')).toBe(1000);
+      expect(await setPoints(ctx(), { legalEntityId: A, points: edited({ OVER_1B: 3 }) })).toEqual({ ok: true });
+      const rows = await db.superuser.$queryRaw<{ n: number; v: number; l: string }[]>`SELECT count(*)::int AS n, min(score_value)::int AS v, min(score_label::text) AS l FROM prospects WHERE score_value IS NOT NULL`;
+      expect(rows[0]).toEqual({ n: 1000, v: 43, l: 'WARM' });
+      // A second save of the same table changes nothing.
+      expect(await setPoints(ctx(), { legalEntityId: A, points: edited({ OVER_1B: 3 }) })).toEqual({ ok: true });
+      expect((await db.superuser.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM prospects WHERE score_value = 43`)[0]!.n).toBe(1000);
+    });
+
+    it('lets a concurrent assessment wait for the rescoring instead of being overwritten', async () => {
+      const id = await make('081234567890', lead);
+      await Promise.all([setPoints(ctx(), { legalEntityId: A, points: edited({ R100_250M: 20 }) }), setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'FAST' })]);
+      // Whatever the order, the stored score is the one of the final inputs and the final table.
+      const p = await scored(id);
+      expect(p.seriousness).toBe('HIGH');
+      expect(p.scoreValue).toBe(20 + 20 + 20 + 20 + 20);
+    });
+
+    it('overrides the label only with a note, writes one LABEL_OVERRIDE row, and leaves the score alone', async () => {
+      const id = await make('081234567890', { capitalRange: 'UNDER_100M' });
+      expect(await scored(id)).toMatchObject({ scoreValue: 5, scoreLabel: 'COLD' });
+      expect(await overrideLabel(ctx(), id, 'HOT', '  ')).toEqual({ ok: false, error: 'LABEL_NOTE_REQUIRED' });
+      expect(await overrideLabel(ctx(), id, 'HOT', 'sudah setor tanda jadi')).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ scoreValue: 5, scoreLabel: 'COLD', scoreLabelOverride: 'HOT', overrideBy: ANNA, overrideAt: NOW });
+      expect(await overrideLabel(ctx(), id, null, 'salah klik')).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ scoreLabelOverride: null, overrideBy: null });
+      const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'LABEL_OVERRIDE' } });
+      expect(rows.map((r) => [r.fromValue, r.toValue, r.note]).sort()).toEqual([['COLD', 'HOT', 'sudah setor tanda jadi'], ['HOT', 'COLD', 'salah klik']].sort());
+      // An assessment rescored after an override does not drop it.
+      await overrideLabel(ctx(), id, 'WARM', 'tetap hangat');
+      await setAssessment(ctx(), id, { seriousness: 'LOW', responsiveness: 'NONE' });
+      expect(await scored(id)).toMatchObject({ scoreLabelOverride: 'WARM' });
+    });
+  });
+
+
+  describe('what the screens read and write (AI-13b review)', () => {
+    const scored = (id: string) => db.superuser.prospect.findUniqueOrThrow({ where: { id } });
+    const complete = { province: 'Jawa Barat', occupation: 'Pengusaha', packageInterest: 'Paket A', capitalRange: 'R100_250M', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' } as const;
+
+    it('counts the four quality values from the data, a PIC included', async () => {
+      const p1 = await make('081111111111', { ...complete, source: 'REFERRAL' });
+      await make('082222222222', { source: 'OTHER' }); // no source that says anything, nothing else
+      await make('083333333333', { source: 'LEAD_ADS' });
+      const lost = await make('084444444444', { source: 'REFERRAL' });
+      await changeStage(ctx(), lost, { to: 'LOST', lostReason: 'tidak jadi' });
+      await addFollowUp(ctx(), p1, { dueAt: new Date('2027-01-05T02:00:00Z') });
+      const s = await summary(db.app, [A], NOW);
+      expect(s.total).toBe(4);
+      // 3 of 4 have a source that is not OTHER; all 4 have a PIC; 1 of the 3 still open has a follow-up; 1 of 4 is complete.
+      expect(s.quality).toEqual({ withSource: 75, withPic: 100, withFollowUp: 33, complete: 25 });
+      expect(s.byPic).toEqual([{ pic: ANNA, count: 4 }]);
+    });
+
+    it('pages the list 50 at a time, clamps a page past the end, and keeps the filter in the count', async () => {
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO prospects (id, legal_entity_id, full_name, city, source, pic_account_id, created_by, updated_at)
+         SELECT gen_random_uuid(), '${A}', 'Calon ' || g, 'Bogor', 'OTHER', '${ANNA}', '${ANNA}', now() FROM generate_series(1, 120) g`,
+      );
+      const first = await listProspects(db.app, [A], {}, 1);
+      expect([first.rows.length, first.total, first.page, first.pageCount, first.from, first.to]).toEqual([50, 120, 1, 3, 1, 50]);
+      const last = await listProspects(db.app, [A], {}, 3);
+      expect([last.rows.length, last.from, last.to]).toEqual([20, 101, 120]);
+      const past = await listProspects(db.app, [A], {}, 99);
+      expect([past.page, past.rows.length]).toEqual([3, 20]);
+      const ids = new Set([...first.rows, ...(await listProspects(db.app, [A], {}, 2)).rows, ...last.rows].map((r) => r.id));
+      expect(ids.size).toBe(120);
+      const some = await listProspects(db.app, [A], { q: 'Calon 11' }, 1);
+      expect(some.total).toBe(11); // 11 and 110 to 119
+      expect(some.stageCounts).toEqual({ NEW: 120 });
+      const none = await listProspects(db.app, [A], { q: 'zzz' }, 1);
+      expect([none.total, none.page, none.from, none.to, none.rows.length]).toEqual([0, 1, 0, 0, 0]);
+    });
+
+    it('writes an ASSESSMENT row with from and to, and none when nothing changed', async () => {
+      const id = await make('081234567890');
+      await setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'FAST' });
+      await setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'FAST' });
+      await setAssessment(ctx(), id, { seriousness: 'LOW', responsiveness: 'FAST' });
+      const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'ASSESSMENT' } });
+      expect(rows.map((r) => [r.fromValue, r.toValue]).sort()).toEqual([['HIGH/FAST', 'LOW/FAST'], ['NOT_ASSESSED/NOT_ASSESSED', 'HIGH/FAST']].sort());
+      expect(rows.every((r) => r.byAccountId === ANNA)).toBe(true);
+    });
+
+    it('edits the data with the limits of creation, rescores at once, and records what changed without the free text', async () => {
+      const id = await make('081234567890', { capitalRange: 'UNDER_100M', locationOwnership: 'NONE' });
+      expect(await scored(id)).toMatchObject({ scoreValue: 9 }); // 5 + 4
+      const same = { fullName: 'Calon Satu', city: 'Bogor', capitalRange: 'UNDER_100M', locationOwnership: 'NONE', startPlan: 'UNDECIDED', source: 'FORM_WARALABA' } as const;
+      expect(await updateDetails(ctx(), id, same)).toEqual({ ok: true });
+      expect(await db.superuser.prospectHistory.count({ where: { prospectId: id, kind: 'DETAILS' } })).toBe(0);
+      expect(
+        await updateDetails(ctx(), id, { ...same, fullName: 'Nama Rahasia Baru', city: 'Depok', occupation: 'Dokter', capitalRange: 'OVER_1B', locationOwnership: 'OWNED', source: 'REFERRAL' }),
+      ).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ fullName: 'Nama Rahasia Baru', city: 'Depok', occupation: 'Dokter', capitalRange: 'OVER_1B', source: 'REFERRAL', scoreValue: 40 });
+      const [row] = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'DETAILS' } });
+      expect(row!.note).toBe('Nama diubah; Kota diubah; Pekerjaan diubah; Kisaran modal: Di bawah Rp100 juta menjadi Di atas Rp1 miliar; Lokasi: Belum punya lokasi menjadi Milik sendiri; Sumber: Formulir Waralaba menjadi Referensi');
+      for (const value of ['Nama Rahasia Baru', 'Depok', 'Dokter']) expect(row!.note).not.toContain(value);
+      expect(row).toMatchObject({ fromValue: null, toValue: null, byAccountId: ANNA });
+    });
+
+    it('refuses edits over the limits, for a prospect of another entity, and with a malformed id', async () => {
+      const id = await make('081234567890');
+      const ok = { fullName: 'Calon Satu', city: 'Bogor', capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', startPlan: 'UNDECIDED', source: 'OTHER' } as const;
+      for (const bad of [{ fullName: 'x'.repeat(121) }, { fullName: 'a' }, { city: 'x'.repeat(81) }, { province: 'x'.repeat(81) }, { occupation: 'x'.repeat(81) }, { packageInterest: 'x'.repeat(61) }]) {
+        expect(await updateDetails(ctx(), id, { ...ok, ...bad })).toEqual({ ok: false, error: 'INVALID' });
+      }
+      expect(await updateDetails(ctx({ legalEntityIds: [B] }), id, ok)).toEqual({ ok: false, error: 'NOT_FOUND' });
+      expect(await updateDetails(ctx(), 'nope', ok)).toEqual({ ok: false, error: 'INVALID' });
+    });
+  });
+
+
+  describe('the last review items', () => {
+    const lead = { capitalRange: 'R100_250M', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' } as const; // 50
+    const same = { fullName: 'Calon Satu', city: 'Bogor', capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', startPlan: 'UNDECIDED', source: 'FORM_WARALABA' } as const;
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('scores a prospect created during a save of the settings from what that save wrote', async () => {
+      await setThresholds(ctx(), { legalEntityId: A, hotMin: 90, warmMin: 60 }); // a settings row exists: 50 is Cold
+      let release: () => void = () => undefined;
+      const open = new Promise<void>((resolve) => (release = resolve));
+      // A save in flight: it has written the new thresholds and has not committed yet.
+      const saver = withLegalEntities(db.app, [A], async (tx) => {
+        await tx.leadScoreSettings.update({ where: { legalEntityId: A }, data: { hotMin: 45, warmMin: 30 } });
+        await open;
+      });
+      await pause(300);
+      const creating = make('081234567890', lead);
+      await pause(300);
+      release();
+      await saver;
+      const id = await creating;
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).scoreLabel).toBe('HOT'); // 50 against 45 and 30
+    }, 30_000);
+
+    it('lets a purge and a rescoring of one entity run together without a deadlock', async () => {
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO prospects (id, legal_entity_id, full_name, city, source, pic_account_id, created_by, created_at, updated_at)
+         SELECT gen_random_uuid(), '${A}', 'Calon ' || g, 'Bogor', 'OTHER', '${ANNA}', '${ANNA}', CASE WHEN g % 2 = 0 THEN now() - interval '13 months' ELSE now() END, now()
+         FROM generate_series(1, 400) g`,
+      );
+      const [purged, saved] = await Promise.all([purgeExpired(db.app), setPoints(ctx(), { legalEntityId: A, points: null })]);
+      expect(saved).toEqual({ ok: true });
+      expect(purged).toBe(200);
+      expect(await count(db.superuser, 'prospects')).toBe(200);
+    }, 60_000);
+
+    it('refuses to edit the data of a LOST or onboarded prospect, and of a WON one once a draft was sent and not refused', async () => {
+      const edit = (id: string) => updateDetails(ctx(), id, { ...same, city: 'Depok' });
+      const stageOf = async (phone: string, stage: string, draft: string | null = null) => {
+        const id = await make(phone);
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = '${stage}', depot_draft_status = ${draft ? `'${draft}'` : 'NULL'} WHERE id = '${id}'`);
+        return id;
+      };
+      expect(await edit(await stageOf('081111111111', 'LOST'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('082222222222', 'ONBOARDING'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('083333333333', 'WON', 'DRAFT'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('084444444444', 'WON', 'ACTIVATED'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('085555555555', 'WON'))).toEqual({ ok: true });
+      expect(await edit(await stageOf('086666666666', 'WON', 'REJECTED'))).toEqual({ ok: true });
+      expect(await edit(await stageOf('087777777777', 'PRESENTATION'))).toEqual({ ok: true });
+    });
+
+    it('moves updated_at on the rows a rescoring rewrites, and only those', async () => {
+      const changed = await make('081111111111', lead);
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET updated_at = '2026-01-01T00:00:00Z'`);
+      const other = await make('082222222222', { ...lead, legalEntityId: B }, ctx({ legalEntityIds: [A, B] }));
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET updated_at = '2026-01-01T00:00:00Z' WHERE id = '${other}'`);
+      await setPoints(ctx({ legalEntityIds: [A, B] }), { legalEntityId: A, points: { ...structuredClone(DEFAULT_POINTS), modal: { ...DEFAULT_POINTS.modal, R100_250M: 20 } } });
+      const row = await db.superuser.prospect.findUniqueOrThrow({ where: { id: changed } });
+      expect(row.scoreValue).toBe(60);
+      expect(Math.abs(row.updatedAt.getTime() - Date.now())).toBeLessThan(60_000);
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: other } })).updatedAt).toEqual(new Date('2026-01-01T00:00:00Z'));
+    });
+  });
+
 });

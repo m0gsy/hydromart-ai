@@ -4,6 +4,7 @@ import { Link } from '@/components/ui';
 import type { Session } from '@/lib/auth/session';
 import { count, dayLabel, monthLabel, percent, rupiah, wibClock } from '@/lib/read/format';
 import { networkUsual, topBottom } from '@/lib/read/league';
+import { crmAccess } from '@/lib/crm/access';
 import { loadRingkasan, readerFor, Run } from '@/lib/read/load';
 
 import { Approvals, Frame, Kpi, leagueOf, LeagueBars, NotRanked, SECTION } from './screens';
@@ -12,7 +13,7 @@ import { Approvals, Frame, Kpi, leagueOf, LeagueBars, NotRanked, SECTION } from 
 export async function RingkasanBody({ session }: { session: Session }) {
   const { reader, webOrigin } = readerFor(session);
   const run = new Run(reader, Date.now(), session.role, '/');
-  const d = await loadRingkasan(run);
+  const [d, crm] = await Promise.all([loadRingkasan(run), crmAccess(session.token)]);
 
   const omzet = d.series['P-01'];
   // A headline built from a remembered answer would read as fresh: keep it neutral then.
@@ -29,7 +30,7 @@ export async function RingkasanBody({ session }: { session: Session }) {
   const ranked = rows.filter((r) => r.pct !== null).length;
 
   return (
-    <Frame section="Ringkasan" run={run} navLabel="Bagian">
+    <Frame section="Ringkasan" run={run} navLabel="Bagian" crm={crm.kind === 'full' || crm.kind === 'aggregate'}>
       <h1 className="type-display mt-4">
         {net === null ? `Ringkasan kemarin, ${dayLabel(d.day)}.` : `Omzet kemarin, ${dayLabel(d.day)}, ${percent(net)} dari biasanya.`}
       </h1>

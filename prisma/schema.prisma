@@ -204,6 +204,21 @@ enum CapitalRange {
   UNKNOWN
 }
 
+/// Set by Sales on the detail page (AI-13c); NOT_ASSESSED scores 0.
+enum Seriousness {
+  HIGH
+  MEDIUM
+  LOW
+  NOT_ASSESSED
+}
+
+enum Responsiveness {
+  FAST
+  SLOW
+  NONE
+  NOT_ASSESSED
+}
+
 enum LocationOwnership {
   OWNED
   RENTED
@@ -245,6 +260,8 @@ enum HistoryKind {
   DRAFT
   ONBOARDED
   CONSENT
+  ASSESSMENT
+  DETAILS
 }
 
 enum HandoverStatus {
@@ -280,6 +297,8 @@ model Prospect {
   locationOwnership   LocationOwnership @default(UNKNOWN) @map("location_ownership")
   packageInterest     String?           @map("package_interest")
   startPlan           StartPlan         @default(UNDECIDED) @map("start_plan")
+  seriousness         Seriousness       @default(NOT_ASSESSED)
+  responsiveness      Responsiveness    @default(NOT_ASSESSED)
   source              ProspectSource
   /// The hydromart account in charge, and who created the record.
   picAccountId        String            @map("pic_account_id") @db.Uuid
@@ -441,6 +460,8 @@ model LeadScoreSettings {
   legalEntityId String   @id @map("legal_entity_id") @db.Uuid
   hotMin        Int      @default(70) @map("hot_min")
   warmMin       Int      @default(40) @map("warm_min")
+  /// Points per factor option (src/lib/crm/score.ts), integers 0..20; null means the defaults.
+  points        Json?
   updatedBy     String   @map("updated_by") @db.Uuid
   updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
