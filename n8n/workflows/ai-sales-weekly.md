@@ -45,7 +45,7 @@ yang belum diisi ditulis "belum diisi", tidak pernah 0.
 ## Jadwal
 
 Setiap Senin pukul 07.00 WIB. Kalau gagal (termasuk saat ditolak, misalnya akun mesin n8n belum
-punya hak `salesReportNotify`), n8n mencoba lagi dua kali dengan jeda 5 detik; kalau masih
+punya hak `salesReportNotify`), n8n mencoba lagi sekali dengan jeda 5 detik (tiap langkah paling banyak dua kali, supaya seluruh run selesai di bawah batas 300 detik); kalau masih
 gagal, alarm workflow gagal berbunyi. Mengulang di pekan yang sama aman: web AI hanya membuat
 laporan yang belum ada dan hydromart-digital mencatat satu notifikasi per orang per laporan.
 Kedua alamat menolak pekan selain yang baru selesai.

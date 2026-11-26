@@ -108,7 +108,7 @@
         0
       ],
       "retryOnFail": true,
-      "maxTries": 3,
+      "maxTries": 2,
       "waitBetweenTries": 5000,
       "parameters": {
         "method": "POST",
@@ -145,7 +145,7 @@
         0
       ],
       "retryOnFail": true,
-      "maxTries": 3,
+      "maxTries": 2,
       "waitBetweenTries": 5000,
       "parameters": {
         "method": "POST",
