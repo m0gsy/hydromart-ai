@@ -152,7 +152,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
       if (found) return { ok: false as const, duplicateOf: found.prospectId };
       const score = scoreColumns(
         { capitalRange: input.capitalRange ?? 'UNKNOWN', locationOwnership: input.locationOwnership ?? 'UNKNOWN', seriousness: 'NOT_ASSESSED', startPlan: input.startPlan ?? 'UNDECIDED', responsiveness: 'NOT_ASSESSED' },
-        await scoreSettings(tx, entity),
+        await scoreSettings(tx, entity, true),
         at,
       );
       const p = await tx.prospect.create({
@@ -539,6 +539,10 @@ export async function updateDetails(ctx: Ctx, prospectId: string, d: Details): P
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
+    // LOST and onboarded prospects are finished. A WON one may still be corrected until a depot draft
+    // has been sent (and not refused): the draft takes its city and province.
+    if (p.stage === 'LOST' || p.stage === 'ONBOARDING') return fail('PROSPECT_CLOSED');
+    if (p.stage === 'WON' && p.depotDraftStatus !== null && p.depotDraftStatus !== 'REJECTED') return fail('PROSPECT_CLOSED');
     const changes: string[] = [];
     const text_ = (name: string, from: string | null, to: string | null) => from !== to && changes.push(`${name} diubah`);
     const pick = (name: string, table: Record<string, string>, from: string, to: string) => from !== to && changes.push(`${name}: ${table[from]} menjadi ${table[to]}`);

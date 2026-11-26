@@ -462,19 +462,24 @@ DECLARE
 BEGIN
   FOR e IN SELECT "legal_entity_id" FROM "crm_legal_entities" LOOP
     PERFORM set_config('app.legal_entity_ids', e::text, true);
-    DELETE FROM "prospects" p
-    WHERE p."legal_entity_id" = e
-      AND (
-        (p."stage" = 'LOST' AND coalesce(p."lost_at", p."updated_at") < now() - interval '12 months')
-        OR (
-          p."stage" NOT IN ('WON', 'ONBOARDING')
-          AND p."created_at" < now() - interval '12 months'
-          AND NOT EXISTS (
-            SELECT 1 FROM "prospect_phones" ph
-            WHERE ph."prospect_id" = p."id" AND ph."consent" AND ph."withdrawn_at" IS NULL
+    -- The rows are locked first, in id order: the order rescoreEntity (src/lib/crm/scoring.ts) locks
+    -- in, so a purge and a rescoring of one entity cannot deadlock.
+    DELETE FROM "prospects" WHERE "id" IN (
+      SELECT p."id" FROM "prospects" p
+      WHERE p."legal_entity_id" = e
+        AND (
+          (p."stage" = 'LOST' AND coalesce(p."lost_at", p."updated_at") < now() - interval '12 months')
+          OR (
+            p."stage" NOT IN ('WON', 'ONBOARDING')
+            AND p."created_at" < now() - interval '12 months'
+            AND NOT EXISTS (
+              SELECT 1 FROM "prospect_phones" ph
+              WHERE ph."prospect_id" = p."id" AND ph."consent" AND ph."withdrawn_at" IS NULL
+            )
           )
         )
-      );
+      ORDER BY p."id" FOR UPDATE
+    );
     GET DIAGNOSTICS n = ROW_COUNT;
     total := total + n;
   END LOOP;

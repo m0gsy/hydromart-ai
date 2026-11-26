@@ -8,7 +8,13 @@ import { computeScore, readPoints, type Points, type ScoreInput, type Thresholds
 export const DEFAULT_THRESHOLDS: Thresholds = { hotMin: 70, warmMin: 40 };
 
 /** The thresholds and points table of one legal entity: its settings row, or the defaults. */
-export async function scoreSettings(tx: Prisma.TransactionClient, legalEntityId: string): Promise<{ thresholds: Thresholds; points: Points }> {
+export async function scoreSettings(
+  tx: Prisma.TransactionClient,
+  legalEntityId: string,
+  /** A creator takes the row FOR SHARE: a save of the settings in flight finishes first, so the new prospect is scored from what it saved. */
+  share = false,
+): Promise<{ thresholds: Thresholds; points: Points }> {
+  if (share) await tx.$queryRaw`SELECT 1 FROM lead_score_settings WHERE legal_entity_id = ${legalEntityId}::uuid FOR SHARE`;
   const row = await tx.leadScoreSettings.findUnique({ where: { legalEntityId } });
   return {
     thresholds: row ? { hotMin: row.hotMin, warmMin: row.warmMin } : DEFAULT_THRESHOLDS,
@@ -54,7 +60,7 @@ export async function rescoreEntity(tx: Prisma.TransactionClient, legalEntityId:
   }
   for (let i = 0; i < changed.length; i += RESCORE_BATCH) {
     const values = changed.slice(i, i + RESCORE_BATCH).map((c) => Prisma.sql`(${c.id}::uuid, ${c.value}::int, ${c.label}::"ScoreLabel", ${c.factors}::jsonb)`);
-    await tx.$executeRaw`UPDATE prospects p SET score_value = v.value, score_label = v.label, score_factors = v.factors, scored_at = ${at}::timestamptz
+    await tx.$executeRaw`UPDATE prospects p SET score_value = v.value, score_label = v.label, score_factors = v.factors, scored_at = ${at}::timestamptz, updated_at = now()
       FROM (VALUES ${Prisma.join(values)}) AS v(id, value, label, factors) WHERE p.id = v.id`;
   }
   return changed.length;

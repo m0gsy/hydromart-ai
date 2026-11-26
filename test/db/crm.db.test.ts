@@ -732,4 +732,69 @@ describeDb('the AI-13a CRM on real Postgres', () => {
     });
   });
 
+
+  describe('the last review items', () => {
+    const lead = { capitalRange: 'R100_250M', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' } as const; // 50
+    const same = { fullName: 'Calon Satu', city: 'Bogor', capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', startPlan: 'UNDECIDED', source: 'FORM_WARALABA' } as const;
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('scores a prospect created during a save of the settings from what that save wrote', async () => {
+      await setThresholds(ctx(), { legalEntityId: A, hotMin: 90, warmMin: 60 }); // a settings row exists: 50 is Cold
+      let release: () => void = () => undefined;
+      const open = new Promise<void>((resolve) => (release = resolve));
+      // A save in flight: it has written the new thresholds and has not committed yet.
+      const saver = withLegalEntities(db.app, [A], async (tx) => {
+        await tx.leadScoreSettings.update({ where: { legalEntityId: A }, data: { hotMin: 45, warmMin: 30 } });
+        await open;
+      });
+      await pause(300);
+      const creating = make('081234567890', lead);
+      await pause(300);
+      release();
+      await saver;
+      const id = await creating;
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).scoreLabel).toBe('HOT'); // 50 against 45 and 30
+    }, 30_000);
+
+    it('lets a purge and a rescoring of one entity run together without a deadlock', async () => {
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO prospects (id, legal_entity_id, full_name, city, source, pic_account_id, created_by, created_at, updated_at)
+         SELECT gen_random_uuid(), '${A}', 'Calon ' || g, 'Bogor', 'OTHER', '${ANNA}', '${ANNA}', CASE WHEN g % 2 = 0 THEN now() - interval '13 months' ELSE now() END, now()
+         FROM generate_series(1, 400) g`,
+      );
+      const [purged, saved] = await Promise.all([purgeExpired(db.app), setPoints(ctx(), { legalEntityId: A, points: null })]);
+      expect(saved).toEqual({ ok: true });
+      expect(purged).toBe(200);
+      expect(await count(db.superuser, 'prospects')).toBe(200);
+    }, 60_000);
+
+    it('refuses to edit the data of a LOST or onboarded prospect, and of a WON one once a draft was sent and not refused', async () => {
+      const edit = (id: string) => updateDetails(ctx(), id, { ...same, city: 'Depok' });
+      const stageOf = async (phone: string, stage: string, draft: string | null = null) => {
+        const id = await make(phone);
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = '${stage}', depot_draft_status = ${draft ? `'${draft}'` : 'NULL'} WHERE id = '${id}'`);
+        return id;
+      };
+      expect(await edit(await stageOf('081111111111', 'LOST'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('082222222222', 'ONBOARDING'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('083333333333', 'WON', 'DRAFT'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('084444444444', 'WON', 'ACTIVATED'))).toEqual({ ok: false, error: 'PROSPECT_CLOSED' });
+      expect(await edit(await stageOf('085555555555', 'WON'))).toEqual({ ok: true });
+      expect(await edit(await stageOf('086666666666', 'WON', 'REJECTED'))).toEqual({ ok: true });
+      expect(await edit(await stageOf('087777777777', 'PRESENTATION'))).toEqual({ ok: true });
+    });
+
+    it('moves updated_at on the rows a rescoring rewrites, and only those', async () => {
+      const changed = await make('081111111111', lead);
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET updated_at = '2026-01-01T00:00:00Z'`);
+      const other = await make('082222222222', { ...lead, legalEntityId: B }, ctx({ legalEntityIds: [A, B] }));
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET updated_at = '2026-01-01T00:00:00Z' WHERE id = '${other}'`);
+      await setPoints(ctx({ legalEntityIds: [A, B] }), { legalEntityId: A, points: { ...structuredClone(DEFAULT_POINTS), modal: { ...DEFAULT_POINTS.modal, R100_250M: 20 } } });
+      const row = await db.superuser.prospect.findUniqueOrThrow({ where: { id: changed } });
+      expect(row.scoreValue).toBe(60);
+      expect(Math.abs(row.updatedAt.getTime() - Date.now())).toBeLessThan(60_000);
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: other } })).updatedAt).toEqual(new Date('2026-01-01T00:00:00Z'));
+    });
+  });
+
 });
