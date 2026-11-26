@@ -50,6 +50,7 @@ There is no password here. A person signs in to hydromart-digital and is handed 
 | `AI_WEB_URL` | This app's origin. hydromart-digital's `AI_WEB_RETURN_URL` must be exactly this plus `/masuk/callback`. |
 | `HYDROMART_WEB_URL` | hydromart-digital's web origin (where `/ai/masuk` is). |
 | `HYDROMART_API_URL` | hydromart-digital's public API origin. |
+| `HYDROMART_MACHINE_ID`, `HYDROMART_MACHINE_SECRET` | The AI web's own read-only machine account at hydromart-digital (scope aiReadAgent), on the aiweb service only. Used only by the Keuangan scan; blank turns the scan off (it answers `skipped`, and /tim-ai/keuangan says so). The pipeline rotates the secret. |
 
 Each is an origin only, over https (http only for localhost). Over https every cookie is
 `Secure` with the `__Host-` prefix. Behind a proxy, pass the `Host` header through: the

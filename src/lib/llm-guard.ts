@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@/generated/prisma/client';
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 
 /**
  * The money and the off switch in front of every LLM call (Plan Eksekusi AI-4): a call is made
@@ -20,7 +20,11 @@ const PURPOSE = /^(ask|eval|agent:[a-z0-9-]{1,64})$/;
 /** A reason as a person writes it: required, and bounded like the column. */
 const MAX_REASON = 500;
 
-export type Refusal = 'SWITCHED_OFF' | 'NO_CAP' | 'CAPPED';
+/** The team cap: what all agents together may spend (beside the global `llm` cap, which stays). */
+export const TEAM_SCOPE = 'agent-team';
+
+/** CAPPED_AGENT: the agent's own cap, or the team's, would be passed (AI-29). */
+export type Refusal = 'SWITCHED_OFF' | 'NO_CAP' | 'CAPPED' | 'CAPPED_AGENT';
 
 export type Decision =
   | { ok: true; usedPercent: number; warn: boolean }
@@ -52,6 +56,24 @@ export function decideSpend(input: {
   return { ok: true, usedPercent, warn: usedPercent >= input.warnAtPercent };
 }
 
+/**
+ * AI-29: whether one more call stays inside an agent's own cap and the team's. A cap that is not
+ * set is not in force (the global cap above still is); one that is set holds exactly, as the
+ * global one does.
+ */
+export function decideAgentSpend(input: {
+  agentCapMicroIdr: bigint | null;
+  agentSpentMicroIdr: bigint;
+  teamCapMicroIdr: bigint | null;
+  teamSpentMicroIdr: bigint;
+  estimateMicroIdr: bigint;
+}): { ok: true } | { ok: false; refusal: 'CAPPED_AGENT' } {
+  const over = (cap: bigint | null, spent: bigint) => cap !== null && spent + input.estimateMicroIdr > cap;
+  return over(input.agentCapMicroIdr, input.agentSpentMicroIdr) || over(input.teamCapMicroIdr, input.teamSpentMicroIdr)
+    ? { ok: false, refusal: 'CAPPED_AGENT' }
+    : { ok: true };
+}
+
 export function assertPurpose(purpose: string): void {
   if (!PURPOSE.test(purpose)) throw new Error(`not an LLM purpose: ${JSON.stringify(purpose)}`);
 }
@@ -73,9 +95,9 @@ export async function isSwitchedOff(db: PrismaClient, purpose: string): Promise<
   }
 }
 
-/** Flips a switch and keeps the flip in kill_switch_events, in one transaction. */
-export async function setKillSwitch(
-  db: PrismaClient,
+/** Flips a switch and keeps the flip in kill_switch_events, inside the transaction the caller holds. */
+export async function applyKillSwitch(
+  tx: Prisma.TransactionClient,
   change: { scope: string; engaged: boolean; reason: string; changedBy: string },
 ): Promise<void> {
   if (change.scope !== 'all') assertPurpose(change.scope);
@@ -84,10 +106,16 @@ export async function setKillSwitch(
     throw new Error(`a kill switch change needs a reason of 1 to ${MAX_REASON} characters`);
   }
   const data = { engaged: change.engaged, reason, changedBy: change.changedBy, changedAt: new Date() };
-  await db.$transaction([
-    db.killSwitch.upsert({ where: { scope: change.scope }, create: { scope: change.scope, ...data }, update: data }),
-    db.killSwitchEvent.create({ data: { scope: change.scope, ...data } }),
-  ]);
+  await tx.killSwitch.upsert({ where: { scope: change.scope }, create: { scope: change.scope, ...data }, update: data });
+  await tx.killSwitchEvent.create({ data: { scope: change.scope, ...data } });
+}
+
+/** Flips a switch and keeps the flip in kill_switch_events, in one transaction. */
+export async function setKillSwitch(
+  db: PrismaClient,
+  change: { scope: string; engaged: boolean; reason: string; changedBy: string },
+): Promise<void> {
+  await db.$transaction((tx) => applyKillSwitch(tx, change));
 }
 
 /**
@@ -125,6 +153,29 @@ export async function reserveLlmSpend(
         warnAtPercent: cap?.warnAtPercent ?? 80,
       });
       if (!decision.ok) return decision;
+      if (request.purpose.startsWith('agent:')) {
+        // Same lock, same month: an agent's own spend and the whole team's (every `agent:` purpose).
+        const [agentCap, teamCap] = await Promise.all([
+          tx.agentSpendCap.findUnique({ where: { agentId: request.purpose.slice('agent:'.length) } }),
+          tx.spendCap.findUnique({ where: { scope: TEAM_SCOPE } }),
+        ]);
+        const [agent] = await tx.$queryRaw<{ spent: string }[]>`
+          SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS spent
+          FROM llm_spend
+          WHERE scope = ${LLM_SCOPE} AND month = ${month} AND purpose = ${request.purpose} AND status IN ('SETTLED', 'RESERVED')`;
+        const [team] = await tx.$queryRaw<{ spent: string }[]>`
+          SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS spent
+          FROM llm_spend
+          WHERE scope = ${LLM_SCOPE} AND month = ${month} AND purpose LIKE 'agent:%' AND status IN ('SETTLED', 'RESERVED')`;
+        const agentDecision = decideAgentSpend({
+          agentCapMicroIdr: agentCap?.monthlyCapMicroIdr ?? null,
+          agentSpentMicroIdr: BigInt(agent?.spent ?? '0'),
+          teamCapMicroIdr: teamCap?.monthlyCapMicroIdr ?? null,
+          teamSpentMicroIdr: BigInt(team?.spent ?? '0'),
+          estimateMicroIdr: request.estimateMicroIdr,
+        });
+        if (!agentDecision.ok) return agentDecision;
+      }
       const row = await tx.llmSpend.create({
         data: { scope: LLM_SCOPE, purpose: request.purpose, month, reservedMicroIdr: request.estimateMicroIdr },
       });

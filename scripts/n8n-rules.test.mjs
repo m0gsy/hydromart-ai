@@ -25,6 +25,7 @@ const CUSTOMER = 'n8n/workflows/hd-customer-reminders.json';
 const MAINT = 'n8n/workflows/hd-maintenance-due.json';
 const ACCESS = 'n8n/workflows/ai-access-request.json';
 const SALES = 'n8n/workflows/ai-sales-weekly.json';
+const FINANCE_SCAN = 'n8n/workflows/ai-finance-scan.json';
 const named = (input, file, name) => wf(input, file).nodes.find((n) => n.name === name);
 const wf = (input, file) => input.workflows.find((w) => w.file === file).json;
 const node = (input, file, type) => wf(input, file).nodes.find((n) => n.type === type);
@@ -93,6 +94,7 @@ describe('each rule bites', () => {
     ['an origin trick', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.url = 'https://api.hydromart-digital.com.evil.example/x'), 'may only call'],
     ['a timeout above 30 s on an ordinary node', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.timeout = 31_000), 'at most 30000'],
     ['a long timeout on another node of the sales report workflow', (i) => (named(i, SALES, 'Minta hydromart memberi tahu pembaca laporan').parameters.options.timeout = 31_000), 'at most 30000'],
+    ['the finance scan node past 120 s', (i) => (named(i, FINANCE_SCAN, 'Pindai di web AI').parameters.options.timeout = 121_000), 'at most 30000'],
     ['the long node past 120 s', (i) => (named(i, SALES, 'Hitung laporan di web AI').parameters.options.timeout = 121_000), 'at most 30000'],
     ['no timeout', (i) => delete node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.timeout, 'options.timeout'],
     ['following redirects', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.redirect = {}), 'must not follow redirects'],
