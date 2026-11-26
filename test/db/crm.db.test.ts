@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+vi.mock('@/lib/alarm', () => ({ sendAlarm: vi.fn(async () => false) }));
+import { sendAlarm } from '@/lib/alarm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { purgeExpired } from '@/lib/crm/purge';
@@ -910,6 +912,23 @@ describeDb('the AI-13a CRM on real Postgres', () => {
         expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).toMatchObject({ stage: 'WON', depotDraftStatus: 'ACTIVATED', onboardedDepotId: DEPOT, onboardedDepotCode: 'HM-014' });
       });
 
+      it('answers ALREADY_ONBOARDED, and alarms with ids only, when the depot already marks another calon mitra', async () => {
+        const holder = await ready();
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = 'ONBOARDING', onboarded_depot_id = '${DEPOT}', onboarded_depot_code = 'HM-014' WHERE id = '${holder}'`);
+        const other = await make('085555555555', { province: 'Jawa Barat', phones: [{ number: '085555555555', consent: { source: 'SALES', version: '2026-11-23' } }] });
+        await recordProspectus(ctx(), other, { handedOn: '2026-12-01', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-2' });
+        for (const item of ['KTP_NPWP', 'LOCATION_PROOF', 'CAPITAL_DEPOSIT', 'FIELD_SURVEY'] as const) await setChecklistItem(ctx(), other, item, 'VERIFIED');
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = 'WON', agreement_signed_on = '2026-12-20' WHERE id = '${other}'`);
+        vi.mocked(sendAlarm).mockClear();
+        expect(await send(other, reply(409, { code: 'ALREADY_ONBOARDED', depotId: DEPOT, depotCode: 'HM-014' }))).toEqual({ ok: false, error: 'ALREADY_ONBOARDED' });
+        expect(sendAlarm).toHaveBeenCalledTimes(1);
+        const text = String(vi.mocked(sendAlarm).mock.calls[0]?.[0]);
+        expect(text).toContain(DEPOT);
+        expect(text).toContain(other);
+        expect(text).not.toContain('Calon Satu');
+        expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: other } })).toMatchObject({ stage: 'WON', onboardedDepotId: null, depotDraftStatus: null });
+      });
+
       it('writes nothing for a replay: the same draft id while it is DRAFT', async () => {
         const id = await ready();
         expect(await send(id, reply(201, { draftId: DRAFT, status: 'DRAFT', createdAt: AT }))).toEqual({ ok: true, draftId: DRAFT });
@@ -931,8 +950,12 @@ describeDb('the AI-13a CRM on real Postgres', () => {
 
       it('calls hydromart for nothing while something is missing, and for a prospect of another entity', async () => {
         const f = reply(201, { draftId: DRAFT });
-        const open = await make('081234567890');
+        // A calon mitra with a province and a consented number, still NEW: not ready, for the other reasons.
+        const open = await make('089999999999', { province: 'Jawa Barat', phones: [{ number: '089999999999', consent: { source: 'SALES', version: '2026-11-23' } }] });
         expect(await send(open, f)).toEqual({ ok: false, error: 'DRAFT_NOT_READY' });
+        // Without a province or without a consented number, the answer names that.
+        expect(await send(await make('088888888888', { phones: [{ number: '088888888888', consent: { source: 'SALES', version: '2026-11-23' } }] }), f)).toEqual({ ok: false, error: 'PROVINCE_REQUIRED' });
+        expect(await send(await make('087777777777', { province: 'Jawa Barat' }), f)).toEqual({ ok: false, error: 'NO_CONSENTED_PHONE' });
         const id = await ready();
         await db.superuser.$executeRawUnsafe(`UPDATE prospects SET province = NULL WHERE id = '${id}'`);
         expect(await send(id, f)).toEqual({ ok: false, error: 'PROVINCE_REQUIRED' });
@@ -972,7 +995,7 @@ describeDb('the AI-13a CRM on real Postgres', () => {
 
     it('imports each application once, with the stage, the range (never the amount), the consent and the importer as PIC', async () => {
       const counts = await importLegacy(ctx(), A, apps);
-      expect(counts).toEqual({ total: 4, imported: 3, alreadyImported: 0, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0 });
+      expect(counts).toEqual({ total: 4, imported: 3, alreadyImported: 0, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0, expiredNoConsent: 0 });
       const rows = await db.superuser.prospect.findMany({ where: { source: 'LEGACY_APPLICATION' }, include: { phones: true, history: true }, orderBy: { fullName: 'asc' } });
       expect(rows.map((r) => [r.fullName, r.stage, r.capitalRange, r.legacyApplicationId, r.picAccountId, r.createdBy])).toEqual([
         ['Pelamar 1', 'NEW', 'R250_500M', ID(1), ANNA, ANNA],
@@ -984,7 +1007,7 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(three!.phones.map((p) => [p.consent, p.consentSource])).toEqual([[false, null]]);
       expect(one!.formConsentVersion).toBe('2026-11-23');
       // QUALIFIED has its STAGE row with the note, NEW only its creation row.
-      expect(two!.history.filter((h) => h.kind === 'STAGE').map((h) => [h.fromValue, h.toValue, h.note]).sort()).toEqual([[null, 'NEW', null], ['NEW', 'QUALIFIED', 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada']].sort());
+      expect(two!.history.filter((h) => h.kind === 'STAGE').map((h) => [h.fromValue, h.toValue, h.note]).sort()).toEqual([[null, 'NEW', 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada'], ['NEW', 'QUALIFIED', 'impor lamaran lama']].sort());
       expect(one!.history.filter((h) => h.kind === 'STAGE').map((h) => h.toValue)).toEqual(['NEW']);
       // The amount is nowhere in the row.
       expect(JSON.stringify(rows)).not.toContain('300000000');
@@ -993,16 +1016,16 @@ describeDb('the AI-13a CRM on real Postgres', () => {
 
     it('is idempotent: a second run, and a run with one new application, import only what is new', async () => {
       await importLegacy(ctx(), A, apps);
-      expect(await importLegacy(ctx(), A, apps)).toEqual({ total: 4, imported: 0, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0 });
-      expect(await importLegacy(ctx(), A, [...apps, app(5)])).toEqual({ total: 5, imported: 1, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0 });
+      expect(await importLegacy(ctx(), A, apps)).toEqual({ total: 4, imported: 0, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0, expiredNoConsent: 0 });
+      expect(await importLegacy(ctx(), A, [...apps, app(5)])).toEqual({ total: 5, imported: 1, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0, remaining: 0, expiredNoConsent: 0 });
       expect(await count(db.superuser, 'prospects')).toBe(4);
-      expect(await previewLegacy(ctx(), [...apps, app(6)])).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, importable: 1 });
+      expect(await previewLegacy(ctx(), [...apps, app(6)])).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, expiredNoConsent: 0, importable: 1 });
     });
 
     it('counts a phone number the CRM already holds, and an application it cannot read, without stopping', async () => {
       await make('0812-0000-0010'); // the phone of application 1
       const counts = await importLegacy(ctx(), A, [app(1), app(2, { applicantName: 'x' }), app(3, { applicantPhoneE164: '+6521234567' })]);
-      expect(counts).toEqual({ total: 3, imported: 0, alreadyImported: 0, noPhone: 1, duplicatePhone: 1, invalid: 1, failed: 0, remaining: 0 });
+      expect(counts).toEqual({ total: 3, imported: 0, alreadyImported: 0, noPhone: 1, duplicatePhone: 1, invalid: 1, failed: 0, remaining: 0, expiredNoConsent: 0 });
     });
 
     it('counts the preview and the run the same way, on real rows', async () => {
@@ -1011,34 +1034,52 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       const preview = await previewLegacy(ctx(), mixed);
       const counts = await importLegacy(ctx(), A, mixed);
       expect(counts.imported).toBe(preview.importable);
-      expect([counts.alreadyImported, counts.noPhone, counts.duplicatePhone, counts.invalid]).toEqual([preview.alreadyImported, preview.noPhone, preview.duplicatePhone, preview.invalid]);
-      expect(counts.imported + counts.alreadyImported + counts.noPhone + counts.duplicatePhone + counts.invalid + counts.failed + counts.remaining).toBe(preview.total);
+      expect([counts.alreadyImported, counts.noPhone, counts.duplicatePhone, counts.invalid, counts.expiredNoConsent]).toEqual([preview.alreadyImported, preview.noPhone, preview.duplicatePhone, preview.invalid, preview.expiredNoConsent]);
+      expect(counts.imported + counts.alreadyImported + counts.noPhone + counts.duplicatePhone + counts.invalid + counts.expiredNoConsent + counts.failed + counts.remaining).toBe(preview.total);
     });
 
-    it('starts the record on the day of the application, keeps the original channel, and purges an old lead with no consent on the next sweep', async () => {
+    it('starts the record on the day of the application, and purges a lead with no consent once it is 12 months old', async () => {
       const old = new Date(Date.now() - 14 * 31 * 86_400_000).toISOString();
-      const recent = new Date(Date.now() - 31 * 86_400_000).toISOString();
+      const nearlyAYear = new Date(Date.now() - 11 * 31 * 86_400_000).toISOString();
       const counts = await importLegacy(ctx({ now: new Date() }), A, [
-        app(1, { submittedAt: old, privacyConsentVersion: null, firstSource: 'Instagram', proposedName: 'Depot Sehat Bogor' }), // no consent, over 12 months: purged
-        app(2, { submittedAt: old }), // consented: kept
-        app(3, { submittedAt: recent, privacyConsentVersion: null }), // no consent, recent: kept
+        app(1, { submittedAt: old, privacyConsentVersion: '2026-11-23', proposedName: 'Depot Sehat Bogor' }), // consented: kept whatever its age
+        app(2, { submittedAt: nearlyAYear, privacyConsentVersion: null }), // no consent, under 12 months: imported
+        app(3, { submittedAt: old, privacyConsentVersion: null }), // no consent, over 12 months: not imported
       ]);
-      expect(counts.imported).toBe(3);
-      const first = await db.superuser.prospect.findFirstOrThrow({ where: { legacyApplicationId: ID(1) }, include: { history: true } });
+      expect(counts).toMatchObject({ imported: 2, expiredNoConsent: 1, total: 3 });
+      const first = await db.superuser.prospect.findFirstOrThrow({ where: { legacyApplicationId: ID(1) } });
       expect(first.createdAt).toEqual(new Date(old));
       expect(first.proposedDepotName).toBe('Depot Sehat Bogor');
-      const note = first.history.find((h) => h.kind === 'STAGE' && h.toValue === 'NEW')?.note;
-      expect(note ?? null).toBeNull(); // the NEW row has none; a PENDING application stays NEW
+      expect(await db.superuser.prospect.count({ where: { legacyApplicationId: ID(3) } })).toBe(0);
+      // The no-consent one turns 12 months old: the next sweep takes it, and only it.
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET created_at = now() - interval '13 months' WHERE legacy_application_id = '${ID(2)}'`);
       expect(await purgeExpired(db.app)).toBe(1);
-      expect((await db.superuser.prospect.findMany({ select: { legacyApplicationId: true } })).map((r) => r.legacyApplicationId).sort()).toEqual([ID(2), ID(3)]);
+      expect((await db.superuser.prospect.findMany({ select: { legacyApplicationId: true } })).map((r) => r.legacyApplicationId)).toEqual([ID(1)]);
     });
 
-    it('writes the original channel and the proposed name into the STAGE note of a qualified application', async () => {
-      await importLegacy(ctx(), A, [app(2, { stage: 'SURVEY', firstSource: 'Instagram', proposedName: 'Depot Sehat Bogor' }), app(3, { stage: 'SURVEY' })]);
-      const notes = await db.superuser.prospectHistory.findMany({ where: { kind: 'STAGE', toValue: 'QUALIFIED' } });
-      expect(notes.map((n) => n.note).sort()).toEqual(['impor lamaran lama; sumber awal: Instagram; usulan nama depot: Depot Sehat Bogor', 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada'].sort());
+    it('puts the original channel and the proposed name on the creation row, for a new lead as for a qualified one', async () => {
+      await importLegacy(ctx(), A, [
+        app(1, { firstSource: 'Instagram', proposedName: 'Depot Sehat Bogor' }), // PENDING: stays NEW
+        app(2, { stage: 'SURVEY', firstSource: 'Instagram', proposedName: 'Depot Sehat Bogor' }),
+        app(3, { stage: 'SURVEY' }),
+      ]);
+      const long = 'impor lamaran lama; sumber awal: Instagram; usulan nama depot: Depot Sehat Bogor';
+      const rows = async (n: number) => (await db.superuser.prospectHistory.findMany({ where: { kind: 'STAGE', prospect: { legacyApplicationId: ID(n) } } })).map((r) => [r.fromValue, r.toValue, r.note]).sort();
+      expect(await rows(1)).toEqual([[null, 'NEW', long]]);
+      expect(await rows(2)).toEqual([[null, 'NEW', long], ['NEW', 'QUALIFIED', 'impor lamaran lama']].sort());
+      expect(await rows(3)).toEqual([[null, 'NEW', 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada'], ['NEW', 'QUALIFIED', 'impor lamaran lama']].sort());
     });
 
+    it('keeps an application over 12 months old with no consent out of the import, and says so in the preview', async () => {
+      const old = new Date(Date.now() - 14 * 31 * 86_400_000).toISOString();
+      const apps = [app(1), app(2, { submittedAt: old, privacyConsentVersion: null }), app(3, { submittedAt: old })];
+      const preview = await previewLegacy(ctx({ now: new Date() }), apps);
+      expect(preview).toMatchObject({ total: 3, expiredNoConsent: 1, importable: 2 });
+      const counts = await importLegacy(ctx({ now: new Date() }), A, apps);
+      expect(counts.imported).toBe(preview.importable);
+      expect(counts.expiredNoConsent).toBe(1);
+      expect(await count(db.superuser, 'prospects')).toBe(2);
+    });
     it('imports into the chosen entity only, as the caller\'s PIC', async () => {
       await importLegacy(ctx({ legalEntityIds: [A, B] }), B, [app(1)]);
       const row = await db.superuser.prospect.findFirstOrThrow({ where: { legacyApplicationId: ID(1) } });

@@ -38,7 +38,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
   const dry = access.settings && one(q.impor) === '1' ? await fetchLegacy(session.token) : null;
   const preview = dry?.kind === 'ok' ? await previewLegacy({ db: prisma, legalEntityIds: ids }, dry.apps) : null;
   const num = (key: string) => (/^[0-9]{1,6}$/.test(one(q[key]) ?? '') ? Number(one(q[key])) : null);
-  const done = one(q.ok) === 'import' && num('n') !== null ? { t: num('t') ?? 0, n: num('n') ?? 0, a: num('a') ?? 0, p: num('p') ?? 0, d: num('d') ?? 0, x: num('x') ?? 0, r: num('r') ?? 0, z: num('z') ?? 0 } : null;
+  const done = one(q.ok) === 'import' && num('n') !== null ? { t: num('t') ?? 0, n: num('n') ?? 0, a: num('a') ?? 0, p: num('p') ?? 0, d: num('d') ?? 0, x: num('x') ?? 0, e: num('e') ?? 0, r: num('r') ?? 0, z: num('z') ?? 0 } : null;
   const settings = await Promise.all(access.legalEntities.map(async (e) => [e, await getScoreSettings({ db: prisma, legalEntityIds: ids }, e.id)] as const));
   return (
     <CrmFrame access={access}>
@@ -121,7 +121,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
           </p>
           {done ? (
             <p role="status" className="mt-3 rounded-hm border border-rule p-3">
-              Hasil impor dari {done.t} lamaran: {done.n} dibuat, {done.a} sudah ada, {done.p} tanpa nomor yang bisa dipakai, {done.d} nomornya sudah tercatat, {done.x} datanya kurang atau gagal.
+              Hasil impor dari {done.t} lamaran: {done.n} dibuat, {done.a} sudah ada, {done.p} tanpa nomor yang bisa dipakai, {done.d} nomornya sudah tercatat, {done.x} datanya kurang atau gagal, {done.e} lebih dari 12 bulan tanpa persetujuan (tidak diimpor).
               {done.r > 0 ? ` Masih tersisa ${done.r} lamaran: tekan Periksa lamaran lama, lalu impor lagi.` : ''}
               {done.z > 0 ? ` ${done.z} entri dari hydromart tidak bisa dibaca dan dilewati.` : ''}
             </p>
@@ -147,6 +147,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
                 <li>{preview.noPhone} tanpa nomor yang bisa dipakai</li>
                 <li>{preview.duplicatePhone} nomornya sudah tercatat</li>
                 <li>{preview.invalid} datanya kurang</li>
+                <li>{preview.expiredNoConsent} Lebih dari 12 bulan tanpa persetujuan: tidak diimpor, ikut dihapus dari hydromart</li>
               </ul>
               {dry?.kind === 'ok' && dry.truncated ? <p className="mt-2">Lebih dari 2000 lamaran terbuka; impor bertahap.</p> : null}
               {preview.importable > IMPORT_CAP ? <p className="mt-2">Satu kali impor paling banyak {IMPORT_CAP} lamaran; sisanya diimpor pada putaran berikutnya.</p> : null}

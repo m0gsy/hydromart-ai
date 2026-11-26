@@ -1,5 +1,6 @@
 // AI-13d: "Buat draft depot di hydromart". The call goes out of the database transaction (never
 // hold a transaction open over a network call); what hydromart answered is stored in a second one.
+import { sendAlarm } from '@/lib/alarm';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 
 import { buildDraftBody, draftBlockers, sendDraft, validDepotName, type DraftSource } from './draft';
@@ -36,7 +37,8 @@ export async function createDraft(
   if (sent.kind === 'forbidden') return fail('FORBIDDEN');
   if (sent.kind === 'busy') return fail('DRAFT_BUSY');
 
-  return withLegalEntities(ctx.db, ctx.legalEntityIds, async (tx) => {
+  const store = () => {
+    return withLegalEntities(ctx.db, ctx.legalEntityIds, async (tx) => {
     await tx.$queryRaw`SELECT 1 FROM prospects WHERE id = ${p.id}::uuid FOR UPDATE`;
     // hydromart answers a replay of the same draft with 200 and the same id: there is nothing new to keep.
     const now = await tx.prospect.findUnique({ where: { id: p.id }, select: { depotDraftId: true, depotDraftStatus: true } });
@@ -55,4 +57,16 @@ export async function createDraft(
     });
     return { ok: true as const, draftId: sent.draftId };
   });
+  };
+
+  try {
+    return await store();
+  } catch (error) {
+    // The unique index on onboarded_depot_id: hydromart says this depot is active, and another calon mitra already holds it.
+    if (sent.kind === 'already-onboarded' && (error as { code?: string })?.code === 'P2002') {
+      await sendAlarm(`crm: depot ${sent.depotId ?? 'unknown'} is already marked on another calon mitra (draft of prospect ${p.id}); check by hand`);
+      return fail('ALREADY_ONBOARDED');
+    }
+    throw error;
+  }
 }

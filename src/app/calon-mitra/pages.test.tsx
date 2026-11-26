@@ -342,8 +342,8 @@ describe('the legacy import on the settings page', () => {
   });
   it('shows the result of a run as numbers, and nothing else from the query', async () => {
     access.mockResolvedValue(settingsAccess);
-    const text = await show(SetelanPage({ searchParams: q({ ok: 'import', t: '9', n: '3', a: '1', p: '2', d: '0', x: '<b>9</b>', r: '3', z: '1' }) }));
-    expect(text).toContain('Hasil impor dari 9 lamaran: 3 dibuat, 1 sudah ada, 2 tanpa nomor yang bisa dipakai, 0 nomornya sudah tercatat, 0 datanya kurang atau gagal.');
+    const text = await show(SetelanPage({ searchParams: q({ ok: 'import', t: '9', n: '3', a: '1', p: '2', d: '0', x: '<b>9</b>', e: '2', r: '3', z: '1' }) }));
+    expect(text).toContain('Hasil impor dari 9 lamaran: 3 dibuat, 1 sudah ada, 2 tanpa nomor yang bisa dipakai, 0 nomornya sudah tercatat, 0 datanya kurang atau gagal, 2 lebih dari 12 bulan tanpa persetujuan (tidak diimpor).');
     expect(text).toContain('Masih tersisa 3 lamaran');
     expect(text).toContain('1 entri dari hydromart tidak bisa dibaca');
     expect(document.body.innerHTML).not.toContain('<b>');

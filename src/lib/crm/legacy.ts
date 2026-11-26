@@ -100,16 +100,19 @@ export const stageOf = (s: LegacyStage): Extract<ProspectStage, 'NEW' | 'QUALIFI
 export const IMPORT_CAP = 200;
 
 /** What an application is to an import: exactly one of these, by the rules of the import itself. */
-export type Buckets = { alreadyImported: number; noPhone: number; invalid: number; duplicatePhone: number; importable: number };
+export type Buckets = { alreadyImported: number; noPhone: number; invalid: number; expiredNoConsent: number; duplicatePhone: number; importable: number };
 
 /**
  * Sorts the applications by the import's own rules, in its own order, so a preview and a run agree:
  * already imported; no usable phone (none, or one that is not an Indonesian mobile number);
- * data the CRM would refuse (a name under 2 characters or no city); a phone already held, in the
+ * data the CRM would refuse (a name under 2 characters or no city); no consent and over 12 months old
+ * (D8); a phone already held, in the
  * CRM or by an earlier application of the same list; otherwise importable.
  */
-export function classifyLegacy(apps: LegacyApp[], imported: ReadonlySet<string>, heldPhones: ReadonlySet<string>): { buckets: Buckets; importable: LegacyApp[] } {
-  const buckets: Buckets = { alreadyImported: 0, noPhone: 0, invalid: 0, duplicatePhone: 0, importable: 0 };
+export function classifyLegacy(apps: LegacyApp[], imported: ReadonlySet<string>, heldPhones: ReadonlySet<string>, now: Date): { buckets: Buckets; importable: LegacyApp[] } {
+  const buckets: Buckets = { alreadyImported: 0, noPhone: 0, invalid: 0, expiredNoConsent: 0, duplicatePhone: 0, importable: 0 };
+  const cutoff = new Date(now);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - 12);
   const importable: LegacyApp[] = [];
   const taken = new Set(heldPhones);
   for (const a of apps) {
@@ -117,6 +120,9 @@ export function classifyLegacy(apps: LegacyApp[], imported: ReadonlySet<string>,
     if (imported.has(a.id)) buckets.alreadyImported += 1;
     else if (phone === null) buckets.noPhone += 1;
     else if (a.applicantName.trim().length < 2 || a.city.trim().length < 1) buckets.invalid += 1;
+    // D8: data held without consent is kept 12 months at most, counted from the application; an older
+    // one would be purged at once, so it is not imported (and goes with the hydromart copies later).
+    else if (a.privacyConsentVersion === null && Date.parse(a.submittedAt) < cutoff.getTime()) buckets.expiredNoConsent += 1;
     else if (taken.has(phone)) buckets.duplicatePhone += 1;
     else {
       taken.add(phone);
@@ -145,17 +151,17 @@ async function known(ctx: Scope, apps: LegacyApp[]): Promise<{ imported: Set<str
 }
 
 /** The dry run: how many applications there are per stage, and what an import would do with each. */
-export async function previewLegacy(ctx: Scope, apps: LegacyApp[]): Promise<Preview> {
+export async function previewLegacy(ctx: Scope & { now?: Date }, apps: LegacyApp[]): Promise<Preview> {
   const { imported, phones } = await known(ctx, apps);
   const byStage: Record<LegacyStage, number> = { PENDING: 0, DOC_VERIFICATION: 0, SURVEY: 0 };
   for (const a of apps) byStage[a.stage] += 1;
-  return { total: apps.length, byStage, ...classifyLegacy(apps, imported, phones).buckets };
+  return { total: apps.length, byStage, ...classifyLegacy(apps, imported, phones, ctx.now ?? new Date()).buckets };
 }
 
 /** The same buckets as the preview, plus what happened to the importable ones; the numbers add up to `total`. */
 export type ImportCounts = Omit<Buckets, 'importable'> & { total: number; imported: number; failed: number; remaining: number };
 
-/** The note of the STAGE row of an imported calon mitra: where it came from, as hydromart had it. */
+/** The note of the creation row of an imported calon mitra (whatever its stage): where it came from, as hydromart had it. */
 const cut = (v: string | null) => (v && v.trim() ? v.trim().slice(0, 100) : 'tidak ada');
 export const importNote = (a: Pick<LegacyApp, 'firstSource' | 'proposedName'>) => `impor lamaran lama; sumber awal: ${cut(a.firstSource)}; usulan nama depot: ${cut(a.proposedName)}`;
 
@@ -170,9 +176,9 @@ export const importNote = (a: Pick<LegacyApp, 'firstSource' | 'proposedName'>) =
  */
 export async function importLegacy(ctx: Ctx, legalEntityId: string, apps: LegacyApp[]): Promise<ImportCounts> {
   const { imported, phones } = await known(ctx, apps);
-  const { buckets, importable } = classifyLegacy(apps, imported, phones);
-  const counts: ImportCounts = { total: apps.length, imported: 0, failed: 0, remaining: Math.max(0, importable.length - IMPORT_CAP), alreadyImported: buckets.alreadyImported, noPhone: buckets.noPhone, invalid: buckets.invalid, duplicatePhone: buckets.duplicatePhone };
   const now = ctx.now ?? new Date();
+  const { buckets, importable } = classifyLegacy(apps, imported, phones, now);
+  const counts: ImportCounts = { total: apps.length, imported: 0, failed: 0, remaining: Math.max(0, importable.length - IMPORT_CAP), alreadyImported: buckets.alreadyImported, noPhone: buckets.noPhone, invalid: buckets.invalid, expiredNoConsent: buckets.expiredNoConsent, duplicatePhone: buckets.duplicatePhone };
   for (const a of importable.slice(0, IMPORT_CAP)) {
     const version = a.privacyConsentVersion;
     const proposed = a.proposedName?.trim() ?? '';
@@ -191,7 +197,8 @@ export async function importLegacy(ctx: Ctx, legalEntityId: string, apps: Legacy
         // Never later than now: a clock that is ahead at hydromart must not date a record in the future.
         createdAt: new Date(Math.min(Date.parse(a.submittedAt), now.getTime())),
         initialStage: stageOf(a.stage),
-        stageNote: importNote(a),
+        createNote: importNote(a),
+        stageNote: 'impor lamaran lama',
         proposedDepotName: proposed.length >= 3 && proposed.length <= 80 ? proposed : undefined,
       });
       if (r.ok) counts.imported += 1;

@@ -25,17 +25,26 @@ export function isDataException(error: unknown, depth = 0): boolean {
 /**
  * A failing handler is retried by the producer, so the same event would alarm on every retry. One
  * alarm per event id per hour. The map lives in this process only (a restart forgets it, which at
- * worst repeats one alarm) and is pruned when it grows past 1,000 ids.
+ * worst repeats one alarm, and each instance of a scaled-out app keeps its own, so the ceiling is one
+ * alarm per event per hour per instance). Past RETRY_ALARM_MAX ids the expired entries go, and then the
+ * oldest, so it can never grow without bound.
  */
 const RETRY_ALARM_SECONDS = 3600;
+const RETRY_ALARM_MAX = 5000;
 const retryAlarms = new Map<string, number>();
+/** For tests: how many event ids the alarm map holds. */
+export const retryAlarmCount = () => retryAlarms.size;
 export function forgetRetryAlarms() {
   retryAlarms.clear();
 }
-function dueRetryAlarm(eventId: string, nowSeconds: number): boolean {
+export function dueRetryAlarm(eventId: string, nowSeconds: number): boolean {
   const last = retryAlarms.get(eventId);
   if (last !== undefined && nowSeconds - last < RETRY_ALARM_SECONDS) return false;
-  if (retryAlarms.size > 1000) for (const [id, at] of retryAlarms) if (nowSeconds - at >= RETRY_ALARM_SECONDS) retryAlarms.delete(id);
+  if (retryAlarms.size >= RETRY_ALARM_MAX) {
+    for (const [id, at] of retryAlarms) if (nowSeconds - at >= RETRY_ALARM_SECONDS) retryAlarms.delete(id);
+    // A Map keeps insertion order: the first keys are the oldest.
+    while (retryAlarms.size >= RETRY_ALARM_MAX) retryAlarms.delete(retryAlarms.keys().next().value as string);
+  }
   retryAlarms.set(eventId, nowSeconds);
   return true;
 }

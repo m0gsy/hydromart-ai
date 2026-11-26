@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OnboardResult } from '@/lib/crm/onboarded';
 import type { IngressDeps } from './ingress';
-import { forgetRetryAlarms, isDataException, receiveDelivery } from './ingress';
+import { dueRetryAlarm, forgetRetryAlarms, isDataException, receiveDelivery, retryAlarmCount } from './ingress';
 
 const SECRET = 's'.repeat(40);
 const NOW = 1_795_400_100;
@@ -56,6 +56,19 @@ const onboarded = (over: Record<string, unknown> = {}) =>
     data: { depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, legacyApplicationId: null, occurredAt: '2026-11-26T03:00:00.000Z' },
     ...over,
   });
+
+describe('the retry alarm map', () => {
+  it('never holds more than 5000 event ids, dropping the oldest, and still limits each id to once an hour', () => {
+    forgetRetryAlarms();
+    for (let i = 0; i < 6000; i += 1) expect(dueRetryAlarm(`e${i}`, 1000 + i)).toBe(true);
+    expect(retryAlarmCount()).toBeLessThanOrEqual(5000);
+    expect(retryAlarmCount()).toBeGreaterThan(4000);
+    // The newest is still remembered, the oldest was dropped (so it may alarm again: at worst one repeat).
+    expect(dueRetryAlarm('e5999', 7001)).toBe(false);
+    expect(dueRetryAlarm('e0', 7002)).toBe(true);
+    forgetRetryAlarms();
+  });
+});
 
 describe('isDataException', () => {
   it('knows SQLSTATE class 22 wherever the code sits, and nothing else', () => {

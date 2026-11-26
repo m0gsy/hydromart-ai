@@ -61,7 +61,7 @@ const LUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && LUUID.test(v);
 /**
  * A real calendar instant, not just the shape of one: the parts are read back and must name a day
- * that exists (2026-02-30 is refused) with an hour, minute and second in range and a plausible offset.
+ * that exists (2026-02-30 is refused) with an hour, minute and second in range and a plausible offset (to 15:59, which is what Postgres takes).
  * Date.parse alone would roll the 30th of February over, and Postgres would then refuse what was accepted.
  */
 export function isRealDateTime(v: string): boolean {
@@ -71,7 +71,8 @@ export function isRealDateTime(v: string): boolean {
   const day = new Date(Date.UTC(y, mo - 1, d));
   if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false;
   if (h > 23 || mi > 59 || s > 59) return false;
-  if (m[7] !== undefined && (Number(m[7]) > 23 || Number(m[8]) > 59)) return false;
+  // Postgres refuses a numeric offset beyond 15:59 either way.
+  if (m[7] !== undefined && (Number(m[7]) > 15 || Number(m[8]) > 59)) return false;
   return !Number.isNaN(Date.parse(v));
 }
 const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && isRealDateTime(v);

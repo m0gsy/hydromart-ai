@@ -55,20 +55,42 @@ describe('classifyLegacy', () => {
       app(8), // same phone as 7 within the list: a duplicate
       app(9), // held by the CRM
     ];
-    const { buckets, importable } = classifyLegacy(apps, new Set([id(2)]), new Set([app(9).applicantPhoneE164 as string]));
-    expect(buckets).toEqual({ alreadyImported: 1, noPhone: 2, invalid: 2, duplicatePhone: 2, importable: 2 });
+    const { buckets, importable } = classifyLegacy(apps, new Set([id(2)]), new Set([app(9).applicantPhoneE164 as string]), NOW);
+    expect(buckets).toEqual({ alreadyImported: 1, noPhone: 2, invalid: 2, expiredNoConsent: 0, duplicatePhone: 2, importable: 2 });
     expect(importable.map((a) => a.id)).toEqual([id(1), id(7)]);
     expect(Object.values(buckets).reduce((a, b) => a + b, 0)).toBe(apps.length);
   });
 
   it('looks at the phone only after the data: an application with both faults is counted once, as invalid', () => {
-    const { buckets } = classifyLegacy([app(1, { applicantName: 'x' })], new Set(), new Set([app(1).applicantPhoneE164 as string]));
-    expect(buckets).toEqual({ alreadyImported: 0, noPhone: 0, invalid: 1, duplicatePhone: 0, importable: 0 });
+    const { buckets } = classifyLegacy([app(1, { applicantName: 'x' })], new Set(), new Set([app(1).applicantPhoneE164 as string]), NOW);
+    expect(buckets).toEqual({ alreadyImported: 0, noPhone: 0, invalid: 1, expiredNoConsent: 0, duplicatePhone: 0, importable: 0 });
   });
 
   it('normalises a phone written another way before it compares', () => {
-    const { buckets } = classifyLegacy([app(1, { applicantPhoneE164: '0812 3456 7890' })], new Set(), new Set(['+6281234567890']));
+    const { buckets } = classifyLegacy([app(1, { applicantPhoneE164: '0812 3456 7890' })], new Set(), new Set(['+6281234567890']), NOW);
     expect(buckets.duplicatePhone).toBe(1);
+  });
+});
+
+describe('data held without consent for more than 12 months (D8)', () => {
+  const cutoff = '2025-12-30T05:00:00.000Z'; // 12 months before NOW
+  const at = (iso: string, over: Partial<LegacyApp> = {}) => classifyLegacy([app(1, { submittedAt: iso, ...over })], new Set(), new Set(), NOW).buckets;
+  it('is not imported when there is no consent and the application is older than 12 months', () => {
+    expect(at('2025-12-30T04:59:59.000Z', { privacyConsentVersion: null })).toMatchObject({ expiredNoConsent: 1, importable: 0 });
+    expect(at('2024-01-01T00:00:00.000Z', { privacyConsentVersion: null })).toMatchObject({ expiredNoConsent: 1, importable: 0 });
+  });
+  it('is imported at exactly 12 months, when younger, and whenever the applicant saw a policy version', () => {
+    expect(at(cutoff, { privacyConsentVersion: null })).toMatchObject({ expiredNoConsent: 0, importable: 1 });
+    expect(at('2026-06-01T00:00:00.000Z', { privacyConsentVersion: null })).toMatchObject({ importable: 1 });
+    expect(at('2024-01-01T00:00:00.000Z', { privacyConsentVersion: '2026-11-23' })).toMatchObject({ expiredNoConsent: 0, importable: 1 });
+  });
+  it('still sums to the total with the other buckets', async () => {
+    const apps = [app(1, { privacyConsentVersion: null, submittedAt: '2024-01-01T00:00:00.000Z' }), app(2), app(3, { applicantPhoneE164: null })];
+    const preview = await previewLegacy(fakeCtx({ imported: [], phones: [] }), apps);
+    const counts = await importLegacy(fakeCtx({ imported: [], phones: [] }), ENTITY, apps);
+    expect(preview).toMatchObject({ total: 3, expiredNoConsent: 1, noPhone: 1, importable: 1 });
+    expect(counts).toMatchObject({ total: 3, expiredNoConsent: 1, noPhone: 1, imported: 1 });
+    expect(createProspect).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -78,12 +100,12 @@ describe('preview and run reconcile', () => {
 
   it('shows each bucket, and what it counts as importable is what the run imports', async () => {
     const preview = await previewLegacy(fakeCtx(state), apps);
-    expect(preview).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, alreadyImported: 1, noPhone: 1, invalid: 1, duplicatePhone: 1, importable: 1 });
+    expect(preview).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, alreadyImported: 1, noPhone: 1, invalid: 1, expiredNoConsent: 0, duplicatePhone: 1, importable: 1 });
     const counts = await importLegacy(fakeCtx(state), ENTITY, apps);
     expect(counts.imported).toBe(preview.importable);
     expect(createProspect).toHaveBeenCalledTimes(preview.importable);
-    expect(counts).toEqual({ total: 5, imported: 1, failed: 0, remaining: 0, alreadyImported: 1, noPhone: 1, invalid: 1, duplicatePhone: 1 });
-    expect(counts.imported + counts.alreadyImported + counts.noPhone + counts.invalid + counts.duplicatePhone + counts.failed + counts.remaining).toBe(counts.total);
+    expect(counts).toEqual({ total: 5, imported: 1, failed: 0, remaining: 0, alreadyImported: 1, noPhone: 1, invalid: 1, expiredNoConsent: 0, duplicatePhone: 1 });
+    expect(counts.imported + counts.alreadyImported + counts.noPhone + counts.invalid + counts.expiredNoConsent + counts.duplicatePhone + counts.failed + counts.remaining).toBe(counts.total);
   });
 
   it('counts a failure of one without stopping the rest, and the numbers still add up', async () => {
@@ -109,12 +131,13 @@ describe('what an imported calon mitra starts from', () => {
       source: 'LEGACY_APPLICATION',
       initialStage: 'QUALIFIED',
       createdAt: new Date('2026-11-01T03:00:00.000Z'),
-      stageNote: 'impor lamaran lama; sumber awal: Instagram; usulan nama depot: Depot Sehat Bogor',
+      createNote: 'impor lamaran lama; sumber awal: Instagram; usulan nama depot: Depot Sehat Bogor',
+      stageNote: 'impor lamaran lama',
       proposedDepotName: 'Depot Sehat Bogor',
       capitalRange: 'R250_500M',
     });
     expect(second!.createdAt).toEqual(NOW);
-    expect(third).toMatchObject({ stageNote: 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada', proposedDepotName: undefined });
+    expect(third).toMatchObject({ createNote: 'impor lamaran lama; sumber awal: tidak ada; usulan nama depot: tidak ada', proposedDepotName: undefined });
     expect((third!.phones as { consent?: unknown }[])[0]!.consent).toBeUndefined();
     expect(JSON.stringify(first)).not.toContain('300000000');
   });

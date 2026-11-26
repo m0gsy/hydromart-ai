@@ -161,6 +161,12 @@ describe('depot.onboarded (handled in the app)', () => {
   ])('refuses an occurredAt that is not a real instant: %s', (occurredAt) => {
     expect(parseDelivery(body({ occurredAt }))).toMatchObject({ kind: 'ignored', unknownEvent: false });
   });
+  it.each(['+15:59', '-15:59', '+00:00', '+07:00'])('takes the offset %s, which Postgres takes', (offset) => {
+    expect(parseDelivery(body({ occurredAt: `2026-11-26T03:00:00${offset}` }))).toMatchObject({ kind: 'handled' });
+  });
+  it.each(['+16:00', '-16:00', '+23:59', '-24:00'])('refuses the offset %s, which Postgres does not take', (offset) => {
+    expect(parseDelivery(body({ occurredAt: `2026-11-26T03:00:00${offset}` }))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
   it('takes a leap day and an offset', () => {
     expect(parseDelivery(body({ occurredAt: '2028-02-29T03:00:00+07:00' }))).toMatchObject({ kind: 'handled' });
     expect(parseDelivery(body({ occurredAt: '2026-12-31T23:59:59.999Z' }))).toMatchObject({ kind: 'handled' });

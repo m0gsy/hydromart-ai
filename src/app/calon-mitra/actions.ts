@@ -318,6 +318,7 @@ export async function importLegacyAction(form: FormData): Promise<void> {
     p: String(counts.noPhone),
     d: String(counts.duplicatePhone),
     x: String(counts.invalid + counts.failed),
+    e: String(counts.expiredNoConsent),
     r: String(counts.remaining),
     z: String(read.dropped),
   });

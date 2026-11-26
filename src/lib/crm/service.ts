@@ -129,6 +129,9 @@ export type NewProspect = {
   createdAt?: Date;
   /** The depot name an applicant proposed, 3 to 80 characters: the default of the draft form. */
   proposedDepotName?: string;
+  /** The note of the creation STAGE row (null to NEW): for the import, where the application came from. */
+  createNote?: string;
+  /** The note of the STAGE row NEW to QUALIFIED, when initialStage is QUALIFIED. */
   stageNote?: string;
   formConsentVersion?: string;
   formConsentAt?: Date;
@@ -209,7 +212,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
           consentVersion: phone.consent ? text(phone.consent.version) : null,
         })),
       });
-      await history(tx, p, 'STAGE', ctx.actor, { from: null, to: 'NEW' }, at);
+      await history(tx, p, 'STAGE', ctx.actor, { from: null, to: 'NEW', note: text(input.createNote) || null }, at);
       if (input.initialStage === 'QUALIFIED') await history(tx, p, 'STAGE', ctx.actor, { from: 'NEW', to: 'QUALIFIED', note: text(input.stageNote) || null }, at);
       for (const [e164, phone] of phones) {
         if (phone.consent) await history(tx, p, 'CONSENT', ctx.actor, { from: 'NONE', to: 'GIVEN', note: e164 }, at);
