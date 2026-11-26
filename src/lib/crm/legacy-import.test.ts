@@ -78,6 +78,7 @@ describe('data held without consent for more than 12 months (D8)', () => {
   it('is not imported when there is no consent and the application is older than 12 months', () => {
     expect(at('2025-12-30T04:59:59.000Z', { privacyConsentVersion: null })).toMatchObject({ expiredNoConsent: 1, importable: 0 });
     expect(at('2024-01-01T00:00:00.000Z', { privacyConsentVersion: null })).toMatchObject({ expiredNoConsent: 1, importable: 0 });
+    expect(at('2024-01-01T00:00:00.000Z', { privacyConsentVersion: '' })).toMatchObject({ expiredNoConsent: 1, importable: 0 });
   });
   it('is imported at exactly 12 months, when younger, and whenever the applicant saw a policy version', () => {
     expect(at(cutoff, { privacyConsentVersion: null })).toMatchObject({ expiredNoConsent: 0, importable: 1 });

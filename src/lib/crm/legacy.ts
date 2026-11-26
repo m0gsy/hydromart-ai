@@ -122,7 +122,8 @@ export function classifyLegacy(apps: LegacyApp[], imported: ReadonlySet<string>,
     else if (a.applicantName.trim().length < 2 || a.city.trim().length < 1) buckets.invalid += 1;
     // D8: data held without consent is kept 12 months at most, counted from the application; an older
     // one would be purged at once, so it is not imported (and goes with the hydromart copies later).
-    else if (a.privacyConsentVersion === null && Date.parse(a.submittedAt) < cutoff.getTime()) buckets.expiredNoConsent += 1;
+    // An empty version counts as none, exactly as the import's consent logic reads it.
+    else if (!a.privacyConsentVersion && Date.parse(a.submittedAt) < cutoff.getTime()) buckets.expiredNoConsent += 1;
     else if (taken.has(phone)) buckets.duplicatePhone += 1;
     else {
       taken.add(phone);
