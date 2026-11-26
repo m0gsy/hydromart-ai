@@ -1,0 +1,92 @@
+{
+  "id": "aiweeklytarget01",
+  "name": "Usulan target mingguan",
+  "nodes": [
+    {
+      "id": "a81d5f27-6e90-4b3c-8d14-2f7b9c0e5a36",
+      "name": "Setiap Senin 06.45 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 6,
+              "triggerAtMinute": 45
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5e0c9a73-1d42-4f85-a6b8-d3e7f2c14b59",
+      "name": "Usulkan target di web AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://aiweb:3000/api/internal/n8n/ai-weekly-targets",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'ai-weekly-targets:' + $now.setZone('Asia/Jakarta').startOf('week').toFormat('yyyy-MM-dd'), weekStart: $now.setZone('Asia/Jakarta').startOf('week').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap Senin 06.45 WIB": {
+      "main": [
+        [
+          {
+            "node": "Usulkan target di web AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 120,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

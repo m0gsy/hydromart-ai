@@ -1,0 +1,147 @@
+{
+  "id": "aibriefingpagi01",
+  "name": "Briefing pagi Kepala Tim",
+  "nodes": [
+    {
+      "id": "3f6a1c2e-8b47-4d19-a5e0-7c92d4b1f063",
+      "name": "Setiap pagi 07.00 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "9d2b7e41-0c85-4f36-b1a7-e5c3f8a60d92",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "c47e0b95-2a13-4d68-9f51-1b8d6a3e7c04",
+      "name": "Susun briefing di web AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://aiweb:3000/api/internal/n8n/ai-briefing",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'ai-briefing:' + $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd'), day: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        },
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Hydromart-Token",
+              "value": "={{ $json.accessToken }}"
+            }
+          ]
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap pagi 07.00 WIB": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin": {
+      "main": [
+        [
+          {
+            "node": "Susun briefing di web AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 120,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

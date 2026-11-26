@@ -513,4 +513,159 @@ model SalesReportRun {
 
   @@unique([legalEntityId, weekStart])
   @@map("sales_report_runs")
+
+enum AgentBuild {
+  BUILT
+  NOT_BUILT
+}
+
+/// AI-29: the team of agents of the Plan. `id` is the slug of the purpose `agent:<id>`. Only the
+/// ones marked BUILT run in Tahap 2. `bossRole` is the hydromart-digital role of the human boss.
+model Agent {
+  id          String     @id
+  name        String
+  bossRole    String     @map("boss_role")
+  build       AgentBuild
+  sortOrder   Int        @map("sort_order")
+  description String
+
+  @@map("agents")
+}
+
+/// One agent's monthly cap (micro-rupiah). Enforced in reserveLlmSpend beside the global `llm`
+/// cap and the team cap (spend_caps scope `agent-team`). An agent without a row has no cap of its own.
+model AgentSpendCap {
+  agentId            String   @id @map("agent_id")
+  monthlyCapMicroIdr BigInt   @map("monthly_cap_micro_idr")
+  changedBy          String   @map("changed_by") @db.Uuid
+  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@map("agent_spend_caps")
+}
+
+/// Every change of an agent's cap, kept (append only, like kill_switch_events).
+model AgentSpendCapEvent {
+  id                 String   @id @default(uuid()) @db.Uuid
+  agentId            String   @map("agent_id")
+  monthlyCapMicroIdr BigInt   @map("monthly_cap_micro_idr")
+  changedBy          String   @map("changed_by") @db.Uuid
+  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@index([agentId, changedAt])
+  @@map("agent_spend_cap_events")
+}
+
+/// "Dikunci atasan": who stopped the agent, by role. Present while the agent is stopped by a person.
+model AgentLock {
+  agentId      String   @id @map("agent_id")
+  lockedByRole String   @map("locked_by_role")
+  lockedBy     String   @map("locked_by") @db.Uuid
+  lockedAt     DateTime @default(now()) @map("locked_at") @db.Timestamptz(3)
+
+  @@map("agent_locks")
+}
+
+/// A playbook version is immutable (a trigger holds it): a change is a new version that is a draft
+/// until aiTeamManage approves it, and the older approved one stays in force meanwhile.
+model PlaybookVersion {
+  id         String    @id @default(uuid()) @db.Uuid
+  agentId    String    @map("agent_id")
+  version    Int
+  body       String
+  createdBy  String    @map("created_by") @db.Uuid
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  approvedBy String?   @map("approved_by") @db.Uuid
+  approvedAt DateTime? @map("approved_at") @db.Timestamptz(3)
+
+  @@unique([agentId, version])
+  @@map("playbook_versions")
+}
+
+/// What an agent did, ids and counts only (the summary is checked for shape, never free text).
+model AgentWorkLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  agentId      String   @map("agent_id")
+  kind         String
+  summary      String
+  costMicroIdr BigInt   @default(0) @map("cost_micro_idr")
+  outcome      String
+  at           DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([agentId, at])
+  @@map("agent_work_logs")
+}
+
+/// Kepala Tim proposes a target per agent each Monday; aiTeamManage approves it with one click.
+model WeeklyTarget {
+  id         String    @id @default(uuid()) @db.Uuid
+  agentId    String    @map("agent_id")
+  /// WIB Monday, YYYY-MM-DD.
+  weekStart  String    @map("week_start") @db.Char(10)
+  proposal   Json
+  proposedAt DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(3)
+  approvedBy String?   @map("approved_by") @db.Uuid
+  approvedAt DateTime? @map("approved_at") @db.Timestamptz(3)
+
+  @@unique([agentId, weekStart])
+  @@map("weekly_targets")
+}
+
+/// The morning briefing of one WIB day: the sentence and the numbers it was made from.
+model Briefing {
+  day       String   @id @db.Char(10)
+  body      String
+  numbers   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("briefings")
+}
+
+enum FinanceRule {
+  REPEATED_SHORTFALL
+  LARGE_SHORTFALL
+  PAYMENT_AGE_8_PLUS
+  AGENT_SPEND_PACE
+}
+
+enum FlagStatus {
+  OPEN
+  ACKNOWLEDGED
+  DISMISSED
+}
+
+/// AI-31: a flag of the Keuangan agent. Ids and figures only; the agent never writes anywhere but
+/// here, and a person's acknowledge or dismiss is the only write to a flag.
+model FinanceFlag {
+  id        String      @id @default(uuid()) @db.Uuid
+  /// Null: the whole readable scope (the read API gives no per-depot split of these metrics yet).
+  depotId   String?     @map("depot_id") @db.Uuid
+  agentId   String?     @map("agent_id")
+  rule      FinanceRule
+  /// The days it is about, `YYYY-MM-DD..YYYY-MM-DD`, or the month `YYYY-MM`.
+  period    String
+  /// "HIGH" or "MEDIUM".
+  severity  String
+  /// Counts and rupiah, from the rule that raised it.
+  detail    Json
+  status    FlagStatus  @default(OPEN)
+  createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  actedBy   String?     @map("acted_by") @db.Uuid
+  actedAt   DateTime?   @map("acted_at") @db.Timestamptz(3)
+
+  @@index([status, createdAt])
+  @@map("finance_flags")
+}
+
+/// The thresholds of the Keuangan rules, one row (id 1), editable by aiTeamManage.
+model FinanceSettings {
+  id                 Int      @id @default(1)
+  windowDays         Int      @default(14) @map("window_days")
+  repeatDays         Int      @default(3) @map("repeat_days")
+  singleShortfallIdr Int      @default(50000) @map("single_shortfall_idr")
+  bucket8LimitIdr    Int      @default(1000000) @map("bucket8_limit_idr")
+  paceFactorPercent  Int      @default(125) @map("pace_factor_percent")
+  changedBy          String?  @map("changed_by") @db.Uuid
+  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@map("finance_settings")
 }

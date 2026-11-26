@@ -1,0 +1,189 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@/generated/prisma/client';
+import { actOnFlag, approvePlaybook, approveTarget, draftPlaybook, setAgentCap, startAgent, stopAgent, stopAll } from '@/lib/agents/control';
+import type { TeamAccess } from '@/lib/agents/rules';
+import { loadTeam } from '@/lib/agents/registry';
+import { scanFinance } from '@/lib/agents/finance/scan';
+import { makeBriefing, noticeCapsReached, proposeWeeklyTargets } from '@/lib/agents/team';
+import { isSwitchedOff, reserveLlmSpend } from '@/lib/llm-guard';
+import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
+
+// AI-29 / AI-31 on real Postgres, as the app's role: the seed, the per-agent and team caps in the
+// guard, the switches and locks, immutable playbooks, the append-only log, the notices and the scan.
+const RP = 1_000_000n;
+const ME = randomUUID();
+const who = { sub: ME, role: 'DIREKTUR' };
+const acc = (role: string, over: Partial<TeamAccess> = {}): TeamAccess => ({ read: true, manage: false, stop: false, role, ...over });
+const DIREKSI = acc('DIREKTUR', { manage: true, stop: true });
+const SUPER = acc('SUPER_ADMIN', { manage: true, stop: true });
+const HQ = acc('HEAD_OFFICE', { stop: true });
+const FINANCE = acc('FINANCE');
+const NOW = new Date('2026-11-27T01:00:00Z');
+
+describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
+  let db: FreshDatabase;
+  let app: PrismaClient;
+  beforeAll(async () => {
+    db = await freshDatabase();
+    app = db.app;
+  }, 180_000);
+  afterAll(async () => db?.drop());
+  beforeEach(async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await app.llmSpend.deleteMany();
+    await app.killSwitch.deleteMany();
+    await app.agentLock.deleteMany();
+    await app.hdEvent.deleteMany();
+    await app.financeFlag.deleteMany();
+    await app.briefing.deleteMany();
+    await app.weeklyTarget.deleteMany();
+    await app.spendCap.deleteMany({ where: { scope: 'llm' } });
+    await app.spendCap.create({ data: { scope: 'llm', monthlyCapMicroIdr: 1_000_000n * RP, changedBy: ME } });
+    await app.agentSpendCap.updateMany({ data: { monthlyCapMicroIdr: 375_000n * RP } });
+    await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
+  });
+
+  it('seeds the twelve agents of the Plan, two built, and the caps of D14', async () => {
+    const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
+    expect(agents).toHaveLength(12);
+    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan']);
+    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual([375_000n * RP, 375_000n * RP, 375_000n * RP, 375_000n * RP]);
+    expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
+  });
+
+  describe('the guard', () => {
+    const reserve = (purpose: string, idr: bigint) => reserveLlmSpend(app, { purpose, estimateMicroIdr: idr * RP, now: NOW });
+
+    it('refuses a call past the agent cap, exactly at the line, and lets another agent through', async () => {
+      expect(await reserve('agent:keuangan', 375_000n)).toMatchObject({ ok: true });
+      expect(await reserve('agent:keuangan', 1n)).toEqual({ ok: false, refusal: 'CAPPED_AGENT' });
+      expect(await reserve('agent:kepala-tim', 1n)).toMatchObject({ ok: true });
+    });
+
+    it('refuses a call past the team cap although the agent is inside its own', async () => {
+      await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 400_000n * RP } });
+      expect(await reserve('agent:keuangan', 300_000n)).toMatchObject({ ok: true });
+      expect(await reserve('agent:kepala-tim', 100_001n)).toEqual({ ok: false, refusal: 'CAPPED_AGENT' });
+    });
+
+    it('does not count Tanya AI against the team, and an agent with no cap of its own is held by the global cap only', async () => {
+      expect(await reserve('ask', 1_000_000n)).toMatchObject({ ok: true });
+      await app.llmSpend.deleteMany();
+      expect(await reserve('agent:sales-weekly', 500_000n)).toMatchObject({ ok: true });
+      expect(await reserve('agent:sales-weekly', 500_001n)).toEqual({ ok: false, refusal: 'CAPPED' });
+    });
+  });
+
+  describe('the switches', () => {
+    it('stops one agent through its own switch, with a lock, a log line and a notice, and starts it again', async () => {
+      expect(await stopAgent(app, who, DIREKSI, 'keuangan', 'periksa dulu')).toEqual({ ok: true, done: 'STOPPED' });
+      expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(true);
+      expect(await isSwitchedOff(app, 'agent:kepala-tim')).toBe(false);
+      expect(await app.agentLock.findUnique({ where: { agentId: 'keuangan' } })).toMatchObject({ lockedByRole: 'DIREKTUR', lockedBy: ME });
+      expect(await app.killSwitchEvent.count({ where: { scope: 'agent:keuangan' } })).toBe(1);
+      expect(await app.hdEvent.findMany()).toMatchObject([{ event: 'ai.agent_notice', data: { kind: 'STOPPED', agentId: 'keuangan' } }]);
+      expect(await startAgent(app, who, DIREKSI, 'keuangan', 'sudah dicek')).toEqual({ ok: true, done: 'STARTED' });
+      expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(false);
+      expect(await app.agentLock.count()).toBe(0);
+    });
+
+    it('needs a reason, and refuses a role that may not stop', async () => {
+      expect(await stopAgent(app, who, DIREKSI, 'keuangan', '  ')).toEqual({ ok: false, error: 'REASON_REQUIRED' });
+      expect(await stopAgent(app, who, acc('MARKETING'), 'keuangan', 'x')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      expect(await stopAgent(app, who, DIREKSI, 'tidak-ada', 'x')).toEqual({ ok: false, error: 'NO_AGENT' });
+    });
+
+    it('lets HQ stop but not start, and a boss lock be undone only by the boss or Direksi', async () => {
+      expect(await stopAgent(app, who, HQ, 'keuangan', 'darurat')).toMatchObject({ ok: true });
+      expect(await startAgent(app, who, HQ, 'keuangan', 'x')).toMatchObject({ ok: false });
+      expect(await startAgent(app, who, SUPER, 'keuangan', 'aman')).toMatchObject({ ok: true });
+      expect(await stopAgent(app, who, FINANCE, 'keuangan', 'ada selisih')).toMatchObject({ ok: true });
+      expect(await startAgent(app, who, SUPER, 'keuangan', 'x')).toEqual({ ok: false, error: 'LOCKED' });
+      expect(await startAgent(app, who, DIREKSI, 'keuangan', 'sudah beres')).toMatchObject({ ok: true });
+    });
+
+    it('stops every agent on its own switch and leaves scope all, so Tanya AI keeps running', async () => {
+      expect(await stopAll(app, who, DIREKSI, 'darurat')).toEqual({ ok: true, done: 'STOPPED_ALL' });
+      expect(await app.killSwitch.count({ where: { scope: 'all' } })).toBe(0);
+      expect(await app.killSwitch.count({ where: { engaged: true, scope: { startsWith: 'agent:' } } })).toBe(12);
+      expect(await isSwitchedOff(app, 'ask')).toBe(false);
+      expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(true);
+      expect(await app.hdEvent.findMany()).toMatchObject([{ data: { kind: 'STOPPED_ALL' } }]);
+      expect((await loadTeam(app, NOW, {})).rows.filter((r) => r.chip === 'DIHENTIKAN')).toHaveLength(2);
+    });
+  });
+
+  describe('caps, playbooks, targets and the log', () => {
+    it('changes a cap only for a manager, keeps the change, and keeps an agent under the team cap', async () => {
+      expect(await setAgentCap(app, who, HQ, 'keuangan', '100000')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      expect(await setAgentCap(app, who, DIREKSI, 'keuangan', '2000000')).toEqual({ ok: false, error: 'CAP_OVER_TEAM' });
+      expect(await setAgentCap(app, who, DIREKSI, 'keuangan', '100000')).toEqual({ ok: true, done: 'CAP_SET' });
+      expect((await app.agentSpendCap.findUnique({ where: { agentId: 'keuangan' } }))?.monthlyCapMicroIdr).toBe(100_000n * RP);
+      expect(await app.agentSpendCapEvent.count({ where: { agentId: 'keuangan' } })).toBe(1);
+    });
+
+    it('keeps the approved playbook in force while a draft waits, and never rewrites a version', async () => {
+      expect(await draftPlaybook(app, who, DIREKSI, 'keuangan', 'Versi satu.')).toMatchObject({ ok: true });
+      expect(await approvePlaybook(app, who, DIREKSI, 'keuangan', 1)).toMatchObject({ ok: true });
+      expect(await draftPlaybook(app, who, DIREKSI, 'keuangan', 'Versi dua.')).toMatchObject({ ok: true });
+      const versions = await app.playbookVersion.findMany({ where: { agentId: 'keuangan' }, orderBy: { version: 'asc' } });
+      expect(versions.map((v) => [v.version, v.approvedAt !== null])).toEqual([[1, true], [2, false]]);
+      expect(await approvePlaybook(app, who, DIREKSI, 'keuangan', 1)).toEqual({ ok: false, error: 'ALREADY_DONE' });
+      expect(await approvePlaybook(app, who, FINANCE, 'keuangan', 2)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      await expect(app.playbookVersion.update({ where: { id: versions[0]!.id }, data: { body: 'diubah' } })).rejects.toThrow();
+      await expect(app.playbookVersion.update({ where: { id: versions[1]!.id }, data: { body: 'diubah' } })).rejects.toThrow();
+      await expect(app.playbookVersion.delete({ where: { id: versions[1]!.id } })).rejects.toThrow();
+      expect(await draftPlaybook(app, who, DIREKSI, 'keuangan', `calon ${'inves' + 'tor'}`)).toEqual({ ok: false, error: 'BAD_TEXT' });
+    });
+
+    it('keeps the work log append only', async () => {
+      await stopAgent(app, who, DIREKSI, 'keuangan', 'x');
+      const line = (await app.agentWorkLog.findMany())[0]!;
+      await expect(app.agentWorkLog.update({ where: { id: line.id }, data: { summary: 'diubah' } })).rejects.toThrow();
+      await expect(app.agentWorkLog.delete({ where: { id: line.id } })).rejects.toThrow();
+    });
+
+    it('proposes the targets of a Monday once, and one click by a manager approves one', async () => {
+      expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 2 });
+      expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 0 });
+      const t = (await app.weeklyTarget.findMany())[0]!;
+      expect(await approveTarget(app, who, HQ, t.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      expect(await approveTarget(app, who, DIREKSI, t.id)).toEqual({ ok: true, done: 'TARGET_APPROVED' });
+      expect(await approveTarget(app, who, DIREKSI, t.id)).toEqual({ ok: false, error: 'ALREADY_DONE' });
+    });
+  });
+
+  describe('briefing, cap notices and the Keuangan scan', () => {
+    it('makes the briefing of a day once, from counted numbers, with no read API', async () => {
+      expect(await makeBriefing(app, '2026-11-27', null, NOW)).toEqual({ made: true });
+      expect(await makeBriefing(app, '2026-11-27', null, NOW)).toEqual({ made: false });
+      expect((await app.briefing.findUnique({ where: { day: '2026-11-27' } }))?.body).toContain('Omzet kemarin belum bisa dibaca.');
+    });
+
+    it('tells once a month that an agent reached its cap', async () => {
+      await app.llmSpend.create({ data: { scope: 'llm', purpose: 'agent:keuangan', month: '2026-11', reservedMicroIdr: 375_000n * RP, status: 'SETTLED', actualMicroIdr: 375_000n * RP } });
+      expect(await noticeCapsReached(app, NOW)).toEqual({ reached: ['keuangan'] });
+      expect(await noticeCapsReached(app, NOW)).toEqual({ reached: [] });
+      expect(await app.hdEvent.count({ where: { eventId: 'ai-agent-notice:cap:keuangan:2026-11' } })).toBe(1);
+    });
+
+    it('scans with a fake read API, raises a flag once, and lets a person close it', async () => {
+      const short = new Set(['2026-11-20', '2026-11-22', '2026-11-25']);
+      const answer = (value: unknown) => ({ kind: 'ok' as const, data: { metricId: 'M', period: { unit: 'day', from: 'a', to: 'a' }, scope: { depotIds: [], legalEntityIds: [] }, value, status: 'ok' as const, unit: 'Rp', asOf: NOW.toISOString() } });
+      const reader = {
+        answer: async (_p: string, p: Record<string, string>) =>
+          p.metric === 'U-04' ? answer({ shortfallIdr: short.has(p.date!) ? 10_000 : 0 }) : p.metric === 'U-05' ? answer({ shiftVariance: { shifts: 0, shortfallIdr: 0, surplusIdr: 0 } }) : answer({ byAge: {} }),
+      };
+      expect(await scanFinance(app, reader as never, NOW)).toMatchObject({ created: 1 });
+      expect(await scanFinance(app, reader as never, NOW)).toMatchObject({ created: 0 });
+      expect(await app.hdEvent.count({ where: { eventId: 'ai-agent-notice:flag:keuangan:2026-11-27' } })).toBe(1);
+      const flag = (await app.financeFlag.findMany())[0]!;
+      expect(flag).toMatchObject({ rule: 'REPEATED_SHORTFALL', status: 'OPEN' });
+      expect(await actOnFlag(app, who, acc('MARKETING'), flag.id, 'DISMISSED')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      expect(await actOnFlag(app, who, FINANCE, flag.id, 'ACKNOWLEDGED')).toEqual({ ok: true, done: 'FLAG_ACKNOWLEDGED' });
+      expect(await actOnFlag(app, who, DIREKSI, flag.id, 'DISMISSED')).toEqual({ ok: false, error: 'ALREADY_DONE' });
+      expect((await app.financeFlag.findUnique({ where: { id: flag.id } }))?.actedBy).toBe(ME);
+    });
+  });
+});

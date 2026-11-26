@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
-import { decideSpend, isSwitchedOff, wibMonth } from './llm-guard';
+import { decideAgentSpend, decideSpend, isSwitchedOff, wibMonth } from './llm-guard';
 
 const base = {
   switchedOff: false,
@@ -56,5 +56,24 @@ describe('wibMonth', () => {
     expect(wibMonth(new Date('2026-11-30T16:59:59.999Z'))).toBe('2026-11');
     expect(wibMonth(new Date('2026-11-30T17:00:00.000Z'))).toBe('2026-12');
     expect(wibMonth(new Date('2026-12-31T17:00:00.000Z'))).toBe('2027-01');
+  });
+});
+
+describe('decideAgentSpend', () => {
+  const room = { agentCapMicroIdr: 375_000_000_000n, agentSpentMicroIdr: 0n, teamCapMicroIdr: 1_500_000_000_000n, teamSpentMicroIdr: 0n, estimateMicroIdr: 500_000n };
+
+  it('lets a call through inside both caps, and ignores a cap that is not set', () => {
+    expect(decideAgentSpend(room)).toEqual({ ok: true });
+    expect(decideAgentSpend({ ...room, agentCapMicroIdr: null, teamCapMicroIdr: null, agentSpentMicroIdr: 9n * 10n ** 15n })).toEqual({ ok: true });
+  });
+
+  it('refuses a call that would pass the agent cap, exactly at the line', () => {
+    const edge = { ...room, agentSpentMicroIdr: room.agentCapMicroIdr! - room.estimateMicroIdr };
+    expect(decideAgentSpend(edge)).toEqual({ ok: true });
+    expect(decideAgentSpend({ ...edge, agentSpentMicroIdr: edge.agentSpentMicroIdr + 1n })).toEqual({ ok: false, refusal: 'CAPPED_AGENT' });
+  });
+
+  it('refuses a call that would pass the team cap although the agent is inside its own', () => {
+    expect(decideAgentSpend({ ...room, teamSpentMicroIdr: room.teamCapMicroIdr! })).toEqual({ ok: false, refusal: 'CAPPED_AGENT' });
   });
 });

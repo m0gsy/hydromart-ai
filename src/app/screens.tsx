@@ -17,6 +17,7 @@ import type { PendingApprovals } from '@/lib/read/types';
 export const NAV: NavItem[] = [
   { label: 'Ringkasan', href: '/' },
   { label: 'Liga depot', href: '/liga' },
+  { label: 'Tim AI', href: '/tim-ai' },
 ];
 
 /** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */

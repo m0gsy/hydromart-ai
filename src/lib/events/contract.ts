@@ -126,6 +126,21 @@ const READERS: Record<string, Reader> = {
     if (!payload.group && !payload.legalEntityIds) return 'asks for neither a group nor a legal entity';
     return payload;
   },
+  // Raised by this app itself (src/lib/agents/notice.ts): an agent was stopped, hit its cap or
+  // raised a flag. Ids and a kind only; hydromart-digital writes the words.
+  'ai.agent_notice': (data, eventId) => {
+    const { agentId, agentName, kind, bossRole } = data;
+    if (!/^ai-agent-notice:[A-Za-z0-9:._-]{1,80}$/.test(eventId)) return 'eventId does not name an agent notice';
+    if (typeof agentId !== 'string' || !/^[a-z][a-z0-9-]{1,39}$/.test(agentId)) return 'agentId is not an agent id';
+    if (typeof agentName !== 'string' || !/^[A-Za-z0-9 ]{1,40}$/.test(agentName)) return 'agentName is not letters, digits and spaces';
+    if (typeof kind !== 'string' || !['FLAG', 'CAP_REACHED', 'STOPPED', 'STOPPED_ALL'].includes(kind)) return 'kind is not a notice kind';
+    const payload: Record<string, string> = { agentId, agentName, kind };
+    if (bossRole !== undefined) {
+      if (typeof bossRole !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(bossRole)) return 'bossRole is not a role key';
+      payload.bossRole = bossRole;
+    }
+    return payload;
+  },
   // HD-17 part B (events.openapi.json). Order statuses are plain strings (the list may grow) and
   // events may arrive out of order, so nothing here asks what status an order "should" be in.
   'order.created': (data, eventId) => {
@@ -215,7 +230,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * Events this app raises itself (src/lib/access-request/request.ts). They are never taken from
  * hydromart-digital's signed deliveries, which would skip the limits the AI web puts on them.
  */
-const INTERNAL_ONLY: readonly string[] = ['ai.access_requested'];
+const INTERNAL_ONLY: readonly string[] = ['ai.access_requested', 'ai.agent_notice'];
 
 /** Reads a verified body. `from`: the signed ingress, or this app's own outbox (never throws either way). */
 export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'ingress'): ParsedDelivery {

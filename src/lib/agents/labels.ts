@@ -1,0 +1,36 @@
+// AI-29: the words of the Tim AI screens. A result travels in the query string as one of these
+// codes, never as text.
+import type { AgentError, Done } from './control';
+
+export const ERROR: Record<AgentError, string> = {
+  NO_AGENT: 'Agen tidak ditemukan.',
+  NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
+  LOCKED: 'Agen ini dikunci atasannya. Hanya atasan itu atau Direksi yang boleh menyalakannya lagi.',
+  REASON_REQUIRED: 'Tulis alasan (1 sampai 500 karakter).',
+  BAD_CAP: 'Plafon harus bilangan rupiah utuh, paling banyak 100.000.000.',
+  CAP_OVER_TEAM: 'Plafon satu agen tidak boleh melebihi plafon tim.',
+  BAD_TEXT: 'Teks kosong, terlalu panjang, atau melanggar aturan tulisan (pakai "calon mitra", tanpa emoji dan tanda pisah panjang).',
+  NO_DRAFT: 'Yang dimaksud tidak ditemukan.',
+  ALREADY_DONE: 'Sudah diputuskan sebelumnya.',
+  BAD_SETTINGS: 'Setelan tidak masuk akal: periksa rentang tiap angka.',
+};
+
+export const DONE: Record<Done, string> = {
+  STOPPED: 'Agen dihentikan.',
+  STOPPED_ALL: 'Semua agen dihentikan. Tanya AI tetap berjalan.',
+  STARTED: 'Agen dinyalakan.',
+  CAP_SET: 'Plafon agen disimpan.',
+  PLAYBOOK_DRAFTED: 'Draf playbook disimpan. Versi yang berlaku tidak berubah sampai draf ini disetujui.',
+  PLAYBOOK_APPROVED: 'Playbook disetujui dan sekarang berlaku.',
+  TARGET_APPROVED: 'Target disetujui.',
+  FLAG_ACKNOWLEDGED: 'Tanda ditandai sudah dilihat.',
+  FLAG_DISMISSED: 'Tanda ditutup.',
+  SETTINGS_SET: 'Setelan disimpan.',
+};
+
+export const RULE: Record<string, string> = {
+  REPEATED_SHORTFALL: 'Selisih kas berulang',
+  LARGE_SHORTFALL: 'Selisih kas besar dalam sehari',
+  PAYMENT_AGE_8_PLUS: 'Pembayaran menunggu 8 hari atau lebih',
+  AGENT_SPEND_PACE: 'Biaya agen lebih cepat dari jatah bulan berjalan',
+};
