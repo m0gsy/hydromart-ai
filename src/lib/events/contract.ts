@@ -20,6 +20,8 @@ export type HdEnvelope = {
 };
 
 export type ParsedDelivery =
+  /** The AI web handles it itself (HANDLED_IN_APP): no n8n workflow, the ingress runs the handler on `payload`. */
+  | { kind: 'handled'; envelope: HdEnvelope; payload: Record<string, string> }
   /** A workflow takes it: recorded PENDING with exactly `payload`, which is what n8n gets. */
   | { kind: 'known'; envelope: HdEnvelope; payload: Record<string, string | string[]> }
   /** A well-formed envelope no workflow takes (`unknownEvent`), or whose data breaks the
@@ -127,6 +129,18 @@ const READERS: Record<string, Reader> = {
     if (status !== to) return 'status is not the same as to';
     return { ...common, status, from, to, transitionId: m[2]! };
   },
+  // CRM (contract section 4): HQ activated the depot a calon mitra was drafted for. Ids and the
+  // depot code only, no personal data. Handled in the app (crm_mark_onboarded), no workflow.
+  'depot.onboarded': (data, eventId) => {
+    const { depotId, depotCode, prospectId, legacyApplicationId, occurredAt } = data;
+    if (!isUuid(depotId)) return 'depotId is not a UUID';
+    if (!isUuid(prospectId)) return 'prospectId is not a UUID';
+    if (legacyApplicationId !== null && legacyApplicationId !== undefined && !isUuid(legacyApplicationId)) return 'legacyApplicationId is not a UUID or null';
+    if (eventId !== `depot.onboarded:${depotId}`) return 'eventId does not name the depot';
+    if (typeof depotCode !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(depotCode)) return 'depotCode is not a depot code';
+    if (!isDateTime(occurredAt)) return 'occurredAt is not a date-time';
+    return { depotId, depotCode, prospectId, occurredAt };
+  },
   'stock.low': (data, eventId) => {
     const { depotId, itemId, itemType, productId, onHand, reorderPoint, unit, occurredAt } = data;
     if (!isUuid(depotId)) return 'depotId is not a UUID';
@@ -167,8 +181,15 @@ const READERS: Record<string, Reader> = {
  */
 const RECORD_ONLY: readonly string[] = ['order.created', 'order.status_changed', 'stock.low'];
 
+/**
+ * Events the AI web acts on itself, in the ingress (src/lib/events/ingress.ts), with no n8n workflow.
+ * The handler is idempotent and runs before the event is recorded, so a failure is a 503 the
+ * producer retries.
+ */
+export const HANDLED_IN_APP: readonly string[] = ['depot.onboarded'];
+
 /** The events n8n has a workflow for; its webhook is `hd/<event>` (n8n/workflows). */
-export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS).filter((e) => !RECORD_ONLY.includes(e));
+export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS).filter((e) => !RECORD_ONLY.includes(e) && !HANDLED_IN_APP.includes(e));
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -212,6 +233,7 @@ export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'i
   if (typeof payload === 'string') {
     return { kind: 'ignored', envelope, reason: `data breaks the contract: ${payload}`, unknownEvent: false };
   }
+  if (HANDLED_IN_APP.includes(event)) return { kind: 'handled', envelope, payload: payload as Record<string, string> };
   if (RECORD_ONLY.includes(event)) {
     return { kind: 'ignored', envelope, reason: 'no workflow takes this event yet', unknownEvent: true };
   }

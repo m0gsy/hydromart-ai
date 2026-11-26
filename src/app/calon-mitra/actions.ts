@@ -11,6 +11,7 @@ import { requireSession } from '@/lib/auth/session';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import { CONSENT_SOURCE, CONSENT_VERSION } from '@/lib/crm/consent';
+import { createDraft } from '@/lib/crm/draft-service';
 import { hashPdf } from '@/lib/crm/pdf';
 import {
   addFollowUp,
@@ -50,7 +51,7 @@ const text = (form: FormData, key: string) => {
 const choice = <T extends string>(table: Record<string, string>, value: string): T | undefined => (Object.hasOwn(table, value) ? (value as T) : undefined);
 const here = (id: string) => (UUID.test(id) ? `/calon-mitra/${id}` : '/calon-mitra');
 
-type Opened = { ctx: Ctx; settings: boolean; entities: { id: string; name: string }[] };
+type Opened = { ctx: Ctx; token: string; settings: boolean; entities: { id: string; name: string }[] };
 
 /** The caller with full CRM access, or null. */
 async function open(path: string): Promise<Opened | null> {
@@ -59,6 +60,7 @@ async function open(path: string): Promise<Opened | null> {
   if (access.kind !== 'full') return null;
   return {
     ctx: { db: prisma, legalEntityIds: access.legalEntities.map((e) => e.id), actor: session.sub },
+    token: session.token,
     settings: access.settings,
     entities: access.legalEntities,
   };
@@ -182,6 +184,10 @@ export const updateDetailsAction = async (form: FormData) =>
       source,
     });
   });
+
+/** "Buat draft depot di hydromart": the server re-checks everything, and hydromart again after it. */
+export const createDraftAction = async (form: FormData) =>
+  onProspect(form, 'draft', (o, id) => createDraft(o.ctx, o.token, id, text(form, 'proposedName')));
 
 export const setConsentAction = async (form: FormData) =>
   onProspect(form, 'consent', (o) =>

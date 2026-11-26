@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { OnboardResult } from '@/lib/crm/onboarded';
 import type { IngressDeps } from './ingress';
 import { receiveDelivery } from './ingress';
 
@@ -27,13 +28,14 @@ const event = (over: Record<string, unknown> = {}) => ({
 });
 
 function deps(createMany: () => Promise<{ count: number }> = async () => ({ count: 1 })) {
-  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn() };
+  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn(), onboard: vi.fn<IngressDeps['onboard']>(async (): Promise<OnboardResult> => 'marked') };
   const d: IngressDeps = {
     db: { hdEvent: { createMany: calls.createMany } } as unknown as IngressDeps['db'],
     config: { secrets: [SECRET] },
     nowSeconds: NOW,
     forwardLater: calls.forwardLater,
     alarmLater: calls.alarmLater,
+    onboard: calls.onboard,
   };
   return { d, calls };
 }
@@ -43,6 +45,62 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => vi.restoreAllMocks());
+
+const DEPOT = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b';
+const PROSPECT = '6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c';
+const onboarded = (over: Record<string, unknown> = {}) =>
+  event({
+    event: 'depot.onboarded',
+    eventId: `depot.onboarded:${DEPOT}`,
+    data: { depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, legacyApplicationId: null, occurredAt: '2026-11-26T03:00:00.000Z' },
+    ...over,
+  });
+
+describe('depot.onboarded', () => {
+  it('is applied before it is recorded, as ids only, and handed to no workflow', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.onboard).toHaveBeenCalledWith({ prospectId: PROSPECT, depotId: DEPOT, depotCode: 'HM-014', occurredAt: '2026-11-26T03:00:00.000Z' });
+    expect(calls.onboard.mock.invocationCallOrder[0]).toBeLessThan(calls.createMany.mock.invocationCallOrder[0]!);
+    expect((calls.createMany.mock.calls[0] as unknown as [object])[0]).toMatchObject({ data: [{ event: 'depot.onboarded', data: {}, state: 'IGNORED', lastError: null }] });
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+    expect(calls.alarmLater).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when it cannot be applied, and records nothing, so the producer retries', async () => {
+    const { d, calls } = deps();
+    calls.onboard.mockRejectedValueOnce(new Error('db down'));
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(503);
+    expect(calls.createMany).not.toHaveBeenCalled();
+  });
+
+  it('raises an alarm, with no name, for a calon mitra that is unknown or not WON, and still answers 2xx', async () => {
+    for (const result of ['unknown', 'not_won'] as const) {
+      const { d, calls } = deps();
+      calls.onboard.mockResolvedValueOnce(result);
+      const { raw, headers } = delivery(onboarded());
+      await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+      expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('does not apply an event that breaks the contract', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(onboarded({ eventId: `depot.onboarded:${PROSPECT}` }));
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.onboard).not.toHaveBeenCalled();
+    expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies a repeat again (the function is idempotent) and records nothing new', async () => {
+    const { d, calls } = deps(async () => ({ count: 0 }));
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.onboard).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('receiveDelivery', () => {
   it('records a new known event as PENDING with only its payload, then hands it on after the answer', async () => {

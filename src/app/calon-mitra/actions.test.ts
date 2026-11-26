@@ -33,6 +33,8 @@ const svc = {
   updateDetails: vi.fn(),
 };
 vi.mock('@/lib/crm/service', () => svc);
+const { createDraft } = vi.hoisted(() => ({ createDraft: vi.fn() }));
+vi.mock('@/lib/crm/draft-service', () => ({ createDraft }));
 const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn(), setPoints: vi.fn() };
 vi.mock('@/lib/crm/settings', () => settings);
 
@@ -252,6 +254,25 @@ describe('Ubah data', () => {
     expect(svc.updateDetails).not.toHaveBeenCalled();
     access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
     expect(await go(actions.updateDetailsAction(form(fields)))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+  });
+});
+
+describe('the draft depot', () => {
+  it('sends the person token, the prospect and the proposed name, and says it was sent', async () => {
+    createDraft.mockResolvedValue({ ok: true, draftId: PID });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?ok=draft`);
+    expect(createDraft).toHaveBeenCalledWith(expect.objectContaining({ actor: ME }), 'jwt', PID, 'Depot Bogor');
+  });
+  it('carries a refusal and the earliest day back as codes', async () => {
+    createDraft.mockResolvedValueOnce({ ok: false, error: 'COOLING_OFF_NOT_MET', earliestOn: '2027-01-14' });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?e=COOLING_OFF_NOT_MET&d=2027-01-14`);
+    createDraft.mockResolvedValueOnce({ ok: false, error: 'DRAFT_BUSY' });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?e=DRAFT_BUSY`);
+  });
+  it('is refused for anyone without full access', async () => {
+    access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+    expect(createDraft).not.toHaveBeenCalled();
   });
 });
 

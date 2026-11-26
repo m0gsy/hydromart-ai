@@ -38,6 +38,8 @@ vi.mock('@/lib/crm/queries', async (orig) => ({ ...(await orig<typeof import('@/
 const { getScoreSettings } = vi.hoisted(() => ({ getScoreSettings: vi.fn() }));
 vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
 const { picCandidates } = vi.hoisted(() => ({ picCandidates: vi.fn() }));
+const { readDraft } = vi.hoisted(() => ({ readDraft: vi.fn() }));
+vi.mock('@/lib/crm/draft', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/draft')>()), readDraft }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates }));
 import { DEFAULT_POINTS } from '@/lib/crm/score';
 
@@ -76,6 +78,7 @@ beforeEach(() => {
   access.mockResolvedValue(FULL);
   listProspects.mockResolvedValue({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 });
   picCandidates.mockResolvedValue([{ id: OTHER, fullName: 'Sari Wulandari' }]);
+  readDraft.mockResolvedValue({ kind: 'none' });
   summary.mockResolvedValue(SUMMARY);
   getScoreSettings.mockResolvedValue({ thresholds: { hotMin: 70, warmMin: 40 }, points: structuredClone(DEFAULT_POINTS) });
   getProspect.mockResolvedValue(prospect());
@@ -291,6 +294,65 @@ describe('paging, names and history in words', () => {
     expect(await show(RingkasanPage())).toContain('Sumber jelas (bukan Lainnya)');
     access.mockResolvedValue({ ...FULL, settings: true });
     expect(await show(SetelanPage({ searchParams: q() }))).toContain('Biaya iklan mingguan');
+  });
+});
+
+describe('the draft depot', () => {
+  const handover = { id: 'a1', status: 'ACTIVE', handedOn: '2026-12-01', versionLabel: 'v1', sha256: 'a'.repeat(64), receiptRef: 'WA-1', recordedBy: ME };
+  const verified = ['KTP_NPWP', 'LOCATION_PROOF', 'CAPITAL_DEPOSIT', 'FIELD_SURVEY'].map((item) => ({ item, status: 'VERIFIED', note: null }));
+  const won = (over = {}) => prospect({ stage: 'WON', province: 'Jawa Barat', agreementSignedOn: '2026-12-20', handovers: [handover], checklist: verified, ...over });
+  const page = async () => show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+
+  it('offers the button, with a proposed name, when everything is in place and no draft exists', async () => {
+    getProspect.mockResolvedValue(won());
+    const text = await page();
+    expect(text).toContain('Depot di hydromart');
+    expect(document.querySelector('input[name="proposedName"]')?.getAttribute('value')).toBe('Depot Bogor');
+    expect(text).toContain('Buat draft depot di hydromart');
+  });
+  it('lists what is missing, and offers no button', async () => {
+    getProspect.mockResolvedValue(won({ checklist: verified.slice(0, 2), province: null }));
+    const text = await page();
+    expect(text).toContain('Draft depot belum bisa dibuat');
+    expect(text).toContain('Keempat item daftar periksa harus Terverifikasi.');
+    expect(text).toContain('Provinsi belum diisi');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('says a draft waits for HQ, and offers no second one', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'ok', draft: { draftId: PID, status: 'DRAFT', decisionNote: null, depotId: null, depotCode: null } });
+    expect(await page()).toContain('menunggu persetujuan HQ');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('shows HQ\'s note for a rejected draft and offers the button again', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'ok', draft: { draftId: PID, status: 'REJECTED', decisionNote: 'nama sudah dipakai', depotId: null, depotCode: null } });
+    expect(await page()).toContain('HQ menolak draft: nama sudah dipakai');
+    expect(document.querySelector('input[name="proposedName"]')).not.toBeNull();
+  });
+  it('says HQ activated it, with the depot code, and the stage that follows', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'ok', draft: { draftId: PID, status: 'ACTIVATED', decisionNote: null, depotId: PID, depotCode: 'HM-014' } });
+    const text = await page();
+    expect(text).toContain('HQ sudah mengaktifkan depot, kode HM-014');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('says so when hydromart cannot be read, and still lists what is missing or offers the button', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'unavailable' });
+    const text = await page();
+    expect(text).toContain('Status draft belum bisa dibaca dari hydromart.');
+    expect(document.querySelector('input[name="proposedName"]')).not.toBeNull();
+  });
+  it('shows the depot of an ONBOARDING calon mitra, and asks hydromart about no draft', async () => {
+    getProspect.mockResolvedValue(prospect({ stage: 'ONBOARDING', onboardedDepotCode: 'HM-014', onboardedAt: NOW }));
+    expect(await page()).toContain('Depot sudah aktif, kode HM-014');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('has no depot section, and asks nothing of hydromart, before WON', async () => {
+    getProspect.mockResolvedValue(prospect());
+    expect(await page()).not.toContain('Depot di hydromart');
+    expect(readDraft).not.toHaveBeenCalled();
   });
 });
 

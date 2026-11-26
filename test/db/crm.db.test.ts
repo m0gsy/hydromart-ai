@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { purgeExpired } from '@/lib/crm/purge';
 import {
@@ -22,6 +22,8 @@ import {
   type Ctx,
   type NewProspect,
 } from '@/lib/crm/service';
+import { createDraft } from '@/lib/crm/draft-service';
+import { markOnboarded } from '@/lib/crm/onboarded';
 import { listProspects, summary } from '@/lib/crm/queries';
 import { DEFAULT_POINTS } from '@/lib/crm/score';
 import { setPoints, setThresholds } from '@/lib/crm/settings';
@@ -794,6 +796,119 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(row.scoreValue).toBe(60);
       expect(Math.abs(row.updatedAt.getTime() - Date.now())).toBeLessThan(60_000);
       expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: other } })).updatedAt).toEqual(new Date('2026-01-01T00:00:00Z'));
+    });
+  });
+
+
+  describe('onboarding and the draft depot (AI-13d)', () => {
+    const DEPOT = '8e8e8e8e-8e8e-4e8e-8e8e-8e8e8e8e8e8e';
+    const AT = '2026-12-30T03:00:00.000Z';
+    const onboard = (prospectId: string, over: Partial<Parameters<typeof markOnboarded>[1]> = {}) => markOnboarded(db.app, { prospectId, depotId: DEPOT, depotCode: 'HM-014', occurredAt: AT, ...over });
+    const won = async (phone: string, c: Ctx = ctx(), over: Partial<NewProspect> = {}) => {
+      const id = await make(phone, over, c);
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = 'WON', agreement_signed_on = '2026-12-20' WHERE id = '${id}'`);
+      return id;
+    };
+
+    it('turns a WON calon mitra into ONBOARDING with the depot, one history row and the draft ACTIVATED, whichever entity it is in', async () => {
+      const a = await won('081111111111');
+      const b = await won('082222222222', ctx({ legalEntityIds: [B] }), { legalEntityId: B });
+      expect(await onboard(a)).toBe('marked');
+      expect(await onboard(b, { depotId: '9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f', depotCode: 'HM-015' })).toBe('marked');
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: a } })).toMatchObject({
+        stage: 'ONBOARDING',
+        onboardedDepotId: DEPOT,
+        onboardedDepotCode: 'HM-014',
+        onboardedAt: new Date(AT),
+        depotDraftStatus: 'ACTIVATED',
+      });
+      const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: a, kind: 'ONBOARDED' } });
+      expect(rows.map((r) => [r.fromValue, r.toValue, r.note, r.byAccountId, r.legalEntityId])).toEqual([['WON', 'ONBOARDING', 'HM-014', null, A]]);
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: b } })).onboardedDepotCode).toBe('HM-015');
+    });
+
+    it('is idempotent: a second delivery changes nothing and writes no second row', async () => {
+      const id = await won('081111111111');
+      expect(await onboard(id)).toBe('marked');
+      expect(await onboard(id, { depotCode: 'HM-099', depotId: '9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f' })).toBe('already');
+      expect(await db.superuser.prospectHistory.count({ where: { prospectId: id, kind: 'ONBOARDED' } })).toBe(1);
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).onboardedDepotCode).toBe('HM-014');
+    });
+
+    it('touches nothing that is not WON, and says when the calon mitra is unknown', async () => {
+      const open = await make('081111111111');
+      expect(await onboard(open)).toBe('not_won');
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: open } })).toMatchObject({ stage: 'NEW', onboardedDepotId: null });
+      expect(await onboard('11111111-2222-4333-8444-555555555555')).toBe('unknown');
+      await expect(onboard(open, { depotCode: '' })).rejects.toThrow(/1 to 40/);
+    });
+
+    it('leaves the caller\'s legal entity setting as it found it, and is not open to PUBLIC', async () => {
+      const id = await won('081111111111');
+      const setting = await withLegalEntities(db.app, [B], async (tx) => {
+        await markOnboarded(tx as unknown as PrismaClient, { prospectId: id, depotId: DEPOT, depotCode: 'HM-014', occurredAt: AT });
+        return tx.$queryRaw<{ s: string }[]>`SELECT current_setting('app.legal_entity_ids', true) AS s`;
+      });
+      expect(setting[0]!.s).toBe(B);
+      const [acl] = await db.superuser.$queryRaw<{ acl: string }[]>`SELECT coalesce(proacl::text, '') AS acl FROM pg_proc WHERE proname = 'crm_mark_onboarded'`;
+      expect(acl!.acl).not.toMatch(/(^|[{,])=X/);
+      expect(acl!.acl).toContain('ai_test_app=X');
+    });
+
+    describe('the draft', () => {
+      const API = 'https://api.example.test';
+      const DRAFT = '7d7d7d7d-7d7d-4d7d-8d7d-7d7d7d7d7d7d';
+      const reply = (status: number, body: unknown) => vi.fn(async () => new Response(JSON.stringify(body), { status }));
+      /** A WON calon mitra with everything in place for a draft. */
+      const ready = async () => {
+        const id = await make('081234567890', { province: 'Jawa Barat', phones: [{ number: '081234567890', consent: { source: 'SALES', version: '2026-11-23' } }] });
+        await recordProspectus(ctx(), id, { handedOn: '2026-12-01', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-1' });
+        for (const item of ['KTP_NPWP', 'LOCATION_PROOF', 'CAPITAL_DEPOSIT', 'FIELD_SURVEY'] as const) await setChecklistItem(ctx(), id, item, 'VERIFIED');
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = 'WON', agreement_signed_on = '2026-12-20' WHERE id = '${id}'`);
+        return id;
+      };
+      const send = (id: string, fetchImpl: unknown) => createDraft(ctx(), 'tok', id, 'Depot Bogor', { apiUrl: API, fetchImpl: fetchImpl as typeof fetch });
+
+      it('keeps the draft id and status, and writes a DRAFT history row, when hydromart takes it', async () => {
+        const id = await ready();
+        const f = reply(201, { draftId: DRAFT, status: 'DRAFT', createdAt: AT });
+        expect(await send(id, f)).toEqual({ ok: true, draftId: DRAFT });
+        expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).toMatchObject({ depotDraftId: DRAFT, depotDraftStatus: 'DRAFT', draftSentAt: NOW });
+        const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'DRAFT' } });
+        expect(rows.map((r) => [r.fromValue, r.toValue, r.byAccountId])).toEqual([[null, 'DRAFT', ANNA]]);
+        const body = JSON.parse(((f.mock.calls[0] as unknown as [unknown, RequestInit])[1].body as string));
+        expect(body).toMatchObject({ prospectId: id, proposedName: 'Depot Bogor', owner: { fullName: 'Calon Satu', phoneE164: '+6281234567890' }, agreementSignedOn: '2026-12-20' });
+      });
+
+      it('changes nothing when hydromart refuses or is busy, and says why', async () => {
+        const id = await ready();
+        expect(await send(id, reply(422, { code: 'COOLING_OFF_NOT_MET', earliestOn: '2027-01-14' }))).toEqual({ ok: false, error: 'COOLING_OFF_NOT_MET', earliestOn: '2027-01-14' });
+        expect(await send(id, reply(409, { code: 'DRAFT_CONFLICT' }))).toEqual({ ok: false, error: 'DRAFT_CONFLICT' });
+        expect(await send(id, reply(503, { code: 'DRAFT_BUSY' }))).toEqual({ ok: false, error: 'DRAFT_BUSY' });
+        expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).toMatchObject({ depotDraftId: null, depotDraftStatus: null, draftSentAt: null });
+        expect(await db.superuser.prospectHistory.count({ where: { prospectId: id, kind: 'DRAFT' } })).toBe(0);
+      });
+
+      it('keeps the depot when HQ already activated it, leaving the stage to the event', async () => {
+        const id = await ready();
+        expect(await send(id, reply(409, { code: 'ALREADY_ONBOARDED', depotId: DEPOT, depotCode: 'HM-014' }))).toEqual({ ok: false, error: 'ALREADY_ONBOARDED' });
+        expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).toMatchObject({ stage: 'WON', depotDraftStatus: 'ACTIVATED', onboardedDepotId: DEPOT, onboardedDepotCode: 'HM-014' });
+      });
+
+      it('calls hydromart for nothing while something is missing, and for a prospect of another entity', async () => {
+        const f = reply(201, { draftId: DRAFT });
+        const open = await make('081234567890');
+        expect(await send(open, f)).toEqual({ ok: false, error: 'DRAFT_NOT_READY' });
+        const id = await ready();
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET province = NULL WHERE id = '${id}'`);
+        expect(await send(id, f)).toEqual({ ok: false, error: 'PROVINCE_REQUIRED' });
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET province = 'Jawa Barat' WHERE id = '${id}'`);
+        await db.superuser.$executeRawUnsafe(`UPDATE prospect_phones SET consent = false WHERE prospect_id = '${id}'`);
+        expect(await send(id, f)).toEqual({ ok: false, error: 'NO_CONSENTED_PHONE' });
+        expect(await createDraft(ctx({ legalEntityIds: [B] }), 'tok', id, 'Depot Bogor', { apiUrl: API, fetchImpl: f as never })).toEqual({ ok: false, error: 'NOT_FOUND' });
+        expect(await createDraft(ctx(), 'tok', id, 'ab', { apiUrl: API, fetchImpl: f as never })).toEqual({ ok: false, error: 'INVALID' });
+        expect(f).not.toHaveBeenCalled();
+      });
     });
   });
 

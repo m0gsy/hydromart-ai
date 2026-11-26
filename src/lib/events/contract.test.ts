@@ -127,6 +127,33 @@ describe('parseDelivery', () => {
 });
 
 // HD-17 part B: three events read exactly per events.openapi.json, recorded and never forwarded.
+describe('depot.onboarded (handled in the app)', () => {
+  const DEPOT = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b';
+  const PROSPECT = '6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c';
+  const body = (data: Record<string, unknown> = {}, eventId = `depot.onboarded:${DEPOT}`) =>
+    envelope({ event: 'depot.onboarded', eventId }, { applicationId: undefined, city: undefined, province: undefined, depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, legacyApplicationId: null, occurredAt: '2026-11-26T03:00:00.000Z', ...data });
+  it('reads the contract example into ids and the code, for the app to handle, with no workflow', () => {
+    expect(parseDelivery(body())).toMatchObject({ kind: 'handled', payload: { depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, occurredAt: '2026-11-26T03:00:00.000Z' } });
+    expect(KNOWN_EVENTS).not.toContain('depot.onboarded');
+    expect(parseDelivery(body({ legacyApplicationId: PROSPECT }))).toMatchObject({ kind: 'handled' });
+  });
+  it.each([
+    ['a depot id that is not a UUID', { depotId: 'x' }],
+    ['a prospect id that is not a UUID', { prospectId: 'x' }],
+    ['an uppercase id', { prospectId: PROSPECT.toUpperCase() }],
+    ['a legacy id that is not a UUID', { legacyApplicationId: 'x' }],
+    ['a code with spaces', { depotCode: 'HM 014' }],
+    ['a code that is too long', { depotCode: 'H'.repeat(41) }],
+    ['no code', { depotCode: undefined }],
+    ['a time that is not a date-time', { occurredAt: 'yesterday' }],
+  ])('refuses %s', (_name, data) => {
+    expect(parseDelivery(body(data as Record<string, unknown>))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+  it('refuses an event id that does not name the depot', () => {
+    expect(parseDelivery(body({}, `depot.onboarded:${PROSPECT}`))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+});
+
 describe('order and stock events (record only)', () => {
   const ORDER = '5b2f6c1e-4d3a-4e8b-a7c5-1f0e2d3c4b5a';
   const DEPOT = '9a1e2d4c-8b7a-4f60-9e21-5c4b3a291807';

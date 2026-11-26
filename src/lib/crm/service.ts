@@ -51,6 +51,14 @@ export type CrmError =
   | 'NO_ACTIVE_CONSENT'
   | 'PROSPECT_SIGNED'
   | 'HANDOVER_STATE'
+  | 'DRAFT_NOT_READY'
+  | 'PROVINCE_REQUIRED'
+  | 'NO_CONSENTED_PHONE'
+  | 'DRAFT_CONFLICT'
+  | 'DRAFT_BUSY'
+  | 'ALREADY_ONBOARDED'
+  | 'CHECKLIST_INCOMPLETE'
+  | 'FORBIDDEN'
   | 'POINTS_INVALID'
   | 'LABEL_NOTE_REQUIRED';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
