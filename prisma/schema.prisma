@@ -493,3 +493,24 @@ model CrmLegalEntity {
 
   @@map("crm_legal_entities")
 }
+
+enum NarrativeSource {
+  TEMPLATE
+  LLM
+}
+
+/// AI-26: one weekly Sales report per legal entity and week (Monday, WIB). `numbers` holds counts
+/// only (no name, no phone), the narrative is the sentence under them. RLS FORCE per legal entity.
+model SalesReportRun {
+  id              String          @id @default(uuid()) @db.Uuid
+  legalEntityId   String          @map("legal_entity_id") @db.Uuid
+  weekStart       String          @map("week_start") @db.Char(10)
+  status          String          @default("READY")
+  numbers         Json
+  narrative       String
+  narrativeSource NarrativeSource @map("narrative_source")
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([legalEntityId, weekStart])
+  @@map("sales_report_runs")
+}
