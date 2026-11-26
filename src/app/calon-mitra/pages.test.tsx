@@ -31,11 +31,13 @@ const SUMMARY = {
 };
 const ROW = {
   id: PID, fullName: NAME, city: 'Bogor', stage: 'NEW', source: 'LEAD_ADS', picAccountId: ME, scoreValue: null, scoreLabel: null,
-  scoreLabelOverride: null, nextFollowUpAt: null, createdAt: NOW, phones: [{ e164: PHONE }],
+  scoreLabelOverride: null, nextFollowUpAt: null, createdAt: NOW, phones: [{ e164: PHONE }], followUps: [], handovers: [], _count: { followUps: 0 },
 };
 const { listProspects, summary, getProspect } = vi.hoisted(() => ({ listProspects: vi.fn(), summary: vi.fn(), getProspect: vi.fn() }));
 vi.mock('@/lib/crm/queries', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/queries')>()), listProspects, summary, getProspect }));
-vi.mock('@/lib/crm/settings', () => ({ getThresholds: vi.fn(async () => ({ hotMin: 70, warmMin: 40 })) }));
+const { getScoreSettings } = vi.hoisted(() => ({ getScoreSettings: vi.fn() }));
+vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
+import { DEFAULT_POINTS } from '@/lib/crm/score';
 
 import CalonMitraPage from './page';
 import BaruPage from './baru/page';
@@ -56,7 +58,8 @@ async function show(node: Promise<React.ReactNode>) {
 const q = (query: Record<string, string> = {}) => Promise.resolve(query);
 const prospect = (over = {}) => ({
   ...ROW, province: null, occupation: 'Pengusaha', capitalRange: 'R100_250M', locationOwnership: 'OWNED', packageInterest: null, startPlan: 'WITHIN_1M',
-  lostReason: null, agreementSignedOn: null, legalEntityId: ENTITY,
+  lostReason: null, agreementSignedOn: null, legalEntityId: ENTITY, seriousness: 'MEDIUM', responsiveness: 'NOT_ASSESSED',
+  scoreValue: 52, scoreLabel: 'WARM', scoreFactors: [{ key: 'modal', input: 'R100_250M', points: 10 }, { key: 'lokasi', input: 'OWNED', points: 20 }], 
   phones: [{ id: 'ph1', e164: PHONE, isPrimary: true, consent: true, consentAt: NOW, withdrawnAt: null }],
   history: [{ id: 'h1', kind: 'STAGE', fromValue: null, toValue: 'NEW', note: null, byAccountId: ME, at: NOW }],
   handovers: [], followUps: [], notes: [], checklist: [],
@@ -71,6 +74,7 @@ beforeEach(() => {
   access.mockResolvedValue(FULL);
   listProspects.mockResolvedValue({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME] });
   summary.mockResolvedValue(SUMMARY);
+  getScoreSettings.mockResolvedValue({ thresholds: { hotMin: 70, warmMin: 40 }, points: structuredClone(DEFAULT_POINTS) });
   getProspect.mockResolvedValue(prospect());
 });
 
@@ -217,7 +221,44 @@ describe('one calon mitra', () => {
   });
 });
 
+describe('the score', () => {
+  it('shows the factors with their points, the assessment and manual label forms, and Saran', async () => {
+    getProspect.mockResolvedValue(prospect({ createdAt: new Date('2026-11-01T00:00:00Z') }));
+    const text = await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+    for (const part of ['Skor 52 dari 100', 'label dari skor: Hangat', 'Kisaran modal', 'Lokasi', 'Keseriusan', 'Belum dihubungi', 'Jadwalkan tindak lanjut']) expect(text).toContain(part);
+    expect(document.querySelector('select[name="seriousness"]')).not.toBeNull();
+    expect(document.querySelector('select[name="label"] option[value=""]')?.textContent).toBe('Pakai label dari skor');
+    expect(document.querySelector('textarea[name="note"], input[name="note"][required]')).not.toBeNull();
+  });
+
+  it('says the manual label is the one shown', async () => {
+    getProspect.mockResolvedValue(prospect({ scoreLabelOverride: 'HOT' }));
+    expect(await show(DetailPage({ params: Promise.resolve({ id: PID }) }))).toContain('yang tampil: Panas');
+  });
+
+  it('shows Saran in the list', async () => {
+    listProspects.mockResolvedValue({ rows: [{ ...ROW, createdAt: new Date('2026-11-01T00:00:00Z') }], stageCounts: { NEW: 1 }, pics: [ME] });
+    expect(await show(CalonMitraPage({ searchParams: q() }))).toContain('Belum dihubungi');
+  });
+});
+
 describe('the settings', () => {
+  it('shows every option of the five factors with its points, an input each for settings access, and the reset', async () => {
+    access.mockResolvedValue({ ...FULL, settings: true });
+    await show(SetelanPage({ searchParams: q() }));
+    expect(document.querySelectorAll('input[name^="p_"]')).toHaveLength(6 + 4 + 4 + 5 + 4);
+    expect(document.querySelector('input[name="p_modal_OVER_1B"]')?.getAttribute('value')).toBe('20');
+    expect(document.querySelector('input[name="p_lokasi_RENTED"]')?.getAttribute('value')).toBe('12');
+    expect(document.body.textContent).toContain('Kembalikan ke bawaan');
+  });
+
+  it('shows the points read-only without settings access', async () => {
+    const text = await show(SetelanPage({ searchParams: q() }));
+    expect(document.querySelector('input[name^="p_"]')).toBeNull();
+    expect(text).toContain('Kisaran modal:');
+    expect(document.body.textContent).not.toContain('Kembalikan ke bawaan');
+  });
+
   it('lets settings access edit the thresholds, and others only read them', async () => {
     access.mockResolvedValue({ ...FULL, settings: true });
     await show(SetelanPage({ searchParams: q() }));

@@ -2,7 +2,9 @@ import type { Metadata } from 'next';
 
 import { EmptyNote } from '@/components/data-state';
 import { prisma } from '@/lib/db';
-import { CAPITAL, CHECKLIST_ITEM, CHECKLIST_STATUS, HISTORY_KIND, LABEL, OWNERSHIP, SOURCE, STAGE, START_PLAN } from '@/lib/crm/labels';
+import { advise } from '@/lib/crm/advice';
+import { CAPITAL, CHECKLIST_ITEM, CHECKLIST_STATUS, HISTORY_KIND, LABEL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, STAGE, START_PLAN } from '@/lib/crm/labels';
+import { FACTOR_NAME, type Factor } from '@/lib/crm/score';
 import { getProspect } from '@/lib/crm/queries';
 import { dayLabel, longDate, wibClock, wibDate } from '@/lib/read/format';
 
@@ -13,10 +15,12 @@ import {
   changeStageAction,
   completeFollowUpAction,
   decideCorrectionAction,
+  overrideLabelAction,
   purgeAction,
   recordProspectusAction,
   requestCorrectionAction,
   setChecklistAction,
+  setAssessmentAction,
   setConsentAction,
 } from '../actions';
 import { Act, Area, blocked, CrmFrame, Field, one, openCrm, Pick, Result, shortId, SubNav, Submit } from '../ui';
@@ -62,6 +66,18 @@ export default async function DetailPage({
   const label = p.scoreLabelOverride ?? p.scoreLabel;
   const stageChoices = Object.fromEntries(Object.entries(STAGE).filter(([k]) => k !== p.stage && k !== 'ONBOARDING'));
   const me = session.sub;
+  const saran = advise(
+    {
+      stage: p.stage,
+      label,
+      createdAt: p.createdAt,
+      openFollowUps: p.followUps.filter((f) => !f.doneAt).map((f) => f.dueAt),
+      followUpsEver: p.followUps.length,
+      handedOn: active?.handedOn ?? null,
+    },
+    new Date(),
+  );
+  const factors = Array.isArray(p.scoreFactors) ? (p.scoreFactors as unknown as Factor[]) : [];
 
   return frame(
     <>
@@ -85,6 +101,58 @@ export default async function DetailPage({
           </div>
         ))}
       </dl>
+
+      {saran.length > 0 ? (
+        <section aria-label="Saran" className="mt-4 rounded-hm border border-rule p-3">
+          <p className="type-kicker text-label">Saran</p>
+          <ul className="mt-1">
+            {saran.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <h2 className={H2}>Skor</h2>
+      {p.scoreValue === null ? (
+        <p className="mt-2 text-text-2">Belum dihitung.</p>
+      ) : (
+        <>
+          <p className="mt-2">
+            Skor <strong>{p.scoreValue}</strong> dari 100
+            {p.scoreLabel ? ', label dari skor: ' + LABEL[p.scoreLabel] : ''}
+            {p.scoreLabelOverride ? '. Label diubah manual, jadi yang tampil: ' + LABEL[p.scoreLabelOverride] : ''}.
+          </p>
+          <table className="type-table mt-2 w-full max-w-xl">
+            <thead>
+              <tr className="border-b border-ink">
+                <th scope="col" className="type-caption px-2 py-2 text-left text-label">Faktor</th>
+                <th scope="col" className="type-caption px-2 py-2 text-right text-label">Poin (maksimum 20)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {factors.map((f) => (
+                <tr key={f.key} className="border-b border-rule">
+                  <th scope="row" className="px-2 py-2 text-left font-normal">{FACTOR_NAME[f.key] ?? f.key}</th>
+                  <td className="px-2 py-2 text-right">{f.points}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      <Act action={setAssessmentAction} hidden={{ id: p.id }} className="mt-4 flex max-w-xl flex-wrap items-end gap-4">
+        <Pick label="Keseriusan" name="seriousness" options={SERIOUSNESS} defaultValue={p.seriousness} />
+        <Pick label="Respons" name="responsiveness" options={RESPONSIVENESS} defaultValue={p.responsiveness} />
+        <Submit tone="secondary">Simpan penilaian</Submit>
+      </Act>
+      <Act action={overrideLabelAction} hidden={{ id: p.id }} className="mt-4 flex max-w-xl flex-col gap-3">
+        <Pick label="Ubah label dengan tangan" name="label" options={LABEL} defaultValue={p.scoreLabelOverride ?? ''} empty="Pakai label dari skor" />
+        <Field label="Catatan (wajib)" name="note" required maxLength={2000} />
+        <div>
+          <Submit tone="secondary">Simpan label</Submit>
+        </div>
+      </Act>
 
       <h2 className={H2}>Nomor WhatsApp</h2>
       <ul className="mt-2">

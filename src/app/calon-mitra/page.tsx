@@ -4,6 +4,7 @@ import { DenseTable } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { prisma } from '@/lib/db';
+import { advise } from '@/lib/crm/advice';
 import { LABEL, SOURCE, STAGE, STAGES } from '@/lib/crm/labels';
 import { listProspects, summary, type ListFilter } from '@/lib/crm/queries';
 import { dayLabel, wibClock, wibDate } from '@/lib/read/format';
@@ -103,6 +104,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
               { key: 'pic', label: 'PIC' },
               { key: 'label', label: 'Label' },
               { key: 'next', label: 'Tindak lanjut berikut' },
+              { key: 'saran', label: 'Saran' },
             ]}
             rows={rows.map((r) => {
               const label = r.scoreLabelOverride ?? r.scoreLabel;
@@ -116,6 +118,10 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
                   source: SOURCE[r.source],
                   pic: r.picAccountId === session.sub ? 'Anda' : shortId(r.picAccountId),
                   label: label ? `${LABEL[label]}${r.scoreValue !== null ? ` (${r.scoreValue})` : ''}` : 'belum dinilai',
+                  saran: advise(
+                    { stage: r.stage, label, createdAt: r.createdAt, openFollowUps: r.followUps.map((f) => f.dueAt), followUpsEver: r._count.followUps, handedOn: r.handovers[0]?.handedOn ?? null },
+                    new Date(),
+                  ).join('; ') || '-',
                   next: r.nextFollowUpAt ? `${dayLabel(wibDate(r.nextFollowUpAt))}, ${wibClock(r.nextFollowUpAt)}` : 'belum dijadwalkan',
                 },
               };

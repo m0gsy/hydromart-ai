@@ -10,6 +10,8 @@ import {
   addFollowUp,
   createProspect,
   decideProspectusCorrection,
+  overrideLabel,
+  setAssessment,
   recordProspectus,
   requestProspectusCorrection,
   requestPurge,
@@ -19,6 +21,8 @@ import {
   type Ctx,
   type NewProspect,
 } from '@/lib/crm/service';
+import { DEFAULT_POINTS } from '@/lib/crm/score';
+import { setPoints, setThresholds } from '@/lib/crm/settings';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -542,4 +546,89 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await db.app.prospect.count()).toBe(0);
     });
   });
+
+  describe('the score (AI-13c)', () => {
+    const scored = (id: string) => db.superuser.prospect.findUniqueOrThrow({ where: { id } });
+    const lead = { capitalRange: 'R100_250M', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' } as const; // 10 + 20 + 20
+    const both = () => ctx({ legalEntityIds: [A, B] });
+    const edited = (modal: Record<string, number>) => ({ ...structuredClone(DEFAULT_POINTS), modal: { ...DEFAULT_POINTS.modal, ...modal } });
+
+    it('scores a new calon mitra at once, with the factors it came from', async () => {
+      const p = await scored(await make('081234567890', lead));
+      expect(p).toMatchObject({ scoreValue: 50, scoreLabel: 'WARM', seriousness: 'NOT_ASSESSED', responsiveness: 'NOT_ASSESSED' });
+      expect(p.scoredAt).toEqual(NOW);
+      expect((p.scoreFactors as { key: string; points: number }[]).map((f) => [f.key, f.points])).toEqual([['modal', 10], ['lokasi', 20], ['keseriusan', 0], ['waktu', 20], ['respons', 0]]);
+    });
+
+    it('rescores when Sales assesses, and when the thresholds of the entity move around the score', async () => {
+      const id = await make('081234567890', lead);
+      expect(await setAssessment(ctx(), id, { seriousness: 'HIGH', responsiveness: 'SLOW' })).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ scoreValue: 80, scoreLabel: 'HOT' });
+      await setAssessment(ctx(), id, { seriousness: 'MEDIUM', responsiveness: 'NOT_ASSESSED' });
+      expect(await scored(id)).toMatchObject({ scoreValue: 60, scoreLabel: 'WARM' });
+      const edge = (hot: number, warm: number) => setThresholds(ctx(), { legalEntityId: A, hotMin: hot, warmMin: warm });
+      await edge(60, 40);
+      expect((await scored(id)).scoreLabel).toBe('HOT');
+      await edge(61, 60);
+      expect((await scored(id)).scoreLabel).toBe('WARM');
+      await edge(90, 61);
+      expect((await scored(id)).scoreLabel).toBe('COLD');
+    });
+
+    it('recomputes the whole entity when thresholds or points change, and no other entity, without history rows', async () => {
+      const a1 = await make('081111111111', lead); // 50
+      const a2 = await make('082222222222', { capitalRange: 'OVER_1B', locationOwnership: 'OWNED', startPlan: 'WITHIN_1M' }); // 60
+      const b1 = await make('083333333333', { ...lead, legalEntityId: B }, both()); // 50
+      const history = await count(db.superuser, 'prospect_history');
+      expect(await setThresholds(both(), { legalEntityId: A, hotMin: 55, warmMin: 20 })).toEqual({ ok: true });
+      expect([(await scored(a1)).scoreLabel, (await scored(a2)).scoreLabel, (await scored(b1)).scoreLabel]).toEqual(['WARM', 'HOT', 'WARM']);
+      expect(await setPoints(both(), { legalEntityId: A, points: edited({ R100_250M: 20, OVER_1B: 0 }) })).toEqual({ ok: true });
+      expect([(await scored(a1)).scoreValue, (await scored(a2)).scoreValue, (await scored(b1)).scoreValue]).toEqual([60, 40, 50]);
+      expect((await scored(a1)).scoreLabel).toBe('HOT');
+      expect(await db.superuser.leadScoreSettings.findUniqueOrThrow({ where: { legalEntityId: A } })).toMatchObject({ hotMin: 55, warmMin: 20 });
+      expect(await count(db.superuser, 'prospect_history')).toBe(history);
+      // Back to the defaults: the table is gone from the row and the first scores are back.
+      expect(await setPoints(both(), { legalEntityId: A, points: null })).toEqual({ ok: true });
+      expect((await db.superuser.leadScoreSettings.findUniqueOrThrow({ where: { legalEntityId: A } })).points).toBeNull();
+      expect([(await scored(a1)).scoreValue, (await scored(a2)).scoreValue]).toEqual([50, 60]);
+    });
+
+    it('refuses a table that is not whole, and thresholds that are not ordered, changing nothing', async () => {
+      const id = await make('081234567890', lead);
+      expect(await setPoints(ctx(), { legalEntityId: A, points: edited({ OVER_1B: 21 }) })).toEqual({ ok: false, error: 'POINTS_INVALID' });
+      const missing = structuredClone(DEFAULT_POINTS) as Record<string, unknown>;
+      delete missing.respons;
+      expect(await setPoints(ctx(), { legalEntityId: A, points: missing as never })).toEqual({ ok: false, error: 'POINTS_INVALID' });
+      expect(await setThresholds(ctx(), { legalEntityId: A, hotMin: 40, warmMin: 40 })).toEqual({ ok: false, error: 'INVALID' });
+      expect(await setPoints(ctx(), { legalEntityId: B, points: null })).toEqual({ ok: false, error: 'ENTITY_NOT_ALLOWED' });
+      expect(await count(db.superuser, 'lead_score_settings')).toBe(0);
+      expect((await scored(id)).scoreValue).toBe(50);
+    });
+
+    it('reads a table with a missing option as its default', async () => {
+      const id = await make('081234567890', lead);
+      await db.superuser.$executeRawUnsafe(
+        `INSERT INTO lead_score_settings (legal_entity_id, hot_min, warm_min, updated_by, points) VALUES ('${A}', 70, 40, '${ANNA}', '{"modal":{"R100_250M":19}}')`,
+      );
+      await setAssessment(ctx(), id, { seriousness: 'NOT_ASSESSED', responsiveness: 'NOT_ASSESSED' });
+      expect((await scored(id)).scoreValue).toBe(19 + 20 + 20);
+    });
+
+    it('overrides the label only with a note, writes one LABEL_OVERRIDE row, and leaves the score alone', async () => {
+      const id = await make('081234567890', { capitalRange: 'UNDER_100M' });
+      expect(await scored(id)).toMatchObject({ scoreValue: 5, scoreLabel: 'COLD' });
+      expect(await overrideLabel(ctx(), id, 'HOT', '  ')).toEqual({ ok: false, error: 'LABEL_NOTE_REQUIRED' });
+      expect(await overrideLabel(ctx(), id, 'HOT', 'sudah setor tanda jadi')).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ scoreValue: 5, scoreLabel: 'COLD', scoreLabelOverride: 'HOT', overrideBy: ANNA, overrideAt: NOW });
+      expect(await overrideLabel(ctx(), id, null, 'salah klik')).toEqual({ ok: true });
+      expect(await scored(id)).toMatchObject({ scoreLabelOverride: null, overrideBy: null });
+      const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: id, kind: 'LABEL_OVERRIDE' } });
+      expect(rows.map((r) => [r.fromValue, r.toValue, r.note]).sort()).toEqual([['COLD', 'HOT', 'sudah setor tanda jadi'], ['HOT', 'COLD', 'salah klik']].sort());
+      // An assessment rescored after an override does not drop it.
+      await overrideLabel(ctx(), id, 'WARM', 'tetap hangat');
+      await setAssessment(ctx(), id, { seriousness: 'LOW', responsiveness: 'NONE' });
+      expect(await scored(id)).toMatchObject({ scoreLabelOverride: 'WARM' });
+    });
+  });
+
 });

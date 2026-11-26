@@ -9,7 +9,9 @@ import type {
   LocationOwnership,
   ProspectSource,
   ProspectStage,
+  Responsiveness,
   ScoreLabel,
+  Seriousness,
   StartPlan,
 } from '@/generated/prisma/client';
 
@@ -57,6 +59,8 @@ export const SOURCE: Record<ProspectSource, string> = {
   LEGACY_APPLICATION: 'Pengajuan lama',
   OTHER: 'Lainnya',
 };
+export const SERIOUSNESS: Record<Seriousness, string> = { HIGH: 'Tinggi', MEDIUM: 'Sedang', LOW: 'Rendah', NOT_ASSESSED: 'Belum dinilai' };
+export const RESPONSIVENESS: Record<Responsiveness, string> = { FAST: 'Cepat', SLOW: 'Lambat', NONE: 'Tidak menjawab', NOT_ASSESSED: 'Belum dinilai' };
 export const LABEL: Record<ScoreLabel, string> = { HOT: 'Panas', WARM: 'Hangat', COLD: 'Dingin' };
 export const CHECKLIST_ITEM: Record<ChecklistItem, string> = {
   KTP_NPWP: 'KTP dan NPWP',
@@ -83,6 +87,8 @@ export const HISTORY_KIND: Record<HistoryKind, string> = {
 
 /** Why an action was refused, in words for the person who pressed the button. */
 export const REFUSAL: Record<string, string> = {
+  POINTS_INVALID: 'Poin harus bilangan bulat 0 sampai 20 untuk setiap pilihan di kelima faktor.',
+  LABEL_NOTE_REQUIRED: 'Mengubah label dengan tangan wajib disertai catatan.',
   FORBIDDEN: 'Peran Anda tidak boleh mengubah data calon mitra.',
   FAILED: 'Perubahan belum tersimpan. Coba lagi sebentar.',
   NOT_FOUND: 'Calon mitra tidak ditemukan di badan hukum Anda.',
@@ -129,5 +135,7 @@ export const DONE: Record<string, string> = {
   assessment: 'Penilaian disimpan dan skor dihitung ulang.',
   override: 'Label diubah manual.',
   settings: 'Setelan disimpan.',
+  points: 'Poin disimpan dan skor semua calon mitra dihitung ulang.',
+  pointsreset: 'Poin dikembalikan ke bawaan dan skor semua calon mitra dihitung ulang.',
   cost: 'Biaya mingguan disimpan.',
 };

@@ -28,12 +28,22 @@ const svc = {
   setPhoneConsent: vi.fn(),
   withdrawConsent: vi.fn(),
   requestPurge: vi.fn(),
+  setAssessment: vi.fn(),
+  overrideLabel: vi.fn(),
 };
 vi.mock('@/lib/crm/service', () => svc);
-const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn() };
+const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn(), setPoints: vi.fn() };
 vi.mock('@/lib/crm/settings', () => settings);
 
 const actions = await import('./actions');
+const { DEFAULT_POINTS } = await import('@/lib/crm/score');
+
+/** The points form of the setelan page, as posted: p_<factor>_<OPTION>. */
+const pointsForm = (over: Record<string, string> = {}) => {
+  const fields: Record<string, string> = { legalEntityId: ENTITY };
+  for (const [factor, options] of Object.entries(DEFAULT_POINTS)) for (const [option, points] of Object.entries(options)) fields[`p_${factor}_${option}`] = String(points);
+  return form({ ...fields, ...over });
+};
 
 const full = (over = {}) => ({ kind: 'full', settings: false, legalEntities: [{ id: ENTITY, name: 'PT Satu' }], ...over });
 const form = (fields: Record<string, string | Blob>) => {
@@ -173,6 +183,46 @@ describe('on one calon mitra', () => {
     expect(await go(actions.purgeAction(form({ id: PID, confirm: 'on' })))).toBe('/calon-mitra?ok=purged');
     svc.requestPurge.mockResolvedValue({ ok: false, error: 'PROSPECT_SIGNED' });
     expect(await go(actions.purgeAction(form({ id: PID, confirm: 'on' })))).toBe(`/calon-mitra/${PID}?e=PROSPECT_SIGNED`);
+  });
+});
+
+describe('the score', () => {
+  it('saves the assessment from closed lists, and the manual label with its note', async () => {
+    svc.setAssessment.mockResolvedValue({ ok: true });
+    svc.overrideLabel.mockResolvedValue({ ok: true });
+    expect(await go(actions.setAssessmentAction(form({ id: PID, seriousness: 'HIGH', responsiveness: 'FAST' })))).toBe(`/calon-mitra/${PID}?ok=assessment`);
+    expect(svc.setAssessment).toHaveBeenCalledWith(expect.anything(), PID, { seriousness: 'HIGH', responsiveness: 'FAST' });
+    expect(await go(actions.setAssessmentAction(form({ id: PID, seriousness: 'EXTREME', responsiveness: 'FAST' })))).toBe(`/calon-mitra/${PID}?e=INVALID`);
+    expect(await go(actions.overrideLabelAction(form({ id: PID, label: 'HOT', note: 'sudah transfer DP' })))).toBe(`/calon-mitra/${PID}?ok=override`);
+    expect(svc.overrideLabel).toHaveBeenLastCalledWith(expect.anything(), PID, 'HOT', 'sudah transfer DP');
+    await go(actions.overrideLabelAction(form({ id: PID, label: '', note: 'kembali ke skor' })));
+    expect(svc.overrideLabel).toHaveBeenLastCalledWith(expect.anything(), PID, null, 'kembali ke skor');
+    expect(await go(actions.overrideLabelAction(form({ id: PID, label: 'LUKEWARM', note: 'x' })))).toBe(`/calon-mitra/${PID}?e=INVALID`);
+  });
+
+  it('lets only settings access save or reset the points, as the whole table', async () => {
+    settings.setPoints.mockResolvedValue({ ok: true });
+    expect(await go(actions.setPointsAction(pointsForm()))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    expect(await go(actions.resetPointsAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    access.mockResolvedValue(full({ settings: true }));
+    expect(await go(actions.setPointsAction(pointsForm({ p_modal_OVER_1B: '12' })))).toBe('/calon-mitra/setelan?ok=points');
+    const saved = (settings.setPoints.mock.calls[0] as unknown as [unknown, { points: { modal: Record<string, number> } }])[1];
+    expect(saved.points.modal.OVER_1B).toBe(12);
+    expect(saved.points.modal.UNKNOWN).toBe(0);
+    expect(await go(actions.resetPointsAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?ok=pointsreset');
+    expect(settings.setPoints).toHaveBeenLastCalledWith(expect.anything(), { legalEntityId: ENTITY, points: null });
+  });
+
+  it.each([
+    ['a point above 20', { p_modal_OVER_1B: '21' }],
+    ['a fraction', { p_lokasi_OWNED: '7.5' }],
+    ['a negative number', { p_waktu_M1_3: '-1' }],
+    ['text', { p_respons_FAST: 'tinggi' }],
+    ['an empty field', { p_keseriusan_HIGH: '' }],
+  ])('refuses %s without saving anything', async (_n, over) => {
+    access.mockResolvedValue(full({ settings: true }));
+    expect(await go(actions.setPointsAction(pointsForm(over)))).toBe('/calon-mitra/setelan?e=POINTS_INVALID');
+    expect(settings.setPoints).not.toHaveBeenCalled();
   });
 });
 

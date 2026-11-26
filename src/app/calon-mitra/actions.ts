@@ -21,7 +21,9 @@ import {
   decideProspectusCorrection,
   recordProspectus,
   requestProspectusCorrection,
+  overrideLabel,
   requestPurge,
+  setAssessment,
   setChecklistItem,
   setPhoneConsent,
   withdrawConsent,
@@ -30,9 +32,10 @@ import {
   type Fail,
   type Ok,
 } from '@/lib/crm/service';
-import { setSourceCost, setThresholds } from '@/lib/crm/settings';
-import { STAGES, SOURCE, CAPITAL, OWNERSHIP, START_PLAN, CHECKLIST_ITEM, CHECKLIST_STATUS } from '@/lib/crm/labels';
-import type { CapitalRange, ChecklistItem, ChecklistStatus, LocationOwnership, ProspectSource, ProspectStage, StartPlan } from '@/generated/prisma/client';
+import { setPoints, setSourceCost, setThresholds } from '@/lib/crm/settings';
+import { DEFAULT_POINTS, FACTOR_KEYS, parsePoints } from '@/lib/crm/score';
+import { STAGES, SOURCE, LABEL, SERIOUSNESS, RESPONSIVENESS, CAPITAL, OWNERSHIP, START_PLAN, CHECKLIST_ITEM, CHECKLIST_STATUS } from '@/lib/crm/labels';
+import type { CapitalRange, Responsiveness, ScoreLabel, Seriousness, ChecklistItem, ChecklistStatus, LocationOwnership, ProspectSource, ProspectStage, StartPlan } from '@/generated/prisma/client';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The consent a salesperson records from the person's yes: where it was given and which wording. */
@@ -172,6 +175,25 @@ export async function purgeAction(form: FormData): Promise<void> {
   back(here(id), r, 'purged');
 }
 
+// ---- score (AI-13c) -----------------------------------------------------------------------
+
+export const setAssessmentAction = (form: FormData) =>
+  onProspect(form, 'assessment', (o, id) => {
+    const seriousness = choice<Seriousness>(SERIOUSNESS, text(form, 'seriousness'));
+    const responsiveness = choice<Responsiveness>(RESPONSIVENESS, text(form, 'responsiveness'));
+    if (!seriousness || !responsiveness) return Promise.resolve<Fail>({ ok: false, error: 'INVALID' });
+    return setAssessment(o.ctx, id, { seriousness, responsiveness });
+  });
+
+/** An empty choice clears the manual label, so the computed one shows again. */
+export const overrideLabelAction = (form: FormData) =>
+  onProspect(form, 'override', (o, id) => {
+    const raw = text(form, 'label');
+    const label = raw === '' ? null : (choice<ScoreLabel>(LABEL, raw) ?? undefined);
+    if (label === undefined) return Promise.resolve<Fail>({ ok: false, error: 'INVALID' });
+    return overrideLabel(o.ctx, id, label, text(form, 'note'));
+  });
+
 // ---- prospectus ---------------------------------------------------------------------------
 
 /** The PDF is hashed here and dropped: only the SHA-256 and what the person wrote are kept. */
@@ -208,6 +230,31 @@ export async function setThresholdsAction(form: FormData): Promise<void> {
     await attempt(() => setThresholds(o.ctx, { legalEntityId: text(form, 'legalEntityId'), hotMin: Number(text(form, 'hotMin')), warmMin: Number(text(form, 'warmMin')) })),
     'settings',
   );
+}
+
+/** The points table of one entity from its form: p_<factor>_<OPTION> fields, every one required. */
+export async function setPointsAction(form: FormData): Promise<void> {
+  const path = '/calon-mitra/setelan';
+  const o = await open(path);
+  if (!o || !o.settings) return back(path, null, 'points');
+  const table: Record<string, Record<string, number>> = {};
+  for (const key of FACTOR_KEYS) {
+    table[key] = {};
+    for (const option of Object.keys(DEFAULT_POINTS[key])) {
+      const raw = text(form, `p_${key}_${option}`);
+      // A missing or non-numeric field makes the whole table invalid; nothing is filled in silently.
+      table[key][option] = /^[0-9]{1,3}$/.test(raw) ? Number(raw) : Number.NaN;
+    }
+  }
+  const points = parsePoints(table);
+  back(path, points ? await attempt(() => setPoints(o.ctx, { legalEntityId: text(form, 'legalEntityId'), points })) : { ok: false, error: 'POINTS_INVALID' }, 'points');
+}
+
+export async function resetPointsAction(form: FormData): Promise<void> {
+  const path = '/calon-mitra/setelan';
+  const o = await open(path);
+  if (!o || !o.settings) return back(path, null, 'pointsreset');
+  back(path, await attempt(() => setPoints(o.ctx, { legalEntityId: text(form, 'legalEntityId'), points: null })), 'pointsreset');
 }
 
 export async function setCostAction(form: FormData): Promise<void> {

@@ -14,12 +14,16 @@ import type {
   PrismaClient,
   ProspectSource,
   ProspectStage,
+  Responsiveness,
+  ScoreLabel,
+  Seriousness,
   StartPlan,
 } from '@/generated/prisma/client';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 
 import { toE164 } from './phone';
+import { rescoreProspect, scoreColumns, scoreSettings } from './scoring';
 import { checkStageMove, type StageError } from './stages';
 
 export type Ctx = {
@@ -45,7 +49,9 @@ export type CrmError =
   | 'SAME_PERSON'
   | 'NO_ACTIVE_CONSENT'
   | 'PROSPECT_SIGNED'
-  | 'HANDOVER_STATE';
+  | 'HANDOVER_STATE'
+  | 'POINTS_INVALID'
+  | 'LABEL_NOTE_REQUIRED';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });
@@ -143,8 +149,14 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
     return await run(ctx, async (tx) => {
       const found = await duplicate(tx);
       if (found) return { ok: false as const, duplicateOf: found.prospectId };
+      const score = scoreColumns(
+        { capitalRange: input.capitalRange ?? 'UNKNOWN', locationOwnership: input.locationOwnership ?? 'UNKNOWN', seriousness: 'NOT_ASSESSED', startPlan: input.startPlan ?? 'UNDECIDED', responsiveness: 'NOT_ASSESSED' },
+        await scoreSettings(tx, entity),
+        at,
+      );
       const p = await tx.prospect.create({
         data: {
+          ...score,
           legalEntityId: entity,
           fullName,
           city,
@@ -451,6 +463,43 @@ export async function requestPurge(ctx: Ctx, prospectId: string): Promise<Ok | F
     if (p.stage === 'WON' || p.stage === 'ONBOARDING') return fail('PROSPECT_SIGNED');
     await tx.prospect.delete({ where: { id: p.id } });
     console.warn('crm: purge on request', JSON.stringify({ prospectId: p.id, legalEntityId: p.legalEntityId, byAccountId: ctx.actor }));
+    return { ok: true };
+  });
+}
+
+// ---- score inputs and the manual label (AI-13c) ----------------------------------------------
+
+/** What Sales judges on the detail page: how serious and how responsive. The score is recomputed at once. */
+export async function setAssessment(ctx: Ctx, prospectId: string, a: { seriousness: Seriousness; responsiveness: Responsiveness }): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    await tx.prospect.update({ where: { id: p.id }, data: { seriousness: a.seriousness, responsiveness: a.responsiveness } });
+    await rescoreProspect(tx, p.id, nowOf(ctx));
+    return { ok: true };
+  });
+}
+
+/**
+ * Sales sets the label by hand (or clears it with null): the note is required either way, the
+ * change is a LABEL_OVERRIDE history row from the label shown before to the label shown now, and
+ * the score itself is left as computed.
+ */
+export async function overrideLabel(ctx: Ctx, prospectId: string, label: ScoreLabel | null, note: string): Promise<Ok | Fail> {
+  const clean = text(note);
+  if (badId(ctx.actor, prospectId) || tooLong(2000, clean)) return fail('INVALID');
+  if (clean.length < 1) return fail('LABEL_NOTE_REQUIRED');
+  const at = nowOf(ctx);
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    const before = p.scoreLabelOverride ?? p.scoreLabel;
+    await tx.prospect.update({
+      where: { id: p.id },
+      data: label ? { scoreLabelOverride: label, overrideBy: ctx.actor, overrideAt: at } : { scoreLabelOverride: null, overrideBy: null, overrideAt: null },
+    });
+    await history(tx, p, 'LABEL_OVERRIDE', ctx.actor, { from: before, to: label ?? p.scoreLabel, note: clean }, at);
     return { ok: true };
   });
 }
