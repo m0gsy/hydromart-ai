@@ -2,7 +2,7 @@
 // stores one run per legal entity and week, and answers ids and counts. The sentence under the
 // numbers is the deterministic template unless the LLM may write it (kill switch, spend cap,
 // route): the LLM sees aggregate slots only, never a calon mitra's text, and never writes a number.
-import { Prisma, type PrismaClient } from '@/generated/prisma/client';
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import { reportEntities, weeklyNumbers, type WeeklyNumbers } from '@/lib/crm/weekly';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { askLlm } from '@/lib/llm/call';
@@ -82,29 +82,30 @@ export type SalesWeeklyResult = { weekStart: string; legalEntityIds: string[]; m
 /**
  * One run per legal entity that has calon mitra, for `weekStart` (the Monday just ended). An entity
  * that already has its run is skipped, so a retry makes nothing twice. `legalEntityIds` are those
- * with a stored run; `failed` entities are left out and the route answers 503 for them.
+ * with a stored run; `failed` entities are left out and counted.
  */
 export async function runSalesWeekly(db: PrismaClient, weekStart: string, now: Date = new Date()): Promise<SalesWeeklyResult> {
   const result: SalesWeeklyResult = { weekStart, legalEntityIds: [], made: 0, skipped: 0, failed: 0 };
   for (const id of await reportEntities(db)) {
     try {
-      const have = await withLegalEntities(db, [id], (tx) => tx.salesReportRun.count({ where: { legalEntityId: id, weekStart } }));
-      if (have === 0) {
-        const numbers = await weeklyNumbers(db, id, weekStart, now);
-        const { text, source } = await narrate(db, id, numbers);
-        try {
-          await withLegalEntities(db, [id], (tx) =>
-            tx.salesReportRun.create({ data: { legalEntityId: id, weekStart, numbers: numbers as unknown as Prisma.InputJsonValue, narrative: text, narrativeSource: source } }),
-          );
-          result.made += 1;
-        } catch (error) {
-          // A run made by a parallel retry since the check: the same as one already there.
-          if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
-          result.skipped += 1;
-        }
-      } else {
-        result.skipped += 1;
-      }
+      // One run at a time per entity and week: a retry that overlaps the first waits here, then
+      // finds the run and skips, so the LLM is never paid twice. The lock lives as long as the
+      // transaction, so the transaction outlasts one LLM call (timeout).
+      const made = await withLegalEntities(
+        db,
+        [id],
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${id}${weekStart}`}))`;
+          if ((await tx.salesReportRun.count({ where: { legalEntityId: id, weekStart } })) > 0) return false;
+          const numbers = await weeklyNumbers(db, id, weekStart, now);
+          const { text, source } = await narrate(db, id, numbers);
+          await tx.salesReportRun.create({ data: { legalEntityId: id, weekStart, numbers: numbers as unknown as Prisma.InputJsonValue, narrative: text, narrativeSource: source } });
+          return true;
+        },
+        { timeout: 180_000, maxWait: 30_000 },
+      );
+      if (made) result.made += 1;
+      else result.skipped += 1;
       result.legalEntityIds.push(id);
     } catch (error) {
       console.error(`sales weekly: ${id} failed (${(error as Error).name})`);

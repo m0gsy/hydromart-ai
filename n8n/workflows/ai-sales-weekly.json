@@ -7,10 +7,23 @@
       "name": "Setiap Senin 07.00 WIB",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 0],
+      "position": [
+        0,
+        0
+      ],
       "parameters": {
         "rule": {
-          "interval": [{ "field": "weeks", "weeksInterval": 1, "triggerAtDay": [1], "triggerAtHour": 7, "triggerAtMinute": 0 }]
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 7,
+              "triggerAtMinute": 0
+            }
+          ]
         }
       }
     },
@@ -19,9 +32,12 @@
       "name": "Hitung laporan di web AI",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [260, 0],
+      "position": [
+        260,
+        0
+      ],
       "retryOnFail": true,
-      "maxTries": 3,
+      "maxTries": 2,
       "waitBetweenTries": 5000,
       "parameters": {
         "method": "POST",
@@ -33,12 +49,19 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ eventId: 'sales-weekly:' + $now.setZone('Asia/Jakarta').startOf('week').minus({ weeks: 1 }).toFormat('yyyy-MM-dd'), weekStart: $now.setZone('Asia/Jakarta').startOf('week').minus({ weeks: 1 }).toFormat('yyyy-MM-dd') }) }}",
         "options": {
-          "timeout": 120000,
-          "redirect": { "redirect": { "followRedirects": false } }
+          "timeout": 90000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
         }
       },
       "credentials": {
-        "httpHeaderAuth": { "id": "aiwebtoken000001", "name": "Web AI (token bersama)" }
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
       }
     },
     {
@@ -46,16 +69,28 @@
       "name": "Ada laporan?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
-      "position": [520, 0],
+      "position": [
+        520,
+        0
+      ],
       "parameters": {
         "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
           "conditions": [
             {
               "id": "f4a81d63-2c95-4e07-b8a3-5d1e9c7a2b40",
               "leftValue": "={{ Array.isArray($json.legalEntityIds) && $json.legalEntityIds.length > 0 }}",
               "rightValue": "",
-              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
           ],
           "combinator": "and"
@@ -68,7 +103,10 @@
       "name": "Token akun mesin",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [780, 0],
+      "position": [
+        780,
+        0
+      ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000,
@@ -83,11 +121,18 @@
         "jsonBody": "{}",
         "options": {
           "timeout": 15000,
-          "redirect": { "redirect": { "followRedirects": false } }
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
         }
       },
       "credentials": {
-        "httpCustomAuth": { "id": "hdmachine0000001", "name": "hydromart-digital (akun mesin n8n)" }
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
       }
     },
     {
@@ -95,7 +140,10 @@
       "name": "Minta hydromart memberi tahu pembaca laporan",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
-      "position": [1040, 0],
+      "position": [
+        1040,
+        0
+      ],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 5000,
@@ -106,8 +154,14 @@
         "specifyHeaders": "keypair",
         "headerParameters": {
           "parameters": [
-            { "name": "Authorization", "value": "=Bearer {{ $json.accessToken }}" },
-            { "name": "X-Workflow", "value": "ai-sales-weekly" }
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "ai-sales-weekly"
+            }
           ]
         },
         "sendBody": true,
@@ -115,24 +169,131 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ eventId: 'sales-weekly:' + $('Hitung laporan di web AI').item.json.weekStart, weekStart: $('Hitung laporan di web AI').item.json.weekStart, legalEntityIds: $('Hitung laporan di web AI').item.json.legalEntityIds }) }}",
         "options": {
-          "timeout": 120000,
-          "redirect": { "redirect": { "followRedirects": false } }
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
         }
+      }
+    },
+    {
+      "id": "2b9e47d1-6f03-4c58-a7e2-9d1c0b5f8a64",
+      "name": "Ada entitas gagal?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1300,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a5c3e8f2-7d14-4b90-8e61-0f2a9d4c7b13",
+              "leftValue": "={{ Number($('Hitung laporan di web AI').item.json.failed) > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e1d70a35-9b28-4f6c-83a4-5c8f2b0d6e97",
+      "name": "Bunyikan alarm: ada badan hukum gagal",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        0
+      ],
+      "parameters": {
+        "errorMessage": "Laporan Sales mingguan gagal dibuat untuk sebagian badan hukum; yang berhasil sudah diberi tahu. Jalankan workflow ini lagi pekan yang sama: yang sudah tersimpan dilewati."
       }
     }
   ],
   "connections": {
     "Setiap Senin 07.00 WIB": {
-      "main": [[{ "node": "Hitung laporan di web AI", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Hitung laporan di web AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Hitung laporan di web AI": {
-      "main": [[{ "node": "Ada laporan?", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Ada laporan?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Ada laporan?": {
-      "main": [[{ "node": "Token akun mesin", "type": "main", "index": 0 }], []]
+      "main": [
+        [
+          {
+            "node": "Token akun mesin",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
     },
     "Token akun mesin": {
-      "main": [[{ "node": "Minta hydromart memberi tahu pembaca laporan", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Minta hydromart memberi tahu pembaca laporan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Minta hydromart memberi tahu pembaca laporan": {
+      "main": [
+        [
+          {
+            "node": "Ada entitas gagal?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ada entitas gagal?": {
+      "main": [
+        [
+          {
+            "node": "Bunyikan alarm: ada badan hukum gagal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
     }
   },
   "settings": {

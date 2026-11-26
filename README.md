@@ -204,6 +204,9 @@ and with nothing set every call is refused.
   every purpose not named. A list with any entry it cannot read refuses every call rather than
   send one elsewhere, and a model needs a row in `prices.ts` to be routed to (a row is a price, not
   a choice). `RouteSource` is where a setting in the database plugs in, to switch without a deploy.
+  `agent:sales-weekly` (AI-26, the sentence under the weekly Sales report) needs its own entry,
+  e.g. `agent:sales-weekly=anthropic:claude-haiku-5-5`, or a `*` entry; with neither, the report
+  goes out with its fixed template text. It reads aggregate numbers only, never a calon mitra's text.
 - **Personal data** (`privacy.ts`): every outgoing text is folded (NFKC, invisible marks removed,
   dashes and the minus sign made hyphens, every Unicode decimal digit made 0 to 9), then phone
   numbers in their Indonesian forms (any of space, hyphen, dot, slash, underscore or comma between

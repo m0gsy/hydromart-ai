@@ -9,6 +9,12 @@ export const ALLOWED_ORIGINS = ['https://api.hydromart-digital.com', 'http://aiw
 /** The credential types n8n/bin/setup.mjs knows how to fill. */
 export const CREDENTIAL_TYPES = ['httpHeaderAuth', 'httpCustomAuth'];
 
+/**
+ * The one node allowed a timeout above 30 s, up to 120 s (workflow file to node name): the AI web
+ * computes and writes a report per legal entity, each possibly with an LLM call.
+ */
+export const LONG_TIMEOUT = { 'n8n/workflows/ai-sales-weekly.json': 'Hitung laporan di web AI' };
+
 /** The headings a workflow's plain-language summary (n8n/workflows/<name>.md) must have. */
 export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Kanal', 'Template', 'Jadwal', 'Cek consent'];
 
@@ -326,7 +332,7 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
           if (p.url.includes('%')) bad(file, `${label} url must be written out plainly, without percent-encoding`);
         }
         const o = isObject(p.options) ? p.options : {};
-        if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > 120_000) bad(file, `${label} needs options.timeout of at most 120000 ms`);
+        if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > (LONG_TIMEOUT[file] === n.name ? 120_000 : 30_000)) bad(file, `${label} needs options.timeout of at most 30000 ms`);
         if (o.redirect?.redirect?.followRedirects !== false) bad(file, `${label} must not follow redirects`);
         if (o.allowUnauthorizedCerts === true) bad(file, `${label} must check certificates`);
         if (o.response?.response?.neverError === true) {

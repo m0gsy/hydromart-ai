@@ -24,6 +24,8 @@ const MORNING = 'n8n/workflows/hd-morning-summary.json';
 const CUSTOMER = 'n8n/workflows/hd-customer-reminders.json';
 const MAINT = 'n8n/workflows/hd-maintenance-due.json';
 const ACCESS = 'n8n/workflows/ai-access-request.json';
+const SALES = 'n8n/workflows/ai-sales-weekly.json';
+const named = (input, file, name) => wf(input, file).nodes.find((n) => n.name === name);
 const wf = (input, file) => input.workflows.find((w) => w.file === file).json;
 const node = (input, file, type) => wf(input, file).nodes.find((n) => n.type === type);
 const whys = (input) => checkN8n(input).map((v) => `${v.file}: ${v.why}`);
@@ -89,6 +91,9 @@ describe('each rule bites', () => {
     ['a request to another host', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.url = 'https://evil.example/x'), 'may only call'],
     ['a computed URL', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.url = '={{ $json.url }}'), 'written out, not computed'],
     ['an origin trick', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.url = 'https://api.hydromart-digital.com.evil.example/x'), 'may only call'],
+    ['a timeout above 30 s on an ordinary node', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.timeout = 31_000), 'at most 30000'],
+    ['a long timeout on another node of the sales report workflow', (i) => (named(i, SALES, 'Minta hydromart memberi tahu pembaca laporan').parameters.options.timeout = 31_000), 'at most 30000'],
+    ['the long node past 120 s', (i) => (named(i, SALES, 'Hitung laporan di web AI').parameters.options.timeout = 121_000), 'at most 30000'],
     ['no timeout', (i) => delete node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.timeout, 'options.timeout'],
     ['following redirects', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.redirect = {}), 'must not follow redirects'],
     ['skipping certificate checks', (i) => (node(i, FRANCHISE, 'n8n-nodes-base.httpRequest').parameters.options.allowUnauthorizedCerts = true), 'must check certificates'],

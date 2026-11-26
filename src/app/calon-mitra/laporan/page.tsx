@@ -28,7 +28,17 @@ export default async function LaporanPage({ searchParams }: { searchParams?: Pro
   }
   const entities = access.legalEntities;
   // Only an entity the person is granted: anything else in ?be falls back to the first.
-  const entity = entities.find((e) => e.id === one(q.be)?.toLowerCase()) ?? entities[0]!;
+  const entity = entities.find((e) => e.id === one(q.be)?.toLowerCase()) ?? entities[0];
+  if (!entity) {
+    return (
+      <CrmFrame access={access}>
+        <SubNav access={access} current="laporan" />
+        <div className="mt-4">
+          <EmptyNote title="Belum ada badan hukum untuk laporan ini" />
+        </div>
+      </CrmFrame>
+    );
+  }
   const { weeks, report } = await withLegalEntities(prisma, [entity.id], async (tx) => {
     const weeks = await tx.salesReportRun.findMany({ orderBy: { weekStart: 'desc' }, take: 26, select: { weekStart: true } });
     // Only a week that is in the list: anything else in ?minggu falls back to the newest.

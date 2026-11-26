@@ -53,10 +53,17 @@ describe('POST /api/internal/n8n/sales-weekly', () => {
   it('answers ids and counts of runs, never a number of the report', async () => {
     const res = await post(good);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ weekStart: WEEK, legalEntityIds: [ID], made: 1, skipped: 0 });
+    expect(await res.json()).toEqual({ weekStart: WEEK, legalEntityIds: [ID], made: 1, skipped: 0, failed: 0 });
   });
 
-  it('is 503 when any legal entity failed, so n8n retries', async () => {
+  it('still answers the entities made when only some failed, with the count that failed', async () => {
+    vi.mocked(runSalesWeekly).mockResolvedValue({ weekStart: WEEK, legalEntityIds: [ID], made: 1, skipped: 0, failed: 2 });
+    const res = await post(good);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ legalEntityIds: [ID], failed: 2 });
+  });
+
+  it('is 503 when every legal entity failed, or nothing could be read', async () => {
     vi.mocked(runSalesWeekly).mockResolvedValue({ weekStart: WEEK, legalEntityIds: [], made: 0, skipped: 0, failed: 1 });
     expect((await post(good)).status).toBe(503);
     vi.mocked(runSalesWeekly).mockRejectedValue(new Error('db'));

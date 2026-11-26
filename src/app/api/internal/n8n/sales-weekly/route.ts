@@ -18,8 +18,8 @@ const json = (status: number, body?: unknown) =>
  * so it can tell the people who read them. Same guard as /api/internal/n8n/failure: the shared
  * N8N_TOKEN, private network only (the public site refuses /api/internal/*).
  *
- * Only the Monday just ended is accepted (a retry during the same week works). 503 when any legal
- * entity failed, so n8n retries; those already made are kept.
+ * Only the Monday just ended is accepted (a retry during the same week works). 503 when every legal
+ * entity failed, so n8n retries; otherwise 200 with the count of `failed` ones (those made are kept).
  */
 export async function POST(request: Request) {
   const n8n = n8nConfig();
@@ -47,8 +47,10 @@ export async function POST(request: Request) {
   }
   try {
     const result = await runSalesWeekly(prisma, weekStart, now);
-    if (result.failed > 0) return json(503);
-    return json(200, { weekStart, legalEntityIds: result.legalEntityIds, made: result.made, skipped: result.skipped });
+    // Every entity failed: nothing to hand on, so n8n retries. Some failed: the others are told now
+    // (the workflow then alarms on `failed`), and a retry skips what is stored.
+    if (result.failed > 0 && result.legalEntityIds.length === 0) return json(503);
+    return json(200, { weekStart, legalEntityIds: result.legalEntityIds, made: result.made, skipped: result.skipped, failed: result.failed });
   } catch (error) {
     console.error(`sales weekly: ${(error as Error).name}`);
     return json(503);

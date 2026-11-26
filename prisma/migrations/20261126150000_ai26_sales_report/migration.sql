@@ -34,7 +34,10 @@ CREATE POLICY "sales_report_runs_by_legal_entity" ON "sales_report_runs"
 
 -- The scheduled report has no user, and the app's role may not read the registry of legal entities
 -- that have calon mitra (crm_legal_entities). This one function lists the ids, as the owner, and
--- nothing else; only the roles that hold grants on prospects may call it (like crm_purge_expired).
+-- nothing else. Who may call it follows crm_purge_expired: every role that holds a grant on
+-- prospects when this migration runs (role names differ per environment, so they are found, not
+-- named). So each such role may list the ids of the legal entities that have calon mitra: ids
+-- only, no name and no count, and the rows themselves stay behind RLS.
 CREATE FUNCTION "crm_report_entities"() RETURNS SETOF uuid
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
   SELECT "legal_entity_id" FROM "crm_legal_entities" ORDER BY "legal_entity_id"
