@@ -3,7 +3,7 @@
 // answers a code of src/lib/agents/labels.ts. Every flip of an agent goes through setKillSwitch
 // (reason required, kept in kill_switch_events). "Hentikan semua agen" engages every agent:<id>
 // switch and leaves scope `all` alone, so Tanya AI keeps running.
-import type { PrismaClient } from '@/generated/prisma/client';
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import { applyKillSwitch, TEAM_SCOPE } from '@/lib/llm-guard';
 
 import { queueAgentNotice } from './notice';
@@ -46,6 +46,13 @@ const reasonOf = (raw: string): string | null => {
   return r && r.length <= 500 ? r : null;
 };
 
+/**
+ * Takes the lock of one agent's lock row for this transaction, whether or not the row exists yet
+ * (a row lock cannot lock a row that is not there): the read of the lock and its write then see the
+ * same row, so a boss lock written in between is never overwritten. Always taken in agent id order.
+ */
+const holdLock = (tx: Prisma.TransactionClient, agentId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agent-lock:${agentId}`}))`;
+
 export async function stopAgent(db: PrismaClient, who: Who, access: TeamAccess, agentId: string, reasonRaw: string): Promise<Result> {
   const agent = await db.agent.findUnique({ where: { id: agentId } });
   if (!agent) return fail('NO_AGENT');
@@ -54,6 +61,7 @@ export async function stopAgent(db: PrismaClient, who: Who, access: TeamAccess, 
   if (!reason) return fail('REASON_REQUIRED');
   // The switch and the lock together: one without the other would leave an agent stopped by no one or locked while running.
   await db.$transaction(async (tx) => {
+    await holdLock(tx, agent.id);
     await applyKillSwitch(tx, { scope: `agent:${agent.id}`, engaged: true, reason, changedBy: who.sub });
     const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
     if (mayReplaceLock(lock, agent, access.role)) {
@@ -75,6 +83,7 @@ export async function startAgent(db: PrismaClient, who: Who, access: TeamAccess,
   const reason = reasonOf(reasonRaw);
   // The lock is read inside the transaction that clears it, so a lock put on a moment ago still holds.
   const refused = await db.$transaction(async (tx): Promise<AgentError | null> => {
+    await holdLock(tx, agent.id);
     const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
     if (!canSwitchOn(access, agent, lock)) return lock ? 'LOCKED' : 'NOT_ALLOWED';
     if (!reason) return 'REASON_REQUIRED';
@@ -96,9 +105,11 @@ export async function stopAll(db: PrismaClient, who: Who, access: TeamAccess, re
   if (!access.manage && !access.stop) return fail('NOT_ALLOWED');
   const reason = reasonOf(reasonRaw);
   if (!reason) return fail('REASON_REQUIRED');
-  const agents = await db.agent.findMany();
-  await db.$transaction(async (tx) => {
+  const agents = (await db.agent.findMany()).sort((x, y) => x.id.localeCompare(y.id));
+  await db.$transaction(
+    async (tx) => {
     for (const a of agents) {
+      await holdLock(tx, a.id);
       await applyKillSwitch(tx, { scope: `agent:${a.id}`, engaged: true, reason, changedBy: who.sub });
       const lock = await tx.agentLock.findUnique({ where: { agentId: a.id } });
       if (mayReplaceLock(lock, a, access.role)) {
@@ -109,7 +120,10 @@ export async function stopAll(db: PrismaClient, who: Who, access: TeamAccess, re
         });
       }
     }
-  });
+    },
+    // Twelve agents, three writes each: more than Prisma's 5 s default on a slow day.
+    { timeout: 15_000 },
+  );
   for (const a of agents) {
     if (a.build === 'BUILT') await logWork(db, { agentId: a.id, kind: 'STOPPED', summary: `all by=${access.role} draft saved`, outcome: 'DONE' });
   }

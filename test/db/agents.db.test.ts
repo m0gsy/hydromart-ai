@@ -219,6 +219,15 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       expect(await startAgent(app, who, FINANCE, 'keuangan', 'sudah dicek')).toMatchObject({ ok: true });
     });
 
+    it('keeps the boss lock when the boss and SUPER_ADMIN stop the agent at the same moment', async () => {
+      for (let i = 0; i < 5; i++) {
+        await app.agentLock.deleteMany();
+        await Promise.all([stopAgent(app, who, SUPER, 'keuangan', 'bersamaan'), stopAgent(app, who, FINANCE, 'keuangan', 'bersamaan')]);
+        expect((await app.agentLock.findUnique({ where: { agentId: 'keuangan' } }))?.lockedByRole, `round ${i}`).toBe('FINANCE');
+        await startAgent(app, who, DIREKSI, 'keuangan', 'ulang');
+      }
+    });
+
     it('keeps boss locks through "Hentikan semua agen" and takes the others', async () => {
       await stopAgent(app, who, FINANCE, 'keuangan', 'ada selisih');
       expect(await stopAll(app, who, SUPER, 'darurat')).toMatchObject({ ok: true });
