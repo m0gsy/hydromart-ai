@@ -19,18 +19,21 @@ export const NAV: NavItem[] = [
   { label: 'Liga depot', href: '/liga' },
 ];
 
+/** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */
+export const CRM_NAV: NavItem[] = [...NAV, { label: 'Calon mitra', href: '/calon-mitra' }];
+
 export const SECTION = 'border-t border-ink pt-4';
 const SOURCE = 'Sumber: Aplikasi Ops HYDROMART';
 
 /** The page's frame: masthead, the outage banner, then the page. */
-export function Frame({ section, run, navLabel, children }: { section: string; run: Run; navLabel: string; children: React.ReactNode }) {
+export function Frame({ section, run, navLabel, crm = false, children }: { section: string; run: Run; navLabel: string; crm?: boolean; children: React.ReactNode }) {
   const today = wibDate(run.now);
   const at = wibClock(run.dataAt);
   return (
     <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
       <Masthead
         section={section}
-        items={NAV}
+        items={crm ? CRM_NAV : NAV}
         meta={`${longDate(today)} · data per ${at} · sumber: Aplikasi Ops HYDROMART · kemarin: ${dayLabel(addDays(today, -1))}`}
         metaShort={`${dayLabel(today)} · data per ${at}`}
         navLabel={navLabel}

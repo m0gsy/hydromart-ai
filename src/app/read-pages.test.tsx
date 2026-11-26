@@ -68,7 +68,7 @@ describe('Ringkasan', () => {
   it('reads what it says it reads: 20 calls, all with the person token, none from the browser', async () => {
     healthy();
     await html(Home());
-    expect(calls).toHaveLength(20);
+    expect(calls).toHaveLength(21);
     expect(calls.every((c) => c.auth === 'Bearer jwt-of-the-person')).toBe(true);
     const paths = (p: string) => calls.filter((c) => c.path === p);
     expect(paths(SCOPE)).toHaveLength(1);
@@ -195,14 +195,14 @@ describe('fewer calls', () => {
   it('a tour of Ringkasan, Liga and Depot reads the ended days once; a repeat reads only today, the target and approvals', async () => {
     healthy();
     await html(Home());
-    expect(calls).toHaveLength(20);
+    expect(calls).toHaveLength(21);
     await html(LigaPageBody());
     await html(idPage(D2));
     // The running month's target is not a settled answer: each page asks for it again.
-    expect(calls).toHaveLength(22);
+    expect(calls).toHaveLength(24);
     await html(Home());
-    expect(calls).toHaveLength(25);
-    expect(calls.slice(22).map((c) => c.path).sort()).toEqual([P, T, APPROVALS]);
+    expect(calls).toHaveLength(28);
+    expect(calls.slice(24).map((c) => c.path).filter((p) => !p.includes('/crm/')).sort()).toEqual([P, T, APPROVALS]);
   });
 
   it('a depot id that is not a UUID makes no call, and one outside the scope only the scope call', async () => {
@@ -257,7 +257,7 @@ describe('Liga', () => {
   it('reads omzet five times, its target and the scope once, and ranks every depot it can', async () => {
     healthy();
     const text = await html(LigaPageBody());
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
     expect(text).toContain('3 depot diperingkat dari 4 depot');
     expect(text).toContain('dibanding biasanya');
     expect(text).toContain('Depot Kemang tidak diperingkat (tidak ada data kemarin)');

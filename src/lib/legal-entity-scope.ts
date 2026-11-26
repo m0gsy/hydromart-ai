@@ -15,6 +15,8 @@ export async function withLegalEntities<T>(
   db: PrismaClient,
   legalEntityIds: readonly string[],
   work: (tx: Prisma.TransactionClient) => Promise<T>,
+  /** For work that may outlast Prisma's 5 s default (rescoring a whole entity). */
+  options?: { timeout?: number; maxWait?: number },
 ): Promise<T> {
   const ids = [...new Set(legalEntityIds.map((id) => id.toLowerCase()))];
   // A malformed id would fail the policy's uuid cast for every row; refuse it here, by name.
@@ -23,5 +25,5 @@ export async function withLegalEntities<T>(
   return db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.legal_entity_ids', ${ids.join(',')}, true)`;
     return work(tx);
-  });
+  }, options);
 }

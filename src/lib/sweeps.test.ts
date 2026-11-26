@@ -5,6 +5,10 @@ const forwardDue = vi.fn(async () => ({ forwarded: 0, failed: 0 }));
 const releaseStaleLlmSpend = vi.fn(async () => 0);
 vi.mock('@/lib/events/forward', () => ({ forwardDue }));
 vi.mock('@/lib/llm-guard', () => ({ releaseStaleLlmSpend }));
+const sendAlarm = vi.fn(async () => true);
+vi.mock('@/lib/alarm', () => ({ sendAlarm }));
+const purgeExpired = vi.fn(async () => 0);
+vi.mock('@/lib/crm/purge', () => ({ purgeExpired }));
 
 const { sweeper } = await import('./sweeps');
 
@@ -31,6 +35,29 @@ describe('sweeper', () => {
     now += 5 * 60_000;
     await tick();
     expect(releaseStaleLlmSpend).toHaveBeenCalledTimes(2);
+  });
+
+  it('purges expired calon mitra records every six hours', async () => {
+    let now = 10 * 60_000;
+    const tick = sweeper(db, n8n, () => now);
+    await tick();
+    expect(purgeExpired).toHaveBeenCalledWith(db);
+    now += 5 * 3_600_000;
+    await tick();
+    expect(purgeExpired).toHaveBeenCalledTimes(1);
+    now += 3_600_000;
+    await tick();
+    expect(purgeExpired).toHaveBeenCalledTimes(2);
+  });
+
+  it('alarms on-call when the purge fails, and still finishes the tick', async () => {
+    purgeExpired.mockRejectedValueOnce(Object.assign(new Error('permission denied for function crm_purge_expired'), { name: 'PrismaClientKnownRequestError' }));
+    await sweeper(db, n8n)();
+    expect(sendAlarm).toHaveBeenCalledTimes(1);
+    const text = (sendAlarm.mock.calls[0] as unknown as [string])[0];
+    expect(text).toContain('retention purge failed');
+    expect(text).toContain('PrismaClientKnownRequestError');
+    expect(text).not.toContain('permission denied');
   });
 
   it('leaves events waiting while n8n is not configured, and still does the rest', async () => {

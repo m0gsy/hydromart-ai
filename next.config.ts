@@ -4,6 +4,10 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // The image runs `node server.js` from .next/standalone (Dockerfile, AI-2).
   output: 'standalone',
+  // A prospectus PDF (up to MAX_PDF_BYTES, 20 MB, src/lib/crm/pdf.ts) travels in a server action's
+  // body, which Next cuts at 1 MB by default. The limit stays above MAX_PDF_BYTES (pdf.test.ts)
+  // with room for the form's other fields.
+  experimental: { serverActions: { bodySizeLimit: '21mb' } },
   // No page of this app belongs in another site's frame: the authenticator step and sign-out
   // must not be clickable through someone else's page. The proxy may add a fuller policy.
   async headers() {
