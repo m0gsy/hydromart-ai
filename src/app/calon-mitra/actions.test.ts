@@ -34,6 +34,8 @@ const svc = {
 };
 vi.mock('@/lib/crm/service', () => svc);
 const { createDraft } = vi.hoisted(() => ({ createDraft: vi.fn() }));
+const { fetchLegacy, importLegacy } = vi.hoisted(() => ({ fetchLegacy: vi.fn(), importLegacy: vi.fn() }));
+vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, importLegacy }));
 vi.mock('@/lib/crm/draft-service', () => ({ createDraft }));
 const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn(), setPoints: vi.fn() };
 vi.mock('@/lib/crm/settings', () => settings);
@@ -254,6 +256,40 @@ describe('Ubah data', () => {
     expect(svc.updateDetails).not.toHaveBeenCalled();
     access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
     expect(await go(actions.updateDetailsAction(form(fields)))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+  });
+});
+
+describe('the legacy import', () => {
+  const counts = { imported: 3, alreadyImported: 1, noPhone: 2, duplicatePhone: 1, invalid: 1, failed: 1 };
+  it('reads the applications again from hydromart, imports them into the chosen entity, and shows the counts as numbers', async () => {
+    access.mockResolvedValue(full({ settings: true }));
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 2 });
+    importLegacy.mockResolvedValue(counts);
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY, apps: 'tampered' })))).toBe('/calon-mitra/setelan?ok=import&n=3&a=1&p=2&d=1&x=4');
+    expect(fetchLegacy).toHaveBeenCalledWith('jwt');
+    expect(importLegacy).toHaveBeenCalledWith(expect.objectContaining({ actor: ME }), ENTITY, [{ id: PID }]);
+  });
+  it('is for settings access only', async () => {
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    expect(fetchLegacy).not.toHaveBeenCalled();
+    expect(importLegacy).not.toHaveBeenCalled();
+  });
+  it('imports nothing when hydromart cannot be read or refuses, and says so', async () => {
+    access.mockResolvedValue(full({ settings: true }));
+    for (const read of [{ kind: 'unavailable' }, { kind: 'forbidden' }]) {
+      fetchLegacy.mockResolvedValueOnce(read);
+      expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=LEGACY_UNAVAILABLE');
+    }
+    expect(importLegacy).not.toHaveBeenCalled();
+  });
+  it('turns a throw into FAILED', async () => {
+    access.mockResolvedValue(full({ settings: true }));
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [], dropped: 0 });
+    importLegacy.mockRejectedValue(Object.assign(new Error('Budi 0812'), { name: 'PrismaClientKnownRequestError' }));
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FAILED');
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('Budi');
   });
 });
 

@@ -12,6 +12,7 @@ import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import { CONSENT_SOURCE, CONSENT_VERSION } from '@/lib/crm/consent';
 import { createDraft } from '@/lib/crm/draft-service';
+import { fetchLegacy, importLegacy } from '@/lib/crm/legacy';
 import { hashPdf } from '@/lib/crm/pdf';
 import {
   addFollowUp,
@@ -290,6 +291,36 @@ export async function resetPointsAction(form: FormData): Promise<void> {
  * The weekly ad cost stays a `full` (prospectCrm) write on purpose, not a settings one: Marketing
  * enters it (contract: prospectCrm). An aggregate-only person is refused like any other write.
  */
+/**
+ * D10: imports the open franchise applications of hydromart (settings access). The list is read
+ * again here, from hydromart, and never taken from the form: the form only says into which legal
+ * entity. The counts travel back as whole numbers in the query string.
+ */
+export async function importLegacyAction(form: FormData): Promise<void> {
+  const path = '/calon-mitra/setelan';
+  const o = await open(path);
+  if (!o || !o.settings) return back(path, null, 'import');
+  const entity = text(form, 'legalEntityId') || o.entities[0]?.id || '';
+  const read = await fetchLegacy(o.token);
+  if (read.kind !== 'ok') return back(path, { ok: false, error: 'LEGACY_UNAVAILABLE' }, 'import');
+  let counts;
+  try {
+    counts = await importLegacy(o.ctx, entity, read.apps);
+  } catch (error) {
+    console.error('calon mitra: the import failed', (error as Error)?.name);
+    return back(path, { ok: false, error: 'FAILED' as CrmError }, 'import');
+  }
+  const q = new URLSearchParams({
+    ok: 'import',
+    n: String(counts.imported),
+    a: String(counts.alreadyImported),
+    p: String(counts.noPhone),
+    d: String(counts.duplicatePhone),
+    x: String(counts.invalid + counts.failed + read.dropped),
+  });
+  redirect(`${path}?${q}`);
+}
+
 export async function setCostAction(form: FormData): Promise<void> {
   const o = await open('/calon-mitra/setelan');
   const path = '/calon-mitra/setelan';

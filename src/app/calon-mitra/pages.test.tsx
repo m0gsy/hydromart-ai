@@ -39,6 +39,8 @@ const { getScoreSettings } = vi.hoisted(() => ({ getScoreSettings: vi.fn() }));
 vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
 const { picCandidates } = vi.hoisted(() => ({ picCandidates: vi.fn() }));
 const { readDraft } = vi.hoisted(() => ({ readDraft: vi.fn() }));
+const { fetchLegacy, previewLegacy } = vi.hoisted(() => ({ fetchLegacy: vi.fn(), previewLegacy: vi.fn() }));
+vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, previewLegacy }));
 vi.mock('@/lib/crm/draft', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/draft')>()), readDraft }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates }));
 import { DEFAULT_POINTS } from '@/lib/crm/score';
@@ -294,6 +296,58 @@ describe('paging, names and history in words', () => {
     expect(await show(RingkasanPage())).toContain('Sumber jelas (bukan Lainnya)');
     access.mockResolvedValue({ ...FULL, settings: true });
     expect(await show(SetelanPage({ searchParams: q() }))).toContain('Biaya iklan mingguan');
+  });
+});
+
+describe('the legacy import on the settings page', () => {
+  const settingsAccess = { ...FULL, settings: true };
+  it('offers only the dry run first, and asks hydromart nothing before it is asked', async () => {
+    access.mockResolvedValue(settingsAccess);
+    const text = await show(SetelanPage({ searchParams: q() }));
+    expect(text).toContain('Impor lamaran lama');
+    expect(document.querySelector('form[method="get"] input[name="impor"]')?.getAttribute('value')).toBe('1');
+    expect(document.body.textContent).not.toContain('akan diimpor');
+    expect(fetchLegacy).not.toHaveBeenCalled();
+  });
+  it('shows the counts of the dry run and the import button with the number to import', async () => {
+    access.mockResolvedValue(settingsAccess);
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 1 });
+    previewLegacy.mockResolvedValue({ total: 7, byStage: { PENDING: 4, DOC_VERIFICATION: 2, SURVEY: 1 }, already: 3, importable: 4 });
+    const text = await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect(text).toContain('7 lamaran terbuka: 4 Menunggu, 2 Verifikasi dokumen, 1 Survei. 3 sudah diimpor,');
+    expect(text).toContain('4 akan diimpor');
+    expect(text).toContain('1 entri tidak bisa dibaca dan dilewati');
+    expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent)).toContain('Impor 4 lamaran');
+  });
+  it('offers no import button when nothing is left to import, and names the entity picker only for several', async () => {
+    access.mockResolvedValue(settingsAccess);
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [], dropped: 0 });
+    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, already: 2, importable: 0 });
+    await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent).some((t) => t?.startsWith('Impor '))).toBe(false);
+    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, already: 0, importable: 2 });
+    access.mockResolvedValue({ ...settingsAccess, legalEntities: [...entities, { id: OTHER, name: 'PT Dua' }] });
+    await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect(document.querySelectorAll('select[name="legalEntityId"]').length).toBeGreaterThan(0);
+  });
+  it('says so when hydromart cannot be read or refuses', async () => {
+    access.mockResolvedValue(settingsAccess);
+    fetchLegacy.mockResolvedValue({ kind: 'unavailable' });
+    expect(await show(SetelanPage({ searchParams: q({ impor: '1' }) }))).toContain('Lamaran lama belum bisa dibaca dari hydromart');
+    fetchLegacy.mockResolvedValue({ kind: 'forbidden' });
+    expect(await show(SetelanPage({ searchParams: q({ impor: '1' }) }))).toContain('Hydromart menolak');
+    expect(previewLegacy).not.toHaveBeenCalled();
+  });
+  it('shows the result of a run as numbers, and nothing else from the query', async () => {
+    access.mockResolvedValue(settingsAccess);
+    const text = await show(SetelanPage({ searchParams: q({ ok: 'import', n: '3', a: '1', p: '2', d: '0', x: '<b>9</b>' }) }));
+    expect(text).toContain('Hasil impor: 3 dibuat, 1 sudah ada, 2 tanpa nomor yang bisa dipakai, 0 nomornya sudah tercatat, 0 tidak bisa dibaca.');
+    expect(document.body.innerHTML).not.toContain('<b>');
+  });
+  it('is not on the page for full access without settings, and asks hydromart nothing', async () => {
+    const text = await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect(text).not.toContain('Impor lamaran lama');
+    expect(fetchLegacy).not.toHaveBeenCalled();
   });
 });
 

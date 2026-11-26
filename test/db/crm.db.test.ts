@@ -23,6 +23,7 @@ import {
   type NewProspect,
 } from '@/lib/crm/service';
 import { createDraft } from '@/lib/crm/draft-service';
+import { importLegacy, previewLegacy, type LegacyApp } from '@/lib/crm/legacy';
 import { markOnboarded } from '@/lib/crm/onboarded';
 import { listProspects, summary } from '@/lib/crm/queries';
 import { DEFAULT_POINTS } from '@/lib/crm/score';
@@ -909,6 +910,73 @@ describeDb('the AI-13a CRM on real Postgres', () => {
         expect(await createDraft(ctx(), 'tok', id, 'ab', { apiUrl: API, fetchImpl: f as never })).toEqual({ ok: false, error: 'INVALID' });
         expect(f).not.toHaveBeenCalled();
       });
+    });
+  });
+
+
+  describe('the import of legacy applications (D10)', () => {
+    const ID = (n: number) => `0000000${n}-aaaa-4bbb-8ccc-dddddddddddd`;
+    const app = (n: number, over: Partial<LegacyApp> = {}): LegacyApp => ({
+      id: ID(n),
+      stage: 'PENDING',
+      applicantName: `Pelamar ${n}`,
+      applicantPhoneE164: `+62812000000${n}0`,
+      city: 'Bogor',
+      province: 'Jawa Barat',
+      proposedName: null,
+      investmentAmountIdr: 300_000_000,
+      firstSource: null,
+      privacyConsentVersion: '2026-11-23',
+      submittedAt: '2026-11-01T03:00:00.000Z',
+      ...over,
+    });
+    const apps = [
+      app(1),
+      app(2, { stage: 'DOC_VERIFICATION', investmentAmountIdr: 2_000_000_000 }),
+      app(3, { stage: 'SURVEY', investmentAmountIdr: null, privacyConsentVersion: null }),
+      app(4, { applicantPhoneE164: null }),
+    ];
+
+    it('imports each application once, with the stage, the range (never the amount), the consent and the importer as PIC', async () => {
+      const counts = await importLegacy(ctx(), A, apps);
+      expect(counts).toEqual({ imported: 3, alreadyImported: 0, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0 });
+      const rows = await db.superuser.prospect.findMany({ where: { source: 'LEGACY_APPLICATION' }, include: { phones: true, history: true }, orderBy: { fullName: 'asc' } });
+      expect(rows.map((r) => [r.fullName, r.stage, r.capitalRange, r.legacyApplicationId, r.picAccountId, r.createdBy])).toEqual([
+        ['Pelamar 1', 'NEW', 'R250_500M', ID(1), ANNA, ANNA],
+        ['Pelamar 2', 'QUALIFIED', 'OVER_1B', ID(2), ANNA, ANNA],
+        ['Pelamar 3', 'QUALIFIED', 'UNKNOWN', ID(3), ANNA, ANNA],
+      ]);
+      const [one, two, three] = rows;
+      expect(one!.phones.map((p) => [p.consent, p.consentSource, p.consentVersion])).toEqual([[true, 'FORM_WARALABA', '2026-11-23']]);
+      expect(three!.phones.map((p) => [p.consent, p.consentSource])).toEqual([[false, null]]);
+      expect(one!.formConsentVersion).toBe('2026-11-23');
+      // QUALIFIED has its STAGE row with the note, NEW only its creation row.
+      expect(two!.history.filter((h) => h.kind === 'STAGE').map((h) => [h.fromValue, h.toValue, h.note]).sort()).toEqual([[null, 'NEW', null], ['NEW', 'QUALIFIED', 'impor lamaran lama']].sort());
+      expect(one!.history.filter((h) => h.kind === 'STAGE').map((h) => h.toValue)).toEqual(['NEW']);
+      // The amount is nowhere in the row.
+      expect(JSON.stringify(rows)).not.toContain('300000000');
+      expect(JSON.stringify(rows)).not.toContain('2000000000');
+    });
+
+    it('is idempotent: a second run, and a run with one new application, import only what is new', async () => {
+      await importLegacy(ctx(), A, apps);
+      expect(await importLegacy(ctx(), A, apps)).toEqual({ imported: 0, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0 });
+      expect(await importLegacy(ctx(), A, [...apps, app(5)])).toEqual({ imported: 1, alreadyImported: 3, noPhone: 1, duplicatePhone: 0, invalid: 0, failed: 0 });
+      expect(await count(db.superuser, 'prospects')).toBe(4);
+      expect(await previewLegacy(ctx(), [...apps, app(6)])).toEqual({ total: 5, byStage: { PENDING: 3, DOC_VERIFICATION: 1, SURVEY: 1 }, already: 3, importable: 2 });
+    });
+
+    it('counts a phone number the CRM already holds, and an application it cannot read, without stopping', async () => {
+      await make('0812-0000-0010'); // the phone of application 1
+      const counts = await importLegacy(ctx(), A, [app(1), app(2, { applicantName: 'x' }), app(3, { applicantPhoneE164: '+6521234567' })]);
+      expect(counts).toEqual({ imported: 0, alreadyImported: 0, noPhone: 1, duplicatePhone: 1, invalid: 1, failed: 0 });
+    });
+
+    it('imports into the chosen entity only, as the caller\'s PIC', async () => {
+      await importLegacy(ctx({ legalEntityIds: [A, B] }), B, [app(1)]);
+      const row = await db.superuser.prospect.findFirstOrThrow({ where: { legacyApplicationId: ID(1) } });
+      expect(row.legalEntityId).toBe(B);
+      expect(await importLegacy(ctx(), B, [app(2)])).toMatchObject({ imported: 0 });
     });
   });
 

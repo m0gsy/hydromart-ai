@@ -3,9 +3,10 @@ import type { Metadata } from 'next';
 import { prisma } from '@/lib/db';
 import { CAPITAL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, START_PLAN } from '@/lib/crm/labels';
 import { FACTOR_KEYS, FACTOR_NAME, MAX_POINTS, type FactorKey } from '@/lib/crm/score';
+import { fetchLegacy, previewLegacy } from '@/lib/crm/legacy';
 import { getScoreSettings } from '@/lib/crm/settings';
 
-import { resetPointsAction, setCostAction, setPointsAction, setThresholdsAction } from '../actions';
+import { importLegacyAction, resetPointsAction, setCostAction, setPointsAction, setThresholdsAction } from '../actions';
 import { Act, Field, Pick, blocked, CrmFrame, one, openCrm, Result, SubNav, Submit } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -22,7 +23,7 @@ const OPTION_LABELS: Record<FactorKey, Record<string, string>> = {
 /** AI-13b/c: the Hot/Warm thresholds and the points of every factor option (settings access only), and the weekly lead-source costs. */
 export default async function SetelanPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
-  const { access } = await openCrm('/calon-mitra/setelan');
+  const { session, access } = await openCrm('/calon-mitra/setelan');
   const stop = blocked(access, false);
   if (stop || access.kind !== 'full') {
     return (
@@ -33,6 +34,11 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
   }
   const ids = access.legalEntities.map((e) => e.id);
   const entities = Object.fromEntries(access.legalEntities.map((e) => [e.id, e.name]));
+  // The dry run asks hydromart only when asked to (and only of settings access).
+  const dry = access.settings && one(q.impor) === '1' ? await fetchLegacy(session.token) : null;
+  const preview = dry?.kind === 'ok' ? await previewLegacy({ db: prisma, legalEntityIds: ids }, dry.apps) : null;
+  const num = (key: string) => (/^[0-9]{1,6}$/.test(one(q[key]) ?? '') ? Number(one(q[key])) : null);
+  const done = one(q.ok) === 'import' && num('n') !== null ? { n: num('n'), a: num('a'), p: num('p'), d: num('d'), x: num('x') } : null;
   const settings = await Promise.all(access.legalEntities.map(async (e) => [e, await getScoreSettings({ db: prisma, legalEntityIds: ids }, e.id)] as const));
   return (
     <CrmFrame access={access}>
@@ -105,6 +111,51 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
           )}
         </section>
       ))}
+
+      {access.settings ? (
+        <>
+          <h2 className="type-h2 mt-8 border-t border-ink pt-4">Impor lamaran lama</h2>
+          <p className="mt-1 text-text-2">
+            Lamaran waralaba yang masih terbuka di hydromart (Menunggu, Verifikasi dokumen, Survei) dibuat menjadi calon mitra, sekali jalan. Menunggu menjadi Baru, dua lainnya menjadi Memenuhi syarat.
+            Jumlah dana yang ditulis pelamar hanya dipakai untuk memilih kisaran modal dan tidak disimpan. Yang sudah diimpor dilewati. Salinan di hydromart tidak dihapus di sini.
+          </p>
+          {done ? (
+            <p role="status" className="mt-3 rounded-hm border border-rule p-3">
+              Hasil impor: {done.n} dibuat, {done.a ?? 0} sudah ada, {done.p ?? 0} tanpa nomor yang bisa dipakai, {done.d ?? 0} nomornya sudah tercatat, {done.x ?? 0} tidak bisa dibaca.
+            </p>
+          ) : null}
+          <form method="get" action="/calon-mitra/setelan" className="mt-3">
+            <input type="hidden" name="impor" value="1" />
+            <Submit tone="secondary">Periksa lamaran lama</Submit>
+          </form>
+          {dry && dry.kind !== 'ok' ? (
+            <p role="alert" className="mt-3 rounded-hm border border-attention-fill bg-attention-bg p-3 text-attention-text">
+              {dry.kind === 'forbidden' ? 'Hydromart menolak: peran Anda tidak boleh membaca lamaran lama.' : 'Lamaran lama belum bisa dibaca dari hydromart. Coba lagi sebentar.'}
+            </p>
+          ) : null}
+          {preview ? (
+            <div className="mt-3">
+              <p>
+                {preview.total} lamaran terbuka: {preview.byStage.PENDING} Menunggu, {preview.byStage.DOC_VERIFICATION} Verifikasi dokumen, {preview.byStage.SURVEY} Survei. {preview.already} sudah diimpor,
+                {' '}{preview.importable} akan diimpor.
+                {dry?.kind === 'ok' && dry.dropped > 0 ? ` ${dry.dropped} entri tidak bisa dibaca dan dilewati.` : ''}
+              </p>
+              {preview.importable > 0 ? (
+                <Act action={importLegacyAction} className="mt-3 flex max-w-xl flex-col gap-3">
+                  {access.legalEntities.length > 1 ? (
+                    <Pick label="Badan hukum tujuan" name="legalEntityId" options={entities} />
+                  ) : (
+                    <input type="hidden" name="legalEntityId" value={ids[0] ?? ''} />
+                  )}
+                  <div>
+                    <Submit>Impor {preview.importable} lamaran</Submit>
+                  </div>
+                </Act>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
 
       <h2 className="type-h2 mt-8 border-t border-ink pt-4">Biaya iklan mingguan</h2>
       <p className="mt-1 text-text-2">Biaya satu sumber untuk satu minggu (tulis tanggal Senin, atau hari mana pun di minggu itu). Mengisi ulang minggu yang sama menggantikan angkanya.</p>

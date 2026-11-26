@@ -51,6 +51,7 @@ export type CrmError =
   | 'NO_ACTIVE_CONSENT'
   | 'PROSPECT_SIGNED'
   | 'HANDOVER_STATE'
+  | 'LEGACY_UNAVAILABLE'
   | 'DRAFT_NOT_READY'
   | 'PROVINCE_REQUIRED'
   | 'NO_CONSENTED_PHONE'
@@ -122,6 +123,9 @@ export type NewProspect = {
   /** The first number is the primary one. `consent` is set when the person agreed to be contacted. */
   phones: { number: string; consent?: { source: string; version: string } }[];
   legacyApplicationId?: string;
+  /** The legacy import starts an application already in verification or survey as QUALIFIED. */
+  initialStage?: 'NEW' | 'QUALIFIED';
+  stageNote?: string;
   formConsentVersion?: string;
   formConsentAt?: Date;
 };
@@ -166,6 +170,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
       const p = await tx.prospect.create({
         data: {
           ...score,
+          stage: input.initialStage,
           legalEntityId: entity,
           fullName,
           city,
@@ -198,6 +203,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
         })),
       });
       await history(tx, p, 'STAGE', ctx.actor, { from: null, to: 'NEW' }, at);
+      if (input.initialStage === 'QUALIFIED') await history(tx, p, 'STAGE', ctx.actor, { from: 'NEW', to: 'QUALIFIED', note: text(input.stageNote) || null }, at);
       for (const [e164, phone] of phones) {
         if (phone.consent) await history(tx, p, 'CONSENT', ctx.actor, { from: 'NONE', to: 'GIVEN', note: e164 }, at);
       }

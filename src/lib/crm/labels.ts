@@ -98,6 +98,7 @@ export const REFUSAL: Record<string, string> = {
   DRAFT_BUSY: 'Hydromart sedang sibuk. Coba lagi sebentar.',
   ALREADY_ONBOARDED: 'Depot untuk calon mitra ini sudah diaktifkan di hydromart.',
   CHECKLIST_INCOMPLETE: 'Hydromart menolak draft: keempat item daftar periksa harus Terverifikasi.',
+  LEGACY_UNAVAILABLE: 'Lamaran lama belum bisa dibaca dari hydromart. Coba lagi sebentar.',
   HANDOVER_STATE: 'Status prospektus berubah saat Anda menyimpan. Muat ulang halaman dan periksa lagi.',
   FORBIDDEN: 'Peran Anda tidak boleh mengubah data calon mitra.',
   FAILED: 'Perubahan belum tersimpan. Coba lagi sebentar.',
