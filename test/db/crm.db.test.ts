@@ -1,0 +1,350 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { PrismaClient } from '@/generated/prisma/client';
+import { purgeExpired } from '@/lib/crm/purge';
+import {
+  addNote,
+  assignPic,
+  changeStage,
+  completeFollowUp,
+  addFollowUp,
+  createProspect,
+  decideProspectusCorrection,
+  recordProspectus,
+  requestProspectusCorrection,
+  requestPurge,
+  setChecklistItem,
+  setPhoneConsent,
+  withdrawConsent,
+  type Ctx,
+  type NewProspect,
+} from '@/lib/crm/service';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
+
+const A = randomUUID();
+const B = randomUUID();
+const ANNA = randomUUID();
+const BUDI = randomUUID();
+const NOW = new Date('2026-12-31T05:00:00Z'); // 31 Dec 2026, 12.00 WIB
+const SHA = 'a'.repeat(64);
+const month = (n: number) => new Date(NOW.getTime() - n * 31 * 86_400_000);
+
+let db: FreshDatabase;
+const ctx = (over: Partial<Ctx> = {}): Ctx => ({ db: db.app, legalEntityIds: [A], actor: ANNA, now: NOW, ...over });
+const prospect = (phone: string, over: Partial<NewProspect> = {}): NewProspect => ({
+  legalEntityId: A,
+  fullName: 'Calon Satu',
+  city: 'Bogor',
+  source: 'FORM_WARALABA',
+  phones: [{ number: phone }],
+  ...over,
+});
+async function make(phone: string, over: Partial<NewProspect> = {}, c: Ctx = ctx()): Promise<string> {
+  const r = await createProspect(c, prospect(phone, over));
+  if (!('prospectId' in r)) throw new Error(`could not create: ${JSON.stringify(r)}`);
+  return r.prospectId;
+}
+const count = (client: PrismaClient, table: string) =>
+  client.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${table}`).then((r) => r[0]!.n);
+
+describeDb('the AI-13a CRM on real Postgres', () => {
+  beforeAll(async () => {
+    db = await freshDatabase();
+  }, 180_000);
+  afterAll(async () => db?.drop());
+  beforeEach(async () => {
+    await db.superuser.$executeRawUnsafe('TRUNCATE prospects, crm_legal_entities, lead_score_settings, lead_source_costs CASCADE');
+  });
+
+  describe('row level security', () => {
+    it('shows an entity only its own prospects, and every child table likewise', async () => {
+      const a = await make('081111111111');
+      await make('082222222222', { legalEntityId: B }, ctx({ legalEntityIds: [B] }));
+      await addNote(ctx(), a, 'catatan');
+      const seen = (ids: string[]) =>
+        withLegalEntities(db.app, ids, async (tx) => ({
+          prospects: await tx.prospect.count(),
+          phones: await tx.prospectPhone.count(),
+          history: await tx.prospectHistory.count(),
+          notes: await tx.prospectNote.count(),
+        }));
+      expect(await seen([A])).toEqual({ prospects: 1, phones: 1, history: 1, notes: 1 });
+      expect(await seen([B])).toEqual({ prospects: 1, phones: 1, history: 1, notes: 0 });
+      expect(await seen([A, B])).toMatchObject({ prospects: 2, phones: 2 });
+      expect(await seen([randomUUID()])).toEqual({ prospects: 0, phones: 0, history: 0, notes: 0 });
+      expect(await seen([])).toEqual({ prospects: 0, phones: 0, history: 0, notes: 0 });
+    });
+
+    it('shows nothing with no setting, even to the owning role', async () => {
+      await make('081111111111');
+      expect(await db.app.prospect.count()).toBe(0);
+      expect(await db.owner.prospect.count()).toBe(0);
+    });
+
+    it('refuses a row, and a child row, for an entity outside the scope', async () => {
+      const data = { fullName: 'X Y', city: 'Z', source: 'OTHER' as const, picAccountId: ANNA, createdBy: ANNA };
+      await expect(withLegalEntities(db.app, [A], (tx) => tx.prospect.create({ data: { ...data, legalEntityId: B } }))).rejects.toThrow(
+        /row-level security/,
+      );
+      const a = await make('081111111111');
+      // A child naming A's prospect with B's entity id breaks the composite foreign key.
+      await expect(
+        withLegalEntities(db.app, [A, B], (tx) =>
+          tx.prospectNote.create({ data: { prospectId: a, legalEntityId: B, body: 'x', byAccountId: ANNA } }),
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('keeps the lead tables per entity and the thresholds sane', async () => {
+      const set = (ids: string[], entity: string, hot: number, warm: number) =>
+        withLegalEntities(db.app, ids, (tx) =>
+          tx.leadScoreSettings.create({ data: { legalEntityId: entity, hotMin: hot, warmMin: warm, updatedBy: ANNA } }),
+        );
+      await set([A], A, 70, 40);
+      await expect(set([A], B, 70, 40)).rejects.toThrow(/row-level security/);
+      await expect(set([B], B, 40, 40)).rejects.toThrow(/lead_score_settings_range/);
+      await expect(set([B], B, 101, 40)).rejects.toThrow(/lead_score_settings_range/);
+      await expect(set([B], B, 70, -1)).rejects.toThrow(/lead_score_settings_range/);
+      const cost = (weekStart: string, amountIdr = 1000) =>
+        withLegalEntities(db.app, [A], (tx) =>
+          tx.leadSourceCost.create({ data: { legalEntityId: A, weekStart, source: 'LEAD_ADS', amountIdr, enteredBy: ANNA } }),
+        );
+      await cost('2026-12-28'); // a Monday
+      await expect(cost('2026-12-29')).rejects.toThrow(/lead_source_costs_shape/);
+      await expect(cost('2026-12-21', -1)).rejects.toThrow(/lead_source_costs_shape/);
+      await expect(cost('2026-12-28')).rejects.toThrow(/Unique/i);
+      expect(await withLegalEntities(db.app, [B], (tx) => tx.leadSourceCost.count())).toBe(0);
+    });
+
+    it('lets the app role neither switch the policy off nor rewrite the history', async () => {
+      await expect(db.app.$executeRawUnsafe('ALTER TABLE prospects DISABLE ROW LEVEL SECURITY')).rejects.toThrow(/owner/);
+      await make('081111111111');
+      await expect(
+        withLegalEntities(db.app, [A], (tx) => tx.prospectHistory.updateMany({ data: { note: 'x' } })),
+      ).rejects.toThrow(/permission denied/);
+      await expect(withLegalEntities(db.app, [A], (tx) => tx.prospectHistory.deleteMany())).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  describe('dedupe by phone', () => {
+    it('answers duplicateOf for any spelling of a number already held', async () => {
+      const first = await make('0812-3456-7890');
+      for (const spelling of ['+62 812 3456 7890', '6281234567890', '081234567890']) {
+        expect(await createProspect(ctx(), prospect(spelling, { fullName: 'Lain Orang' }))).toEqual({ ok: false, duplicateOf: first });
+      }
+      // Any of a prospect's numbers counts.
+      const two = await createProspect(ctx(), prospect('085555555555', { phones: [{ number: '085555555555' }, { number: '081234567890' }] }));
+      expect(two).toEqual({ ok: false, duplicateOf: first });
+      expect(await count(db.superuser, 'prospects')).toBe(1);
+    });
+
+    it('sees across the caller entities, and only those', async () => {
+      const first = await make('081234567890');
+      const both = ctx({ legalEntityIds: [A, B] });
+      expect(await createProspect(both, prospect('081234567890', { legalEntityId: B }))).toEqual({ ok: false, duplicateOf: first });
+      const onlyB = ctx({ legalEntityIds: [B] });
+      expect(await createProspect(onlyB, prospect('081234567890', { legalEntityId: B }))).toMatchObject({ ok: true });
+    });
+
+    it('settles two creates at once with one prospect', async () => {
+      const results = await Promise.all([make('081234567890').catch(() => null), createProspect(ctx(), prospect('081234567890'))]);
+      expect(await count(db.superuser, 'prospects')).toBe(1);
+      expect(results.length).toBe(2);
+    });
+
+    it('refuses a number that is not Indonesian mobile, and an entity the caller lacks', async () => {
+      expect(await createProspect(ctx(), prospect('021-555'))).toEqual({ ok: false, error: 'PHONE_INVALID' });
+      expect(await createProspect(ctx(), prospect('081234567890', { legalEntityId: B }))).toEqual({ ok: false, error: 'ENTITY_NOT_ALLOWED' });
+    });
+  });
+
+  describe('the stage gate', () => {
+    it('keeps a history row for every change, with who and what', async () => {
+      const p = await make('081234567890');
+      await assignPic(ctx(), p, BUDI, 'serah terima');
+      expect(await changeStage(ctx(), p, { to: 'CONTACTED' })).toEqual({ ok: true });
+      expect(await changeStage(ctx(), p, { to: 'NEW' })).toEqual({ ok: false, error: 'NOTE_REQUIRED' });
+      expect(await changeStage(ctx(), p, { to: 'NEW', note: 'salah catat' })).toEqual({ ok: true });
+      await setChecklistItem(ctx(), p, 'KTP_NPWP', 'VERIFIED');
+      // The clock is fixed here, so rows share their time: compare without the order.
+      const rows = await withLegalEntities(db.app, [A], (tx) => tx.prospectHistory.findMany({ where: { prospectId: p } }));
+      expect(rows.map((r) => [r.kind, r.fromValue, r.toValue]).sort()).toEqual(
+        [
+          ['STAGE', null, 'NEW'],
+          ['PIC', ANNA, BUDI],
+          ['STAGE', 'NEW', 'CONTACTED'],
+          ['STAGE', 'CONTACTED', 'NEW'],
+          ['CHECKLIST', 'KTP_NPWP:NOT_STARTED', 'KTP_NPWP:VERIFIED'],
+        ].sort(),
+      );
+      expect(rows.every((r) => r.byAccountId === ANNA)).toBe(true);
+    });
+
+    it('needs the handover for PRESENTATION and the 14 days for WON', async () => {
+      const p = await make('081234567890');
+      expect(await changeStage(ctx(), p, { to: 'PRESENTATION' })).toEqual({ ok: false, error: 'PROSPECTUS_REQUIRED' });
+      expect(await recordProspectus(ctx(), p, { handedOn: '2026-12-31', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-1' })).toMatchObject({ ok: true });
+      expect(await changeStage(ctx(), p, { to: 'PRESENTATION' })).toEqual({ ok: true });
+      // handed on 31 Dec: 14 days is 14 Jan, and today is 31 Dec.
+      expect(await changeStage(ctx(), p, { to: 'WON', agreementSignedOn: '2026-12-31' })).toEqual({
+        ok: false,
+        error: 'COOLING_OFF_NOT_MET',
+        earliestOn: '2027-01-14',
+      });
+      expect(await changeStage(ctx({ now: new Date('2027-01-13T17:30:00Z') }), p, { to: 'WON', agreementSignedOn: '2027-01-13' })).toMatchObject({
+        error: 'COOLING_OFF_NOT_MET',
+      });
+      // 14 Jan 00.30 WIB is still 13 Jan in UTC: the day is the WIB day.
+      expect(await changeStage(ctx({ now: new Date('2027-01-13T17:30:00Z') }), p, { to: 'WON', agreementSignedOn: '2027-01-14' })).toEqual({ ok: true });
+      const row = await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } });
+      expect(row).toMatchObject({ stage: 'WON', agreementSignedOn: '2027-01-14' });
+      expect(await changeStage(ctx(), p, { to: 'NEW', note: 'x' })).toEqual({ ok: false, error: 'TERMINAL' });
+    });
+
+    it('goes to LOST only with a reason, and not into ONBOARDING by hand', async () => {
+      const p = await make('081234567890');
+      expect(await changeStage(ctx(), p, { to: 'LOST' })).toEqual({ ok: false, error: 'LOST_REASON_REQUIRED' });
+      expect(await changeStage(ctx(), p, { to: 'ONBOARDING' })).toEqual({ ok: false, error: 'ONBOARDING_SYSTEM_ONLY' });
+      expect(await changeStage(ctx(), p, { to: 'LOST', lostReason: 'modal kurang' })).toEqual({ ok: true });
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).toMatchObject({ stage: 'LOST', lostAt: NOW });
+    });
+
+    it('does not find a prospect of another entity', async () => {
+      const p = await make('081234567890');
+      const other = ctx({ legalEntityIds: [B] });
+      expect(await changeStage(other, p, { to: 'CONTACTED' })).toEqual({ ok: false, error: 'NOT_FOUND' });
+      expect(await addNote(other, p, 'x')).toEqual({ ok: false, error: 'NOT_FOUND' });
+      expect(await requestPurge(other, p)).toEqual({ ok: false, error: 'NOT_FOUND' });
+    });
+  });
+
+  describe('the locked prospectus date', () => {
+    const handover = { handedOn: '2026-12-01', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-1' };
+
+    it('is corrected only by a new row that a different account approves', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      expect(await recordProspectus(ctx(), p, handover)).toEqual({ ok: false, error: 'PROSPECTUS_EXISTS' });
+      const asked = await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-10', receiptRef: 'WA-2' });
+      if (!('handoverId' in asked)) throw new Error('no correction');
+      expect(await requestProspectusCorrection(ctx(), p, handover)).toEqual({ ok: false, error: 'CORRECTION_PENDING' });
+      // The one who asked cannot approve it.
+      expect(await decideProspectusCorrection(ctx(), asked.handoverId, true)).toEqual({ ok: false, error: 'SAME_PERSON' });
+      expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['ACTIVE', 'PENDING_CORRECTION']);
+      // The old date still gates the stage while the correction waits.
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), asked.handoverId, true)).toEqual({ ok: true });
+      const rows = await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } });
+      expect(rows.map((r) => [r.handedOn, r.status])).toEqual([
+        ['2026-12-01', 'SUPERSEDED'],
+        ['2026-12-10', 'ACTIVE'],
+      ]);
+      expect(rows[1]).toMatchObject({ approvedBy: BUDI, supersedesId: rows[0]!.id, recordedBy: ANNA });
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), asked.handoverId, true)).toEqual({ ok: false, error: 'NOT_PENDING' });
+    });
+
+    it('can be refused, and then asked again', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      const asked = await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-10' });
+      if (!('handoverId' in asked)) throw new Error('no correction');
+      expect(await decideProspectusCorrection(ctx({ actor: BUDI }), asked.handoverId, false)).toEqual({ ok: true });
+      expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['ACTIVE', 'REJECTED']);
+      expect(await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-11' })).toMatchObject({ ok: true });
+    });
+
+    it('is locked in the database too: only the status moves, and not every way', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      const edit = (sql: string) => withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(sql));
+      await expect(edit(`UPDATE prospectus_handovers SET handed_on = '2026-12-02'`)).rejects.toThrow(/locked/);
+      await expect(edit(`UPDATE prospectus_handovers SET sha256 = '${'b'.repeat(64)}'`)).rejects.toThrow(/locked/);
+      await expect(edit(`UPDATE prospectus_handovers SET status = 'REJECTED'`)).rejects.toThrow(/cannot go from/);
+      // Whoever recorded a row cannot be the one who approved it.
+      await expect(edit(`UPDATE prospectus_handovers SET approved_by = recorded_by`)).rejects.toThrow(/prospectus_handovers_shape/);
+    });
+  });
+
+  describe('consent, follow-ups and purge on request', () => {
+    it('writes consent history and keeps the next follow-up on the prospect', async () => {
+      const p = await make('081234567890');
+      const phone = await db.superuser.prospectPhone.findFirstOrThrow({ where: { prospectId: p } });
+      expect(await setPhoneConsent(ctx(), phone.id, { source: 'FORM', version: 'v1' })).toEqual({ ok: true });
+      expect(await withdrawConsent(ctx(), phone.id)).toEqual({ ok: true });
+      expect(await db.superuser.prospectPhone.findUniqueOrThrow({ where: { id: phone.id } })).toMatchObject({ consent: false, withdrawnAt: NOW });
+      const kinds = await db.superuser.prospectHistory.findMany({ where: { prospectId: p, kind: 'CONSENT' } });
+      expect(kinds.map((r) => [r.fromValue, r.toValue]).sort()).toEqual([['GIVEN', 'WITHDRAWN'], ['NONE', 'GIVEN']]);
+
+      const soon = await addFollowUp(ctx(), p, { dueAt: new Date('2027-01-05T02:00:00Z') });
+      await addFollowUp(ctx(), p, { dueAt: new Date('2027-01-09T02:00:00Z') });
+      if (!('followUpId' in soon)) throw new Error('no follow-up');
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).nextFollowUpAt).toEqual(new Date('2027-01-05T02:00:00Z'));
+      await completeFollowUp(ctx(), soon.followUpId);
+      expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).nextFollowUpAt).toEqual(new Date('2027-01-09T02:00:00Z'));
+    });
+
+    it('deletes the prospect and all its children at once', async () => {
+      const p = await make('081234567890');
+      const keep = await make('082222222222');
+      await addNote(ctx(), p, 'catatan');
+      await recordProspectus(ctx(), p, { handedOn: '2026-12-01', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-1' });
+      await setChecklistItem(ctx(), p, 'FIELD_SURVEY', 'SUBMITTED');
+      await addFollowUp(ctx(), p, { dueAt: NOW });
+      await assignPic(ctx(), p, BUDI);
+      expect(await requestPurge(ctx(), p)).toEqual({ ok: true });
+      for (const table of ['prospects', 'prospect_phones', 'prospect_history']) expect(await count(db.superuser, table), table).toBe(1);
+      for (const table of ['prospect_notes', 'prospectus_handovers', 'prospect_checklist', 'prospect_follow_ups']) expect(await count(db.superuser, table), table).toBe(0);
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: keep } })).toBeTruthy();
+    });
+  });
+
+  describe('the retention sweep (D8)', () => {
+    const age = (id: string, set: string) => db.superuser.$executeRawUnsafe(`UPDATE prospects SET ${set} WHERE id = '${id}'`);
+    const seed = async (entity: string, phone: string, consented: boolean) => {
+      const id = await make(phone, { legalEntityId: entity, phones: [{ number: phone, consent: consented ? { source: 'FORM', version: 'v1' } : undefined }] }, ctx({ legalEntityIds: [entity] }));
+      return id;
+    };
+
+    it('deletes what expired in every entity, children too, and nothing else', async () => {
+      const lostOld = await seed(A, '081000000001', true);
+      const lostNew = await seed(A, '081000000002', true);
+      const noConsentOld = await seed(B, '081000000003', false);
+      const consentedOld = await seed(B, '081000000004', true);
+      const wonOld = await seed(B, '081000000005', false);
+      const noConsentNew = await seed(A, '081000000006', false);
+      await age(lostOld, `stage = 'LOST', lost_at = '${month(13).toISOString()}', created_at = '${month(14).toISOString()}'`);
+      await age(lostNew, `stage = 'LOST', lost_at = '${month(11).toISOString()}', created_at = '${month(14).toISOString()}'`);
+      await age(noConsentOld, `created_at = '${month(13).toISOString()}'`);
+      await age(consentedOld, `created_at = '${month(13).toISOString()}'`);
+      await age(wonOld, `stage = 'WON', created_at = '${month(13).toISOString()}'`);
+      await age(noConsentNew, `created_at = '${month(11).toISOString()}'`);
+      await db.superuser.prospectNote.create({ data: { prospectId: lostOld, legalEntityId: A, body: 'x', byAccountId: ANNA } });
+
+      expect(await purgeExpired(db.app, NOW)).toBe(2);
+      const left = (await db.superuser.prospect.findMany({ select: { id: true } })).map((r) => r.id).sort();
+      expect(left).toEqual([lostNew, consentedOld, wonOld, noConsentNew].sort());
+      expect(await count(db.superuser, 'prospect_notes')).toBe(0);
+      expect(await count(db.superuser, 'prospect_phones')).toBe(4);
+      expect(await purgeExpired(db.app, NOW)).toBe(0);
+    });
+
+    it('does not count a withdrawn consent as consent, and leaves the caller setting as it found it', async () => {
+      const id = await seed(A, '081000000001', true);
+      await db.superuser.$executeRawUnsafe(`UPDATE prospect_phones SET withdrawn_at = now()`);
+      await age(id, `created_at = '${month(13).toISOString()}'`);
+      const setting = await withLegalEntities(db.app, [B], async (tx) => {
+        await purgeExpired(tx as unknown as PrismaClient, NOW);
+        return tx.$queryRaw<{ s: string }[]>`SELECT current_setting('app.legal_entity_ids', true) AS s`;
+      });
+      expect(setting[0]!.s).toBe(B);
+      expect(await count(db.superuser, 'prospects')).toBe(0);
+    });
+
+    it('gives the app role no way to read across entities with it', async () => {
+      await seed(A, '081000000001', true);
+      expect(await db.app.prospect.count()).toBe(0);
+      expect(await purgeExpired(db.app, NOW)).toBe(0);
+      expect(await db.app.prospect.count()).toBe(0);
+    });
+  });
+});

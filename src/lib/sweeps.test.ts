@@ -5,6 +5,8 @@ const forwardDue = vi.fn(async () => ({ forwarded: 0, failed: 0 }));
 const releaseStaleLlmSpend = vi.fn(async () => 0);
 vi.mock('@/lib/events/forward', () => ({ forwardDue }));
 vi.mock('@/lib/llm-guard', () => ({ releaseStaleLlmSpend }));
+const purgeExpired = vi.fn(async () => 0);
+vi.mock('@/lib/crm/purge', () => ({ purgeExpired }));
 
 const { sweeper } = await import('./sweeps');
 
@@ -31,6 +33,19 @@ describe('sweeper', () => {
     now += 5 * 60_000;
     await tick();
     expect(releaseStaleLlmSpend).toHaveBeenCalledTimes(2);
+  });
+
+  it('purges expired calon mitra records every six hours', async () => {
+    let now = 10 * 60_000;
+    const tick = sweeper(db, n8n, () => now);
+    await tick();
+    expect(purgeExpired).toHaveBeenCalledWith(db, new Date(now));
+    now += 5 * 3_600_000;
+    await tick();
+    expect(purgeExpired).toHaveBeenCalledTimes(1);
+    now += 3_600_000;
+    await tick();
+    expect(purgeExpired).toHaveBeenCalledTimes(2);
   });
 
   it('leaves events waiting while n8n is not configured, and still does the rest', async () => {

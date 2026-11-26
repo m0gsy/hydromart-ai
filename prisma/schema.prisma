@@ -176,3 +176,297 @@ model AccessRequest {
   @@index([requesterId, createdAt])
   @@map("access_requests")
 }
+
+// AI-13a: the CRM for calon mitra (franchise prospects). They live only in this database, never
+// in hydromart-digital. Every table carries legal_entity_id under the same row level security
+// as answer_trail (the policy is in the migration SQL). Free text here (names, notes, reasons)
+// is personal data and never reaches an LLM (src/lib/crm/isolation.test.ts).
+
+enum ProspectStage {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CONSULTATION
+  PRESENTATION
+  NEGOTIATION
+  WON
+  LOST
+  ONBOARDING
+}
+
+/// Capital is only ever a range, never an amount.
+enum CapitalRange {
+  UNDER_100M
+  R100_250M
+  R250_500M
+  R500M_1B
+  OVER_1B
+  UNKNOWN
+}
+
+enum LocationOwnership {
+  OWNED
+  RENTED
+  NONE
+  UNKNOWN
+}
+
+enum StartPlan {
+  WITHIN_1M
+  M1_3
+  M3_6
+  OVER_6M
+  UNDECIDED
+}
+
+enum ProspectSource {
+  FORM_WARALABA
+  LEAD_ADS
+  WA_NUMBER_3
+  REFERRAL
+  EVENT
+  WALK_IN
+  LEGACY_APPLICATION
+  OTHER
+}
+
+enum ScoreLabel {
+  HOT
+  WARM
+  COLD
+}
+
+enum HistoryKind {
+  STAGE
+  PIC
+  LABEL_OVERRIDE
+  CHECKLIST
+  PROSPECTUS
+  DRAFT
+  ONBOARDED
+  CONSENT
+}
+
+enum HandoverStatus {
+  ACTIVE
+  PENDING_CORRECTION
+  SUPERSEDED
+  REJECTED
+}
+
+enum ChecklistItem {
+  KTP_NPWP
+  LOCATION_PROOF
+  CAPITAL_DEPOSIT
+  FIELD_SURVEY
+}
+
+enum ChecklistStatus {
+  NOT_STARTED
+  SUBMITTED
+  VERIFIED
+  REJECTED
+}
+
+model Prospect {
+  id                  String            @id @default(uuid()) @db.Uuid
+  legalEntityId       String            @map("legal_entity_id") @db.Uuid
+  stage               ProspectStage     @default(NEW)
+  fullName            String            @map("full_name")
+  city                String
+  province            String?
+  occupation          String?
+  capitalRange        CapitalRange      @default(UNKNOWN) @map("capital_range")
+  locationOwnership   LocationOwnership @default(UNKNOWN) @map("location_ownership")
+  packageInterest     String?           @map("package_interest")
+  startPlan           StartPlan         @default(UNDECIDED) @map("start_plan")
+  source              ProspectSource
+  /// The hydromart account in charge, and who created the record.
+  picAccountId        String            @map("pic_account_id") @db.Uuid
+  createdBy           String            @map("created_by") @db.Uuid
+  /// Filled by the scoring of AI-13c.
+  scoreValue          Int?              @map("score_value")
+  scoreLabel          ScoreLabel?       @map("score_label")
+  scoreFactors        Json?             @map("score_factors")
+  scoredAt            DateTime?         @map("scored_at") @db.Timestamptz(3)
+  scoreLabelOverride  ScoreLabel?       @map("score_label_override")
+  overrideBy          String?           @map("override_by") @db.Uuid
+  overrideAt          DateTime?         @map("override_at") @db.Timestamptz(3)
+  nextFollowUpAt      DateTime?         @map("next_follow_up_at") @db.Timestamptz(3)
+  lostReason          String?           @map("lost_reason")
+  lostAt              DateTime?         @map("lost_at") @db.Timestamptz(3)
+  wonAt               DateTime?         @map("won_at") @db.Timestamptz(3)
+  /// WIB calendar day, YYYY-MM-DD.
+  agreementSignedOn   String?           @map("agreement_signed_on") @db.Char(10)
+  depotDraftId        String?           @map("depot_draft_id") @db.Uuid
+  depotDraftStatus    String?           @map("depot_draft_status")
+  draftSentAt         DateTime?         @map("draft_sent_at") @db.Timestamptz(3)
+  onboardedDepotId    String?           @map("onboarded_depot_id") @db.Uuid
+  onboardedDepotCode  String?           @map("onboarded_depot_code")
+  onboardedAt         DateTime?         @map("onboarded_at") @db.Timestamptz(3)
+  legacyApplicationId String?           @unique @map("legacy_application_id") @db.Uuid
+  formConsentVersion  String?           @map("form_consent_version")
+  formConsentAt       DateTime?         @map("form_consent_at") @db.Timestamptz(3)
+  purgeRequestedAt    DateTime?         @map("purge_requested_at") @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  phones    ProspectPhone[]
+  history   ProspectHistory[]
+  handovers ProspectusHandover[]
+  followUps ProspectFollowUp[]
+  notes     ProspectNote[]
+  checklist ProspectChecklist[]
+
+  /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
+  @@unique([id, legalEntityId])
+  @@index([legalEntityId, stage])
+  @@index([legalEntityId, picAccountId])
+  @@map("prospects")
+}
+
+model ProspectPhone {
+  id             String    @id @default(uuid()) @db.Uuid
+  prospectId     String    @map("prospect_id") @db.Uuid
+  legalEntityId  String    @map("legal_entity_id") @db.Uuid
+  e164           String
+  isPrimary      Boolean   @default(false) @map("is_primary")
+  consent        Boolean   @default(false)
+  consentAt      DateTime? @map("consent_at") @db.Timestamptz(3)
+  consentSource  String?   @map("consent_source")
+  consentVersion String?   @map("consent_version")
+  withdrawnAt    DateTime? @map("withdrawn_at") @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@unique([legalEntityId, e164])
+  @@index([prospectId])
+  @@map("prospect_phones")
+}
+
+model ProspectHistory {
+  id            String      @id @default(uuid()) @db.Uuid
+  prospectId    String      @map("prospect_id") @db.Uuid
+  legalEntityId String      @map("legal_entity_id") @db.Uuid
+  kind          HistoryKind
+  fromValue     String?     @map("from_value")
+  toValue       String?     @map("to_value")
+  note          String?
+  /// Null: the system did it.
+  byAccountId   String?     @map("by_account_id") @db.Uuid
+  at            DateTime    @default(now()) @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId, at])
+  @@map("prospect_history")
+}
+
+/// The date a prospectus was handed over is LOCKED: a row is never edited except its status. A
+/// correction is a new PENDING_CORRECTION row that a different account approves.
+model ProspectusHandover {
+  id            String         @id @default(uuid()) @db.Uuid
+  prospectId    String         @map("prospect_id") @db.Uuid
+  legalEntityId String         @map("legal_entity_id") @db.Uuid
+  /// WIB calendar day, YYYY-MM-DD.
+  handedOn      String         @map("handed_on") @db.Char(10)
+  versionLabel  String         @map("version_label")
+  sha256        String         @db.Char(64)
+  receiptRef    String         @map("receipt_ref")
+  status        HandoverStatus
+  supersedesId  String?        @map("supersedes_id") @db.Uuid
+  recordedBy    String         @map("recorded_by") @db.Uuid
+  recordedAt    DateTime       @default(now()) @map("recorded_at") @db.Timestamptz(3)
+  approvedBy    String?        @map("approved_by") @db.Uuid
+  approvedAt    DateTime?      @map("approved_at") @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId, status])
+  @@map("prospectus_handovers")
+}
+
+model ProspectFollowUp {
+  id            String    @id @default(uuid()) @db.Uuid
+  prospectId    String    @map("prospect_id") @db.Uuid
+  legalEntityId String    @map("legal_entity_id") @db.Uuid
+  dueAt         DateTime  @map("due_at") @db.Timestamptz(3)
+  assignedTo    String    @map("assigned_to") @db.Uuid
+  note          String?
+  doneAt        DateTime? @map("done_at") @db.Timestamptz(3)
+  doneBy        String?   @map("done_by") @db.Uuid
+  createdBy     String    @map("created_by") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId])
+  @@index([legalEntityId, assignedTo, dueAt])
+  @@map("prospect_follow_ups")
+}
+
+model ProspectNote {
+  id            String   @id @default(uuid()) @db.Uuid
+  prospectId    String   @map("prospect_id") @db.Uuid
+  legalEntityId String   @map("legal_entity_id") @db.Uuid
+  body          String
+  byAccountId   String   @map("by_account_id") @db.Uuid
+  at            DateTime @default(now()) @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId, at])
+  @@map("prospect_notes")
+}
+
+model ProspectChecklist {
+  prospectId    String          @map("prospect_id") @db.Uuid
+  item          ChecklistItem
+  legalEntityId String          @map("legal_entity_id") @db.Uuid
+  status        ChecklistStatus @default(NOT_STARTED)
+  note          String?
+  updatedBy     String          @map("updated_by") @db.Uuid
+  updatedAt     DateTime        @default(now()) @map("updated_at") @db.Timestamptz(3)
+  verifiedBy    String?         @map("verified_by") @db.Uuid
+  verifiedAt    DateTime?       @map("verified_at") @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@id([prospectId, item])
+  @@map("prospect_checklist")
+}
+
+/// The Hot and Warm thresholds of one legal entity (AI-13c reads them). A DB CHECK holds
+/// 0 <= warm < hot <= 100.
+model LeadScoreSettings {
+  legalEntityId String   @id @map("legal_entity_id") @db.Uuid
+  hotMin        Int      @default(70) @map("hot_min")
+  warmMin       Int      @default(40) @map("warm_min")
+  updatedBy     String   @map("updated_by") @db.Uuid
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("lead_score_settings")
+}
+
+/// What a lead source cost in one week (Monday, WIB, YYYY-MM-DD).
+model LeadSourceCost {
+  id            String         @id @default(uuid()) @db.Uuid
+  legalEntityId String         @map("legal_entity_id") @db.Uuid
+  weekStart     String         @map("week_start") @db.Char(10)
+  source        ProspectSource
+  amountIdr     Int            @map("amount_idr")
+  enteredBy     String         @map("entered_by") @db.Uuid
+  enteredAt     DateTime       @default(now()) @map("entered_at") @db.Timestamptz(3)
+
+  @@unique([legalEntityId, weekStart, source])
+  @@map("lead_source_costs")
+}
+
+/// Every legal entity that has a prospect, kept by a trigger. Not isolated: it holds ids only,
+/// and it is how crm_purge_expired (migration SQL) finds the entities to sweep one by one, since
+/// no role may bypass row level security.
+model CrmLegalEntity {
+  legalEntityId String @id @map("legal_entity_id") @db.Uuid
+
+  @@map("crm_legal_entities")
+}

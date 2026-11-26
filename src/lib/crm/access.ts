@@ -1,0 +1,54 @@
+// AI-13a: what the signed-in person may do in the calon mitra CRM, asked of hydromart-digital
+// with their own token (GET /depot/api/v1/ai/crm/access), the way src/lib/read/client.ts asks
+// for figures: one attempt, a timeout, no retry. Anything but a clear answer is `unavailable`,
+// and a page then shows no CRM data at all (fail closed).
+import { TIMEOUT_MS } from '@/lib/read/client';
+
+export type LegalEntity = { id: string; name: string };
+
+export type CrmAccess =
+  /** No prospectRead (403): "Anda belum punya akses ke CRM calon mitra" with Minta akses. */
+  | { kind: 'none' }
+  /** prospectCrm: names, phone numbers and every write. `settings` is prospectSettings. */
+  | { kind: 'full'; settings: boolean; legalEntities: LegalEntity[] }
+  /** prospectRead only: aggregates, no names, no phone numbers. */
+  | { kind: 'aggregate'; legalEntities: LegalEntity[] }
+  | { kind: 'unavailable' };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+function entitiesOf(v: unknown): LegalEntity[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: LegalEntity[] = [];
+  for (const e of v) {
+    if (!isObject(e) || typeof e.id !== 'string' || !UUID.test(e.id) || typeof e.name !== 'string') return null;
+    out.push({ id: e.id.toLowerCase(), name: e.name });
+  }
+  return out;
+}
+
+type Options = { apiUrl?: string; fetchImpl?: typeof fetch; timeoutMs?: number };
+
+export async function crmAccess(token: string, opts: Options = {}): Promise<CrmAccess> {
+  const apiUrl = opts.apiUrl ?? process.env.HYDROMART_API_URL;
+  if (!apiUrl) return { kind: 'unavailable' };
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(new URL('/depot/api/v1/ai/crm/access', apiUrl), {
+      headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
+    });
+    if (res.status === 403) return { kind: 'none' };
+    if (!res.ok) return { kind: 'unavailable' };
+    const body: unknown = await res.json().catch(() => null);
+    if (!isObject(body) || typeof body.full !== 'boolean') return { kind: 'unavailable' };
+    const legalEntities = entitiesOf(body.legalEntities);
+    if (!legalEntities) return { kind: 'unavailable' };
+    if (!body.full) return { kind: 'aggregate', legalEntities };
+    if (typeof body.settings !== 'boolean') return { kind: 'unavailable' };
+    return { kind: 'full', settings: body.settings, legalEntities };
+  } catch {
+    return { kind: 'unavailable' };
+  }
+}
