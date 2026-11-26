@@ -45,19 +45,25 @@ export function u02Bucket8(value: unknown): { totalIdr: number; count: number } 
   return isObject(b) && num(b.totalIdr) !== null ? { totalIdr: b.totalIdr as number, count: num(b.count) ?? 0 } : null;
 }
 
-export type ScanResult = { created: number; unreadableDays: number };
+/** `unreadable`: days (U-04, U-05) or answers (U-02) that could not be read, per source: a partial read is not a quiet day. */
+export type ScanResult = { created: number; unreadable: { u04: number; u05: number; u02: number } };
 
 const monthDays = (month: string) => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
 const okData = (o: { kind: string; data?: Answer }): Answer | null => (o.kind === 'ok' || o.kind === 'cached' ? (o.data ?? null) : null);
 
-/** Stores the candidates that are new, as ids, rule, period and severity only: the same rule, scope and period is never raised twice, whatever its status. */
+/**
+ * Stores the candidates that are new, as ids, rule, period and severity only. The same rule, depot,
+ * agent and period is never raised twice, whatever its status: a unique index holds that (NULLs equal),
+ * and ON CONFLICT DO NOTHING makes two scans at once raise one flag.
+ */
 async function store(db: PrismaClient, found: Candidate[]): Promise<number> {
   let created = 0;
   for (const c of found) {
-    const have = await db.financeFlag.count({ where: { rule: c.rule, depotId: c.depotId, agentId: c.agentId, period: c.period } });
-    if (have > 0) continue;
-    await db.financeFlag.create({ data: { rule: c.rule, depotId: c.depotId, agentId: c.agentId, period: c.period, severity: c.severity, detail: {} } });
-    created += 1;
+    const { count } = await db.financeFlag.createMany({
+      data: [{ rule: c.rule, depotId: c.depotId, agentId: c.agentId, period: c.period, severity: c.severity, detail: {} }],
+      skipDuplicates: true,
+    });
+    created += count;
   }
   return created;
 }
@@ -67,7 +73,7 @@ export async function scanFinance(db: PrismaClient, reader: Pick<Reader, 'answer
   const today = wibDate(now);
   const month = today.slice(0, 7);
   const found: Candidate[] = [];
-  let unreadableDays = 0;
+  const unreadable = { u04: 0, u05: 0, u02: 0 };
 
   const days = Array.from({ length: s.windowDays }, (_, i) => addDays(today, -(s.windowDays - i)));
   const perDepot = new Map<string, DayShortfall[]>();
@@ -82,10 +88,9 @@ export async function scanFinance(db: PrismaClient, reader: Pick<Reader, 'answer
       }),
     );
     for (const { day, cod, till } of answers) {
-      if (!cod && !till) {
-        unreadableDays += 1;
-        continue;
-      }
+      if (!cod) unreadable.u04 += 1;
+      if (!till) unreadable.u05 += 1;
+      if (!cod && !till) continue;
       anyRead = true;
       const sums = new Map<string, number>();
       for (const r of cod ?? []) {
@@ -105,7 +110,9 @@ export async function scanFinance(db: PrismaClient, reader: Pick<Reader, 'answer
 
   const yesterday = addDays(today, -1);
   const aged = okData(await reader.answer(MONEY_PATH, { metric: 'U-02', from: `${month}-01`, to: yesterday < `${month}-01` ? `${month}-01` : yesterday, split: 'depot' }));
-  for (const r of (aged ? depotRows(aged) : null) ?? []) {
+  const agedRows = aged ? depotRows(aged) : null;
+  if (!agedRows) unreadable.u02 += 1;
+  for (const r of agedRows ?? []) {
     const bucket = u02Bucket8(r.value);
     if (bucket) found.push(...paymentAgeRule({ month, ...bucket }, s, r.depotId));
   }
@@ -121,10 +128,10 @@ export async function scanFinance(db: PrismaClient, reader: Pick<Reader, 'answer
   }
 
   const created = await store(db, found);
-  await logWork(db, { agentId: 'keuangan', kind: 'SCAN', summary: `flags=${created} unreadable_days=${unreadableDays}`, outcome: 'DONE' });
+  await logWork(db, { agentId: 'keuangan', kind: 'SCAN', summary: `flags=${created} unreadable_u04=${unreadable.u04} u05=${unreadable.u05} u02=${unreadable.u02}`, outcome: 'DONE' });
   if (created > 0) {
     const agent = await db.agent.findUnique({ where: { id: 'keuangan' } });
     if (agent) await queueAgentNotice(db, { kind: 'FLAG', agentId: agent.id, agentName: agent.name, bossRole: agent.bossRole, key: `flag:${agent.id}:${today}` }, now);
   }
-  return { created, unreadableDays };
+  return { created, unreadable };
 }

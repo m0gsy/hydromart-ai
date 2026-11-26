@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@/generated/prisma/client';
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 
 /**
  * The money and the off switch in front of every LLM call (Plan Eksekusi AI-4): a call is made
@@ -95,9 +95,9 @@ export async function isSwitchedOff(db: PrismaClient, purpose: string): Promise<
   }
 }
 
-/** Flips a switch and keeps the flip in kill_switch_events, in one transaction. */
-export async function setKillSwitch(
-  db: PrismaClient,
+/** Flips a switch and keeps the flip in kill_switch_events, inside the transaction the caller holds. */
+export async function applyKillSwitch(
+  tx: Prisma.TransactionClient,
   change: { scope: string; engaged: boolean; reason: string; changedBy: string },
 ): Promise<void> {
   if (change.scope !== 'all') assertPurpose(change.scope);
@@ -106,10 +106,16 @@ export async function setKillSwitch(
     throw new Error(`a kill switch change needs a reason of 1 to ${MAX_REASON} characters`);
   }
   const data = { engaged: change.engaged, reason, changedBy: change.changedBy, changedAt: new Date() };
-  await db.$transaction([
-    db.killSwitch.upsert({ where: { scope: change.scope }, create: { scope: change.scope, ...data }, update: data }),
-    db.killSwitchEvent.create({ data: { scope: change.scope, ...data } }),
-  ]);
+  await tx.killSwitch.upsert({ where: { scope: change.scope }, create: { scope: change.scope, ...data }, update: data });
+  await tx.killSwitchEvent.create({ data: { scope: change.scope, ...data } });
+}
+
+/** Flips a switch and keeps the flip in kill_switch_events, in one transaction. */
+export async function setKillSwitch(
+  db: PrismaClient,
+  change: { scope: string; engaged: boolean; reason: string; changedBy: string },
+): Promise<void> {
+  await db.$transaction((tx) => applyKillSwitch(tx, change));
 }
 
 /**

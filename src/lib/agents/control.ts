@@ -4,10 +4,10 @@
 // (reason required, kept in kill_switch_events). "Hentikan semua agen" engages every agent:<id>
 // switch and leaves scope `all` alone, so Tanya AI keeps running.
 import type { PrismaClient } from '@/generated/prisma/client';
-import { setKillSwitch, TEAM_SCOPE } from '@/lib/llm-guard';
+import { applyKillSwitch, TEAM_SCOPE } from '@/lib/llm-guard';
 
 import { queueAgentNotice } from './notice';
-import { canStop, canSwitchOn, parseIdr, toMicro, type TeamAccess } from './rules';
+import { canStop, canSwitchOn, mayReplaceLock, parseIdr, toMicro, type TeamAccess } from './rules';
 import { logWork } from './spend';
 import { breaksHouseRules } from './text';
 
@@ -52,11 +52,17 @@ export async function stopAgent(db: PrismaClient, who: Who, access: TeamAccess, 
   if (!canStop(access, agent)) return fail('NOT_ALLOWED');
   const reason = reasonOf(reasonRaw);
   if (!reason) return fail('REASON_REQUIRED');
-  await setKillSwitch(db, { scope: `agent:${agent.id}`, engaged: true, reason, changedBy: who.sub });
-  await db.agentLock.upsert({
-    where: { agentId: agent.id },
-    create: { agentId: agent.id, lockedByRole: access.role, lockedBy: who.sub },
-    update: { lockedByRole: access.role, lockedBy: who.sub, lockedAt: new Date() },
+  // The switch and the lock together: one without the other would leave an agent stopped by no one or locked while running.
+  await db.$transaction(async (tx) => {
+    await applyKillSwitch(tx, { scope: `agent:${agent.id}`, engaged: true, reason, changedBy: who.sub });
+    const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
+    if (mayReplaceLock(lock, agent, access.role)) {
+      await tx.agentLock.upsert({
+        where: { agentId: agent.id },
+        create: { agentId: agent.id, lockedByRole: access.role, lockedBy: who.sub },
+        update: { lockedByRole: access.role, lockedBy: who.sub, lockedAt: new Date() },
+      });
+    }
   });
   await logWork(db, { agentId: agent.id, kind: 'STOPPED', summary: `by=${access.role}`, outcome: 'DONE' });
   await queueAgentNotice(db, { kind: 'STOPPED', agentId: agent.id, agentName: agent.name, bossRole: agent.bossRole });
@@ -66,31 +72,45 @@ export async function stopAgent(db: PrismaClient, who: Who, access: TeamAccess, 
 export async function startAgent(db: PrismaClient, who: Who, access: TeamAccess, agentId: string, reasonRaw: string): Promise<Result> {
   const agent = await db.agent.findUnique({ where: { id: agentId } });
   if (!agent) return fail('NO_AGENT');
-  const lock = await db.agentLock.findUnique({ where: { agentId: agent.id } });
-  if (!canSwitchOn(access, agent, lock)) return fail(lock ? 'LOCKED' : 'NOT_ALLOWED');
   const reason = reasonOf(reasonRaw);
-  if (!reason) return fail('REASON_REQUIRED');
-  await setKillSwitch(db, { scope: `agent:${agent.id}`, engaged: false, reason, changedBy: who.sub });
-  await db.agentLock.deleteMany({ where: { agentId: agent.id } });
+  // The lock is read inside the transaction that clears it, so a lock put on a moment ago still holds.
+  const refused = await db.$transaction(async (tx): Promise<AgentError | null> => {
+    const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
+    if (!canSwitchOn(access, agent, lock)) return lock ? 'LOCKED' : 'NOT_ALLOWED';
+    if (!reason) return 'REASON_REQUIRED';
+    await applyKillSwitch(tx, { scope: `agent:${agent.id}`, engaged: false, reason, changedBy: who.sub });
+    await tx.agentLock.deleteMany({ where: { agentId: agent.id } });
+    return null;
+  });
+  if (refused) return fail(refused);
   await logWork(db, { agentId: agent.id, kind: 'STARTED', summary: `by=${access.role}`, outcome: 'DONE' });
   return ok('STARTED');
 }
 
 /**
- * Every agent's own switch, not scope `all`. Work that was running is saved as a draft: an agent
- * keeps no unsaved work between calls (it writes drafts and logs as it goes), so the log says so.
+ * Every agent's own switch, not scope `all`, in one transaction. A lock an agent's boss put on it is
+ * kept. Work that was running is saved as a draft: an agent keeps no unsaved work between calls (it
+ * writes drafts and logs as it goes), so the log says so.
  */
 export async function stopAll(db: PrismaClient, who: Who, access: TeamAccess, reasonRaw: string): Promise<Result> {
   if (!access.manage && !access.stop) return fail('NOT_ALLOWED');
   const reason = reasonOf(reasonRaw);
   if (!reason) return fail('REASON_REQUIRED');
-  for (const a of await db.agent.findMany()) {
-    await setKillSwitch(db, { scope: `agent:${a.id}`, engaged: true, reason, changedBy: who.sub });
-    await db.agentLock.upsert({
-      where: { agentId: a.id },
-      create: { agentId: a.id, lockedByRole: access.role, lockedBy: who.sub },
-      update: { lockedByRole: access.role, lockedBy: who.sub, lockedAt: new Date() },
-    });
+  const agents = await db.agent.findMany();
+  await db.$transaction(async (tx) => {
+    for (const a of agents) {
+      await applyKillSwitch(tx, { scope: `agent:${a.id}`, engaged: true, reason, changedBy: who.sub });
+      const lock = await tx.agentLock.findUnique({ where: { agentId: a.id } });
+      if (mayReplaceLock(lock, a, access.role)) {
+        await tx.agentLock.upsert({
+          where: { agentId: a.id },
+          create: { agentId: a.id, lockedByRole: access.role, lockedBy: who.sub },
+          update: { lockedByRole: access.role, lockedBy: who.sub, lockedAt: new Date() },
+        });
+      }
+    }
+  });
+  for (const a of agents) {
     if (a.build === 'BUILT') await logWork(db, { agentId: a.id, kind: 'STOPPED', summary: `all by=${access.role} draft saved`, outcome: 'DONE' });
   }
   await queueAgentNotice(db, { kind: 'STOPPED_ALL', agentId: 'semua-agen', agentName: 'Semua agen' });
@@ -132,10 +152,12 @@ export async function draftPlaybook(db: PrismaClient, who: Who, access: TeamAcce
 
 export async function approvePlaybook(db: PrismaClient, who: Who, access: TeamAccess, agentId: string, version: number): Promise<Result> {
   if (!access.manage) return fail('NOT_ALLOWED');
+  if (!Number.isInteger(version) || version < 1) return fail('NO_DRAFT');
   const row = await db.playbookVersion.findUnique({ where: { agentId_version: { agentId, version } } });
   if (!row) return fail('NO_DRAFT');
-  if (row.approvedAt) return fail('ALREADY_DONE');
-  await db.playbookVersion.update({ where: { id: row.id }, data: { approvedBy: who.sub, approvedAt: new Date() } });
+  // The first approval only: two people clicking at once approve it once.
+  const { count } = await db.playbookVersion.updateMany({ where: { id: row.id, approvedAt: null }, data: { approvedBy: who.sub, approvedAt: new Date() } });
+  if (count !== 1) return fail('ALREADY_DONE');
   await logWork(db, { agentId, kind: 'PLAYBOOK_APPROVED', summary: `version=${version}`, outcome: 'DONE' });
   return ok('PLAYBOOK_APPROVED');
 }

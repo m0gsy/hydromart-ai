@@ -33,9 +33,6 @@
         260,
         0
       ],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
       "parameters": {
         "method": "POST",
         "url": "http://aiweb:3000/api/internal/n8n/ai-finance-scan",
@@ -46,7 +43,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ eventId: 'ai-finance-scan:' + $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd'), day: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
         "options": {
-          "timeout": 30000,
+          "timeout": 90000,
           "redirect": {
             "redirect": {
               "followRedirects": false

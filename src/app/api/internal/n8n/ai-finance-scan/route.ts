@@ -2,6 +2,7 @@ import { scanFinance } from '@/lib/agents/finance/scan';
 import { machineConfigured, machineReader } from '@/lib/agents/machine';
 import { noticeCapsReached } from '@/lib/agents/team';
 import { prisma } from '@/lib/db';
+import { isSwitchedOff } from '@/lib/llm-guard';
 import { json, readN8nCall } from '@/lib/n8n-route';
 import { wibDate } from '@/lib/read/format';
 
@@ -21,6 +22,8 @@ export async function POST(request: Request) {
   const { eventId, day } = call.body;
   if (typeof day !== 'string' || day !== wibDate(new Date()) || eventId !== `ai-finance-scan:${day}`) return json(400);
   try {
+    // An agent that is switched off (its own switch, or `all`) does nothing: no read, no flag, no notice.
+    if (await isSwitchedOff(prisma, 'agent:keuangan')) return json(200, { day, skipped: 'stopped' });
     const { reached } = await noticeCapsReached(prisma);
     if (!machineConfigured()) return json(200, { day, capsReached: reached, skipped: 'no-read-identity' });
     const reader = await machineReader();

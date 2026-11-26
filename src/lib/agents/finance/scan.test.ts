@@ -13,8 +13,11 @@ function fakeDb(existing: { rule: string }[] = []) {
   const db = {
     financeSettings: { findUnique: vi.fn(async () => null) },
     financeFlag: {
-      count: vi.fn(async ({ where }: { where: { rule: string } }) => existing.filter((e) => e.rule === where.rule).length),
-      create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => created.push(data)),
+      createMany: vi.fn(async ({ data }: { data: Record<string, unknown>[] }) => {
+        if (existing.some((e) => e.rule === data[0]!.rule)) return { count: 0 };
+        created.push(...data);
+        return { count: data.length };
+      }),
     },
     agentSpendCap: { findMany: vi.fn(async () => []) },
     agentWorkLog: { create: vi.fn(async () => ({})) },
@@ -44,8 +47,8 @@ describe('scanFinance', () => {
   it('raises a repeated-shortfall flag for the depot that is short, with no amount in it, and one notice', async () => {
     const { db, created, events } = fakeDb();
     const r = await scanFinance(db, reader(['2026-11-20', '2026-11-22', '2026-11-25']) as never, NOW);
-    expect(r).toEqual({ created: 1, unreadableDays: 0 });
-    expect(created).toEqual([{ rule: 'REPEATED_SHORTFALL', depotId: D1, agentId: null, period: '2026-11-20..2026-11-25', severity: 'MEDIUM', detail: {} }]);
+    expect(r).toEqual({ created: 1, unreadable: { u04: 0, u05: 0, u02: 0 } });
+    expect(created).toEqual([{ rule: 'REPEATED_SHORTFALL', depotId: D1, agentId: null, period: '2026-W48', severity: 'MEDIUM', detail: {} }]);
     expect(events).toMatchObject([{ eventId: 'ai-agent-notice:flag:keuangan:2026-11-27', data: { kind: 'FLAG', agentId: 'keuangan', bossRole: 'FINANCE' } }]);
   });
 
@@ -76,6 +79,18 @@ describe('scanFinance', () => {
     const { db, created } = fakeDb();
     await scanFinance(db, reader([], { byAge: { '8+': { totalIdr: 2_500_000, count: 6 } } }) as never, NOW);
     expect(created).toEqual([{ rule: 'PAYMENT_AGE_8_PLUS', depotId: D1, agentId: null, period: '2026-11', severity: 'MEDIUM', detail: {} }]);
+  });
+
+  it('counts an unreadable source apart, so a partial read is not a quiet day', async () => {
+    const { db, created } = fakeDb();
+    const noTill = {
+      answer: vi.fn(async (p: string, q: Record<string, string>) =>
+        q.metric === 'U-05' ? { kind: 'trouble' as const, why: 'server' as const } : (reader(['2026-11-20', '2026-11-22', '2026-11-25']).answer as (a: string, b: Record<string, string>) => unknown)(p, q),
+      ),
+    };
+    const r = await scanFinance(db, noTill as never, NOW);
+    expect(r.unreadable).toEqual({ u04: 0, u05: 14, u02: 0 });
+    expect(created).toHaveLength(1);
   });
 
   it('fails, rather than report a quiet week, when no day could be read', async () => {

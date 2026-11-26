@@ -32,8 +32,9 @@ lewat jatuh tempo belum dicek karena angkanya belum ada.
 
 ## Jadwal
 
-Setiap hari pukul 06.30 WIB. Kalau gagal (termasuk saat semua metrik uang tidak terbaca), n8n
-mencoba lagi dua kali dengan jeda 5 detik; kalau masih gagal, alarm workflow gagal berbunyi.
+Setiap hari pukul 06.30 WIB. Pemindaian satu kali jalan, tanpa percobaan ulang (batas 90 detik), supaya pemindaian yang
+masih berjalan tidak dijalankan dua kali; kalau gagal (termasuk saat semua metrik uang tidak terbaca)
+alarm workflow gagal berbunyi. Agen Keuangan yang sedang dihentikan tidak memindai: jawabannya 200 "skipped".
 Mengulang di hari yang sama aman: tanda yang sama tidak dibuat dua kali. Web AI menolak hari
 selain hari ini (WIB).
 

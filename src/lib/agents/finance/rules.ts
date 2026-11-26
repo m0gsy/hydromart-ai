@@ -28,13 +28,25 @@ export type Candidate = {
   detail: Record<string, number | string>;
 };
 
+/** The ISO week (`2026-W48`) a `YYYY-MM-DD` day is in. */
+export function isoWeek(day: string): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  const dow = (d.getUTCDay() + 6) % 7; // Monday = 0
+  d.setUTCDate(d.getUTCDate() - dow + 3); // the Thursday of its week
+  const year = d.getUTCFullYear();
+  const jan4 = Date.UTC(year, 0, 4);
+  const week = 1 + Math.round(((d.getTime() - jan4) / 86_400_000 - 3 + ((new Date(jan4).getUTCDay() + 6) % 7)) / 7);
+  return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
 /** One closed day's cash shortfall (U-04 plus U-05), in whole rupiah; 0 when nothing was short. */
 export type DayShortfall = { day: string; shortfallIdr: number };
 
 /**
  * "Selisih berulang per depot": shortfall on >= repeatDays of the last windowDays closed days, or
- * one day's shortfall above singleShortfallIdr. The period is the days that made the case, so the
- * same evidence is the same flag tomorrow.
+ * one day's shortfall above singleShortfallIdr. A repeated shortfall is keyed by the ISO week the window
+ * ends in, so a continuing streak is one flag a week (a dismissed one does not come back tomorrow);
+ * a single large day is keyed by its own day.
  */
 export function shortfallRules(days: readonly DayShortfall[], s: Settings, depotId: string | null): Candidate[] {
   const window = [...days].sort((a, b) => a.day.localeCompare(b.day)).slice(-s.windowDays);
@@ -45,7 +57,7 @@ export function shortfallRules(days: readonly DayShortfall[], s: Settings, depot
       rule: 'REPEATED_SHORTFALL',
       depotId,
       agentId: null,
-      period: `${short[0]!.day}..${short.at(-1)!.day}`,
+      period: isoWeek(window.at(-1)!.day),
       severity: 'MEDIUM',
       detail: { days: short.length, totalIdr: short.reduce((n, d) => n + d.shortfallIdr, 0), windowDays: s.windowDays },
     });

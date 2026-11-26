@@ -13,7 +13,10 @@ export const CREDENTIAL_TYPES = ['httpHeaderAuth', 'httpCustomAuth'];
  * The one node allowed a timeout above 30 s, up to 120 s (workflow file to node name): the AI web
  * computes and writes a report per legal entity, each possibly with an LLM call.
  */
-export const LONG_TIMEOUT = { 'n8n/workflows/ai-sales-weekly.json': 'Hitung laporan di web AI' };
+export const LONG_TIMEOUT = {
+  'n8n/workflows/ai-sales-weekly.json': 'Hitung laporan di web AI',
+  'n8n/workflows/ai-finance-scan.json': 'Pindai di web AI',
+};
 
 /** The headings a workflow's plain-language summary (n8n/workflows/<name>.md) must have. */
 export const SUMMARY_HEADINGS = ['Pemicu', 'Penerima', 'Kanal', 'Template', 'Jadwal', 'Cek consent'];

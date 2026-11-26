@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentChip, canStop, canSwitchOn, fromMicro, parseIdr, toMicro, type TeamAccess } from './rules';
+import { agentChip, canStop, canSwitchOn, mayReplaceLock, fromMicro, parseIdr, toMicro, type TeamAccess } from './rules';
 
 const access = (role: string, over: Partial<TeamAccess> = {}): TeamAccess => ({ read: true, manage: false, stop: false, role, ...over });
 const keuangan = { id: 'keuangan', bossRole: 'FINANCE' };
@@ -59,5 +59,19 @@ describe('rupiah of a form', () => {
   it('turns rupiah into micro-rupiah and back', () => {
     expect(toMicro(375_000)).toBe(375_000_000_000n);
     expect(fromMicro(toMicro(375_000))).toBe(375_000);
+  });
+});
+
+describe('who may replace a lock', () => {
+  const lock = { lockedByRole: 'FINANCE' };
+  it('lets anyone create a lock where there is none, and replace one that is not the boss', () => {
+    expect(mayReplaceLock(null, keuangan, 'SUPER_ADMIN')).toBe(true);
+    expect(mayReplaceLock({ lockedByRole: 'HEAD_OFFICE' }, keuangan, 'SUPER_ADMIN')).toBe(true);
+  });
+  it('keeps the boss lock against SUPER_ADMIN and HQ, and lets the boss and Direksi replace it', () => {
+    expect(mayReplaceLock(lock, keuangan, 'SUPER_ADMIN')).toBe(false);
+    expect(mayReplaceLock(lock, keuangan, 'HEAD_OFFICE')).toBe(false);
+    expect(mayReplaceLock(lock, keuangan, 'FINANCE')).toBe(true);
+    expect(mayReplaceLock(lock, keuangan, 'DIREKTUR')).toBe(true);
   });
 });

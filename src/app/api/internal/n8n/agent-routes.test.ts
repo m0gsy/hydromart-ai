@@ -8,12 +8,14 @@ vi.mock('@/lib/agents/team', () => ({
   proposeWeeklyTargets: vi.fn(async () => ({ proposed: 2 })),
 }));
 vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ created: 1, unreadableDays: 0 })) }));
+vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
 vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
 import { scanFinance } from '@/lib/agents/finance/scan';
 import { machineConfigured, machineReader } from '@/lib/agents/machine';
-import { proposeWeeklyTargets } from '@/lib/agents/team';
+import { noticeCapsReached, proposeWeeklyTargets } from '@/lib/agents/team';
 import { mondayOf } from '@/lib/crm/queries';
 import { n8nConfig } from '@/lib/events/config';
+import { isSwitchedOff } from '@/lib/llm-guard';
 import { wibDate } from '@/lib/read/format';
 import { POST as finance } from './ai-finance-scan/route';
 import { POST as targets } from './ai-weekly-targets/route';
@@ -93,5 +95,28 @@ describe('the weekly targets route', () => {
   it('answers the count of target proposals for the week', async () => {
     expect(await (await post(targets, cases[1][2])).json()).toEqual({ weekStart: monday, proposed: 2 });
     expect(proposeWeeklyTargets).toHaveBeenCalledWith({}, monday);
+  });
+});
+
+describe('an agent that is switched off', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(machineConfigured).mockReturnValue(true);
+    vi.mocked(isSwitchedOff).mockResolvedValue(true);
+  });
+
+  it('is not scanned: 200 skipped stopped, no read, no flag, no notice', async () => {
+    const res = await post(finance, cases[0][2]);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ day: today, skipped: 'stopped' });
+    expect(isSwitchedOff).toHaveBeenCalledWith({}, 'agent:keuangan');
+    expect([scanFinance, machineReader, noticeCapsReached].map((f) => vi.mocked(f).mock.calls.length)).toEqual([0, 0, 0]);
+  });
+
+  it('proposes no targets while Kepala Tim is stopped', async () => {
+    const res = await post(targets, cases[1][2]);
+    expect(await res.json()).toEqual({ weekStart: monday, skipped: 'stopped' });
+    expect(isSwitchedOff).toHaveBeenCalledWith({}, 'agent:kepala-tim');
+    expect(proposeWeeklyTargets).not.toHaveBeenCalled();
   });
 });

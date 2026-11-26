@@ -137,6 +137,13 @@ CREATE UNIQUE INDEX "weekly_targets_agent_id_week_start_key" ON "weekly_targets"
 CREATE INDEX "finance_flags_status_created_at_idx" ON "finance_flags"("status", "created_at");
 
 
+-- These tables are the whole team's, network-wide: none holds data of one legal entity (a flag names a
+-- depot by id, nothing more), so there is no row level security on them on purpose.
+
+-- One flag per rule, depot, agent and period, NULLs counted as equal (Prisma cannot say that, so it is
+-- here): two scans at once raise one flag (ON CONFLICT DO NOTHING in the app).
+CREATE UNIQUE INDEX "finance_flags_once" ON "finance_flags" ("rule", coalesce("depot_id", '00000000-0000-0000-0000-000000000000'::uuid), coalesce("agent_id", ''), "period");
+
 -- Shapes the app also checks, held here as well so no writer can break them.
 ALTER TABLE "agent_spend_caps" ADD CONSTRAINT "agent_spend_caps_positive" CHECK ("monthly_cap_micro_idr" > 0);
 ALTER TABLE "agent_spend_cap_events" ADD CONSTRAINT "agent_spend_cap_events_positive" CHECK ("monthly_cap_micro_idr" > 0);
@@ -164,6 +171,17 @@ BEGIN
 END $$;
 CREATE TRIGGER "playbook_version_immutable" BEFORE UPDATE OR DELETE ON "playbook_versions"
   FOR EACH ROW EXECUTE FUNCTION "playbook_version_immutable"();
+
+-- The cap changes and the work log are append only for every role, the owner included (a REVOKE does
+-- not bind the owner): a trigger refuses any rewrite, delete or truncate.
+CREATE FUNCTION "append_only"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION '% is append only', TG_TABLE_NAME;
+END $$;
+CREATE TRIGGER "agent_work_logs_append_only" BEFORE UPDATE OR DELETE ON "agent_work_logs" FOR EACH ROW EXECUTE FUNCTION "append_only"();
+CREATE TRIGGER "agent_work_logs_no_truncate" BEFORE TRUNCATE ON "agent_work_logs" FOR EACH STATEMENT EXECUTE FUNCTION "append_only"();
+CREATE TRIGGER "agent_spend_cap_events_append_only" BEFORE UPDATE OR DELETE ON "agent_spend_cap_events" FOR EACH ROW EXECUTE FUNCTION "append_only"();
+CREATE TRIGGER "agent_spend_cap_events_no_truncate" BEFORE TRUNCATE ON "agent_spend_cap_events" FOR EACH STATEMENT EXECUTE FUNCTION "append_only"();
 
 -- Records stay records: whatever role the owner's default privileges hand rows to may add and
 -- read the cap changes and the work log, never rewrite or delete them. Role-agnostic, as in AI-4.

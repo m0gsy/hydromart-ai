@@ -18,6 +18,14 @@ export function canSwitchOn(a: TeamAccess, agent: AgentRef, lock: Lock): boolean
   return a.manage;
 }
 
+/**
+ * A lock the agent's boss put on it stays the boss's: stopping again, or "Hentikan semua agen", by
+ * anyone else leaves it, so only the boss or Direksi can still switch the agent on. Any other lock
+ * (or none) is replaced by the new stopper's.
+ */
+export const mayReplaceLock = (lock: Lock, agent: AgentRef, role: string): boolean =>
+  !lock || lock.lockedByRole !== agent.bossRole || role === lock.lockedByRole || role === 'DIREKTUR';
+
 export type Chip = 'AKTIF' | 'DIHENTIKAN' | 'DIKUNCI_ATASAN' | 'PLAFON_TERCAPAI' | 'BELUM_AKTIF' | 'BELUM_DIBANGUN';
 
 /** The one status an agent shows, in this order of precedence. */

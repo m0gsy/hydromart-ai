@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, paymentAgeRule, shortfallRules, spendPaceRule, type DayShortfall } from './rules';
+import { DEFAULT_SETTINGS, isoWeek, paymentAgeRule, shortfallRules, spendPaceRule, type DayShortfall } from './rules';
 
 const days = (shortfalls: number[], from = 1): DayShortfall[] =>
   shortfalls.map((shortfallIdr, i) => ({ day: `2026-11-${String(from + i).padStart(2, '0')}`, shortfallIdr }));
@@ -9,7 +9,7 @@ describe('selisih berulang: 3 of the last 14 closed days', () => {
   it('flags three short days in the window and names the days that made the case', () => {
     const out = shortfallRules(days([0, 1000, 0, 2000, 0, 0, 3000, 0, 0, 0, 0, 0, 0, 0]), S, null);
     expect(out).toEqual([
-      { rule: 'REPEATED_SHORTFALL', depotId: null, agentId: null, period: '2026-11-02..2026-11-07', severity: 'MEDIUM', detail: { days: 3, totalIdr: 6000, windowDays: 14 } },
+      { rule: 'REPEATED_SHORTFALL', depotId: null, agentId: null, period: '2026-W46', severity: 'MEDIUM', detail: { days: 3, totalIdr: 6000, windowDays: 14 } },
     ]);
   });
   it('does not flag two short days', () => {
@@ -30,11 +30,22 @@ describe('selisih berulang: 3 of the last 14 closed days', () => {
     expect(shortfallRules(days([0, 100, 100]), s, null).map((c) => c.rule)).toEqual(['REPEATED_SHORTFALL']);
     expect(shortfallRules(days([600]), s, null).map((c) => c.rule)).toEqual(['LARGE_SHORTFALL']);
   });
-  it('gives the same flag again tomorrow while the evidence is the same', () => {
+  it('keeps one flag for a continuing streak: the period is the ISO week of the window end', () => {
     const a = shortfallRules(days([1, 1, 1, 0, 0]), S, null)[0]!;
     const b = shortfallRules(days([1, 1, 1, 0, 0, 0]), S, null)[0]!;
     expect(b.period).toBe(a.period);
   });
+});
+
+describe('the ISO week of a day', () => {
+  it.each([
+    ['2026-11-14', '2026-W46'],
+    ['2026-01-01', '2026-W01'],
+    ['2025-12-29', '2026-W01'],
+    ['2027-01-03', '2026-W53'],
+    ['2026-12-28', '2026-W53'],
+    ['2024-12-30', '2025-W01'],
+  ])('%s is in %s', (day, week) => expect(isoWeek(day)).toBe(week));
 });
 
 describe('pembayaran menunggu 8 hari atau lebih', () => {

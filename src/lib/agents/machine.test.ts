@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { forgetMachineToken, machineConfigured, machineReader, machineToken } from './machine';
+import { forgetMachineToken, machineConfigured, machineReader, machineToken, withTokenRetry } from './machine';
 
 const ENV = { HYDROMART_API_URL: 'https://api.example.test', HYDROMART_MACHINE_ID: '00000000-0000-4000-8000-0000000000a1', HYDROMART_MACHINE_SECRET: 's'.repeat(40) };
 const TOKEN = 'eyJ.' + 'a'.repeat(60);
@@ -52,5 +52,30 @@ describe('the machine account of the AI web', () => {
   it('gives a reader of the read API only when it holds a token', async () => {
     expect(await machineReader({ ...ENV, HYDROMART_MACHINE_ID: '' })).toBeNull();
     expect(await machineReader(ENV, exchange() as never)).not.toBeNull();
+  });
+
+  it('forgets the kept token on a 401 from the read API and asks once more with a new one', async () => {
+    const second = 'eyJ.' + 'b'.repeat(60);
+    let tokens = 0;
+    const calls: { url: string; auth: string | null }[] = [];
+    const base = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/api/v1/auth/machine/token')) return new Response(JSON.stringify({ tokenType: 'Bearer', accessToken: tokens++ === 0 ? TOKEN : second, expiresIn: 900 }));
+      const auth = (init?.headers as Record<string, string> | undefined)?.authorization ?? null;
+      calls.push({ url, auth });
+      return new Response('{}', { status: auth === `Bearer ${second}` ? 200 : 401 });
+    });
+    expect(await machineToken(ENV, base as never)).toBe(TOKEN);
+    const res = await withTokenRetry(ENV, base as never)('https://api.example.test/x', { headers: { authorization: `Bearer ${TOKEN}` } });
+    expect(res.status).toBe(200);
+    expect(calls.map((c) => c.auth)).toEqual([`Bearer ${TOKEN}`, `Bearer ${second}`]);
+    expect(await machineToken(ENV, base as never)).toBe(second);
+  });
+
+  it('asks only once more, and hands the 401 on when no new token can be had', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const base = vi.fn(async (input: unknown) => (String(input).endsWith('/token') ? new Response('{}', { status: 500 }) : new Response('{}', { status: 401 })));
+    const res = await withTokenRetry(ENV, base as never)('https://api.example.test/x', { headers: { authorization: 'Bearer old' } });
+    expect(res.status).toBe(401);
   });
 });

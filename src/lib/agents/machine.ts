@@ -54,10 +54,26 @@ export async function machineToken(env: Env = process.env, fetchImpl: typeof fet
   }
 }
 
+/**
+ * A fetch that answers a 401 by forgetting the kept token, getting a new one and asking once more: a
+ * token the pipeline rotated, or one the server ended early, costs one call, not a whole scan.
+ */
+export function withTokenRetry(env: Env, base: typeof fetch): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const res = await base(input, init);
+    if (res.status !== 401) return res;
+    forgetMachineToken();
+    const fresh = await machineToken(env, base);
+    if (!fresh) return res;
+    await res.body?.cancel().catch(() => undefined);
+    return base(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), authorization: `Bearer ${fresh}` } });
+  }) as typeof fetch;
+}
+
 /** A reader of the read API as the machine account, or null when it is off or no token could be had. */
-export async function machineReader(env: Env = process.env, fetchImpl?: typeof fetch): Promise<Reader | null> {
+export async function machineReader(env: Env = process.env, fetchImpl: typeof fetch = fetch): Promise<Reader | null> {
   const token = await machineToken(env, fetchImpl);
-  return token && env.HYDROMART_API_URL ? createReader({ apiUrl: env.HYDROMART_API_URL, token, account: 'ai-web-machine', fetchImpl }) : null;
+  return token && env.HYDROMART_API_URL ? createReader({ apiUrl: env.HYDROMART_API_URL, token, account: 'ai-web-machine', fetchImpl: withTokenRetry(env, fetchImpl) }) : null;
 }
 
 /** For tests: forget the kept token. */
