@@ -91,16 +91,6 @@ CREATE TABLE "weekly_targets" (
 );
 
 -- CreateTable
-CREATE TABLE "briefings" (
-    "day" CHAR(10) NOT NULL,
-    "body" TEXT NOT NULL,
-    "numbers" JSONB NOT NULL,
-    "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-
-    CONSTRAINT "briefings_pkey" PRIMARY KEY ("day")
-);
-
--- CreateTable
 CREATE TABLE "finance_flags" (
     "id" UUID NOT NULL,
     "depot_id" UUID,
@@ -155,7 +145,6 @@ ALTER TABLE "agent_work_logs" ADD CONSTRAINT "agent_work_logs_shape" CHECK (
   "cost_micro_idr" >= 0 AND "summary" ~ '^[A-Za-z0-9:._ ,#=/-]{0,200}$' AND "kind" ~ '^[A-Z][A-Z_]{1,39}$');
 ALTER TABLE "weekly_targets" ADD CONSTRAINT "weekly_targets_monday" CHECK (
   "week_start" ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' AND extract(isodow FROM "week_start"::date) = 1);
-ALTER TABLE "briefings" ADD CONSTRAINT "briefings_day" CHECK ("day" ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
 ALTER TABLE "finance_flags" ADD CONSTRAINT "finance_flags_shape" CHECK ("severity" IN ('HIGH', 'MEDIUM'));
 ALTER TABLE "finance_settings" ADD CONSTRAINT "finance_settings_one_row" CHECK (
   "id" = 1 AND "window_days" BETWEEN 1 AND 31 AND "repeat_days" BETWEEN 1 AND "window_days"
@@ -191,7 +180,9 @@ BEGIN
   END LOOP;
 END $$;
 
--- The twelve agents of the Plan. Only Kepala Tim and Keuangan are built in Tahap 2.
+-- The twelve agents of the Plan. Only Kepala Tim and Keuangan are built in Tahap 2. Every boss role
+-- is a role that holds aiTeamRead at hydromart-digital (DIREKTUR, HEAD_OFFICE, FINANCE, MARKETING),
+-- or its notice would be refused with BOSS_ROLE_UNKNOWN (test/db/agents.db.test.ts holds the list).
 INSERT INTO "agents" ("id", "name", "boss_role", "build", "sort_order", "description") VALUES
   ('kepala-tim', 'Kepala Tim', 'DIREKTUR', 'BUILT', 1, 'Briefing pagi untuk pemilik dan usulan target mingguan tiap agen.'),
   ('keuangan', 'Keuangan', 'FINANCE', 'BUILT', 2, 'Menandai kejanggalan kas dan biaya agen. Hanya membaca.'),

@@ -5,10 +5,12 @@ Ringkasan untuk pemilik proses. Setiap perubahan workflow ini lewat PR yang memp
 ## Pemicu
 
 Jadwal, bukan event: setiap pagi pukul 06.30 WIB n8n meminta web AI agar agen Keuangan memindai
-hari-hari yang sudah tutup. Agen hanya membaca (metrik U-04, U-05, U-02 dari API baca
+hari-hari yang sudah tutup. Agen hanya membaca (metrik U-04, U-05, U-02 per depot dari API baca
 hydromart-digital dan catatan biaya agen sendiri) dan hanya menulis tanda di web AI; tidak ada
-alat untuk memindahkan uang. n8n meneruskan token akun mesinnya agar web AI bisa membaca; token
-itu tidak disimpan, dan tidak ada angka yang lewat n8n.
+alat untuk memindahkan uang. Web AI membaca dengan akun mesinnya sendiri (hanya baca); n8n tidak
+membawa kredensial hydromart dan tidak ada angka yang lewat n8n. Selama akun mesin web AI belum
+terpasang, pemindaian dilewati (jawaban 200 "skipped") tanpa alarm; pengecekan plafon agen tetap
+jalan. Pemberitahuan plafon tercapai juga dipicu dari workflow ini.
 
 ## Penerima
 
@@ -25,8 +27,7 @@ dan pengelola" (lonceng, push, email; WhatsApp menyusul).
 
 Aturan di kode: selisih kas pada paling sedikit 3 dari 14 hari tertutup, atau satu selisih di atas
 Rp50.000; pembayaran menunggu 8 hari atau lebih di atas batas; biaya agen melaju di atas jatah
-bulan berjalan. Batasnya diubah pemegang aiTeamManage di /tim-ai/keuangan. Tanda memuat angka dan
-id, tidak ada nama atau teks bebas, dan berlabel "bukan keputusan". Pembayaran dan tagihan mitra
+bulan berjalan. Batasnya diubah pemegang aiTeamManage di /tim-ai/keuangan. Tanda hanya memuat id depot, aturan, periode dan tingkat: tidak ada angka, nama atau teks bebas, dan berlabel "bukan keputusan". Pembayaran dan tagihan mitra
 lewat jatuh tempo belum dicek karena angkanya belum ada.
 
 ## Jadwal

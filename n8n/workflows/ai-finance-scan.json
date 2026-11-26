@@ -25,49 +25,12 @@
       }
     },
     {
-      "id": "2c9f4a68-b150-4e73-8a2d-0d6e1c7b9f35",
-      "name": "Token akun mesin",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.5,
-      "position": [
-        260,
-        0
-      ],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 5000,
-      "parameters": {
-        "method": "POST",
-        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpCustomAuth",
-        "sendBody": true,
-        "contentType": "json",
-        "specifyBody": "json",
-        "jsonBody": "{}",
-        "options": {
-          "timeout": 15000,
-          "redirect": {
-            "redirect": {
-              "followRedirects": false
-            }
-          }
-        }
-      },
-      "credentials": {
-        "httpCustomAuth": {
-          "id": "hdmachine0000001",
-          "name": "hydromart-digital (akun mesin n8n)"
-        }
-      }
-    },
-    {
       "id": "e6a21d57-3c08-4b94-b7f1-48a9d0c5e612",
       "name": "Pindai di web AI",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.5,
       "position": [
-        520,
+        260,
         0
       ],
       "retryOnFail": true,
@@ -89,16 +52,6 @@
               "followRedirects": false
             }
           }
-        },
-        "sendHeaders": true,
-        "specifyHeaders": "keypair",
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "X-Hydromart-Token",
-              "value": "={{ $json.accessToken }}"
-            }
-          ]
         }
       },
       "credentials": {
@@ -111,17 +64,6 @@
   ],
   "connections": {
     "Setiap pagi 06.30 WIB": {
-      "main": [
-        [
-          {
-            "node": "Token akun mesin",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Token akun mesin": {
       "main": [
         [
           {

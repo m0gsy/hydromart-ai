@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Answer } from '@/lib/read/types';
 import { DEFAULT_SETTINGS, paymentAgeRule, shortfallRules, spendPaceRule, type DayShortfall } from './rules';
-import { u02Bucket8, u04Shortfall, u05Shortfall } from './scan';
 
 const days = (shortfalls: number[], from = 1): DayShortfall[] =>
   shortfalls.map((shortfallIdr, i) => ({ day: `2026-11-${String(from + i).padStart(2, '0')}`, shortfallIdr }));
@@ -57,20 +55,5 @@ describe('biaya agen lebih cepat dari jatah', () => {
   it('leaves an agent on its pace, or one that has hardly spent, alone', () => {
     expect(spendPaceRule({ ...x, spentIdr: 100_000 }, S)).toEqual([]);
     expect(spendPaceRule({ ...x, dayOfMonth: 1, spentIdr: 29_000 }, S)).toEqual([]);
-  });
-});
-
-describe('reading the read API answers', () => {
-  const answer = (value: unknown, status: Answer['status'] = 'ok'): Answer => ({ metricId: 'U-04', period: { unit: 'day', from: '2026-11-01', to: '2026-11-01' }, scope: { depotIds: [], legalEntityIds: [] }, value, status, unit: 'Rp', asOf: '2026-11-02T00:00:00Z' });
-  it('takes U-04 and U-05 shortfalls, and never reads an unreadable one as 0', () => {
-    expect(u04Shortfall(answer({ shortfallIdr: 1200 }))).toBe(1200);
-    expect(u04Shortfall(answer({ shortfallIdr: 1200 }, 'belum_ada'))).toBeNull();
-    expect(u05Shortfall(answer({ shiftVariance: { shifts: 2, shortfallIdr: 300, surplusIdr: 0 } }))).toBe(300);
-    expect(u05Shortfall(answer({ shiftVariance: { status: 'belum_ada', reason: 'x' } }))).toBeNull();
-  });
-  it('takes the 8+ bucket of U-02 in either shape', () => {
-    expect(u02Bucket8(answer({ byAge: { '8+': { totalIdr: 900, count: 3 } } }))).toEqual({ totalIdr: 900, count: 3 });
-    expect(u02Bucket8(answer({ byAge: { '8+': 700 } }))).toEqual({ totalIdr: 700, count: 0 });
-    expect(u02Bucket8(answer({ byAge: {} }))).toBeNull();
   });
 });

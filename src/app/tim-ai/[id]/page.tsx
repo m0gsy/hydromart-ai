@@ -3,11 +3,15 @@ import { notFound } from 'next/navigation';
 
 import { DenseTable } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
+import { flagLinks, mayViewFlags } from '@/lib/agents/finance/view';
 import { RULE } from '@/lib/agents/labels';
+import { machineConfigured } from '@/lib/agents/machine';
 import { loadTeam } from '@/lib/agents/registry';
 import { canStop, canSwitchOn, fromMicro, NOT_A_DECISION } from '@/lib/agents/rules';
+import { authConfig } from '@/lib/auth/config';
 import { prisma } from '@/lib/db';
 import { longDate, rupiah, wibClock, wibDate } from '@/lib/read/format';
+import { depotsOf, readerFor, SCOPE_PATH } from '@/lib/read/load';
 
 import { Act, Area, Field, one, Submit } from '../../calon-mitra/ui';
 import { approvePlaybookAction, approveTargetAction, draftPlaybookAction, financeSettingsAction, flagAction, setCapAction, startAgentAction, stopAgentAction } from '../actions';
@@ -23,7 +27,7 @@ const AGENT = /^[a-z][a-z0-9-]{1,39}$/;
 export default async function AgentPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
   const q = (await searchParams) ?? {};
-  const { access } = await openTeam(`/tim-ai/${AGENT.test(id) ? id : ''}`);
+  const { session, access } = await openTeam(`/tim-ai/${AGENT.test(id) ? id : ''}`);
   const stop = gate(access);
   if (stop || access.kind !== 'ok') {
     return (
@@ -49,9 +53,15 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
   const mayStop = canStop(access, agent);
   const mayStart = canSwitchOn(access, agent, row.lock);
   const keuangan = id === 'keuangan';
-  const [flags, settings] = keuangan
+  // The flags are seen by finance, HQ, Direksi and SUPER_ADMIN only (by the viewer's own role), never by every reader.
+  const seeFlags = keuangan && mayViewFlags(access.role);
+  const [flags, settings] = seeFlags
     ? await Promise.all([prisma.financeFlag.findMany({ orderBy: { createdAt: 'desc' }, take: 30 }), prisma.financeSettings.findUnique({ where: { id: 1 } })])
     : [[], null];
+  // Depot names, as far as the viewer's own scope reads them; a short id otherwise.
+  const scope = seeFlags && flags.some((f) => f.depotId) ? await readerFor(session).reader.answer(SCOPE_PATH, {}) : null;
+  const depots = depotsOf(scope && (scope.kind === 'ok' || scope.kind === 'cached') ? scope.data : null);
+  const webOrigin = authConfig()?.webOrigin ?? null;
   return (
     <TimFrame>
       <h1 className="type-display mt-4">{row.name}</h1>
@@ -156,30 +166,49 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
         })
       )}
 
-      {keuangan ? (
+      {keuangan && !seeFlags ? (
         <>
           <h2 className={H2}>Tanda dari agen Keuangan</h2>
-          <p className="mt-2 text-text-2">Agen ini hanya membaca. Tanda ini {NOT_A_DECISION}: tinjau sendiri. Pembayaran dan tagihan mitra lewat jatuh tempo belum dicek (angkanya belum ada).</p>
+          <p className="mt-2">Tanda kas hanya dilihat peran Keuangan, kantor pusat, Direksi dan SUPER_ADMIN.</p>
+        </>
+      ) : null}
+      {seeFlags ? (
+        <>
+          <h2 className={H2}>Tanda dari agen Keuangan</h2>
+          <p className="mt-2 text-text-2">
+            Agen ini hanya membaca. Tanda ini {NOT_A_DECISION}: buka layar hydromart untuk melihat angkanya sendiri, sesuai cakupan Anda. Pembayaran dan tagihan mitra lewat jatuh tempo belum dicek (angkanya belum ada).
+          </p>
+          {machineConfigured() ? null : (
+            <p role="status" className="mt-2 rounded-hm border border-dashed border-ink p-3">
+              Pemindaian kas belum aktif: akun mesin web AI belum terpasang.
+            </p>
+          )}
           {flags.length === 0 ? (
             <EmptyNote title="Belum ada tanda" />
           ) : (
             <DenseTable
               columns={[
                 { key: 'rule', label: 'Aturan' },
+                { key: 'depot', label: 'Depot' },
                 { key: 'period', label: 'Periode' },
                 { key: 'severity', label: 'Tingkat' },
-                { key: 'detail', label: 'Angka' },
+                { key: 'see', label: 'Lihat angkanya' },
                 { key: 'status', label: 'Status' },
               ]}
               rows={flags.map((f) => ({
                 id: f.id,
                 cells: {
                   rule: RULE[f.rule] ?? f.rule,
+                  depot: f.depotId ? (depots.find((d) => d.depotId === f.depotId)?.name ?? `Depot ${f.depotId.slice(0, 8)}`) : f.agentId ? `Agen ${f.agentId}` : '-',
                   period: f.period,
                   severity: f.severity === 'HIGH' ? 'Tinggi' : 'Sedang',
-                  detail: Object.entries(f.detail as Record<string, number | string>)
-                    .map(([k, v]) => `${k} ${typeof v === 'number' && /Idr$/.test(k) ? rupiah(v) : v}`)
-                    .join(', '),
+                  see: webOrigin
+                    ? flagLinks(f.rule, webOrigin).map((l) => (
+                        <a key={l.href} href={l.href} className="mr-3 underline">
+                          {l.label}
+                        </a>
+                      ))
+                    : '-',
                   status:
                     f.status === 'OPEN' && (access.manage || access.role === row.bossRole) ? (
                       <span className="flex gap-3">

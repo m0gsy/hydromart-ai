@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { actOnFlag, approvePlaybook, approveTarget, draftPlaybook, setAgentCap, startAgent, stopAgent, stopAll } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { loadTeam } from '@/lib/agents/registry';
 import { scanFinance } from '@/lib/agents/finance/scan';
-import { makeBriefing, noticeCapsReached, proposeWeeklyTargets } from '@/lib/agents/team';
+import { noticeCapsReached, proposeWeeklyTargets } from '@/lib/agents/team';
 import { isSwitchedOff, reserveLlmSpend } from '@/lib/llm-guard';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -36,7 +36,6 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.agentLock.deleteMany();
     await app.hdEvent.deleteMany();
     await app.financeFlag.deleteMany();
-    await app.briefing.deleteMany();
     await app.weeklyTarget.deleteMany();
     await app.spendCap.deleteMany({ where: { scope: 'llm' } });
     await app.spendCap.create({ data: { scope: 'llm', monthlyCapMicroIdr: 1_000_000n * RP, changedBy: ME } });
@@ -50,6 +49,11 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan']);
     expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual([375_000n * RP, 375_000n * RP, 375_000n * RP, 375_000n * RP]);
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
+  });
+
+  it('gives every agent a boss role that holds aiTeamRead at hydromart-digital', async () => {
+    const roles = new Set((await app.agent.findMany()).map((a) => a.bossRole));
+    for (const role of roles) expect(['DIREKTUR', 'HEAD_OFFICE', 'FINANCE', 'MARKETING'], role).toContain(role);
   });
 
   describe('the guard', () => {
@@ -154,13 +158,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     });
   });
 
-  describe('briefing, cap notices and the Keuangan scan', () => {
-    it('makes the briefing of a day once, from counted numbers, with no read API', async () => {
-      expect(await makeBriefing(app, '2026-11-27', null, NOW)).toEqual({ made: true });
-      expect(await makeBriefing(app, '2026-11-27', null, NOW)).toEqual({ made: false });
-      expect((await app.briefing.findUnique({ where: { day: '2026-11-27' } }))?.body).toContain('Omzet kemarin belum bisa dibaca.');
-    });
-
+  describe('cap notices and the Keuangan scan', () => {
     it('tells once a month that an agent reached its cap', async () => {
       await app.llmSpend.create({ data: { scope: 'llm', purpose: 'agent:keuangan', month: '2026-11', reservedMicroIdr: 375_000n * RP, status: 'SETTLED', actualMicroIdr: 375_000n * RP } });
       expect(await noticeCapsReached(app, NOW)).toEqual({ reached: ['keuangan'] });
@@ -170,16 +168,25 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
 
     it('scans with a fake read API, raises a flag once, and lets a person close it', async () => {
       const short = new Set(['2026-11-20', '2026-11-22', '2026-11-25']);
-      const answer = (value: unknown) => ({ kind: 'ok' as const, data: { metricId: 'M', period: { unit: 'day', from: 'a', to: 'a' }, scope: { depotIds: [], legalEntityIds: [] }, value, status: 'ok' as const, unit: 'Rp', asOf: NOW.toISOString() } });
+      const D1 = '00000000-0000-4000-8000-0000000000d1';
+      const D2 = '00000000-0000-4000-8000-0000000000d2';
+      const answer = (rows: { depotId: string; value: unknown }[]) => ({
+        kind: 'ok' as const,
+        data: { metricId: 'M', period: { unit: 'day', from: 'a', to: 'a' }, scope: { depotIds: [D1, D2], legalEntityIds: [] }, value: { total: 0, byDepot: rows }, status: 'ok' as const, unit: 'Rp', asOf: NOW.toISOString() },
+      });
       const reader = {
         answer: async (_p: string, p: Record<string, string>) =>
-          p.metric === 'U-04' ? answer({ shortfallIdr: short.has(p.date!) ? 10_000 : 0 }) : p.metric === 'U-05' ? answer({ shiftVariance: { shifts: 0, shortfallIdr: 0, surplusIdr: 0 } }) : answer({ byAge: {} }),
+          p.metric === 'U-04'
+            ? answer([{ depotId: D1, value: { shortfallIdr: short.has(p.date!) ? 10_000 : 0 } }, { depotId: D2, value: { shortfallIdr: 0 } }])
+            : p.metric === 'U-05'
+              ? answer([{ depotId: D1, value: { shiftVariance: { shifts: 0, shortfallIdr: 0, surplusIdr: 0 } } }])
+              : answer([{ depotId: D1, value: { byAge: {} } }]),
       };
       expect(await scanFinance(app, reader as never, NOW)).toMatchObject({ created: 1 });
       expect(await scanFinance(app, reader as never, NOW)).toMatchObject({ created: 0 });
       expect(await app.hdEvent.count({ where: { eventId: 'ai-agent-notice:flag:keuangan:2026-11-27' } })).toBe(1);
       const flag = (await app.financeFlag.findMany())[0]!;
-      expect(flag).toMatchObject({ rule: 'REPEATED_SHORTFALL', status: 'OPEN' });
+      expect(flag).toMatchObject({ rule: 'REPEATED_SHORTFALL', status: 'OPEN', depotId: D1, detail: {} });
       expect(await actOnFlag(app, who, acc('MARKETING'), flag.id, 'DISMISSED')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
       expect(await actOnFlag(app, who, FINANCE, flag.id, 'ACKNOWLEDGED')).toEqual({ ok: true, done: 'FLAG_ACKNOWLEDGED' });
       expect(await actOnFlag(app, who, DIREKSI, flag.id, 'DISMISSED')).toEqual({ ok: false, error: 'ALREADY_DONE' });

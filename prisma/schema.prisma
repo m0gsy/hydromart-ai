@@ -513,6 +513,7 @@ model SalesReportRun {
 
   @@unique([legalEntityId, weekStart])
   @@map("sales_report_runs")
+}
 
 enum AgentBuild {
   BUILT
@@ -610,16 +611,6 @@ model WeeklyTarget {
   @@map("weekly_targets")
 }
 
-/// The morning briefing of one WIB day: the sentence and the numbers it was made from.
-model Briefing {
-  day       String   @id @db.Char(10)
-  body      String
-  numbers   Json
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  @@map("briefings")
-}
-
 enum FinanceRule {
   REPEATED_SHORTFALL
   LARGE_SHORTFALL
@@ -633,8 +624,9 @@ enum FlagStatus {
   DISMISSED
 }
 
-/// AI-31: a flag of the Keuangan agent. Ids and figures only; the agent never writes anywhere but
-/// here, and a person's acknowledge or dismiss is the only write to a flag.
+/// AI-31: a flag of the Keuangan agent: a depot, a rule, a period and a severity, never an amount (the
+/// figures are read at hydromart-digital by someone scoped to the depot). The agent never writes
+/// anywhere but here, and a person's acknowledge or dismiss is the only write to a flag.
 model FinanceFlag {
   id        String      @id @default(uuid()) @db.Uuid
   /// Null: the whole readable scope (the read API gives no per-depot split of these metrics yet).
@@ -645,7 +637,7 @@ model FinanceFlag {
   period    String
   /// "HIGH" or "MEDIUM".
   severity  String
-  /// Counts and rupiah, from the rule that raised it.
+  /// Always `{}`: kept so a rule may add an id later, never an amount.
   detail    Json
   status    FlagStatus  @default(OPEN)
   createdAt DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)

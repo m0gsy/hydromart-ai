@@ -55,24 +55,23 @@ export async function noticeCapsReached(db: PrismaClient, now: Date = new Date()
 
 export type BriefingNumbers = {
   day: string;
-  agentsBuilt: number;
   openFlags: number;
   playbookDrafts: number;
   targetsWaiting: number;
   teamSpentIdr: number;
   teamCapIdr: number | null;
-  /** Yesterday's omzet (P-01) when the read API could be asked; null otherwise, never 0. */
+  /** Yesterday's omzet (P-01), read with the viewer's own token; null when it could not be read, never 0. */
   omzetYesterdayIdr: number | null;
 };
 
 const jumlah = (n: number) => formatNumber({ value: n, kind: 'jumlah', label: 'x' });
 const rp = (n: number) => formatNumber({ value: n, kind: 'rupiah', label: 'x' });
 
-/** The briefing sentence from its numbers: a template, the same for every day with the same numbers. */
-export function briefingText(n: BriefingNumbers): string {
+/** The briefing sentence from its numbers: a template, the same for the same numbers. */
+export function briefingText(n: BriefingNumbers, showFlags: boolean): string {
   const parts = [
     n.omzetYesterdayIdr === null ? 'Omzet kemarin belum bisa dibaca.' : `Omzet kemarin ${rp(n.omzetYesterdayIdr)}.`,
-    `${jumlah(n.openFlags)} tanda dari agen Keuangan menunggu ditinjau.`,
+    ...(showFlags ? [`${jumlah(n.openFlags)} tanda dari agen Keuangan menunggu ditinjau.`] : []),
     `${jumlah(n.playbookDrafts)} draf playbook dan ${jumlah(n.targetsWaiting)} usulan target menunggu persetujuan.`,
     n.teamCapIdr === null ? `Biaya agen bulan ini ${rp(n.teamSpentIdr)}.` : `Biaya agen bulan ini ${rp(n.teamSpentIdr)} dari plafon ${rp(n.teamCapIdr)}.`,
     `Semua saran agen ${NOT_A_DECISION}.`,
@@ -80,12 +79,12 @@ export function briefingText(n: BriefingNumbers): string {
   return parts.join(' ');
 }
 
-/** The morning briefing of `day` (today in WIB), once: a second call finds it and changes nothing. */
-export async function makeBriefing(db: PrismaClient, day: string, reader: Pick<Reader, 'answer'> | null, now: Date = new Date()): Promise<{ made: boolean }> {
-  if ((await db.briefing.count({ where: { day } })) > 0) return { made: false };
-  const month = day.slice(0, 7);
-  const [built, openFlags, drafts, targets, spend, team] = await Promise.all([
-    db.agent.count({ where: { build: 'BUILT' } }),
+/**
+ * The briefing of `day`, made when someone opens it, from the viewer's own token and the AI web's own
+ * counts. Nothing is stored, so no figure outlives the person it was read for.
+ */
+export async function briefingFor(db: PrismaClient, day: string, reader: Pick<Reader, 'answer'> | null, now: Date = new Date()): Promise<BriefingNumbers> {
+  const [openFlags, drafts, targets, spend, team] = await Promise.all([
     db.financeFlag.count({ where: { status: 'OPEN' } }),
     db.playbookVersion.count({ where: { approvedAt: null } }),
     db.weeklyTarget.count({ where: { approvedAt: null } }),
@@ -98,9 +97,8 @@ export async function makeBriefing(db: PrismaClient, day: string, reader: Pick<R
     const v = a.kind === 'ok' || a.kind === 'cached' ? a.data : null;
     omzet = v && v.status === 'ok' && typeof v.value === 'number' ? v.value : null;
   }
-  const numbers: BriefingNumbers = {
+  return {
     day,
-    agentsBuilt: built,
     openFlags,
     playbookDrafts: drafts,
     targetsWaiting: targets,
@@ -108,7 +106,4 @@ export async function makeBriefing(db: PrismaClient, day: string, reader: Pick<R
     teamCapIdr: team ? fromMicro(team.monthlyCapMicroIdr) : null,
     omzetYesterdayIdr: omzet,
   };
-  const { count } = await db.briefing.createMany({ data: [{ day, body: briefingText(numbers), numbers }], skipDuplicates: true });
-  if (count === 1) await logWork(db, { agentId: KEPALA, kind: 'BRIEFING', summary: `day=${day} month=${month}`, outcome: 'DONE' });
-  return { made: count === 1 };
 }
