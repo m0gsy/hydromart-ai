@@ -66,7 +66,9 @@ export function withTokenRetry(env: Env, base: typeof fetch): typeof fetch {
     const fresh = await machineToken(env, base);
     if (!fresh) return res;
     await res.body?.cancel().catch(() => undefined);
-    return base(input, { ...init, headers: { ...(init?.headers as Record<string, string> | undefined), authorization: `Bearer ${fresh}` } });
+    const headers = new Headers(init?.headers);
+    headers.set('authorization', `Bearer ${fresh}`);
+    return base(input, { ...init, headers });
   }) as typeof fetch;
 }
 

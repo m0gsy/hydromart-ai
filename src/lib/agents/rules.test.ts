@@ -68,10 +68,10 @@ describe('who may replace a lock', () => {
     expect(mayReplaceLock(null, keuangan, 'SUPER_ADMIN')).toBe(true);
     expect(mayReplaceLock({ lockedByRole: 'HEAD_OFFICE' }, keuangan, 'SUPER_ADMIN')).toBe(true);
   });
-  it('keeps the boss lock against SUPER_ADMIN and HQ, and lets the boss and Direksi replace it', () => {
+  it('keeps the boss lock against SUPER_ADMIN and HQ, and lets only the boss replace it', () => {
     expect(mayReplaceLock(lock, keuangan, 'SUPER_ADMIN')).toBe(false);
     expect(mayReplaceLock(lock, keuangan, 'HEAD_OFFICE')).toBe(false);
     expect(mayReplaceLock(lock, keuangan, 'FINANCE')).toBe(true);
-    expect(mayReplaceLock(lock, keuangan, 'DIREKTUR')).toBe(true);
+    expect(mayReplaceLock(lock, keuangan, 'DIREKTUR')).toBe(false);
   });
 });

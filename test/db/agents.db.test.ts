@@ -31,12 +31,16 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
   afterAll(async () => db?.drop());
   beforeEach(async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    await app.llmSpend.deleteMany();
-    await app.killSwitch.deleteMany();
-    await app.agentLock.deleteMany();
-    await app.hdEvent.deleteMany();
-    await app.financeFlag.deleteMany();
-    await app.weeklyTarget.deleteMany();
+    // The app's role may not delete from the append-only tables (hd_events, the logs, the playbook
+    // versions) and their triggers refuse every role, so a test starts clean through the superuser
+    // with triggers off for this transaction only. The grants and triggers themselves are untouched:
+    // the tests below that prove them run as the app and owner roles.
+    await db.superuser.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      for (const table of ['llm_spend', 'kill_switches', 'kill_switch_events', 'agent_locks', 'hd_events', 'finance_flags', 'weekly_targets', 'playbook_versions', 'agent_work_logs', 'agent_spend_cap_events']) {
+        await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
+      }
+    });
     await app.spendCap.deleteMany({ where: { scope: 'llm' } });
     await app.spendCap.create({ data: { scope: 'llm', monthlyCapMicroIdr: 1_000_000n * RP, changedBy: ME } });
     await app.agentSpendCap.updateMany({ data: { monthlyCapMicroIdr: 375_000n * RP } });
@@ -226,6 +230,26 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
         expect((await app.agentLock.findUnique({ where: { agentId: 'keuangan' } }))?.lockedByRole, `round ${i}`).toBe('FINANCE');
         await startAgent(app, who, DIREKSI, 'keuangan', 'ulang');
       }
+    });
+
+    it('keeps the boss lock when Direksi starts the agent while the boss stops it', async () => {
+      for (let i = 0; i < 5; i++) {
+        await app.agentLock.deleteMany();
+        await stopAgent(app, who, DIREKSI, 'keuangan', 'dulu');
+        await Promise.all([startAgent(app, who, DIREKSI, 'keuangan', 'nyalakan'), stopAgent(app, who, FINANCE, 'keuangan', 'ada selisih')]);
+        const lock = await app.agentLock.findUnique({ where: { agentId: 'keuangan' } });
+        // Either order is fine, but a stopped agent always has a lock and a running one none.
+        expect(Boolean(lock), `round ${i}`).toBe(await isSwitchedOff(app, 'agent:keuangan'));
+        if (lock) expect(lock.lockedByRole, `round ${i}`).toBe('FINANCE');
+        await startAgent(app, who, DIREKSI, 'keuangan', 'ulang');
+      }
+    });
+
+    it('keeps the first lock when the same role stops the agent twice', async () => {
+      await stopAgent(app, who, SUPER, 'keuangan', 'satu');
+      const first = await app.agentLock.findUnique({ where: { agentId: 'keuangan' } });
+      await stopAgent(app, who, SUPER, 'keuangan', 'dua');
+      expect(await app.agentLock.findUnique({ where: { agentId: 'keuangan' } })).toEqual(first);
     });
 
     it('keeps boss locks through "Hentikan semua agen" and takes the others', async () => {

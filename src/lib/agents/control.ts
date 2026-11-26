@@ -64,7 +64,8 @@ export async function stopAgent(db: PrismaClient, who: Who, access: TeamAccess, 
     await holdLock(tx, agent.id);
     await applyKillSwitch(tx, { scope: `agent:${agent.id}`, engaged: true, reason, changedBy: who.sub });
     const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
-    if (mayReplaceLock(lock, agent, access.role)) {
+    // A second stop by the same role keeps the first lock (who and when), as does a stop that may not replace it.
+    if (mayReplaceLock(lock, agent, access.role) && lock?.lockedByRole !== access.role) {
       await tx.agentLock.upsert({
         where: { agentId: agent.id },
         create: { agentId: agent.id, lockedByRole: access.role, lockedBy: who.sub },
@@ -81,16 +82,23 @@ export async function startAgent(db: PrismaClient, who: Who, access: TeamAccess,
   const agent = await db.agent.findUnique({ where: { id: agentId } });
   if (!agent) return fail('NO_AGENT');
   const reason = reasonOf(reasonRaw);
-  // The lock is read inside the transaction that clears it, so a lock put on a moment ago still holds.
-  const refused = await db.$transaction(async (tx): Promise<AgentError | null> => {
-    await holdLock(tx, agent.id);
-    const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
-    if (!canSwitchOn(access, agent, lock)) return lock ? 'LOCKED' : 'NOT_ALLOWED';
-    if (!reason) return 'REASON_REQUIRED';
-    await applyKillSwitch(tx, { scope: `agent:${agent.id}`, engaged: false, reason, changedBy: who.sub });
-    await tx.agentLock.deleteMany({ where: { agentId: agent.id } });
-    return null;
-  });
+  // The kill_switch row lock (applyKillSwitch) is taken first, then the lock is read: a boss stop that commits
+  // before this point is seen, one that comes after waits on the same row. A refusal rolls everything back.
+  const refusal = (error: AgentError) => Object.assign(new Error(error), { refusal: error });
+  const refused = await db
+    .$transaction(async (tx): Promise<null> => {
+      await holdLock(tx, agent.id);
+      await applyKillSwitch(tx, { scope: `agent:${agent.id}`, engaged: false, reason: reason ?? 'x', changedBy: who.sub }); // 'x' never lands: a missing reason rolls back below
+      const lock = await tx.agentLock.findUnique({ where: { agentId: agent.id } });
+      if (!canSwitchOn(access, agent, lock)) throw refusal(lock ? 'LOCKED' : 'NOT_ALLOWED');
+      if (!reason) throw refusal('REASON_REQUIRED');
+      await tx.agentLock.deleteMany({ where: { agentId: agent.id } });
+      return null;
+    })
+    .catch((e: unknown) => {
+      if (e instanceof Error && 'refusal' in e) return (e as Error & { refusal: AgentError }).refusal;
+      throw e;
+    });
   if (refused) return fail(refused);
   await logWork(db, { agentId: agent.id, kind: 'STARTED', summary: `by=${access.role}`, outcome: 'DONE' });
   return ok('STARTED');
@@ -105,14 +113,14 @@ export async function stopAll(db: PrismaClient, who: Who, access: TeamAccess, re
   if (!access.manage && !access.stop) return fail('NOT_ALLOWED');
   const reason = reasonOf(reasonRaw);
   if (!reason) return fail('REASON_REQUIRED');
-  const agents = (await db.agent.findMany()).sort((x, y) => x.id.localeCompare(y.id));
-  await db.$transaction(
+  const agents = await db.$transaction(
     async (tx) => {
+    const agents = (await tx.agent.findMany()).sort((x, y) => x.id.localeCompare(y.id));
     for (const a of agents) {
       await holdLock(tx, a.id);
       await applyKillSwitch(tx, { scope: `agent:${a.id}`, engaged: true, reason, changedBy: who.sub });
       const lock = await tx.agentLock.findUnique({ where: { agentId: a.id } });
-      if (mayReplaceLock(lock, a, access.role)) {
+      if (mayReplaceLock(lock, a, access.role) && lock?.lockedByRole !== access.role) {
         await tx.agentLock.upsert({
           where: { agentId: a.id },
           create: { agentId: a.id, lockedByRole: access.role, lockedBy: who.sub },
@@ -120,6 +128,7 @@ export async function stopAll(db: PrismaClient, who: Who, access: TeamAccess, re
         });
       }
     }
+    return agents;
     },
     // Twelve agents, three writes each: more than Prisma's 5 s default on a slow day.
     { timeout: 15_000 },

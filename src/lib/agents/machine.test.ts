@@ -61,7 +61,7 @@ describe('the machine account of the AI web', () => {
     const base = vi.fn(async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/auth/api/v1/auth/machine/token')) return new Response(JSON.stringify({ tokenType: 'Bearer', accessToken: tokens++ === 0 ? TOKEN : second, expiresIn: 900 }));
-      const auth = (init?.headers as Record<string, string> | undefined)?.authorization ?? null;
+      const auth = new Headers(init?.headers).get('authorization');
       calls.push({ url, auth });
       return new Response('{}', { status: auth === `Bearer ${second}` ? 200 : 401 });
     });
@@ -70,6 +70,19 @@ describe('the machine account of the AI web', () => {
     expect(res.status).toBe(200);
     expect(calls.map((c) => c.auth)).toEqual([`Bearer ${TOKEN}`, `Bearer ${second}`]);
     expect(await machineToken(ENV, base as never)).toBe(second);
+  });
+
+  it('keeps the other headers when the caller gave a Headers instance or an array', async () => {
+    const seen: (string | null)[][] = [];
+    const base = vi.fn(async (input: unknown, init?: RequestInit) => {
+      if (String(input).endsWith('/token')) return new Response(JSON.stringify({ tokenType: 'Bearer', accessToken: TOKEN, expiresIn: 900 }));
+      const h = new Headers(init?.headers);
+      seen.push([h.get('x-a'), h.get('authorization')]);
+      return new Response('{}', { status: seen.length === 1 || seen.length === 3 ? 401 : 200 });
+    });
+    await withTokenRetry(ENV, base as never)('https://api.example.test/x', { headers: new Headers({ 'x-a': '1', authorization: 'Bearer old' }) });
+    await withTokenRetry(ENV, base as never)('https://api.example.test/x', { headers: [['x-a', '2'], ['authorization', 'Bearer old']] });
+    expect(seen).toEqual([['1', 'Bearer old'], ['1', `Bearer ${TOKEN}`], ['2', 'Bearer old'], ['2', `Bearer ${TOKEN}`]]);
   });
 
   it('asks only once more, and hands the 401 on when no new token can be had', async () => {
