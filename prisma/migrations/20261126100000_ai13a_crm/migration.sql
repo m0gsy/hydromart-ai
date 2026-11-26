@@ -68,7 +68,6 @@ CREATE TABLE "prospects" (
     "legacy_application_id" UUID,
     "form_consent_version" TEXT,
     "form_consent_at" TIMESTAMPTZ(3),
-    "purge_requested_at" TIMESTAMPTZ(3),
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMPTZ(3) NOT NULL,
 
@@ -257,9 +256,11 @@ ALTER TABLE "prospect_checklist" ADD CONSTRAINT "prospect_checklist_prospect_id_
 -- What the database holds true whoever writes. Dates are WIB calendar days written as text.
 ALTER TABLE "prospects" ADD CONSTRAINT "prospects_shape" CHECK (
   char_length("full_name") BETWEEN 2 AND 120
-  AND char_length("city") BETWEEN 1 AND 120
+  AND char_length("city") BETWEEN 1 AND 80
+  AND ("province" IS NULL OR char_length("province") <= 80)
+  AND ("occupation" IS NULL OR char_length("occupation") <= 80)
   AND ("package_interest" IS NULL OR char_length("package_interest") <= 60)
-  AND ("lost_reason" IS NULL OR char_length("lost_reason") <= 500)
+  AND ("lost_reason" IS NULL OR char_length("lost_reason") <= 2000)
   AND ("score_value" IS NULL OR "score_value" BETWEEN 0 AND 100)
   AND ("agreement_signed_on" IS NULL OR "agreement_signed_on" ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
 );
@@ -297,8 +298,11 @@ ALTER TABLE "lead_source_costs" ADD CONSTRAINT "lead_source_costs_shape" CHECK (
 );
 
 -- The date of a prospectus handover is locked: only the status (and who approved it, when) may
--- change, and only along the correction path: PENDING_CORRECTION to ACTIVE or REJECTED, and
--- ACTIVE to SUPERSEDED.
+-- change, and only along the correction path: PENDING_CORRECTION to ACTIVE or REJECTED (with who
+-- approved it and when), and ACTIVE to SUPERSEDED. A prospect has at most one ACTIVE and one
+-- PENDING_CORRECTION row: no partial unique index (Prisma cannot declare one, and migrate dev
+-- would keep dropping it), so the triggers lock the prospect row first, which serializes the
+-- writers of one prospect, and then count.
 CREATE FUNCTION "prospectus_handover_lock"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF (NEW."id", NEW."prospect_id", NEW."legal_entity_id", NEW."handed_on", NEW."version_label", NEW."sha256",
@@ -308,15 +312,51 @@ BEGIN
       OLD."receipt_ref", OLD."supersedes_id", OLD."recorded_by", OLD."recorded_at") THEN
     RAISE EXCEPTION 'a prospectus handover is locked: only its status changes' USING ERRCODE = '23514';
   END IF;
-  IF NEW."status" <> OLD."status" AND NOT (
-       (OLD."status" = 'PENDING_CORRECTION' AND NEW."status" IN ('ACTIVE', 'REJECTED'))
-    OR (OLD."status" = 'ACTIVE' AND NEW."status" = 'SUPERSEDED')) THEN
-    RAISE EXCEPTION 'a prospectus handover cannot go from % to %', OLD."status", NEW."status" USING ERRCODE = '23514';
+  IF NEW."status" <> OLD."status" THEN
+    IF NOT (
+         (OLD."status" = 'PENDING_CORRECTION' AND NEW."status" IN ('ACTIVE', 'REJECTED'))
+      OR (OLD."status" = 'ACTIVE' AND NEW."status" = 'SUPERSEDED')) THEN
+      RAISE EXCEPTION 'a prospectus handover cannot go from % to %', OLD."status", NEW."status" USING ERRCODE = '23514';
+    END IF;
+    IF OLD."status" = 'PENDING_CORRECTION' AND (NEW."approved_by" IS NULL OR NEW."approved_at" IS NULL) THEN
+      RAISE EXCEPTION 'a correction is decided with who approved it and when' USING ERRCODE = '23514';
+    END IF;
+    IF NEW."status" = 'ACTIVE' THEN
+      PERFORM 1 FROM "prospects" WHERE "id" = NEW."prospect_id" FOR UPDATE;
+      IF EXISTS (SELECT 1 FROM "prospectus_handovers" WHERE "prospect_id" = NEW."prospect_id" AND "status" = 'ACTIVE' AND "id" <> NEW."id") THEN
+        RAISE EXCEPTION 'a prospect has one active prospectus handover: supersede the old one first' USING ERRCODE = '23514';
+      END IF;
+    END IF;
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER "prospectus_handover_lock" BEFORE UPDATE ON "prospectus_handovers"
   FOR EACH ROW EXECUTE FUNCTION "prospectus_handover_lock"();
+
+CREATE FUNCTION "prospectus_handover_insert"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW."status" NOT IN ('ACTIVE', 'PENDING_CORRECTION') THEN
+    RAISE EXCEPTION 'a prospectus handover starts ACTIVE or PENDING_CORRECTION' USING ERRCODE = '23514';
+  END IF;
+  PERFORM 1 FROM "prospects" WHERE "id" = NEW."prospect_id" FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM "prospectus_handovers" WHERE "prospect_id" = NEW."prospect_id" AND "status" = NEW."status") THEN
+    RAISE EXCEPTION 'a prospect has at most one % prospectus handover', NEW."status" USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "prospectus_handover_insert" BEFORE INSERT ON "prospectus_handovers"
+  FOR EACH ROW EXECUTE FUNCTION "prospectus_handover_insert"();
+
+-- A prospect never changes legal entity: the registry below is written on INSERT only.
+CREATE FUNCTION "prospect_entity_fixed"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW."legal_entity_id" IS DISTINCT FROM OLD."legal_entity_id" THEN
+    RAISE EXCEPTION 'a prospect never changes legal entity' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "prospect_entity_fixed" BEFORE UPDATE OF "legal_entity_id" ON "prospects"
+  FOR EACH ROW EXECUTE FUNCTION "prospect_entity_fixed"();
 
 -- Isolation per legal entity: the policy of answer_trail (AI-4), on every CRM table. A row is
 -- visible, and may be written, only when its legal entity is among the transaction's
@@ -353,14 +393,43 @@ BEGIN
   END LOOP;
 END $$;
 
+
+-- Records stay records: whatever role the owner's default privileges hand rows to may add and
+-- read the history, never rewrite or delete it; a prospectus handover may change status (the
+-- trigger above holds the rest) but is never deleted; and the registry below is not the app's to
+-- touch at all. The owner keeps everything, and the foreign keys' ON DELETE CASCADE runs as the
+-- owner, so deleting a prospect still takes its history and handovers with it. Role-agnostic, as
+-- in AI-4.
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT grantee, table_name FROM information_schema.role_table_grants
+    WHERE table_schema = 'public'
+      AND table_name IN ('prospect_history', 'prospectus_handovers', 'crm_legal_entities')
+      AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    IF r.table_name = 'crm_legal_entities' THEN
+      EXECUTE format('REVOKE ALL ON public.%I FROM %I', r.table_name, r.grantee);
+    ELSIF r.table_name = 'prospect_history' THEN
+      EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public.%I FROM %I', r.table_name, r.grantee);
+    ELSE
+      EXECUTE format('REVOKE DELETE, TRUNCATE ON public.%I FROM %I', r.table_name, r.grantee);
+    END IF;
+  END LOOP;
+END $$;
+
 -- Retention (owner decision D8) must reach every legal entity, and no role may bypass row level
 -- security. So the sweep is this one function: it runs as the owner (SECURITY DEFINER), finds the
 -- legal entities in crm_legal_entities (kept by the trigger below), and for each one declares
 -- just that entity to the policy and deletes what has expired there: LOST prospects whose lost_at
--- is over 12 months ago, and prospects over 12 months old that hold no consented phone and are
--- neither won nor onboarded. Children go with them (ON DELETE CASCADE). It deletes nothing else
+-- (updated_at when none) is over 12 months ago, and prospects over 12 months old that hold no
+-- consented phone and are neither won nor onboarded. A consented lead is kept (consent is the
+-- basis for holding it), and a withdrawn consent counts as none. Children go with them (ON DELETE
+-- CASCADE). The clock is the database's own: a caller cannot hand it a future date. Only the
+-- roles that hold grants on prospects may call it (the REVOKE below); it deletes nothing else
 -- and returns the number of prospects deleted.
-CREATE FUNCTION "crm_purge_expired"(p_now timestamptz) RETURNS integer
+CREATE FUNCTION "crm_purge_expired"() RETURNS integer
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   e uuid;
@@ -373,10 +442,10 @@ BEGIN
     DELETE FROM "prospects" p
     WHERE p."legal_entity_id" = e
       AND (
-        (p."stage" = 'LOST' AND p."lost_at" < p_now - interval '12 months')
+        (p."stage" = 'LOST' AND coalesce(p."lost_at", p."updated_at") < now() - interval '12 months')
         OR (
           p."stage" NOT IN ('WON', 'ONBOARDING')
-          AND p."created_at" < p_now - interval '12 months'
+          AND p."created_at" < now() - interval '12 months'
           AND NOT EXISTS (
             SELECT 1 FROM "prospect_phones" ph
             WHERE ph."prospect_id" = p."id" AND ph."consent" AND ph."withdrawn_at" IS NULL
@@ -389,9 +458,21 @@ BEGIN
   PERFORM set_config('app.legal_entity_ids', previous, true);
   RETURN total;
 END $$;
+DO $$
+DECLARE r record;
+BEGIN
+  REVOKE ALL ON FUNCTION "crm_purge_expired"() FROM PUBLIC;
+  FOR r IN
+    SELECT DISTINCT grantee FROM information_schema.role_table_grants
+    WHERE table_schema = 'public' AND table_name = 'prospects' AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.crm_purge_expired() TO %I', r.grantee);
+  END LOOP;
+END $$;
 
--- The registry the purge walks: a trigger, run as whoever inserts a prospect, records its entity.
-CREATE FUNCTION "crm_note_legal_entity"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+-- The registry the purge walks: a trigger on INSERT records the prospect's entity. It runs as the
+-- owner (SECURITY DEFINER), since the app's role may not touch the registry.
+CREATE FUNCTION "crm_note_legal_entity"() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
   INSERT INTO "crm_legal_entities" ("legal_entity_id") VALUES (NEW."legal_entity_id") ON CONFLICT DO NOTHING;
   RETURN NEW;

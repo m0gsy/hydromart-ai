@@ -41,10 +41,24 @@ describe('checkStageMove', () => {
 
   it('needs an ACTIVE prospectus handover from PRESENTATION on', () => {
     expect(checkStageMove(move({ from: 'CONSULTATION', to: 'PRESENTATION' }))).toBe('PROSPECTUS_REQUIRED');
-    expect(checkStageMove(move({ from: 'CONSULTATION', to: 'NEGOTIATION' }))).toBe('PROSPECTUS_REQUIRED');
+    expect(checkStageMove(move({ from: 'PRESENTATION', to: 'NEGOTIATION' }))).toBe('PROSPECTUS_REQUIRED');
     expect(checkStageMove(move({ from: 'CONSULTATION', to: 'PRESENTATION', handedOn: '2026-12-01' }))).toBeNull();
     // Stepping back below PRESENTATION needs no handover, only the note.
     expect(checkStageMove(move({ from: 'NEGOTIATION', to: 'CONSULTATION', note: 'ulang' }))).toBeNull();
+  });
+
+  it('skips forward only among the early stages, and NEGOTIATION and WON come in order', () => {
+    const h = '2026-12-01';
+    expect(checkStageMove(move({ from: 'NEW', to: 'CONSULTATION' }))).toBeNull();
+    expect(checkStageMove(move({ from: 'NEW', to: 'NEGOTIATION', handedOn: h }))).toBe('STAGE_ORDER');
+    expect(checkStageMove(move({ from: 'CONSULTATION', to: 'NEGOTIATION', handedOn: h }))).toBe('STAGE_ORDER');
+    expect(checkStageMove(move({ from: 'PRESENTATION', to: 'NEGOTIATION', handedOn: h }))).toBeNull();
+    expect(checkStageMove(move({ from: 'NEGOTIATION', to: 'PRESENTATION', handedOn: h }))).toBe('NOTE_REQUIRED');
+    expect(checkStageMove(move({ from: 'NEGOTIATION', to: 'PRESENTATION', handedOn: h, note: 'x' }))).toBeNull();
+    for (const from of ['NEW', 'CONTACTED', 'QUALIFIED', 'CONSULTATION'] as const) {
+      expect(checkStageMove(move({ from, to: 'WON', handedOn: h, agreementSignedOn: '2026-12-20' })), from).toBe('STAGE_ORDER');
+    }
+    expect(checkStageMove(move({ from: 'PRESENTATION', to: 'WON', handedOn: h, agreementSignedOn: '2026-12-20' }))).toBeNull();
   });
 
   describe('WON and the 14 day cooling-off', () => {

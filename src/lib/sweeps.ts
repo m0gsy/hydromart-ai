@@ -36,7 +36,7 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
       }
       if (now() - purgeAt >= PURGE_EVERY_MS) {
         purgeAt = now();
-        await purgeExpired(db, new Date(now()));
+        await purgeExpired(db);
       }
     } catch (error) {
       console.error('sweep: a tick failed', error);

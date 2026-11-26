@@ -7,8 +7,11 @@ import { TIMEOUT_MS } from '@/lib/read/client';
 export type LegalEntity = { id: string; name: string };
 
 export type CrmAccess =
-  /** No prospectRead (403): "Anda belum punya akses ke CRM calon mitra" with Minta akses. */
-  | { kind: 'none' }
+  /**
+   * Nothing to show. no-capability: no prospectRead (403), "Anda belum punya akses ke CRM calon
+   * mitra" with Minta akses. no-legal-entity: allowed in, but for no legal entity.
+   */
+  | { kind: 'none'; reason: 'no-capability' | 'no-legal-entity' }
   /** prospectCrm: names, phone numbers and every write. `settings` is prospectSettings. */
   | { kind: 'full'; settings: boolean; legalEntities: LegalEntity[] }
   /** prospectRead only: aggregates, no names, no phone numbers. */
@@ -23,6 +26,7 @@ function entitiesOf(v: unknown): LegalEntity[] | null {
   const out: LegalEntity[] = [];
   for (const e of v) {
     if (!isObject(e) || typeof e.id !== 'string' || !UUID.test(e.id) || typeof e.name !== 'string') return null;
+    if (e.name.length > 120) continue; // a name that long is not one: drop the entry
     out.push({ id: e.id.toLowerCase(), name: e.name });
   }
   return out;
@@ -34,17 +38,21 @@ export async function crmAccess(token: string, opts: Options = {}): Promise<CrmA
   const apiUrl = opts.apiUrl ?? process.env.HYDROMART_API_URL;
   if (!apiUrl) return { kind: 'unavailable' };
   try {
-    const res = await (opts.fetchImpl ?? fetch)(new URL('/depot/api/v1/ai/crm/access', apiUrl), {
+    // The base's own path prefix, if any, is kept (new URL('/x', base) would drop it).
+    const base = new URL(apiUrl);
+    const url = new URL(base.pathname.replace(/[/]+$/, '') + '/depot/api/v1/ai/crm/access', base);
+    const res = await (opts.fetchImpl ?? fetch)(url, {
       headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
       cache: 'no-store',
       signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
     });
-    if (res.status === 403) return { kind: 'none' };
+    if (res.status === 403) return { kind: 'none', reason: 'no-capability' };
     if (!res.ok) return { kind: 'unavailable' };
     const body: unknown = await res.json().catch(() => null);
     if (!isObject(body) || typeof body.full !== 'boolean') return { kind: 'unavailable' };
     const legalEntities = entitiesOf(body.legalEntities);
     if (!legalEntities) return { kind: 'unavailable' };
+    if (legalEntities.length === 0) return { kind: 'none', reason: 'no-legal-entity' };
     if (!body.full) return { kind: 'aggregate', legalEntities };
     if (typeof body.settings !== 'boolean') return { kind: 'unavailable' };
     return { kind: 'full', settings: body.settings, legalEntities };

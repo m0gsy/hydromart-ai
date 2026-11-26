@@ -39,7 +39,7 @@ describe('sweeper', () => {
     let now = 10 * 60_000;
     const tick = sweeper(db, n8n, () => now);
     await tick();
-    expect(purgeExpired).toHaveBeenCalledWith(db, new Date(now));
+    expect(purgeExpired).toHaveBeenCalledWith(db);
     now += 5 * 3_600_000;
     await tick();
     expect(purgeExpired).toHaveBeenCalledTimes(1);

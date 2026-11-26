@@ -28,7 +28,15 @@ const ANNA = randomUUID();
 const BUDI = randomUUID();
 const NOW = new Date('2026-12-31T05:00:00Z'); // 31 Dec 2026, 12.00 WIB
 const SHA = 'a'.repeat(64);
-const month = (n: number) => new Date(NOW.getTime() - n * 31 * 86_400_000);
+// The retention sweep reads the database's own clock, so rows are aged against the real now.
+const month = (n: number) => new Date(Date.now() - n * 31 * 86_400_000);
+const insertHandover = (client: PrismaClient, p: string, status: string, by: string) =>
+  withLegalEntities(client, [A], (tx) =>
+    tx.$executeRawUnsafe(
+      `INSERT INTO prospectus_handovers (id, prospect_id, legal_entity_id, handed_on, version_label, sha256, receipt_ref, status, recorded_by)
+       VALUES (gen_random_uuid(), '${p}', '${A}', '2026-12-02', 'v', '${SHA}', 'r', '${status}', '${by}')`,
+    ),
+  );
 
 let db: FreshDatabase;
 const ctx = (over: Partial<Ctx> = {}): Ctx => ({ db: db.app, legalEntityIds: [A], actor: ANNA, now: NOW, ...over });
@@ -117,6 +125,17 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await withLegalEntities(db.app, [B], (tx) => tx.leadSourceCost.count())).toBe(0);
     });
 
+    it('keeps the registry out of the app role, and a prospect in its entity', async () => {
+      const p = await make('081234567890');
+      expect((await db.superuser.crmLegalEntity.findMany()).map((r) => r.legalEntityId)).toEqual([A]);
+      await expect(db.app.$executeRawUnsafe('DELETE FROM crm_legal_entities')).rejects.toThrow(/permission denied/);
+      await expect(db.app.$executeRawUnsafe('INSERT INTO crm_legal_entities VALUES (gen_random_uuid())')).rejects.toThrow(/permission denied/);
+      await expect(
+        withLegalEntities(db.app, [A, B], (tx) => tx.$executeRawUnsafe(`UPDATE prospects SET legal_entity_id = '${B}' WHERE id = '${p}'`)),
+      ).rejects.toThrow(/never changes legal entity/);
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).toMatchObject({ legalEntityId: A });
+    });
+
     it('lets the app role neither switch the policy off nor rewrite the history', async () => {
       await expect(db.app.$executeRawUnsafe('ALTER TABLE prospects DISABLE ROW LEVEL SECURITY')).rejects.toThrow(/owner/);
       await make('081111111111');
@@ -185,7 +204,9 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       const p = await make('081234567890');
       expect(await changeStage(ctx(), p, { to: 'PRESENTATION' })).toEqual({ ok: false, error: 'PROSPECTUS_REQUIRED' });
       expect(await recordProspectus(ctx(), p, { handedOn: '2026-12-31', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-1' })).toMatchObject({ ok: true });
-      expect(await changeStage(ctx(), p, { to: 'PRESENTATION' })).toEqual({ ok: true });
+      // The stage IS "prospectus handed over": recording it moved the prospect there.
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).toMatchObject({ stage: 'PRESENTATION' });
+      expect(await changeStage(ctx(), p, { to: 'PRESENTATION' })).toEqual({ ok: false, error: 'SAME_STAGE' });
       // handed on 31 Dec: 14 days is 14 Jan, and today is 31 Dec.
       expect(await changeStage(ctx(), p, { to: 'WON', agreementSignedOn: '2026-12-31' })).toEqual({
         ok: false,
@@ -199,7 +220,42 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await changeStage(ctx({ now: new Date('2027-01-13T17:30:00Z') }), p, { to: 'WON', agreementSignedOn: '2027-01-14' })).toEqual({ ok: true });
       const row = await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } });
       expect(row).toMatchObject({ stage: 'WON', agreementSignedOn: '2027-01-14' });
+      const won = await db.superuser.prospectHistory.findFirstOrThrow({ where: { prospectId: p, toValue: 'WON' } });
+      expect(won.note).toContain('2027-01-14');
       expect(await changeStage(ctx(), p, { to: 'NEW', note: 'x' })).toEqual({ ok: false, error: 'TERMINAL' });
+    });
+
+    it('keeps the ladder: skips only among the early stages, recordProspectus moves into PRESENTATION', async () => {
+      const p = await make('081234567890');
+      expect(await changeStage(ctx(), p, { to: 'CONSULTATION' })).toEqual({ ok: true });
+      expect(await changeStage(ctx(), p, { to: 'NEGOTIATION' })).toEqual({ ok: false, error: 'STAGE_ORDER' });
+      expect(await changeStage(ctx(), p, { to: 'WON', agreementSignedOn: '2026-12-01' })).toEqual({ ok: false, error: 'STAGE_ORDER' });
+      await recordProspectus(ctx(), p, { handedOn: '2026-12-01', versionLabel: 'v1', sha256: SHA, receiptRef: 'WA-1' });
+      const moves = await db.superuser.prospectHistory.findMany({ where: { prospectId: p, kind: 'STAGE', toValue: 'PRESENTATION' } });
+      expect(moves.map((r) => r.fromValue)).toEqual(['CONSULTATION']);
+      // Back below PRESENTATION keeps the handover, so the way forward is changeStage.
+      expect(await changeStage(ctx(), p, { to: 'QUALIFIED' })).toEqual({ ok: false, error: 'NOTE_REQUIRED' });
+      expect(await changeStage(ctx(), p, { to: 'QUALIFIED', note: 'tunda' })).toEqual({ ok: true });
+      expect(await changeStage(ctx(), p, { to: 'NEGOTIATION' })).toEqual({ ok: false, error: 'STAGE_ORDER' });
+      expect(await changeStage(ctx(), p, { to: 'PRESENTATION' })).toEqual({ ok: true });
+      expect(await changeStage(ctx(), p, { to: 'NEGOTIATION' })).toEqual({ ok: true });
+      expect(await changeStage(ctx(), p, { to: 'WON', agreementSignedOn: '2026-12-15' })).toEqual({ ok: true });
+    });
+
+    it('refuses bad input with INVALID, never a database error', async () => {
+      const p = await make('081234567890');
+      expect(await changeStage(ctx(), 'nope', { to: 'CONTACTED' })).toEqual({ ok: false, error: 'INVALID' });
+      expect(await changeStage(ctx(), p, { to: 'CONTACTED', note: 'x'.repeat(2001) })).toEqual({ ok: false, error: 'INVALID' });
+      expect(await changeStage(ctx(), p, { to: 'LOST', lostReason: 'x'.repeat(2001) })).toEqual({ ok: false, error: 'INVALID' });
+      expect(await assignPic(ctx(), p, 'not-a-uuid')).toEqual({ ok: false, error: 'INVALID' });
+      expect(await addFollowUp(ctx(), p, { dueAt: NOW, assignedTo: 'x' })).toEqual({ ok: false, error: 'INVALID' });
+      expect(await createProspect(ctx(), prospect('081234567891', { fullName: 'x'.repeat(121) }))).toEqual({ ok: false, error: 'INVALID' });
+      expect(await createProspect(ctx(), prospect('081234567891', { city: 'x'.repeat(81) }))).toEqual({ ok: false, error: 'INVALID' });
+      expect(await createProspect(ctx(), prospect('081234567891', { packageInterest: 'x'.repeat(61) }))).toEqual({ ok: false, error: 'INVALID' });
+      expect(await createProspect(ctx(), prospect('081234567891', { picAccountId: 'x' }))).toEqual({ ok: false, error: 'INVALID' });
+      // The limits are the database's too.
+      await expect(db.superuser.$executeRawUnsafe(`UPDATE prospects SET city = '${'x'.repeat(81)}'`)).rejects.toThrow(/prospects_shape/);
+      expect(await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).toMatchObject({ stage: 'NEW' });
     });
 
     it('goes to LOST only with a reason, and not into ONBOARDING by hand', async () => {
@@ -253,6 +309,31 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await requestProspectusCorrection(ctx(), p, { ...handover, handedOn: '2026-12-11' })).toMatchObject({ ok: true });
     });
 
+    it('has one ACTIVE and one PENDING_CORRECTION row at most, and a decision carries who and when', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      await expect(insertHandover(db.app, p, 'ACTIVE', ANNA)).rejects.toThrow(/at most one ACTIVE/);
+      await insertHandover(db.app, p, 'PENDING_CORRECTION', ANNA);
+      await expect(insertHandover(db.app, p, 'PENDING_CORRECTION', BUDI)).rejects.toThrow(/at most one PENDING_CORRECTION/);
+      await expect(insertHandover(db.app, p, 'SUPERSEDED', BUDI)).rejects.toThrow(/starts ACTIVE or PENDING_CORRECTION/);
+      const decide = (status: string, set = '') =>
+        withLegalEntities(db.app, [A], (tx) => tx.$executeRawUnsafe(`UPDATE prospectus_handovers SET status = '${status}'${set} WHERE status = 'PENDING_CORRECTION'`));
+      await expect(decide('REJECTED')).rejects.toThrow(/who approved it and when/);
+      await expect(decide('ACTIVE', `, approved_by = '${BUDI}'`)).rejects.toThrow(/who approved it and when/);
+      // With who and when, but the old row still ACTIVE: a second ACTIVE is refused.
+      await expect(decide('ACTIVE', `, approved_by = '${BUDI}', approved_at = now()`)).rejects.toThrow(/one active prospectus handover/);
+      await decide('REJECTED', `, approved_by = '${BUDI}', approved_at = now()`);
+      expect((await db.superuser.prospectusHandover.findMany({ orderBy: { handedOn: 'asc' } })).map((r) => r.status)).toEqual(['ACTIVE', 'REJECTED']);
+    });
+
+    it('is never deleted by the app role, and still goes with its prospect', async () => {
+      const p = await make('081234567890');
+      await recordProspectus(ctx(), p, handover);
+      await expect(withLegalEntities(db.app, [A], (tx) => tx.prospectusHandover.deleteMany())).rejects.toThrow(/permission denied/);
+      expect(await requestPurge(ctx(), p)).toEqual({ ok: true });
+      expect(await count(db.superuser, 'prospectus_handovers')).toBe(0);
+    });
+
     it('is locked in the database too: only the status moves, and not every way', async () => {
       const p = await make('081234567890');
       await recordProspectus(ctx(), p, handover);
@@ -281,6 +362,26 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).nextFollowUpAt).toEqual(new Date('2027-01-05T02:00:00Z'));
       await completeFollowUp(ctx(), soon.followUpId);
       expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).nextFollowUpAt).toEqual(new Date('2027-01-09T02:00:00Z'));
+    });
+
+    it('writes a consent row for every phone created with consent, and withdraws once', async () => {
+      const p = await make('081234567890', { phones: [{ number: '081234567890', consent: { source: 'FORM', version: 'v1' } }, { number: '081234567891' }] });
+      const rows = await db.superuser.prospectHistory.findMany({ where: { prospectId: p, kind: 'CONSENT' } });
+      expect(rows.map((r) => [r.fromValue, r.toValue])).toEqual([['NONE', 'GIVEN']]);
+      const phone = await db.superuser.prospectPhone.findFirstOrThrow({ where: { prospectId: p, consent: true } });
+      expect(await withdrawConsent(ctx(), phone.id)).toEqual({ ok: true });
+      expect(await withdrawConsent(ctx(), phone.id)).toEqual({ ok: false, error: 'NO_ACTIVE_CONSENT' });
+      expect(await db.superuser.prospectHistory.count({ where: { prospectId: p, kind: 'CONSENT' } })).toBe(2);
+      expect(await withdrawConsent(ctx(), 'nope')).toEqual({ ok: false, error: 'INVALID' });
+    });
+
+    it('refuses to purge a WON or onboarded prospect on request', async () => {
+      const p = await make('081234567890');
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = 'WON' WHERE id = '${p}'`);
+      expect(await requestPurge(ctx(), p)).toEqual({ ok: false, error: 'PROSPECT_SIGNED' });
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET stage = 'ONBOARDING' WHERE id = '${p}'`);
+      expect(await requestPurge(ctx(), p)).toEqual({ ok: false, error: 'PROSPECT_SIGNED' });
+      expect(await count(db.superuser, 'prospects')).toBe(1);
     });
 
     it('deletes the prospect and all its children at once', async () => {
@@ -320,12 +421,12 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       await age(noConsentNew, `created_at = '${month(11).toISOString()}'`);
       await db.superuser.prospectNote.create({ data: { prospectId: lostOld, legalEntityId: A, body: 'x', byAccountId: ANNA } });
 
-      expect(await purgeExpired(db.app, NOW)).toBe(2);
+      expect(await purgeExpired(db.app)).toBe(2);
       const left = (await db.superuser.prospect.findMany({ select: { id: true } })).map((r) => r.id).sort();
       expect(left).toEqual([lostNew, consentedOld, wonOld, noConsentNew].sort());
       expect(await count(db.superuser, 'prospect_notes')).toBe(0);
       expect(await count(db.superuser, 'prospect_phones')).toBe(4);
-      expect(await purgeExpired(db.app, NOW)).toBe(0);
+      expect(await purgeExpired(db.app)).toBe(0);
     });
 
     it('does not count a withdrawn consent as consent, and leaves the caller setting as it found it', async () => {
@@ -333,17 +434,44 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       await db.superuser.$executeRawUnsafe(`UPDATE prospect_phones SET withdrawn_at = now()`);
       await age(id, `created_at = '${month(13).toISOString()}'`);
       const setting = await withLegalEntities(db.app, [B], async (tx) => {
-        await purgeExpired(tx as unknown as PrismaClient, NOW);
+        await purgeExpired(tx as unknown as PrismaClient);
         return tx.$queryRaw<{ s: string }[]>`SELECT current_setting('app.legal_entity_ids', true) AS s`;
       });
       expect(setting[0]!.s).toBe(B);
       expect(await count(db.superuser, 'prospects')).toBe(0);
     });
 
+    it('uses updated_at for a LOST prospect with no lost_at, and keeps consented leads of any age', async () => {
+      const lost = await seed(A, '081000000001', true);
+      const consented = await seed(A, '081000000002', true);
+      await age(lost, `stage = 'LOST', lost_at = NULL, updated_at = '${month(13).toISOString()}'`);
+      await age(consented, `created_at = '${month(60).toISOString()}'`);
+      expect(await purgeExpired(db.app)).toBe(1);
+      expect((await db.superuser.prospect.findMany()).map((r) => r.id)).toEqual([consented]);
+    });
+
+    it('run by the app role scoped to one entity, still sweeps every entity, and only what expired', async () => {
+      const aOld = await seed(A, '081000000001', false);
+      const bOld = await seed(B, '081000000002', false);
+      const bNew = await seed(B, '081000000003', false);
+      await age(aOld, `created_at = '${month(13).toISOString()}'`);
+      await age(bOld, `created_at = '${month(13).toISOString()}'`);
+      const removed = await withLegalEntities(db.app, [A], (tx) => purgeExpired(tx as unknown as PrismaClient));
+      expect(removed).toBe(2);
+      expect((await db.superuser.prospect.findMany()).map((r) => r.id)).toEqual([bNew]);
+    });
+
+    it('takes no date from its caller, and is not open to PUBLIC', async () => {
+      await expect(db.app.$queryRawUnsafe(`SELECT crm_purge_expired('2100-01-01'::timestamptz)`)).rejects.toThrow(/does not exist|crm_purge_expired/);
+      const [acl] = await db.superuser.$queryRaw<{ acl: string }[]>`SELECT coalesce(proacl::text, '') AS acl FROM pg_proc WHERE proname = 'crm_purge_expired'`;
+      expect(acl!.acl).not.toMatch(/(^|[{,])=X/);
+      expect(acl!.acl).toContain('ai_test_app=X');
+    });
+
     it('gives the app role no way to read across entities with it', async () => {
       await seed(A, '081000000001', true);
       expect(await db.app.prospect.count()).toBe(0);
-      expect(await purgeExpired(db.app, NOW)).toBe(0);
+      expect(await purgeExpired(db.app)).toBe(0);
       expect(await db.app.prospect.count()).toBe(0);
     });
   });

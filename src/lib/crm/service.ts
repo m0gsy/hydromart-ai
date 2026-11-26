@@ -42,18 +42,24 @@ export type CrmError =
   | 'CORRECTION_PENDING'
   | 'NO_ACTIVE_PROSPECTUS'
   | 'NOT_PENDING'
-  | 'SAME_PERSON';
+  | 'SAME_PERSON'
+  | 'NO_ACTIVE_CONSENT'
+  | 'PROSPECT_SIGNED';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });
 const nowOf = (ctx: Ctx) => ctx.now ?? new Date();
 const run = <T>(ctx: Ctx, work: (tx: Prisma.TransactionClient) => Promise<T>) => withLegalEntities(ctx.db, ctx.legalEntityIds, work);
 const text = (s: string | null | undefined) => (s ?? '').trim();
+/** Any id the database would take as a uuid: hex 8-4-4-4-12, whatever its version or variant. */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const badId = (...ids: string[]) => ids.some((id) => !UUID.test(id));
+const tooLong = (max: number, ...values: (string | null | undefined)[]) => values.some((v) => text(v).length > max);
 const isDay = (s: string) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s) && addDays(s, 0) === s;
 
 /** Locks the prospect row for this transaction and returns it; null when it is not in scope. */
 async function lockProspect(tx: Prisma.TransactionClient, id: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  if (badId(id)) return null;
   await tx.$queryRaw`SELECT 1 FROM prospects WHERE id = ${id}::uuid FOR UPDATE`;
   return tx.prospect.findUnique({ where: { id } });
 }
@@ -104,23 +110,32 @@ export type NewProspect = {
   formConsentAt?: Date;
 };
 
-/** Creates a prospect, or says which one already holds one of its phone numbers. */
+/**
+ * Creates a prospect, or says which one already holds one of its phone numbers. The E.164 dedupe
+ * is per legal entity on purpose: it looks across the caller's entities (what the caller may see),
+ * and the unique index (legal_entity_id, e164) is the backstop inside one entity; the same person
+ * in two entities the caller cannot both see is two records.
+ */
 export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{ prospectId: string }> | Fail | { ok: false; duplicateOf: string }> {
   if (!ctx.legalEntityIds.some((id) => id.toLowerCase() === input.legalEntityId.toLowerCase())) return fail('ENTITY_NOT_ALLOWED');
   const fullName = text(input.fullName);
   const city = text(input.city);
   const interest = text(input.packageInterest) || null;
-  if (fullName.length < 2 || fullName.length > 120 || city.length < 1 || city.length > 120) return fail('INVALID');
-  if (interest !== null && interest.length > 60) return fail('INVALID');
+  const pic = input.picAccountId ?? ctx.actor;
+  if (badId(ctx.actor, input.legalEntityId, pic) || (input.legacyApplicationId !== undefined && badId(input.legacyApplicationId))) return fail('INVALID');
+  if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, input.province, input.occupation) || tooLong(60, interest)) {
+    return fail('INVALID');
+  }
   if (input.phones.length === 0) return fail('PHONE_INVALID');
   const phones = new Map<string, NewProspect['phones'][number]>();
   for (const phone of input.phones) {
     const e164 = toE164(phone.number);
     if (!e164) return fail('PHONE_INVALID');
+    if (phone.consent && (text(phone.consent.source).length < 1 || tooLong(100, phone.consent.source, phone.consent.version))) return fail('INVALID');
     if (!phones.has(e164)) phones.set(e164, phone);
   }
   const at = nowOf(ctx);
-  const pic = input.picAccountId ?? ctx.actor;
+  const entity = input.legalEntityId.toLowerCase();
   const duplicate = (tx: Prisma.TransactionClient) =>
     tx.prospectPhone.findFirst({ where: { e164: { in: [...phones.keys()] } }, select: { prospectId: true } });
   try {
@@ -129,7 +144,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
       if (found) return { ok: false as const, duplicateOf: found.prospectId };
       const p = await tx.prospect.create({
         data: {
-          legalEntityId: input.legalEntityId.toLowerCase(),
+          legalEntityId: entity,
           fullName,
           city,
           province: text(input.province) || null,
@@ -144,20 +159,26 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
           legacyApplicationId: input.legacyApplicationId ?? null,
           formConsentVersion: input.formConsentVersion ?? null,
           formConsentAt: input.formConsentAt ?? null,
-          phones: {
-            create: [...phones].map(([e164, phone], i) => ({
-              legalEntityId: input.legalEntityId.toLowerCase(),
-              e164,
-              isPrimary: i === 0,
-              consent: phone.consent !== undefined,
-              consentAt: phone.consent ? at : null,
-              consentSource: phone.consent?.source ?? null,
-              consentVersion: phone.consent?.version ?? null,
-            })),
-          },
         },
       });
+      // Not a nested create: under the composite (prospectId, legalEntityId) relation Prisma fills
+      // the entity from the parent and refuses it in a nested child, while its types allow it.
+      await tx.prospectPhone.createMany({
+        data: [...phones].map(([e164, phone], i) => ({
+          prospectId: p.id,
+          legalEntityId: entity,
+          e164,
+          isPrimary: i === 0,
+          consent: phone.consent !== undefined,
+          consentAt: phone.consent ? at : null,
+          consentSource: phone.consent ? text(phone.consent.source) : null,
+          consentVersion: phone.consent ? text(phone.consent.version) : null,
+        })),
+      });
       await history(tx, p, 'STAGE', ctx.actor, { from: null, to: 'NEW' }, at);
+      for (const [e164, phone] of phones) {
+        if (phone.consent) await history(tx, p, 'CONSENT', ctx.actor, { from: 'NONE', to: 'GIVEN', note: e164 }, at);
+      }
       return { ok: true as const, prospectId: p.id };
     });
   } catch (error) {
@@ -172,6 +193,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
 // ---- PIC and stage ----------------------------------------------------------------------
 
 export async function assignPic(ctx: Ctx, prospectId: string, picAccountId: string, note?: string): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId, picAccountId) || tooLong(2000, note)) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -185,6 +207,7 @@ export async function assignPic(ctx: Ctx, prospectId: string, picAccountId: stri
 export type StageChange = { to: ProspectStage; note?: string; lostReason?: string; agreementSignedOn?: string };
 
 export async function changeStage(ctx: Ctx, prospectId: string, change: StageChange): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId) || tooLong(2000, change.note, change.lostReason)) return fail('INVALID');
   const at = nowOf(ctx);
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
@@ -196,9 +219,13 @@ export async function changeStage(ctx: Ctx, prospectId: string, change: StageCha
     const data: Prisma.ProspectUpdateInput = { stage: change.to };
     if (change.to === 'LOST') Object.assign(data, { lostReason: text(change.lostReason), lostAt: at });
     if (change.to === 'WON') Object.assign(data, { wonAt: at, agreementSignedOn: change.agreementSignedOn });
-    if (text(change.lostReason).length > 500) return fail('INVALID');
     await tx.prospect.update({ where: { id: p.id }, data });
-    const note = change.to === 'LOST' ? text(change.lostReason) : text(change.note) || null;
+    const note =
+      change.to === 'LOST'
+        ? text(change.lostReason)
+        : change.to === 'WON'
+          ? [`agreementSignedOn=${change.agreementSignedOn}`, text(change.note)].filter(Boolean).join('; ')
+          : text(change.note) || null;
     await history(tx, p, 'STAGE', ctx.actor, { from: p.stage, to: change.to, note }, at);
     return { ok: true };
   });
@@ -220,10 +247,14 @@ function badHandover(h: Handover, today: string): boolean {
   );
 }
 
-/** The first handover of a prospectus: ACTIVE at once, and its date is locked from then on. */
+/**
+ * The first handover of a prospectus: ACTIVE at once, and its date is locked from then on. The
+ * stage PRESENTATION is "prospectus handed over", so a prospect still before it moves there in
+ * the same transaction, with its STAGE history row.
+ */
 export async function recordProspectus(ctx: Ctx, prospectId: string, h: Handover): Promise<Ok<{ handoverId: string }> | Fail> {
   const at = nowOf(ctx);
-  if (badHandover(h, wibDate(at))) return fail('INVALID');
+  if (badId(ctx.actor, prospectId) || badHandover(h, wibDate(at))) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -234,6 +265,10 @@ export async function recordProspectus(ctx: Ctx, prospectId: string, h: Handover
       data: { prospectId: p.id, legalEntityId: p.legalEntityId, ...h, versionLabel: text(h.versionLabel), receiptRef: text(h.receiptRef), status: 'ACTIVE', recordedBy: ctx.actor, recordedAt: at },
     });
     await history(tx, p, 'PROSPECTUS', ctx.actor, { to: h.handedOn, note: `diserahkan ${h.versionLabel}` }, at);
+    if (p.stage !== 'PRESENTATION' && p.stage !== 'NEGOTIATION') {
+      await tx.prospect.update({ where: { id: p.id }, data: { stage: 'PRESENTATION' } });
+      await history(tx, p, 'STAGE', ctx.actor, { from: p.stage, to: 'PRESENTATION', note: 'prospektus diserahkan' }, at);
+    }
     return { ok: true, handoverId: row.id };
   });
 }
@@ -241,7 +276,7 @@ export async function recordProspectus(ctx: Ctx, prospectId: string, h: Handover
 /** A different date or document for the locked handover: a new row that a second person approves. */
 export async function requestProspectusCorrection(ctx: Ctx, prospectId: string, h: Handover): Promise<Ok<{ handoverId: string }> | Fail> {
   const at = nowOf(ctx);
-  if (badHandover(h, wibDate(at))) return fail('INVALID');
+  if (badId(ctx.actor, prospectId) || badHandover(h, wibDate(at))) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -261,13 +296,15 @@ export async function requestProspectusCorrection(ctx: Ctx, prospectId: string, 
 /** The second person's decision. The approver must not be whoever asked for the correction. */
 export async function decideProspectusCorrection(ctx: Ctx, handoverId: string, approve: boolean): Promise<Ok | Fail> {
   const at = nowOf(ctx);
+  if (badId(ctx.actor, handoverId)) return fail('INVALID');
   return run(ctx, async (tx) => {
-    const row = /^[0-9a-f-]{36}$/i.test(handoverId) ? await tx.prospectusHandover.findUnique({ where: { id: handoverId } }) : null;
+    const row = await tx.prospectusHandover.findUnique({ where: { id: handoverId } });
     if (!row) return fail('NOT_FOUND');
     const p = await lockProspect(tx, row.prospectId);
     const pending = await tx.prospectusHandover.findUnique({ where: { id: handoverId } });
     if (!p || !pending) return fail('NOT_FOUND');
     if (pending.status !== 'PENDING_CORRECTION') return fail('NOT_PENDING');
+    // Two different people suffice: only the requester is barred (the database checks it too).
     if (pending.recordedBy === ctx.actor) return fail('SAME_PERSON');
     if (['WON', 'LOST', 'ONBOARDING'].includes(p.stage)) return fail('PROSPECT_CLOSED');
     const old = pending.supersedesId ? await tx.prospectusHandover.findUnique({ where: { id: pending.supersedesId } }) : null;
@@ -286,7 +323,7 @@ export async function decideProspectusCorrection(ctx: Ctx, handoverId: string, a
 
 export async function setChecklistItem(ctx: Ctx, prospectId: string, item: ChecklistItem, status: ChecklistStatus, note?: string): Promise<Ok | Fail> {
   const at = nowOf(ctx);
-  if (text(note).length > 2000) return fail('INVALID');
+  if (badId(ctx.actor, prospectId) || tooLong(2000, note)) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -310,7 +347,7 @@ async function refreshNextFollowUp(tx: Prisma.TransactionClient, prospectId: str
 }
 
 export async function addFollowUp(ctx: Ctx, prospectId: string, f: { dueAt: Date; assignedTo?: string; note?: string }): Promise<Ok<{ followUpId: string }> | Fail> {
-  if (Number.isNaN(f.dueAt.getTime()) || text(f.note).length > 2000) return fail('INVALID');
+  if (badId(ctx.actor, prospectId, f.assignedTo ?? ctx.actor) || Number.isNaN(f.dueAt.getTime()) || tooLong(2000, f.note)) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -323,8 +360,9 @@ export async function addFollowUp(ctx: Ctx, prospectId: string, f: { dueAt: Date
 }
 
 export async function completeFollowUp(ctx: Ctx, followUpId: string): Promise<Ok | Fail> {
+  if (badId(ctx.actor, followUpId)) return fail('INVALID');
   return run(ctx, async (tx) => {
-    const row = /^[0-9a-f-]{36}$/i.test(followUpId) ? await tx.prospectFollowUp.findUnique({ where: { id: followUpId } }) : null;
+    const row = await tx.prospectFollowUp.findUnique({ where: { id: followUpId } });
     if (!row) return fail('NOT_FOUND');
     const p = await lockProspect(tx, row.prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -336,7 +374,7 @@ export async function completeFollowUp(ctx: Ctx, followUpId: string): Promise<Ok
 
 export async function addNote(ctx: Ctx, prospectId: string, body: string): Promise<Ok<{ noteId: string }> | Fail> {
   const clean = text(body);
-  if (clean.length < 1 || clean.length > 2000) return fail('INVALID');
+  if (badId(ctx.actor, prospectId) || clean.length < 1 || clean.length > 2000) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
@@ -348,7 +386,7 @@ export async function addNote(ctx: Ctx, prospectId: string, body: string): Promi
 // ---- consent and purge ------------------------------------------------------------------
 
 async function phoneOf(tx: Prisma.TransactionClient, phoneId: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(phoneId)) return null;
+  if (badId(phoneId)) return null;
   const phone = await tx.prospectPhone.findUnique({ where: { id: phoneId } });
   const p = phone ? await lockProspect(tx, phone.prospectId) : null;
   return phone && p ? { phone, p } : null;
@@ -356,7 +394,7 @@ async function phoneOf(tx: Prisma.TransactionClient, phoneId: string) {
 
 /** The person agreed to be contacted on this number (source: where it was given, version: of the text they saw). */
 export async function setPhoneConsent(ctx: Ctx, phoneId: string, c: { source: string; version: string }): Promise<Ok | Fail> {
-  if (text(c.source).length < 1 || text(c.version).length < 1) return fail('INVALID');
+  if (badId(ctx.actor, phoneId) || text(c.source).length < 1 || text(c.version).length < 1 || tooLong(100, c.source, c.version)) return fail('INVALID');
   const at = nowOf(ctx);
   return run(ctx, async (tx) => {
     const found = await phoneOf(tx, phoneId);
@@ -370,23 +408,33 @@ export async function setPhoneConsent(ctx: Ctx, phoneId: string, c: { source: st
   });
 }
 
+/** Idempotent: with no active consent it changes nothing, writes no history, and says so. */
 export async function withdrawConsent(ctx: Ctx, phoneId: string): Promise<Ok | Fail> {
   const at = nowOf(ctx);
+  if (badId(ctx.actor, phoneId)) return fail('INVALID');
   return run(ctx, async (tx) => {
     const found = await phoneOf(tx, phoneId);
     if (!found) return fail('NOT_FOUND');
+    if (!found.phone.consent || found.phone.withdrawnAt) return fail('NO_ACTIVE_CONSENT');
     await tx.prospectPhone.update({ where: { id: phoneId }, data: { consent: false, withdrawnAt: at } });
-    await history(tx, found.p, 'CONSENT', ctx.actor, { from: found.phone.consent ? 'GIVEN' : 'NONE', to: 'WITHDRAWN', note: found.phone.e164 }, at);
+    await history(tx, found.p, 'CONSENT', ctx.actor, { from: 'GIVEN', to: 'WITHDRAWN', note: found.phone.e164 }, at);
     return { ok: true };
   });
 }
 
-/** D8, on request: the prospect and everything under it are deleted at once, history included. */
+/**
+ * D8, on request: the prospect and everything under it are deleted at once, history included.
+ * A WON or onboarded prospect is a signed agreement and is refused. One log line says who did it
+ * (ids only, no personal data), since the history goes with the prospect.
+ */
 export async function requestPurge(ctx: Ctx, prospectId: string): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
+    if (p.stage === 'WON' || p.stage === 'ONBOARDING') return fail('PROSPECT_SIGNED');
     await tx.prospect.delete({ where: { id: p.id } });
+    console.warn('crm: purge on request', JSON.stringify({ prospectId: p.id, legalEntityId: p.legalEntityId, byAccountId: ctx.actor }));
     return { ok: true };
   });
 }

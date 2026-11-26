@@ -27,7 +27,25 @@ describe('crmAccess', () => {
       kind: 'aggregate',
       legalEntities: [{ id: E, name: 'PT Indowater' }],
     });
-    expect(await ask(answer(403, {}) as never)).toEqual({ kind: 'none' });
+    expect(await ask(answer(403, {}) as never)).toEqual({ kind: 'none', reason: 'no-capability' });
+  });
+
+  it('says none, with its own reason, when there is no legal entity, and drops a name that is too long', async () => {
+    for (const full of [true, false]) {
+      expect(await ask(answer(200, { full, settings: false, legalEntities: [] }) as never)).toEqual({ kind: 'none', reason: 'no-legal-entity' });
+    }
+    const long = { id: E, name: 'x'.repeat(121) };
+    const fine = { id: '4f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b91', name: 'x'.repeat(120) };
+    expect(await ask(answer(200, { full: false, legalEntities: [long, fine] }) as never)).toEqual({ kind: 'aggregate', legalEntities: [fine] });
+    expect(await ask(answer(200, { full: false, legalEntities: [long] }) as never)).toEqual({ kind: 'none', reason: 'no-legal-entity' });
+  });
+
+  it('keeps a path prefix of the API address', async () => {
+    for (const apiUrl of ['https://api.example.test/prefix', 'https://api.example.test/prefix/']) {
+      const fetchImpl = answer(403, {});
+      await crmAccess('t', { apiUrl, fetchImpl: fetchImpl as never });
+      expect((fetchImpl.mock.calls[0] as unknown as [URL])[0].href).toBe('https://api.example.test/prefix/depot/api/v1/ai/crm/access');
+    }
   });
 
   it('fails closed on 4xx, 5xx, a network error, a timeout and a body it does not understand', async () => {
@@ -48,7 +66,7 @@ describe('crmAccess', () => {
       'not json',
       {},
       { full: 'yes', legalEntities: [] },
-      { full: true, legalEntities: [] },
+      { full: true, legalEntities: entities },
       { full: false, legalEntities: 'all' },
       { full: false, legalEntities: [{ id: 'nope', name: 'x' }] },
       { full: false, legalEntities: [{ id: E }] },

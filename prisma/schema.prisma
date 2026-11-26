@@ -307,7 +307,6 @@ model Prospect {
   legacyApplicationId String?           @unique @map("legacy_application_id") @db.Uuid
   formConsentVersion  String?           @map("form_consent_version")
   formConsentAt       DateTime?         @map("form_consent_at") @db.Timestamptz(3)
-  purgeRequestedAt    DateTime?         @map("purge_requested_at") @db.Timestamptz(3)
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
 
