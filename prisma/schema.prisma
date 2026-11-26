@@ -319,8 +319,11 @@ model Prospect {
   agreementSignedOn   String?           @map("agreement_signed_on") @db.Char(10)
   depotDraftId        String?           @map("depot_draft_id") @db.Uuid
   depotDraftStatus    String?           @map("depot_draft_status")
+  /// The depot name the applicant proposed (legacy import), the default of the draft form. 3 to 80 characters.
+  proposedDepotName   String?           @map("proposed_depot_name")
   draftSentAt         DateTime?         @map("draft_sent_at") @db.Timestamptz(3)
-  onboardedDepotId    String?           @map("onboarded_depot_id") @db.Uuid
+  /// One depot marks one calon mitra (a plain unique: NULLs stay distinct).
+  onboardedDepotId    String?           @unique @map("onboarded_depot_id") @db.Uuid
   onboardedDepotCode  String?           @map("onboarded_depot_code")
   onboardedAt         DateTime?         @map("onboarded_at") @db.Timestamptz(3)
   legacyApplicationId String?           @unique @map("legacy_application_id") @db.Uuid

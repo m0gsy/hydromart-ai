@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { OnboardResult } from '@/lib/crm/onboarded';
 import type { IngressDeps } from './ingress';
-import { receiveDelivery } from './ingress';
+import { dueRetryAlarm, forgetRetryAlarms, isDataException, receiveDelivery, retryAlarmCount } from './ingress';
 
 const SECRET = 's'.repeat(40);
 const NOW = 1_795_400_100;
@@ -27,22 +28,154 @@ const event = (over: Record<string, unknown> = {}) => ({
 });
 
 function deps(createMany: () => Promise<{ count: number }> = async () => ({ count: 1 })) {
-  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn() };
+  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn(), onboard: vi.fn<IngressDeps['onboard']>(async (): Promise<OnboardResult> => 'marked') };
   const d: IngressDeps = {
     db: { hdEvent: { createMany: calls.createMany } } as unknown as IngressDeps['db'],
     config: { secrets: [SECRET] },
     nowSeconds: NOW,
     forwardLater: calls.forwardLater,
     alarmLater: calls.alarmLater,
+    onboard: calls.onboard,
   };
   return { d, calls };
 }
 
 beforeEach(() => {
+  forgetRetryAlarms();
   vi.spyOn(console, 'warn').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => vi.restoreAllMocks());
+
+const DEPOT = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b';
+const PROSPECT = '6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c';
+const onboarded = (over: Record<string, unknown> = {}) =>
+  event({
+    event: 'depot.onboarded',
+    eventId: `depot.onboarded:${DEPOT}`,
+    data: { depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, legacyApplicationId: null, occurredAt: '2026-11-26T03:00:00.000Z' },
+    ...over,
+  });
+
+describe('the retry alarm map', () => {
+  it('never holds more than 5000 event ids, dropping the oldest, and still limits each id to once an hour', () => {
+    forgetRetryAlarms();
+    for (let i = 0; i < 6000; i += 1) expect(dueRetryAlarm(`e${i}`, 1000 + i)).toBe(true);
+    expect(retryAlarmCount()).toBeLessThanOrEqual(5000);
+    expect(retryAlarmCount()).toBeGreaterThan(4000);
+    // The newest is still remembered, the oldest was dropped (so it may alarm again: at worst one repeat).
+    expect(dueRetryAlarm('e5999', 7001)).toBe(false);
+    expect(dueRetryAlarm('e0', 7002)).toBe(true);
+    forgetRetryAlarms();
+  });
+});
+
+describe('isDataException', () => {
+  it('knows SQLSTATE class 22 wherever the code sits, and nothing else', () => {
+    expect(isDataException({ code: '22P02' })).toBe(true);
+    expect(isDataException({ meta: { code: '22023' } })).toBe(true);
+    expect(isDataException({ cause: { cause: { originalCode: '22001' } } })).toBe(true);
+    expect(isDataException(new Error('Raw query failed. Code: `22007`. Message: `bad`'))).toBe(true);
+    for (const e of [{ code: '23505' }, { code: '40001' }, { code: 'P1001' }, new Error('connection refused'), new Error('timeout 22 ms'), null, 'text', undefined]) expect(isDataException(e)).toBe(false);
+  });
+});
+
+describe('depot.onboarded', () => {
+  it('is applied before it is recorded, as ids only, and handed to no workflow', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.onboard).toHaveBeenCalledWith({ prospectId: PROSPECT, depotId: DEPOT, depotCode: 'HM-014', occurredAt: '2026-11-26T03:00:00.000Z' });
+    expect(calls.onboard.mock.invocationCallOrder[0]).toBeLessThan(calls.createMany.mock.invocationCallOrder[0]!);
+    expect((calls.createMany.mock.calls[0] as unknown as [object])[0]).toMatchObject({ data: [{ event: 'depot.onboarded', data: {}, state: 'IGNORED', lastError: null }] });
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+    expect(calls.alarmLater).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when it cannot be applied, and records nothing, so the producer retries', async () => {
+    const { d, calls } = deps();
+    calls.onboard.mockRejectedValueOnce(new Error('db down'));
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(503);
+    expect(calls.createMany).not.toHaveBeenCalled();
+  });
+
+  it('raises an alarm, with no name, for a calon mitra that is unknown or not WON or a depot already taken, and still answers 2xx', async () => {
+    for (const result of ['unknown', 'not_won', 'depot_taken'] as const) {
+      const { d, calls } = deps();
+      calls.onboard.mockResolvedValueOnce(result);
+      const { raw, headers } = delivery(onboarded());
+      await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+      expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('answers 503 for a failure that may pass, and alarms on-call about that event once an hour', async () => {
+    const { d, calls } = deps();
+    calls.onboard.mockRejectedValue(new Error('connection refused'));
+    const first = delivery(onboarded());
+    await expect(receiveDelivery(first.raw, first.headers, d)).resolves.toBe(503);
+    expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+    expect(String(calls.alarmLater.mock.calls[0]?.[0])).toContain(`depot.onboarded:${DEPOT}`);
+    expect(String(calls.alarmLater.mock.calls[0]?.[0])).not.toContain('connection refused');
+    // The producer retries: the same event does not alarm again within the hour.
+    const again = delivery(onboarded(), SECRET, NOW + 600);
+    await expect(receiveDelivery(again.raw, again.headers, { ...d, nowSeconds: NOW + 600 })).resolves.toBe(503);
+    expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+    // An hour on, it does; and another event has its own alarm.
+    const later = delivery(onboarded(), SECRET, NOW + 3601);
+    await expect(receiveDelivery(later.raw, later.headers, { ...d, nowSeconds: NOW + 3601 })).resolves.toBe(503);
+    expect(calls.alarmLater).toHaveBeenCalledTimes(2);
+    const other = '9f9f9f9f-9f9f-4f9f-8f9f-9f9f9f9f9f9f';
+    const second = delivery(onboarded({ eventId: `depot.onboarded:${other}`, data: { depotId: other, depotCode: 'HM-015', prospectId: PROSPECT, legacyApplicationId: null, occurredAt: '2026-11-26T03:00:00.000Z' } }), SECRET, NOW + 3602);
+    await receiveDelivery(second.raw, second.headers, { ...d, nowSeconds: NOW + 3602 });
+    expect(calls.alarmLater).toHaveBeenCalledTimes(3);
+    expect(calls.createMany).not.toHaveBeenCalled();
+  });
+
+  it('records poison, alarms once with the event id only, and answers 204, for a Postgres data exception', async () => {
+    const poison = [
+      Object.assign(new Error('Raw query failed. Code: `22023`. Message: `a depot code is 1 to 40 characters`'), { code: 'P2010', meta: { code: '22023' } }),
+      Object.assign(new Error('invalid input syntax for type uuid'), { code: '22P02' }),
+      Object.assign(new Error('driver'), { cause: { originalCode: '22007' } }),
+      Object.assign(new Error('x'), { meta: { driverAdapterError: { cause: { originalCode: '22008' } } } }),
+    ];
+    for (const error of poison) {
+      forgetRetryAlarms();
+      const { d, calls } = deps();
+      calls.onboard.mockRejectedValueOnce(error);
+      const { raw, headers } = delivery(onboarded());
+      await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+      expect(calls.createMany).toHaveBeenCalledTimes(1);
+      expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+      expect(String(calls.alarmLater.mock.calls[0]?.[0])).toContain(`depot.onboarded:${DEPOT}`);
+      expect(String(calls.alarmLater.mock.calls[0]?.[0])).not.toContain('22');
+    }
+  });
+
+  it('does not alarm again for a poison event the producer sends twice', async () => {
+    const { d, calls } = deps(async () => ({ count: 0 }));
+    calls.onboard.mockRejectedValue(Object.assign(new Error('x'), { code: '22P02' }));
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.alarmLater).not.toHaveBeenCalled();
+  });
+
+  it('does not apply an event that breaks the contract', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(onboarded({ eventId: `depot.onboarded:${PROSPECT}` }));
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.onboard).not.toHaveBeenCalled();
+    expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+  });
+
+  it('applies a repeat again (the function is idempotent) and records nothing new', async () => {
+    const { d, calls } = deps(async () => ({ count: 0 }));
+    const { raw, headers } = delivery(onboarded());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.onboard).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('receiveDelivery', () => {
   it('records a new known event as PENDING with only its payload, then hands it on after the answer', async () => {

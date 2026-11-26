@@ -91,6 +91,14 @@ export const HISTORY_KIND: Record<HistoryKind, string> = {
 export const REFUSAL: Record<string, string> = {
   POINTS_INVALID: 'Poin harus bilangan bulat 0 sampai 20 untuk setiap pilihan di kelima faktor.',
   LABEL_NOTE_REQUIRED: 'Mengubah label dengan tangan wajib disertai catatan.',
+  DRAFT_NOT_READY: 'Draft depot belum bisa dibuat: calon mitra harus Menang, tanggal perjanjian terisi, prospektus tercatat, dan keempat item daftar periksa Terverifikasi.',
+  PROVINCE_REQUIRED: 'Provinsi calon mitra wajib diisi dulu (Ubah data).',
+  NO_CONSENTED_PHONE: 'Draft depot butuh satu nomor WhatsApp calon mitra yang sudah disetujui dihubungi.',
+  DRAFT_CONFLICT: 'Draft dengan isi lain sudah dikirim; minta HQ menolaknya dulu.',
+  DRAFT_BUSY: 'Hydromart sedang sibuk. Coba lagi sebentar.',
+  ALREADY_ONBOARDED: 'Depot untuk calon mitra ini sudah diaktifkan di hydromart.',
+  CHECKLIST_INCOMPLETE: 'Hydromart menolak draft: keempat item daftar periksa harus Terverifikasi.',
+  LEGACY_UNAVAILABLE: 'Lamaran lama belum bisa dibaca dari hydromart. Coba lagi sebentar.',
   HANDOVER_STATE: 'Status prospektus berubah saat Anda menyimpan. Muat ulang halaman dan periksa lagi.',
   FORBIDDEN: 'Peran Anda tidak boleh mengubah data calon mitra.',
   FAILED: 'Perubahan belum tersimpan. Coba lagi sebentar.',
@@ -121,6 +129,16 @@ export const REFUSAL: Record<string, string> = {
   COOLING_OFF_NOT_MET: 'Perjanjian baru boleh ditandatangani 14 hari kalender setelah prospektus diserahkan.',
 };
 
+/** Why a draft depot cannot be made yet (src/lib/crm/draft.ts), one line each. */
+export const BLOCKER: Record<string, string> = {
+  NOT_WON: 'Calon mitra belum Menang.',
+  NO_AGREEMENT_DATE: 'Tanggal perjanjian ditandatangani belum terisi.',
+  NO_PROSPECTUS: 'Serah terima prospektus belum dicatat.',
+  CHECKLIST_INCOMPLETE: 'Keempat item daftar periksa harus Terverifikasi.',
+  NO_PROVINCE: 'Provinsi belum diisi (Ubah data).',
+  NO_CONSENTED_PHONE: 'Belum ada nomor WhatsApp yang disetujui dihubungi.',
+};
+
 /** Confirmations, by key. */
 export const DONE: Record<string, string> = {
   created: 'Calon mitra tersimpan.',
@@ -137,6 +155,8 @@ export const DONE: Record<string, string> = {
   consent: 'Persetujuan nomor diperbarui.',
   assessment: 'Penilaian disimpan dan skor dihitung ulang.',
   details: 'Data calon mitra diubah dan skor dihitung ulang.',
+  draft: 'Draft depot dikirim ke hydromart. HQ yang menyetujuinya.',
+  import: 'Impor selesai.',
   override: 'Label diubah manual.',
   settings: 'Setelan disimpan.',
   points: 'Poin disimpan dan skor semua calon mitra dihitung ulang.',

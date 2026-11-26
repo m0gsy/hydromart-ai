@@ -11,6 +11,8 @@ import { requireSession } from '@/lib/auth/session';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import { CONSENT_SOURCE, CONSENT_VERSION } from '@/lib/crm/consent';
+import { createDraft } from '@/lib/crm/draft-service';
+import { fetchLegacy, importLegacy } from '@/lib/crm/legacy';
 import { hashPdf } from '@/lib/crm/pdf';
 import {
   addFollowUp,
@@ -50,7 +52,7 @@ const text = (form: FormData, key: string) => {
 const choice = <T extends string>(table: Record<string, string>, value: string): T | undefined => (Object.hasOwn(table, value) ? (value as T) : undefined);
 const here = (id: string) => (UUID.test(id) ? `/calon-mitra/${id}` : '/calon-mitra');
 
-type Opened = { ctx: Ctx; settings: boolean; entities: { id: string; name: string }[] };
+type Opened = { ctx: Ctx; token: string; settings: boolean; entities: { id: string; name: string }[] };
 
 /** The caller with full CRM access, or null. */
 async function open(path: string): Promise<Opened | null> {
@@ -59,6 +61,7 @@ async function open(path: string): Promise<Opened | null> {
   if (access.kind !== 'full') return null;
   return {
     ctx: { db: prisma, legalEntityIds: access.legalEntities.map((e) => e.id), actor: session.sub },
+    token: session.token,
     settings: access.settings,
     entities: access.legalEntities,
   };
@@ -183,6 +186,10 @@ export const updateDetailsAction = async (form: FormData) =>
     });
   });
 
+/** "Buat draft depot di hydromart": the server re-checks everything, and hydromart again after it. */
+export const createDraftAction = async (form: FormData) =>
+  onProspect(form, 'draft', (o, id) => createDraft(o.ctx, o.token, id, text(form, 'proposedName')));
+
 export const setConsentAction = async (form: FormData) =>
   onProspect(form, 'consent', (o) =>
     text(form, 'give') === '1' ? setPhoneConsent(o.ctx, text(form, 'phoneId'), CONSENT) : withdrawConsent(o.ctx, text(form, 'phoneId')),
@@ -284,6 +291,40 @@ export async function resetPointsAction(form: FormData): Promise<void> {
  * The weekly ad cost stays a `full` (prospectCrm) write on purpose, not a settings one: Marketing
  * enters it (contract: prospectCrm). An aggregate-only person is refused like any other write.
  */
+/**
+ * D10: imports the open franchise applications of hydromart (settings access). The list is read
+ * again here, from hydromart, and never taken from the form: the form only says into which legal
+ * entity. The counts travel back as whole numbers in the query string.
+ */
+export async function importLegacyAction(form: FormData): Promise<void> {
+  const path = '/calon-mitra/setelan';
+  const o = await open(path);
+  if (!o || !o.settings) return back(path, null, 'import');
+  const entity = text(form, 'legalEntityId') || o.entities[0]?.id || '';
+  const read = await fetchLegacy(o.token);
+  if (read.kind !== 'ok') return back(path, { ok: false, error: 'LEGACY_UNAVAILABLE' }, 'import');
+  let counts;
+  try {
+    counts = await importLegacy(o.ctx, entity, read.apps);
+  } catch (error) {
+    console.error('calon mitra: the import failed', (error as Error)?.name);
+    return back(path, { ok: false, error: 'FAILED' as CrmError }, 'import');
+  }
+  const q = new URLSearchParams({
+    ok: 'import',
+    t: String(counts.total),
+    n: String(counts.imported),
+    a: String(counts.alreadyImported),
+    p: String(counts.noPhone),
+    d: String(counts.duplicatePhone),
+    x: String(counts.invalid + counts.failed),
+    e: String(counts.expiredNoConsent),
+    r: String(counts.remaining),
+    z: String(read.dropped),
+  });
+  redirect(`${path}?${q}`);
+}
+
 export async function setCostAction(form: FormData): Promise<void> {
   const o = await open('/calon-mitra/setelan');
   const path = '/calon-mitra/setelan';

@@ -33,6 +33,10 @@ const svc = {
   updateDetails: vi.fn(),
 };
 vi.mock('@/lib/crm/service', () => svc);
+const { createDraft } = vi.hoisted(() => ({ createDraft: vi.fn() }));
+const { fetchLegacy, importLegacy } = vi.hoisted(() => ({ fetchLegacy: vi.fn(), importLegacy: vi.fn() }));
+vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, importLegacy }));
+vi.mock('@/lib/crm/draft-service', () => ({ createDraft }));
 const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn(), setPoints: vi.fn() };
 vi.mock('@/lib/crm/settings', () => settings);
 
@@ -252,6 +256,59 @@ describe('Ubah data', () => {
     expect(svc.updateDetails).not.toHaveBeenCalled();
     access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
     expect(await go(actions.updateDetailsAction(form(fields)))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+  });
+});
+
+describe('the legacy import', () => {
+  const counts = { total: 12, imported: 3, alreadyImported: 1, noPhone: 2, duplicatePhone: 1, invalid: 1, expiredNoConsent: 4, failed: 1, remaining: 3 };
+  it('reads the applications again from hydromart, imports them into the chosen entity, and shows the counts as numbers', async () => {
+    access.mockResolvedValue(full({ settings: true }));
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 2, truncated: false });
+    importLegacy.mockResolvedValue(counts);
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY, apps: 'tampered' })))).toBe('/calon-mitra/setelan?ok=import&t=12&n=3&a=1&p=2&d=1&x=2&e=4&r=3&z=2');
+    expect(fetchLegacy).toHaveBeenCalledWith('jwt');
+    expect(importLegacy).toHaveBeenCalledWith(expect.objectContaining({ actor: ME }), ENTITY, [{ id: PID }]);
+  });
+  it('is for settings access only', async () => {
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FORBIDDEN');
+    expect(fetchLegacy).not.toHaveBeenCalled();
+    expect(importLegacy).not.toHaveBeenCalled();
+  });
+  it('imports nothing when hydromart cannot be read or refuses, and says so', async () => {
+    access.mockResolvedValue(full({ settings: true }));
+    for (const read of [{ kind: 'unavailable' }, { kind: 'forbidden' }]) {
+      fetchLegacy.mockResolvedValueOnce(read);
+      expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=LEGACY_UNAVAILABLE');
+    }
+    expect(importLegacy).not.toHaveBeenCalled();
+  });
+  it('turns a throw into FAILED', async () => {
+    access.mockResolvedValue(full({ settings: true }));
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [], dropped: 0 });
+    importLegacy.mockRejectedValue(Object.assign(new Error('Budi 0812'), { name: 'PrismaClientKnownRequestError' }));
+    expect(await go(actions.importLegacyAction(form({ legalEntityId: ENTITY })))).toBe('/calon-mitra/setelan?e=FAILED');
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain('Budi');
+  });
+});
+
+describe('the draft depot', () => {
+  it('sends the person token, the prospect and the proposed name, and says it was sent', async () => {
+    createDraft.mockResolvedValue({ ok: true, draftId: PID });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?ok=draft`);
+    expect(createDraft).toHaveBeenCalledWith(expect.objectContaining({ actor: ME }), 'jwt', PID, 'Depot Bogor');
+  });
+  it('carries a refusal and the earliest day back as codes', async () => {
+    createDraft.mockResolvedValueOnce({ ok: false, error: 'COOLING_OFF_NOT_MET', earliestOn: '2027-01-14' });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?e=COOLING_OFF_NOT_MET&d=2027-01-14`);
+    createDraft.mockResolvedValueOnce({ ok: false, error: 'DRAFT_BUSY' });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?e=DRAFT_BUSY`);
+  });
+  it('is refused for anyone without full access', async () => {
+    access.mockResolvedValue({ kind: 'aggregate', legalEntities: [{ id: ENTITY, name: 'x' }] });
+    expect(await go(actions.createDraftAction(form({ id: PID, proposedName: 'Depot Bogor' })))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+    expect(createDraft).not.toHaveBeenCalled();
   });
 });
 

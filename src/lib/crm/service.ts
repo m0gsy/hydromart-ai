@@ -51,6 +51,15 @@ export type CrmError =
   | 'NO_ACTIVE_CONSENT'
   | 'PROSPECT_SIGNED'
   | 'HANDOVER_STATE'
+  | 'LEGACY_UNAVAILABLE'
+  | 'DRAFT_NOT_READY'
+  | 'PROVINCE_REQUIRED'
+  | 'NO_CONSENTED_PHONE'
+  | 'DRAFT_CONFLICT'
+  | 'DRAFT_BUSY'
+  | 'ALREADY_ONBOARDED'
+  | 'CHECKLIST_INCOMPLETE'
+  | 'FORBIDDEN'
   | 'POINTS_INVALID'
   | 'LABEL_NOTE_REQUIRED';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
@@ -114,6 +123,16 @@ export type NewProspect = {
   /** The first number is the primary one. `consent` is set when the person agreed to be contacted. */
   phones: { number: string; consent?: { source: string; version: string } }[];
   legacyApplicationId?: string;
+  /** The legacy import starts an application already in verification or survey as QUALIFIED. */
+  initialStage?: 'NEW' | 'QUALIFIED';
+  /** The day the data was first held (the legacy import): the retention clock counts from it. */
+  createdAt?: Date;
+  /** The depot name an applicant proposed, 3 to 80 characters: the default of the draft form. */
+  proposedDepotName?: string;
+  /** The note of the creation STAGE row (null to NEW): for the import, where the application came from. */
+  createNote?: string;
+  /** The note of the STAGE row NEW to QUALIFIED, when initialStage is QUALIFIED. */
+  stageNote?: string;
   formConsentVersion?: string;
   formConsentAt?: Date;
 };
@@ -134,6 +153,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
   if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, input.province, input.occupation) || tooLong(60, interest)) {
     return fail('INVALID');
   }
+  if (input.proposedDepotName !== undefined && (input.proposedDepotName.length < 3 || input.proposedDepotName.length > 80)) return fail('INVALID');
   if (input.phones.length === 0) return fail('PHONE_INVALID');
   const phones = new Map<string, NewProspect['phones'][number]>();
   for (const phone of input.phones) {
@@ -158,6 +178,9 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
       const p = await tx.prospect.create({
         data: {
           ...score,
+          stage: input.initialStage,
+          ...(input.createdAt ? { createdAt: input.createdAt } : {}),
+          proposedDepotName: input.proposedDepotName ?? null,
           legalEntityId: entity,
           fullName,
           city,
@@ -189,7 +212,8 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
           consentVersion: phone.consent ? text(phone.consent.version) : null,
         })),
       });
-      await history(tx, p, 'STAGE', ctx.actor, { from: null, to: 'NEW' }, at);
+      await history(tx, p, 'STAGE', ctx.actor, { from: null, to: 'NEW', note: text(input.createNote) || null }, at);
+      if (input.initialStage === 'QUALIFIED') await history(tx, p, 'STAGE', ctx.actor, { from: 'NEW', to: 'QUALIFIED', note: text(input.stageNote) || null }, at);
       for (const [e164, phone] of phones) {
         if (phone.consent) await history(tx, p, 'CONSENT', ctx.actor, { from: 'NONE', to: 'GIVEN', note: e164 }, at);
       }

@@ -3,7 +3,8 @@ import type { Metadata } from 'next';
 import { EmptyNote } from '@/components/data-state';
 import { prisma } from '@/lib/db';
 import { advise } from '@/lib/crm/advice';
-import { CAPITAL, CHECKLIST_ITEM, CHECKLIST_STATUS, HISTORY_KIND, LABEL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, STAGE, START_PLAN } from '@/lib/crm/labels';
+import { buildDraftBody, defaultDepotName, draftBlockers, readDraft, type DraftSource } from '@/lib/crm/draft';
+import { BLOCKER, CAPITAL, CHECKLIST_ITEM, CHECKLIST_STATUS, HISTORY_KIND, LABEL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, STAGE, START_PLAN } from '@/lib/crm/labels';
 import { FACTOR_NAME, type Factor } from '@/lib/crm/score';
 import { historyValue } from '@/lib/crm/history';
 import { picCandidates, picName } from '@/lib/crm/pics';
@@ -16,6 +17,7 @@ import {
   assignPicAction,
   changeStageAction,
   completeFollowUpAction,
+  createDraftAction,
   decideCorrectionAction,
   overrideLabelAction,
   purgeAction,
@@ -54,6 +56,8 @@ export default async function DetailPage({
     );
   }
   const [p, people] = await Promise.all([getProspect(prisma, access.legalEntities.map((e) => e.id), id), picCandidates(session.token)]);
+  // What HQ did with the draft is asked only of a calon mitra that can have one, and fails soft.
+  const draft = p && (p.stage === 'WON' || p.stage === 'ONBOARDING') ? await readDraft(session.token, p.id) : null;
   const nm = (account: string) => picName(people, account, session.sub);
   const frame = (body: React.ReactNode) => (
     <CrmFrame access={access}>
@@ -344,6 +348,55 @@ export default async function DetailPage({
           </li>
         ))}
       </ol>
+
+      {p.stage === 'WON' || p.stage === 'ONBOARDING' ? (
+        <>
+          <h2 className={H2}>Depot di hydromart</h2>
+          {p.stage === 'ONBOARDING' ? (
+            <p className="mt-2">
+              Depot sudah aktif{p.onboardedDepotCode ? `, kode ${p.onboardedDepotCode}` : ''}{p.onboardedAt ? ` sejak ${at(p.onboardedAt)}` : ''}.
+            </p>
+          ) : (
+            <>
+              {draft?.kind === 'unavailable' ? <p className="mt-2 text-text-2">Status draft belum bisa dibaca dari hydromart.</p> : null}
+              {draft?.kind === 'none' ? <p className="mt-2 text-text-2">Belum ada draft depot.</p> : null}
+              {draft?.kind === 'ok' && draft.draft.status === 'DRAFT' ? <p className="mt-2">Draft sudah dikirim dan menunggu persetujuan HQ.</p> : null}
+              {draft?.kind === 'ok' && draft.draft.status === 'ACTIVATED' ? (
+                <p className="mt-2">HQ sudah mengaktifkan depot{draft.draft.depotCode ? `, kode ${draft.draft.depotCode}` : ''}. Tahap berubah sendiri ke Onboarding.</p>
+              ) : null}
+              {draft?.kind === 'ok' && draft.draft.status === 'REJECTED' ? (
+                <p className="mt-2">HQ menolak draft{draft.draft.decisionNote ? `: ${draft.draft.decisionNote}` : ''}. Perbaiki lalu buat draft lagi.</p>
+              ) : null}
+              {(() => {
+                const waiting = draft?.kind === 'ok' && (draft.draft.status === 'DRAFT' || draft.draft.status === 'ACTIVATED');
+                if (waiting) return null;
+                const source = p as unknown as DraftSource;
+                const blockers = draftBlockers(source);
+                if (blockers.length > 0) {
+                  return (
+                    <div className="mt-3">
+                      <p className="text-text-2">Draft depot belum bisa dibuat:</p>
+                      <ul className="list-disc pl-6">
+                        {blockers.map((b) => (
+                          <li key={b}>{BLOCKER[b]}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                }
+                return buildDraftBody(p.id, source, defaultDepotName(p.city)) ? (
+                  <Act action={createDraftAction} hidden={{ id: p.id }}>
+                    <Field label="Nama depot yang diusulkan" name="proposedName" required maxLength={80} defaultValue={p.proposedDepotName ?? defaultDepotName(p.city)} hint="3 sampai 80 karakter. Tidak ada yang dikirim ke calon mitra; HQ yang memutuskan." />
+                    <div>
+                      <Submit>Buat draft depot di hydromart</Submit>
+                    </div>
+                  </Act>
+                ) : null;
+              })()}
+            </>
+          )}
+        </>
+      ) : null}
 
       <h2 className={H2}>Hapus atas permintaan</h2>
       {p.stage === 'WON' || p.stage === 'ONBOARDING' ? (

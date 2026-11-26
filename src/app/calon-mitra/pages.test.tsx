@@ -38,6 +38,10 @@ vi.mock('@/lib/crm/queries', async (orig) => ({ ...(await orig<typeof import('@/
 const { getScoreSettings } = vi.hoisted(() => ({ getScoreSettings: vi.fn() }));
 vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
 const { picCandidates } = vi.hoisted(() => ({ picCandidates: vi.fn() }));
+const { readDraft } = vi.hoisted(() => ({ readDraft: vi.fn() }));
+const { fetchLegacy, previewLegacy } = vi.hoisted(() => ({ fetchLegacy: vi.fn(), previewLegacy: vi.fn() }));
+vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, previewLegacy, IMPORT_CAP: 200 }));
+vi.mock('@/lib/crm/draft', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/draft')>()), readDraft }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates }));
 import { DEFAULT_POINTS } from '@/lib/crm/score';
 
@@ -76,6 +80,7 @@ beforeEach(() => {
   access.mockResolvedValue(FULL);
   listProspects.mockResolvedValue({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 });
   picCandidates.mockResolvedValue([{ id: OTHER, fullName: 'Sari Wulandari' }]);
+  readDraft.mockResolvedValue({ kind: 'none' });
   summary.mockResolvedValue(SUMMARY);
   getScoreSettings.mockResolvedValue({ thresholds: { hotMin: 70, warmMin: 40 }, points: structuredClone(DEFAULT_POINTS) });
   getProspect.mockResolvedValue(prospect());
@@ -291,6 +296,126 @@ describe('paging, names and history in words', () => {
     expect(await show(RingkasanPage())).toContain('Sumber jelas (bukan Lainnya)');
     access.mockResolvedValue({ ...FULL, settings: true });
     expect(await show(SetelanPage({ searchParams: q() }))).toContain('Biaya iklan mingguan');
+  });
+});
+
+describe('the legacy import on the settings page', () => {
+  const settingsAccess = { ...FULL, settings: true };
+  it('offers only the dry run first, and asks hydromart nothing before it is asked', async () => {
+    access.mockResolvedValue(settingsAccess);
+    const text = await show(SetelanPage({ searchParams: q() }));
+    expect(text).toContain('Impor lamaran lama');
+    expect(document.querySelector('form[method="get"] input[name="impor"]')?.getAttribute('value')).toBe('1');
+    expect(document.body.textContent).not.toContain('akan diimpor');
+    expect(fetchLegacy).not.toHaveBeenCalled();
+  });
+  it('shows the counts of the dry run and the import button with the number to import', async () => {
+    access.mockResolvedValue(settingsAccess);
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [{ id: PID }], dropped: 1, truncated: true });
+    previewLegacy.mockResolvedValue({ total: 7, byStage: { PENDING: 4, DOC_VERIFICATION: 2, SURVEY: 1 }, alreadyImported: 3, noPhone: 1, duplicatePhone: 2, invalid: 0, importable: 1 });
+    const text = await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect(text).toContain('7 lamaran terbuka: 4 Menunggu, 2 Verifikasi dokumen, 1 Survei.');
+    const lines = [...document.querySelectorAll('li')].map((l) => l.textContent);
+    expect(lines).toEqual(expect.arrayContaining(['1 akan diimpor', '3 sudah diimpor', '1 tanpa nomor yang bisa dipakai', '2 nomornya sudah tercatat', '0 datanya kurang']));
+    expect(text).toContain('Lebih dari 2000 lamaran terbuka; impor bertahap.');
+    expect(text).toContain('1 entri tidak bisa dibaca dan dilewati');
+    expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent)).toContain('Impor 1 lamaran');
+  });
+  it('offers no import button when nothing is left to import, and names the entity picker only for several', async () => {
+    access.mockResolvedValue(settingsAccess);
+    fetchLegacy.mockResolvedValue({ kind: 'ok', apps: [], dropped: 0, truncated: false });
+    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, alreadyImported: 2, noPhone: 0, duplicatePhone: 0, invalid: 0, importable: 0 });
+    await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect([...document.querySelectorAll('button[type="submit"]')].map((b) => b.textContent).some((t) => t?.startsWith('Impor '))).toBe(false);
+    previewLegacy.mockResolvedValue({ total: 2, byStage: { PENDING: 2, DOC_VERIFICATION: 0, SURVEY: 0 }, alreadyImported: 0, noPhone: 0, duplicatePhone: 0, invalid: 0, importable: 2 });
+    access.mockResolvedValue({ ...settingsAccess, legalEntities: [...entities, { id: OTHER, name: 'PT Dua' }] });
+    await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect(document.querySelectorAll('select[name="legalEntityId"]').length).toBeGreaterThan(0);
+  });
+  it('says so when hydromart cannot be read or refuses', async () => {
+    access.mockResolvedValue(settingsAccess);
+    fetchLegacy.mockResolvedValue({ kind: 'unavailable' });
+    expect(await show(SetelanPage({ searchParams: q({ impor: '1' }) }))).toContain('Lamaran lama belum bisa dibaca dari hydromart');
+    fetchLegacy.mockResolvedValue({ kind: 'forbidden' });
+    expect(await show(SetelanPage({ searchParams: q({ impor: '1' }) }))).toContain('Hydromart menolak');
+    expect(previewLegacy).not.toHaveBeenCalled();
+  });
+  it('shows the result of a run as numbers, and nothing else from the query', async () => {
+    access.mockResolvedValue(settingsAccess);
+    const text = await show(SetelanPage({ searchParams: q({ ok: 'import', t: '9', n: '3', a: '1', p: '2', d: '0', x: '<b>9</b>', e: '2', r: '3', z: '1' }) }));
+    expect(text).toContain('Hasil impor dari 9 lamaran: 3 dibuat, 1 sudah ada, 2 tanpa nomor yang bisa dipakai, 0 nomornya sudah tercatat, 0 datanya kurang atau gagal, 2 lebih dari 12 bulan tanpa persetujuan (tidak diimpor).');
+    expect(text).toContain('Masih tersisa 3 lamaran');
+    expect(text).toContain('1 entri dari hydromart tidak bisa dibaca');
+    expect(document.body.innerHTML).not.toContain('<b>');
+  });
+  it('is not on the page for full access without settings, and asks hydromart nothing', async () => {
+    const text = await show(SetelanPage({ searchParams: q({ impor: '1' }) }));
+    expect(text).not.toContain('Impor lamaran lama');
+    expect(fetchLegacy).not.toHaveBeenCalled();
+  });
+});
+
+describe('the draft depot', () => {
+  const handover = { id: 'a1', status: 'ACTIVE', handedOn: '2026-12-01', versionLabel: 'v1', sha256: 'a'.repeat(64), receiptRef: 'WA-1', recordedBy: ME };
+  const verified = ['KTP_NPWP', 'LOCATION_PROOF', 'CAPITAL_DEPOSIT', 'FIELD_SURVEY'].map((item) => ({ item, status: 'VERIFIED', note: null }));
+  const won = (over = {}) => prospect({ stage: 'WON', province: 'Jawa Barat', agreementSignedOn: '2026-12-20', handovers: [handover], checklist: verified, ...over });
+  const page = async () => show(DetailPage({ params: Promise.resolve({ id: PID }) }));
+
+  it('offers the button, with a proposed name, when everything is in place and no draft exists', async () => {
+    getProspect.mockResolvedValue(won());
+    const text = await page();
+    expect(text).toContain('Depot di hydromart');
+    expect(document.querySelector('input[name="proposedName"]')?.getAttribute('value')).toBe('Depot Bogor');
+    expect(text).toContain('Buat draft depot di hydromart');
+  });
+  it('pre-fills the name the applicant proposed, when there is one', async () => {
+    getProspect.mockResolvedValue(won({ proposedDepotName: 'Depot Sehat Bogor' }));
+    await page();
+    expect(document.querySelector('input[name="proposedName"]')?.getAttribute('value')).toBe('Depot Sehat Bogor');
+  });
+  it('lists what is missing, and offers no button', async () => {
+    getProspect.mockResolvedValue(won({ checklist: verified.slice(0, 2), province: null }));
+    const text = await page();
+    expect(text).toContain('Draft depot belum bisa dibuat');
+    expect(text).toContain('Keempat item daftar periksa harus Terverifikasi.');
+    expect(text).toContain('Provinsi belum diisi');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('says a draft waits for HQ, and offers no second one', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'ok', draft: { draftId: PID, status: 'DRAFT', decisionNote: null, depotId: null, depotCode: null } });
+    expect(await page()).toContain('menunggu persetujuan HQ');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('shows HQ\'s note for a rejected draft and offers the button again', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'ok', draft: { draftId: PID, status: 'REJECTED', decisionNote: 'nama sudah dipakai', depotId: null, depotCode: null } });
+    expect(await page()).toContain('HQ menolak draft: nama sudah dipakai');
+    expect(document.querySelector('input[name="proposedName"]')).not.toBeNull();
+  });
+  it('says HQ activated it, with the depot code, and the stage that follows', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'ok', draft: { draftId: PID, status: 'ACTIVATED', decisionNote: null, depotId: PID, depotCode: 'HM-014' } });
+    const text = await page();
+    expect(text).toContain('HQ sudah mengaktifkan depot, kode HM-014');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('says so when hydromart cannot be read, and still lists what is missing or offers the button', async () => {
+    getProspect.mockResolvedValue(won());
+    readDraft.mockResolvedValue({ kind: 'unavailable' });
+    const text = await page();
+    expect(text).toContain('Status draft belum bisa dibaca dari hydromart.');
+    expect(document.querySelector('input[name="proposedName"]')).not.toBeNull();
+  });
+  it('shows the depot of an ONBOARDING calon mitra, and asks hydromart about no draft', async () => {
+    getProspect.mockResolvedValue(prospect({ stage: 'ONBOARDING', onboardedDepotCode: 'HM-014', onboardedAt: NOW }));
+    expect(await page()).toContain('Depot sudah aktif, kode HM-014');
+    expect(document.querySelector('input[name="proposedName"]')).toBeNull();
+  });
+  it('has no depot section, and asks nothing of hydromart, before WON', async () => {
+    getProspect.mockResolvedValue(prospect());
+    expect(await page()).not.toContain('Depot di hydromart');
+    expect(readDraft).not.toHaveBeenCalled();
   });
 });
 

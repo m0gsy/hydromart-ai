@@ -127,6 +127,59 @@ describe('parseDelivery', () => {
 });
 
 // HD-17 part B: three events read exactly per events.openapi.json, recorded and never forwarded.
+describe('depot.onboarded (handled in the app)', () => {
+  const DEPOT = '5b5b5b5b-5b5b-4b5b-8b5b-5b5b5b5b5b5b';
+  const PROSPECT = '6c6c6c6c-6c6c-4c6c-8c6c-6c6c6c6c6c6c';
+  const body = (data: Record<string, unknown> = {}, eventId = `depot.onboarded:${DEPOT}`) =>
+    envelope({ event: 'depot.onboarded', eventId }, { applicationId: undefined, city: undefined, province: undefined, depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, legacyApplicationId: null, occurredAt: '2026-11-26T03:00:00.000Z', ...data });
+  it('reads the contract example into ids and the code, for the app to handle, with no workflow', () => {
+    expect(parseDelivery(body())).toMatchObject({ kind: 'handled', payload: { depotId: DEPOT, depotCode: 'HM-014', prospectId: PROSPECT, occurredAt: '2026-11-26T03:00:00.000Z' } });
+    expect(KNOWN_EVENTS).not.toContain('depot.onboarded');
+    expect(parseDelivery(body({ legacyApplicationId: PROSPECT }))).toMatchObject({ kind: 'handled' });
+  });
+  it.each([
+    ['a depot id that is not a UUID', { depotId: 'x' }],
+    ['a prospect id that is not a UUID', { prospectId: 'x' }],
+    ['an uppercase id', { prospectId: PROSPECT.toUpperCase() }],
+    ['a legacy id that is not a UUID', { legacyApplicationId: 'x' }],
+    ['a code with spaces', { depotCode: 'HM 014' }],
+    ['a code that is too long', { depotCode: 'H'.repeat(41) }],
+    ['no code', { depotCode: undefined }],
+    ['a time that is not a date-time', { occurredAt: 'yesterday' }],
+  ])('refuses %s', (_name, data) => {
+    expect(parseDelivery(body(data as Record<string, unknown>))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+  it.each([
+    '2026-02-30T03:00:00.000Z',
+    '2026-13-01T03:00:00.000Z',
+    '2026-11-31T03:00:00Z',
+    '2026-11-26T24:00:00.000Z',
+    '2026-11-26T03:60:00.000Z',
+    '2026-11-26T03:00:60.000Z',
+    '2026-11-26T03:00:00+24:00',
+    '2026-11-26T03:00:00+07:60',
+  ])('refuses an occurredAt that is not a real instant: %s', (occurredAt) => {
+    expect(parseDelivery(body({ occurredAt }))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+  it.each(['+15:59', '-15:59', '+00:00', '+07:00'])('takes the offset %s, which Postgres takes', (offset) => {
+    expect(parseDelivery(body({ occurredAt: `2026-11-26T03:00:00${offset}` }))).toMatchObject({ kind: 'handled' });
+  });
+  it.each(['+16:00', '-16:00', '+23:59', '-24:00'])('refuses the offset %s, which Postgres does not take', (offset) => {
+    expect(parseDelivery(body({ occurredAt: `2026-11-26T03:00:00${offset}` }))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+  it('takes a leap day and an offset', () => {
+    expect(parseDelivery(body({ occurredAt: '2028-02-29T03:00:00+07:00' }))).toMatchObject({ kind: 'handled' });
+    expect(parseDelivery(body({ occurredAt: '2026-12-31T23:59:59.999Z' }))).toMatchObject({ kind: 'handled' });
+  });
+  it('calls an envelope with an impossible time unusable', () => {
+    expect(parseDelivery(body({}), 'ingress')).toMatchObject({ kind: 'handled' });
+    expect(parseDelivery(envelope({ event: 'depot.onboarded', occurredAt: '2026-02-30T03:00:00.000Z' }))).toEqual({ kind: 'unusable', reason: 'occurredAt is not a date-time' });
+  });
+  it('refuses an event id that does not name the depot', () => {
+    expect(parseDelivery(body({}, `depot.onboarded:${PROSPECT}`))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+});
+
 describe('order and stock events (record only)', () => {
   const ORDER = '5b2f6c1e-4d3a-4e8b-a7c5-1f0e2d3c4b5a';
   const DEPOT = '9a1e2d4c-8b7a-4f60-9e21-5c4b3a291807';

@@ -20,6 +20,8 @@ export type HdEnvelope = {
 };
 
 export type ParsedDelivery =
+  /** The AI web handles it itself (HANDLED_IN_APP): no n8n workflow, the ingress runs the handler on `payload`. */
+  | { kind: 'handled'; envelope: HdEnvelope; payload: Record<string, string> }
   /** A workflow takes it: recorded PENDING with exactly `payload`, which is what n8n gets. */
   | { kind: 'known'; envelope: HdEnvelope; payload: Record<string, string | string[]> }
   /** A well-formed envelope no workflow takes (`unknownEvent`), or whose data breaks the
@@ -57,7 +59,23 @@ export function oneLine(value: string, max = 100): string {
 /** The new events' ids are lowercase only (the contract's pattern is [0-9a-f-]): an uppercase one is refused. */
 const LUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && LUUID.test(v);
-const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && !Number.isNaN(Date.parse(v));
+/**
+ * A real calendar instant, not just the shape of one: the parts are read back and must name a day
+ * that exists (2026-02-30 is refused) with an hour, minute and second in range and a plausible offset (to 15:59, which is what Postgres takes).
+ * Date.parse alone would roll the 30th of February over, and Postgres would then refuse what was accepted.
+ */
+export function isRealDateTime(v: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))$/.exec(v);
+  if (!m) return false;
+  const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  if (day.getUTCFullYear() !== y || day.getUTCMonth() !== mo - 1 || day.getUTCDate() !== d) return false;
+  if (h > 23 || mi > 59 || s > 59) return false;
+  // Postgres refuses a numeric offset beyond 15:59 either way.
+  if (m[7] !== undefined && (Number(m[7]) > 15 || Number(m[8]) > 59)) return false;
+  return !Number.isNaN(Date.parse(v));
+}
+const isDateTime = (v: unknown): v is string => typeof v === 'string' && DATE_TIME.test(v) && isRealDateTime(v);
 /** An order status or another enum the contract says may grow: any short plain string. */
 const isStatus = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,49}$/.test(v);
 
@@ -127,6 +145,18 @@ const READERS: Record<string, Reader> = {
     if (status !== to) return 'status is not the same as to';
     return { ...common, status, from, to, transitionId: m[2]! };
   },
+  // CRM (contract section 4): HQ activated the depot a calon mitra was drafted for. Ids and the
+  // depot code only, no personal data. Handled in the app (crm_mark_onboarded), no workflow.
+  'depot.onboarded': (data, eventId) => {
+    const { depotId, depotCode, prospectId, legacyApplicationId, occurredAt } = data;
+    if (!isUuid(depotId)) return 'depotId is not a UUID';
+    if (!isUuid(prospectId)) return 'prospectId is not a UUID';
+    if (legacyApplicationId !== null && legacyApplicationId !== undefined && !isUuid(legacyApplicationId)) return 'legacyApplicationId is not a UUID or null';
+    if (eventId !== `depot.onboarded:${depotId}`) return 'eventId does not name the depot';
+    if (typeof depotCode !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(depotCode)) return 'depotCode is not a depot code';
+    if (!isDateTime(occurredAt)) return 'occurredAt is not a date-time';
+    return { depotId, depotCode, prospectId, occurredAt };
+  },
   'stock.low': (data, eventId) => {
     const { depotId, itemId, itemType, productId, onHand, reorderPoint, unit, occurredAt } = data;
     if (!isUuid(depotId)) return 'depotId is not a UUID';
@@ -167,8 +197,15 @@ const READERS: Record<string, Reader> = {
  */
 const RECORD_ONLY: readonly string[] = ['order.created', 'order.status_changed', 'stock.low'];
 
+/**
+ * Events the AI web acts on itself, in the ingress (src/lib/events/ingress.ts), with no n8n workflow.
+ * The handler is idempotent and runs before the event is recorded, so a failure is a 503 the
+ * producer retries.
+ */
+export const HANDLED_IN_APP: readonly string[] = ['depot.onboarded'];
+
 /** The events n8n has a workflow for; its webhook is `hd/<event>` (n8n/workflows). */
-export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS).filter((e) => !RECORD_ONLY.includes(e));
+export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS).filter((e) => !RECORD_ONLY.includes(e) && !HANDLED_IN_APP.includes(e));
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -197,7 +234,7 @@ export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'i
   if (typeof eventId !== 'string' || eventId.length === 0 || eventId.length > 200) {
     return { kind: 'unusable', reason: 'eventId is missing or too long' };
   }
-  if (typeof occurredAt !== 'string' || !DATE_TIME.test(occurredAt) || Number.isNaN(Date.parse(occurredAt))) {
+  if (typeof occurredAt !== 'string' || !DATE_TIME.test(occurredAt) || !isRealDateTime(occurredAt)) {
     return { kind: 'unusable', reason: 'occurredAt is not a date-time' };
   }
   if (!isObject(data)) return { kind: 'unusable', reason: 'data is not an object' };
@@ -212,6 +249,7 @@ export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'i
   if (typeof payload === 'string') {
     return { kind: 'ignored', envelope, reason: `data breaks the contract: ${payload}`, unknownEvent: false };
   }
+  if (HANDLED_IN_APP.includes(event)) return { kind: 'handled', envelope, payload: payload as Record<string, string> };
   if (RECORD_ONLY.includes(event)) {
     return { kind: 'ignored', envelope, reason: 'no workflow takes this event yet', unknownEvent: true };
   }
