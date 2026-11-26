@@ -29,7 +29,7 @@ describeDb('the AI-26 weekly Sales report on real Postgres', () => {
   beforeEach(async () => {
     await db.superuser.$executeRawUnsafe('TRUNCATE prospects, crm_legal_entities, sales_report_runs, lead_source_costs CASCADE');
     await lead(A, '081200000001', '2026-12-22T03:00:00Z');
-    await lead(A, '081200000002', '2026-12-27T16:30:00Z'); // Monday 28 Dec 23.30 WIB: the next week
+    await lead(A, '081200000002', '2026-12-27T17:30:00Z'); // Monday 28 Dec 00.30 WIB: the next week (the WIB boundary)
     await lead(B, '081200000003', '2026-12-23T03:00:00Z');
   });
 
