@@ -70,6 +70,8 @@ describe('networkWide', () => {
     expect(networkWide(o({ status: 'belum_ada' }))).toBe(true);
     expect(networkWide(o({ status: 'ditahan', reason: 'Angka kurang dari 3 ditahan.' }))).toBe(true);
     expect(networkWide(o({ status: 'ditahan', reason: 'Permintaan yang belum terlayani tidak melekat pada satu depot (alamatnya di luar area semua depot)' }))).toBe(false);
+    expect(networkWide(o({ status: 'ditahan' }))).toBe(false);
+    expect(networkWide(o({ status: 'ditahan', reason: '' }))).toBe(false);
     expect(networkWide({ kind: 'trouble', why: 'timeout' })).toBe(false);
     expect(networkWide({ kind: 'denied' })).toBe(false);
     expect(networkWide({ kind: 'cached', data: ans({}), at: 0, why: 'server' })).toBe(false);

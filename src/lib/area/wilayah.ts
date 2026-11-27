@@ -5,7 +5,7 @@ import { getAssumptions, getCompetitors, getCurrentDataset, getMarketRows, pageM
 import type { Assumptions } from './assumptions';
 import { B2B_IDS } from './categories';
 import { b2bLine, b2cLine, depotPotential, type B2bRow, type B2cResult, type DepotPotential } from './potential';
-import { networkWide, pick, srcOf, type Hm, type Src } from './wilayah-read';
+import { networkWide, pick, scopedByR02, srcOf, type Hm, type Src } from './wilayah-read';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
 import type { Run } from '@/lib/read/load';
 
@@ -42,6 +42,12 @@ export function bulanList(now: number): string[] {
 
 export type Params = { depot: string | undefined; tingkat: LevelKey; bulan: string; hal: number };
 
+const MAX_PAGE = 100_000;
+const halOf = (raw: string | undefined): number => {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_PAGE ? n : 1;
+};
+
 /** Anything unknown falls back to the default; the depot is checked against the picker later. */
 export function parseParams(q: Record<string, string | string[] | undefined>, now: number): Params {
   const one = (k: string) => (typeof q[k] === 'string' ? (q[k] as string) : undefined);
@@ -52,7 +58,7 @@ export function parseParams(q: Record<string, string | string[] | undefined>, no
     depot: d === 'luar' ? '' : d && DEPOT.test(d) ? d : undefined,
     tingkat: LEVEL_KEYS.find((k) => k === t) ?? 'kecamatan',
     bulan: months.find((m) => m === one('bulan')) ?? (months[0] as string),
-    hal: Math.max(1, Math.floor(Number(one('hal'))) || 1),
+    hal: halOf(one('hal')),
   };
 }
 
@@ -110,7 +116,10 @@ export async function loadShared(run: Run, db: Db, p: Params, level: LevelKey): 
   const depots = listed.map((d) => ({ code: d.code, name: d.label ?? d.code }));
   const network = networkWide(asked.r02Outcome);
   const depot = p.depot === '' ? (network ? '' : undefined) : p.depot !== undefined && depots.some((d) => d.code === p.depot) ? p.depot : undefined;
-  const filter = depot !== undefined ? { servedByDepot: depot } : network ? {} : { servedByDepotIn: depots.map((d) => d.code) };
+  // Only a caller positively known to be depot-level is cut to its depots; when scope or R-02 could not be read the
+  // market side (network-wide data) still shows, and R-02, luar area and sheet 09 stay hidden (networkWide is false).
+  const scoped = scopedByR02(asked.r02Outcome) || (!network && depots.length > 0);
+  const filter = depot !== undefined ? { servedByDepot: depot } : scoped ? { servedByDepotIn: depots.map((d) => d.code) } : {};
   return { now: run.now, dataset, a, bulan: p.bulan, networkWide: network, depots, depot, filter, asked };
 }
 
@@ -210,10 +219,11 @@ export type Headline = { depots: DepotLine[]; truncated: boolean; moreDepots: bo
 
 /** The potential per depot, always on the kecamatan basis (one kecamatan counts for the depot serving its centre). */
 export async function loadHeadline(db: Db, sh: Shared): Promise<Headline> {
-  const rows = await getMarketRows(db, { datasetId: sh.dataset.id, level: 'kecamatan', ...sh.filter, limit: HEADLINE_ROWS });
+  // One read per B2B category, each with its own cap: the all-category and non-B2B rows never use up the budget.
+  const per = await Promise.all(B2B_IDS.map((category) => getMarketRows(db, { datasetId: sh.dataset.id, level: 'kecamatan', category, ...sh.filter, limit: HEADLINE_ROWS })));
+  const rows = per.flat();
   const by = new Map<string, Map<string, number>>();
   for (const r of rows) {
-    if (!(B2B_IDS as readonly string[]).includes(r.category)) continue;
     const m = by.get(r.servedByDepot) ?? new Map<string, number>();
     by.set(r.servedByDepot, m.set(r.category, (m.get(r.category) ?? 0) + r.withPhone));
   }
@@ -222,7 +232,7 @@ export async function loadHeadline(db: Db, sh: Shared): Promise<Headline> {
     return { code: code === '' ? null : code, rows: rs, p: depotPotential(sh.a, code === '' ? null : code, rs) };
   });
   lines.sort((x, y) => y.p.volumeTanpaBatas - x.p.volumeTanpaBatas || (x.code ?? '').localeCompare(y.code ?? ''));
-  return { depots: lines.slice(0, MAX_DEPOTS), truncated: rows.length >= HEADLINE_ROWS, moreDepots: lines.length > MAX_DEPOTS };
+  return { depots: lines.slice(0, MAX_DEPOTS), truncated: per.some((p) => p.length >= HEADLINE_ROWS), moreDepots: lines.length > MAX_DEPOTS };
 }
 
 export const BOOK_ROWS_PER_SHEET = 20_000;

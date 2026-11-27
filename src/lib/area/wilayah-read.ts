@@ -58,13 +58,22 @@ export function srcOf(view: View<Answer>, primary: string, fields: readonly stri
 
 const SCOPED_REASON = 'Permintaan yang belum terlayani tidak melekat';
 
-/** Whether the caller reads every depot, from the R-02 answer already asked. Anything unclear is "no": less is shown, never more. */
+const heldReason = (o: Outcome<Answer>): string | null => (o.kind === 'ok' && o.data.status === 'ditahan' ? (o.data.reason ?? '') : null);
+
+/**
+ * Whether the caller reads every depot, from the R-02 answer already asked. R-02 checks the
+ * network rule first, so a scoped caller always gets the scoped reason; belum_ada only reaches a
+ * network caller. Anything unclear (trouble, no reason) is "no": less is shown, never more.
+ */
 export function networkWide(o: Outcome<Answer>): boolean {
   if (o.kind !== 'ok') return false;
-  const a = o.data;
-  if (a.status === 'ok' || a.status === 'belum_ada') return true;
-  return !(a.reason ?? '').startsWith(SCOPED_REASON);
+  if (o.data.status !== 'ditahan') return true;
+  const reason = heldReason(o) ?? '';
+  return reason !== '' && !reason.startsWith(SCOPED_REASON);
 }
+
+/** R-02 said so: the caller is a depot-level one (positively known, not just unreadable). */
+export const scopedByR02 = (o: Outcome<Answer>): boolean => (heldReason(o) ?? '').startsWith(SCOPED_REASON);
 
 /** What a cell id shows for one field of a source. */
 export type Hm = { kind: 'value'; v: number } | { kind: 'held' } | { kind: 'none' };

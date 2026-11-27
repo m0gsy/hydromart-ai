@@ -69,7 +69,8 @@ beforeEach(() => {
   read.getCurrentDataset.mockResolvedValue(DATASET);
   read.getAssumptions.mockResolvedValue(buildAssumptions(null, null, defaultEntries()));
   read.pageMarketRows.mockResolvedValue({ rows: [mk('3171010', 'all', { businesses: 40, withPhone: 20 }), mk('3171020', 'all')], total: 2 });
-  read.getMarketRows.mockImplementation(async (_d: unknown, f: { category?: string }) => (f.category === 'all' ? [] : [mk('3171010', 'kos', { withPhone: 200, businesses: 300 }), mk('3171010', 'depot_air', { businesses: 8 })]));
+  const cats = [mk('3171010', 'kos', { withPhone: 200, businesses: 300 }), mk('3171010', 'depot_air', { businesses: 8 })];
+  read.getMarketRows.mockImplementation(async (_d: unknown, f: { category?: string }) => (f.category === 'all' ? [] : cats.filter((r) => !f.category || r.category === f.category)));
   read.getCompetitors.mockResolvedValue(new Map());
 });
 afterEach(() => {

@@ -62,6 +62,8 @@ describe('parseParams', () => {
     expect(months[11]).toBe('2025-11');
     const p = parseParams({ tingkat: 'rt', bulan: '2020-01', depot: '../x', hal: '-4' }, NOW);
     expect(p).toEqual({ depot: undefined, tingkat: 'kecamatan', bulan: '2026-10', hal: 1 });
+    for (const hal of ['99999999999', '1e400', 'Infinity', '1.5', '0', '100001']) expect(parseParams({ hal }, NOW).hal).toBe(1);
+    expect(parseParams({ hal: '100000' }, NOW).hal).toBe(100000);
     expect(parseParams({ tingkat: 'sel', bulan: '2026-08', depot: 'luar', hal: '3' }, NOW)).toEqual({ depot: '', tingkat: 'sel', bulan: '2026-08', hal: 3 });
     expect(parseParams({ depot: 'D01' }, NOW).depot).toBe('D01');
   });
@@ -145,7 +147,8 @@ describe('headline', () => {
   it('caps a depot at its capacity, leaves the unserved bucket uncapped, and carries the fixed cost apart', async () => {
     const sh = await loadShared(serve().run, DB, params, 'kecamatan');
     if (!sh) throw new Error('no shared');
-    read.getMarketRows.mockResolvedValue([mk('a', 'kos', { withPhone: 6000 }), mk('b', 'kos', { withPhone: 2000, servedByDepot: '' }), mk('a', 'depot_air', { withPhone: 9 })]);
+    const all = [mk('a', 'kos', { withPhone: 6000 }), mk('b', 'kos', { withPhone: 2000, servedByDepot: '' }), mk('a', 'depot_air', { withPhone: 9 })];
+    read.getMarketRows.mockImplementation(async (_d: unknown, f: { category?: string }) => all.filter((r) => r.category === f.category));
     const h = await loadHeadline(DB, sh);
     const d01 = h.depots.find((d) => d.code === 'D01');
     const luar = h.depots.find((d) => d.code === null);
@@ -156,5 +159,45 @@ describe('headline', () => {
     expect(luar?.p.factor).toBe(1);
     expect(luar?.p.fixedCost).toBe(0);
     expect(h.truncated).toBe(false);
+    // one read per B2B category, never the all or non-B2B rows
+    const cats = read.getMarketRows.mock.calls.map((c) => (c[1] as { category?: string }).category);
+    expect(cats).toHaveLength(13);
+    expect(cats).not.toContain('all');
+    expect(cats).not.toContain('depot_air');
+  });
+  it('says truncated when one category reaches the cap', async () => {
+    const sh = await loadShared(serve().run, DB, params, 'kecamatan');
+    if (!sh) throw new Error('no shared');
+    read.getMarketRows.mockImplementation(async (_d: unknown, f: { category?: string }) => (f.category === 'kos' ? Array.from({ length: 20_000 }, (_, i) => mk(`c${i}`, 'kos')) : []));
+    expect((await loadHeadline(DB, sh)).truncated).toBe(true);
+  });
+});
+
+describe('the market filter when hydromart is unreadable', () => {
+  const filterOf = async (over: Parameters<typeof serve>[0]) => {
+    const { run } = serve(over);
+    const sh = await loadShared(run, DB, params, 'kecamatan');
+    if (!sh) throw new Error('no shared');
+    await loadPage(DB, sh, 'kecamatan', 1);
+    return { sh, f: read.pageMarketRows.mock.calls.at(-1)?.[1] as Record<string, unknown> };
+  };
+  it('scope 500 and R-02 down: no depot filter reaches the market read, and luar stays hidden', async () => {
+    const { sh, f } = await filterOf({ [SCOPE]: () => ({ status: 500 }), [AREAS_PATH]: () => ({ status: 500 }) });
+    expect(f).not.toHaveProperty('servedByDepotIn');
+    expect(f).not.toHaveProperty('servedByDepot');
+    expect(sh.networkWide).toBe(false);
+  });
+  it('scope 500 alone (R-02 ok) is network: no filter', async () => {
+    const { f } = await filterOf({ [SCOPE]: () => ({ status: 500 }) });
+    expect(f).not.toHaveProperty('servedByDepotIn');
+  });
+  it('R-02 down but scope answers depots: those depots are the filter', async () => {
+    const { f } = await filterOf({ [AREAS_PATH]: () => ({ status: 500 }) });
+    expect(f.servedByDepotIn).toEqual(['D01', 'D02']);
+  });
+  it('R-02 answers the scoped reason: the filter is the scope', async () => {
+    const scoped = envelope({ metricId: 'R-02', status: 'ditahan', reason: 'Permintaan yang belum terlayani tidak melekat pada satu depot', value: null });
+    const { f } = await filterOf({ [AREAS_PATH]: () => ({ body: scoped }) });
+    expect(f.servedByDepotIn).toEqual(['D01', 'D02']);
   });
 });
