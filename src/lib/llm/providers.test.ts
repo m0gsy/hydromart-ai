@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PROVIDERS, type ProviderCall, VendorHttpError, VendorUnreachableError } from './providers';
+import { isOutOfCredit, PROVIDERS, type ProviderCall, VendorHttpError, VendorUnreachableError } from './providers';
 import { standIn } from './test-vendors';
 
 const KEY = 'test-key-0000';
@@ -266,5 +266,22 @@ describe('review fixes', () => {
       throw new DOMException('slow', 'TimeoutError');
     }) as typeof fetch;
     await expect(PROVIDERS.gemini.complete(call, KEY, fetchImpl)).rejects.not.toBeInstanceOf(VendorUnreachableError);
+  });
+});
+
+const billing = { type: 'error', error: { type: 'billing_error', message: 'x' } };
+const tooLow = { type: 'error', error: { type: 'invalid_request_error', message: 'Your credit balance is too low to access the Anthropic API.' } };
+
+describe('isOutOfCredit', () => {
+  it('is true for a 402 billing_error and a 400 saying the balance is too low', () => {
+    expect(isOutOfCredit(402, billing)).toBe(true);
+    expect(isOutOfCredit(400, tooLow)).toBe(true);
+  });
+  it('is false for everything else', () => {
+    expect(isOutOfCredit(402, { error: { type: 'other' } })).toBe(false);
+    expect(isOutOfCredit(400, { error: { type: 'invalid_request_error', message: 'max_tokens too large' } })).toBe(false);
+    for (const status of [401, 403, 429, 500, 529]) expect(isOutOfCredit(status, billing)).toBe(false);
+    expect(isOutOfCredit(402, null)).toBe(false);
+    expect(isOutOfCredit(400, 'credit balance is too low')).toBe(false);
   });
 });

@@ -695,3 +695,33 @@ model ApprovalEscalation {
   @@unique([kind, itemId])
   @@map("approval_escalations")
 }
+
+enum LlmKeySlot {
+  SUBSCRIPTION
+  PAYG
+}
+
+/// AI-LLM2: which Anthropic key serves first, one row (id 1), chosen by SUPER_ADMIN. No row means
+/// SUBSCRIPTION. The keys themselves live in the environment only.
+model LlmKeySettings {
+  id        Int        @id @default(1)
+  primary   LlmKeySlot @default(SUBSCRIPTION)
+  updatedBy String?    @map("updated_by") @db.Uuid
+  updatedAt DateTime   @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("llm_key_settings")
+}
+
+/// AI-LLM2: one line each time a call moved to the other Anthropic key because the first had no
+/// credit left. Names and a fixed reason only: never a key, never a prompt.
+model LlmKeySwitch {
+  id      String     @id @default(uuid()) @db.Uuid
+  at      DateTime   @default(now()) @db.Timestamptz(3)
+  from    LlmKeySlot
+  to      LlmKeySlot
+  reason  String
+  purpose String
+
+  @@index([at])
+  @@map("llm_key_switches")
+}

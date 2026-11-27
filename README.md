@@ -250,6 +250,7 @@ LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run 
 | --- | --- |
 | `LLM_ROUTES` | `purpose=vendor:model`, comma separated, `*` for the rest. Blank refuses every call. |
 | `LLM_ANTHROPIC_API_KEY`, `LLM_OPENAI_API_KEY`, `LLM_GEMINI_API_KEY` | Each vendor's key, from a paid account. Not the vendors' usual names: Claude Code and the vendors' own tools read those, and a key set for this app in a shell would bill them. |
+| `LLM_ANTHROPIC_API_KEY_PAYG` | Anthropic's second key, pay per use. `LLM_ANTHROPIC_API_KEY` is then the key of the Console organisation linked to the Claude Max plan (monthly credits included; when they run out the API refuses and nothing is billed). Both optional, one at least. SUPER_ADMIN picks the primary on `/tim-ai/kunci-llm` (SUBSCRIPTION until then). When the primary answers out of credit (HTTP 402 `billing_error`, or HTTP 400 saying the credit balance is too low) the same call is retried once on the other key, which then serves for an hour before the primary is tried again; each move is a row on that page (when, from, to, purpose, never a key). Nothing else moves a call between keys: not a 429, a 5xx, a 401 or 403, or a timeout. With one key set there is no retry. |
 | `LLM_PERSONAL_DATA_VENDORS` | The vendors the owner approved to receive personal data, comma separated. Blank is none. |
 | `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
 | `LLM_TIMEOUTS` | `purpose=seconds`, comma separated, `*` for the rest; 120 seconds when blank. |

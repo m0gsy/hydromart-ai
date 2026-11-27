@@ -15,3 +15,15 @@ export const KEY_ENV: Record<Vendor, string> = {
   openai: 'LLM_OPENAI_API_KEY',
   gemini: 'LLM_GEMINI_API_KEY',
 };
+
+/**
+ * AI-LLM2: Anthropic is served by two keys. SUBSCRIPTION is the key of the Console organisation
+ * linked to the owner's Claude Max plan (credits included, nothing billed when they run out); PAYG
+ * is a pay-per-use key. Both optional; which serves first is a setting (keys.ts).
+ */
+export const KEY_SLOTS = ['SUBSCRIPTION', 'PAYG'] as const;
+export type KeySlot = (typeof KEY_SLOTS)[number];
+export const SLOT_ENV: Record<KeySlot, string> = {
+  SUBSCRIPTION: KEY_ENV.anthropic,
+  PAYG: 'LLM_ANTHROPIC_API_KEY_PAYG',
+};

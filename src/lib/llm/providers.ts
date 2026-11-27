@@ -17,7 +17,8 @@
  *   sit in any error that quotes the URL.
  *
  * Nothing here logs: not the prompt, not the answer, not the key. A vendor's error body is never
- * read, because it can quote the request.
+ * read, because it can quote the request; the one exception is Anthropic's 400 and 402, read only
+ * to tell "out of credit" apart (isOutOfCredit), and nothing of the body is kept.
  */
 import type { Vendor } from './vendors';
 
@@ -97,13 +98,34 @@ export function unreachableCode(error: unknown): string | undefined {
 
 /** The vendor answered with an error status: nothing was generated, so nothing was billed. */
 export class VendorHttpError extends Error {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    /** Anthropic said the account has no credit left (isOutOfCredit); false for every other error. */
+    readonly outOfCredit = false,
+  ) {
     super(`the vendor answered HTTP ${status}`);
     this.name = 'VendorHttpError';
   }
 }
 
 type Json = Record<string, unknown>;
+
+/**
+ * Whether an Anthropic error answer means the account is out of credit: a 402 `billing_error`, or
+ * the older 400 `invalid_request_error` saying the credit balance is too low. Nothing else counts
+ * (a 429, a 5xx, a 401 or 403 for a bad key, a timeout), so a bad key never moves spend silently.
+ */
+export function isOutOfCredit(status: number, body: unknown): boolean {
+  const error = obj(obj(body).error);
+  if (status === 402) return error.type === 'billing_error';
+  return (
+    status === 400 &&
+    error.type === 'invalid_request_error' &&
+    typeof error.message === 'string' &&
+    /credit balance is too low/i.test(error.message)
+  );
+}
+
 const obj = (value: unknown): Json => (value && typeof value === 'object' ? (value as Json) : {});
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 const texts = (blocks: Json[]): string =>
@@ -123,6 +145,8 @@ async function post(
   body: unknown,
   call: ProviderCall,
   fetchImpl: typeof fetch,
+  /** Reads an error answer's body, for the one question it settles, and keeps none of it. */
+  creditCheck?: typeof isOutOfCredit,
 ): Promise<Json> {
   let res: Response;
   try {
@@ -141,6 +165,9 @@ async function post(
     throw error;
   }
   if (!res.ok) {
+    if (creditCheck && (res.status === 400 || res.status === 402)) {
+      throw new VendorHttpError(res.status, creditCheck(res.status, await res.json().catch(() => null)));
+    }
     await res.body?.cancel().catch(() => undefined);
     throw new VendorHttpError(res.status);
   }
@@ -162,6 +189,7 @@ async function anthropic(call: ProviderCall, key: string, fetchImpl: typeof fetc
     },
     call,
     fetchImpl,
+    isOutOfCredit,
   );
   const usage = obj(json.usage);
   const stop = json.stop_reason;

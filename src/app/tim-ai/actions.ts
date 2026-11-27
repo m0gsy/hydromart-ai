@@ -15,6 +15,7 @@ import {
   draftPlaybook,
   setAgentCap,
   setFinanceSettings,
+  setLlmPrimary,
   startAgent,
   stopAgent,
   stopAll,
@@ -92,4 +93,8 @@ export async function financeSettingsAction(form: FormData) {
       paceFactorPercent: n('paceFactorPercent'),
     }),
   );
+}
+
+export async function llmPrimaryAction(form: FormData) {
+  await act('/tim-ai/kunci-llm', (who, a) => setLlmPrimary(prisma, who, a, text(form, 'utama')));
 }
