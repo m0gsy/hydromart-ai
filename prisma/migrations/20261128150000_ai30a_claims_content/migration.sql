@@ -165,11 +165,11 @@ CREATE TRIGGER "claim_locked" BEFORE UPDATE ON "claims" FOR EACH ROW EXECUTE FUN
 
 -- A new claim or post is always a DRAFT: the update triggers hold every later step, so an INSERT with another
 -- status would walk round them.
-CREATE FUNCTION "new_row_is_draft"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $
+CREATE FUNCTION "new_row_is_draft"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW."status"::text <> 'DRAFT' THEN RAISE EXCEPTION 'a new % row is always a draft', TG_TABLE_NAME; END IF;
   RETURN NEW;
-END $;
+END $$;
 CREATE TRIGGER "claims_new_is_draft" BEFORE INSERT ON "claims" FOR EACH ROW EXECUTE FUNCTION "new_row_is_draft"();
 CREATE TRIGGER "content_items_new_is_draft" BEFORE INSERT ON "content_items" FOR EACH ROW EXECUTE FUNCTION "new_row_is_draft"();
 
@@ -218,13 +218,13 @@ CREATE TRIGGER "content_cites_approved" BEFORE UPDATE ON "content_items" FOR EAC
 
 -- What a post cites is fixed once it is submitted: a citation is added or removed only while the post is a
 -- DRAFT or REJECTED (a post deleted with its citations is let through).
-CREATE FUNCTION "content_claims_editable"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $
+CREATE FUNCTION "content_claims_editable"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE s "ContentStatus";
 BEGIN
   SELECT "status" INTO s FROM "content_items" WHERE "id" = COALESCE(NEW."content_id", OLD."content_id");
   IF FOUND AND s NOT IN ('DRAFT', 'REJECTED') THEN RAISE EXCEPTION 'the claims a submitted post cites cannot change'; END IF;
   RETURN COALESCE(NEW, OLD);
-END $;
+END $$;
 CREATE TRIGGER "content_claims_editable" BEFORE INSERT OR DELETE ON "content_claims" FOR EACH ROW EXECUTE FUNCTION "content_claims_editable"();
 
 -- The claim history is append only for every role, the owner included (as the agent work log).
