@@ -7,11 +7,13 @@ import { prisma } from '@/lib/db';
 import { advise } from '@/lib/crm/advice';
 import { LABEL, SOURCE, STAGE, STAGES } from '@/lib/crm/labels';
 import { picCandidates, picName } from '@/lib/crm/pics';
+import { isQueue } from '@/lib/leads/queue';
 import { listProspects, pageOf, summary, type ListFilter } from '@/lib/crm/queries';
 import { dayLabel, wibClock, wibDate } from '@/lib/read/format';
 
 import { SummaryView } from './summary-view';
-import { blocked, CrmFrame, one, openCrm, Pick, Result, SubNav, Submit } from './ui';
+import { takeFromQueueAction } from './actions';
+import { Act, blocked, CrmFrame, one, openCrm, Pick, Result, SubNav, Submit } from './ui';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Calon mitra' };
@@ -50,6 +52,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
     label: has(LABEL, one(q.label)) as ListFilter['label'],
     pic: UUID.test(one(q.pic) ?? '') ? one(q.pic) : undefined,
     q: one(q.q)?.slice(0, 80),
+    antrean: one(q.antrean) === '1' || undefined,
   };
   const [list, people] = await Promise.all([listProspects(prisma, ids, filter, pageOf(one(q.page))), picCandidates(session.token)]);
   const { rows, stageCounts, pics } = list;
@@ -57,7 +60,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
   /** A link to another page of the same filtered list. */
   const pageHref = (n: number) => {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries({ stage: filter.stage, source: filter.source, label: filter.label, pic: filter.pic, q: filter.q })) if (v) params.set(k, v);
+    for (const [k, v] of Object.entries({ stage: filter.stage, source: filter.source, label: filter.label, pic: filter.pic, q: filter.q, antrean: filter.antrean ? '1' : undefined })) if (v) params.set(k, v);
     params.set('page', String(n));
     return '/calon-mitra?' + params;
   };
@@ -74,6 +77,11 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
             </Link>
           </li>
         ))}
+        {list.queueCount > 0 || filter.antrean ? (
+          <li>
+            <Link href="/calon-mitra?antrean=1">Antrean formulir: {list.queueCount ?? 0}</Link>
+          </li>
+        ) : null}
       </ul>
 
       <form method="get" action="/calon-mitra" role="search" aria-label="Cari dan saring calon mitra" className="mt-5 grid grid-cols-1 gap-3 @min-[40rem]:grid-cols-3">
@@ -125,7 +133,16 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
                   phone: r.phones[0]?.e164 ?? '-',
                   stage: STAGE[r.stage],
                   source: SOURCE[r.source],
-                  pic: picName(people, r.picAccountId, session.sub),
+                  pic: isQueue(r.picAccountId) ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {picName(people, r.picAccountId, session.sub)}
+                      <Act action={takeFromQueueAction} hidden={{ id: r.id }} className="inline">
+                        <Submit tone="secondary">Ambil</Submit>
+                      </Act>
+                    </div>
+                  ) : (
+                    picName(people, r.picAccountId, session.sub)
+                  ),
                   label: label ? `${LABEL[label]}${r.scoreValue !== null ? ` (${r.scoreValue})` : ''}` : 'belum dinilai',
                   saran: advise(
                     { stage: r.stage, label, createdAt: r.createdAt, openFollowUps: r.followUps.map((f) => f.dueAt), followUpsEver: r._count.followUps, handedOn: r.handovers[0]?.handedOn ?? null },

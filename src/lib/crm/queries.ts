@@ -5,9 +5,14 @@ import type { Prisma, PrismaClient, ProspectSource, ProspectStage, ScoreLabel } 
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 
+import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
+
 import { toE164 } from './phone';
 
-export type ListFilter = { stage?: ProspectStage; pic?: string; source?: ProspectSource; label?: ScoreLabel; q?: string };
+export type ListFilter = { stage?: ProspectStage; pic?: string; source?: ProspectSource; label?: ScoreLabel; q?: string; /** The shared queue of the public form: still NEW, not yet taken (AI-14). */ antrean?: boolean };
+
+/** The calon mitra of the public form that nobody has taken yet. */
+const QUEUE_WHERE: Prisma.ProspectWhereInput = { source: 'FORM_WARALABA', picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' };
 
 /** The Monday (WIB calendar day) of the week a WIB day falls in. */
 export function mondayOf(day: string): string {
@@ -41,6 +46,7 @@ export function filterWhere(f: ListFilter): Prisma.ProspectWhereInput {
   if (f.source) and.push({ source: f.source });
   // The label shown is the manual one when there is one.
   if (f.label) and.push({ OR: [{ scoreLabelOverride: f.label }, { scoreLabelOverride: null, scoreLabel: f.label }] });
+  if (f.antrean) and.push(QUEUE_WHERE);
   const search = searchWhere(f.q);
   if (search) and.push(search);
   return and.length ? { AND: and } : {};
@@ -58,7 +64,7 @@ export async function listProspects(db: PrismaClient, ids: readonly string[], f:
     const total = await tx.prospect.count({ where });
     const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const shown = Math.min(Math.max(1, Math.trunc(page)), pageCount);
-    const [rows, stages, pics] = await Promise.all([
+    const [rows, stages, pics, queueCount] = await Promise.all([
       tx.prospect.findMany({
         where,
         orderBy: [{ nextFollowUpAt: { sort: 'asc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'asc' }],
@@ -84,9 +90,11 @@ export async function listProspects(db: PrismaClient, ids: readonly string[], f:
       }),
       tx.prospect.groupBy({ by: ['stage'], _count: { _all: true } }),
       tx.prospect.groupBy({ by: ['picAccountId'], _count: { _all: true } }),
+      tx.prospect.count({ where: QUEUE_WHERE }),
     ]);
     return {
       rows,
+      queueCount,
       total,
       page: shown,
       pageCount,
@@ -183,7 +191,8 @@ export async function summary(db: PrismaClient, ids: readonly string[], now: Dat
         // "Has a source" means one that says where it came from: OTHER does not count.
         withSource: pct(withSource, total),
         // Counted from the PIC groups, not assumed.
-        withPic: pct(pics.reduce((n, g) => n + g._count._all, 0), total),
+        // The form queue is not a person in charge (AI-14).
+        withPic: pct(pics.filter((g) => g.picAccountId !== FORM_QUEUE_ACCOUNT).reduce((n, g) => n + g._count._all, 0), total),
         // A follow-up is asked of calon mitra still open.
         withFollowUp: pct(withFollowUp, openCount),
         complete: pct(complete, total),

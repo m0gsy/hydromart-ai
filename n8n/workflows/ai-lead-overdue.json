@@ -1,0 +1,140 @@
+{
+  "id": "ailead00000002",
+  "name": "Calon mitra belum dihubungi: pengingat dan eskalasi",
+  "nodes": [
+    {
+      "id": "22b7ff77-d9ff-49db-939f-7367dd3e3205",
+      "name": "Event dari web AI",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "d402e67f-31f0-41a7-a1b6-72738f12ce57",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hd-ai-lead-overdue",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "noData",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
+      }
+    },
+    {
+      "id": "6f9388d6-3b1e-4a49-b86e-2faf5b05517f",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "9d46f07e-6224-4ea4-9205-079b53b4f82a",
+      "name": "Kirim pengingat ke Sales",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/ai-lead-notice",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-ai-lead-overdue"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: $('Event dari web AI').first().json.body.eventId, prospectId: $('Event dari web AI').first().json.body.data.prospectId, legalEntityId: $('Event dari web AI').first().json.body.data.legalEntityId, city: $('Event dari web AI').first().json.body.data.city, province: $('Event dari web AI').first().json.body.data.province, kind: $('Event dari web AI').first().json.body.data.level, picAccountId: $('Event dari web AI').first().json.body.data.picAccountId }) }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Event dari web AI": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin": {
+      "main": [
+        [
+          {
+            "node": "Kirim pengingat ke Sales",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 60,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

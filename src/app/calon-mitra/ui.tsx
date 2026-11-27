@@ -7,6 +7,7 @@ import { Link } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { crmAccess, type CrmAccess } from '@/lib/crm/access';
 import { DONE, REFUSAL } from '@/lib/crm/labels';
+import { QUEUE_NAME, isQueue } from '@/lib/leads/queue';
 import { shortId, type PicPerson } from '@/lib/crm/pics';
 import { longDate, wibDate } from '@/lib/read/format';
 
@@ -215,6 +216,6 @@ export { shortId };
 export function picOptions(people: readonly PicPerson[], me: string, current?: string): Record<string, string> {
   const out: Record<string, string> = { [me]: 'Anda' };
   for (const p of people) if (p.id !== me) out[p.id] = p.fullName;
-  if (current && !(current in out)) out[current] = shortId(current);
+  if (current && !(current in out)) out[current] = isQueue(current) ? QUEUE_NAME : shortId(current);
   return out;
 }

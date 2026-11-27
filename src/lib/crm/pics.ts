@@ -3,6 +3,8 @@
 // never an access decision, so it fails soft: no list means short ids and an empty picker.
 import { TIMEOUT_MS } from '@/lib/read/client';
 
+import { isQueue, QUEUE_NAME } from '@/lib/leads/queue';
+
 import { apiUrlFor } from './access';
 
 export type PicPerson = { id: string; fullName: string };
@@ -46,6 +48,7 @@ export async function picCandidates(
 
 /** The name a PIC is shown by: Anda for the caller, the name hydromart gave, else a short id. */
 export function picName(people: readonly PicPerson[], id: string, me?: string): string {
+  if (isQueue(id)) return QUEUE_NAME;
   if (id === me) return 'Anda';
   return people.find((p) => p.id === id.toLowerCase())?.fullName ?? shortId(id);
 }

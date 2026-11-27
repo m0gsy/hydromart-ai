@@ -105,6 +105,21 @@ check(
   'a 503 was retried with the same eventId and then went through (200)',
 );
 
+// AI-14: a lead of the public form and its overdue mark (CI writes their hd_events rows): n8n sends
+// ids and the place only, and each is retried after the first 503.
+const LEAD_EVENT = process.env.LEAD_EVENT_ID;
+const OVERDUE_EVENT = process.env.LEAD_OVERDUE_EVENT_ID;
+if (!LEAD_EVENT || !OVERDUE_EVENT) throw new Error('LEAD_EVENT_ID or LEAD_OVERDUE_EVENT_ID is not set');
+const leads = await waitFor('the lead notices', (c) => [LEAD_EVENT, OVERDUE_EVENT].every((id) => c.leadNotices.some((n) => n.body.eventId === id)), 180_000);
+const newLead = leads.leadNotices.find((n) => n.body.eventId === LEAD_EVENT);
+const overdue = leads.leadNotices.find((n) => n.body.eventId === OVERDUE_EVENT);
+check(newLead.body.kind === 'NEW' && newLead.workflow === 'hd-ai-lead-submitted' && !('picAccountId' in newLead.body), 'a new lead went out as kind NEW with its workflow named');
+check(overdue.body.kind === 'ESCALATE' && overdue.workflow === 'hd-ai-lead-overdue', 'an overdue lead went out as its level, with its workflow named');
+check(
+  JSON.stringify(leads.leadAttempts.filter((a) => a.eventId === LEAD_EVENT).map((a) => a.status)) === '[503,200]',
+  'a 503 on a lead notice was retried with the same eventId and then went through',
+);
+
 // AI-9: hydromart-digital counts each person's queue and sends; n8n sends the day and nothing else.
 const wibDate = (at) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(at);
 const summoned = await waitFor('the morning summary', (c) => c.morningSummaries.length > 0, 150_000);

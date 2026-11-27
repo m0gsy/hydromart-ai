@@ -103,6 +103,23 @@ person: at most 3 requests in a rolling hour, and the same request once in 24 ho
 must not be pinned in production before hydromart-digital has that route and the n8n machine
 account holds the scope.
 
+## Formulir publik (AI-14)
+
+`/daftar-mitra` is the public form for a calon mitra (no sign-in; `robots: noindex`) and
+`POST /api/public/leads` its one intake. A lead lands in the CRM as source Formulir Waralaba, in the
+shared queue "Antrean formulir" (`FORM_QUEUE_ACCOUNT`, not a hydromart account) until a Sales person
+takes it with **Ambil** at `/calon-mitra?antrean=1`. A repeat of the same phone answers the same 200,
+writes at most one history row a day and never edits the record. Abuse: honeypot, a signed form token
+(3 s to 2 h), 8 KB body, per-IP limits (in memory, one process), a cap of 200 leads a day with an alarm.
+
+- Closed until configured: `LEAD_FORM_LEGAL_ENTITY_ID` (uuid of the franchisor entity) and
+  `LEAD_FORM_SECRET` (32 to 200 printable characters). Also `LEAD_FORM_WA_NUMBER`, `LEAD_FORM_ORIGINS`.
+- Consent wording and version: `src/lib/leads/consent-text.ts` (hash-pinned by its test).
+- SLA: first call within 2 working hours (reminder) and 4 (escalation), Monday to Saturday 08.00-17.00 WIB;
+  n8n `ai-lead-sla` calls `/api/internal/n8n/ai-lead-sla` every 30 minutes, which raises `ai.lead_overdue`
+  once per level. Staff are told by hydromart's `notifications/external/ai-lead-notice`.
+- Nothing under `src/lib/leads` or `src/app/daftar-mitra` may reach an LLM (isolation test).
+
 ## Events and n8n (AI-5)
 
 hydromart-digital's events come here first and reach n8n only through this app (Plan Eksekusi
