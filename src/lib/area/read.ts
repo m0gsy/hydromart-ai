@@ -117,10 +117,13 @@ async function whereOf(db: Db, f: RowFilter) {
 
 const ORDER = [{ businesses: 'desc' }, { code: 'asc' }, { category: 'asc' }] as const;
 
+/** Rows returned when a caller names no `limit`; a dataset can hold 300,000. Pass a larger `limit` on purpose to read more (AREA-5). */
+export const DEFAULT_ROW_LIMIT = 5000;
+
 export async function getMarketRows(db: Db, f: RowFilter & { limit?: number }): Promise<MarketRowOut[]> {
   const where = await whereOf(db, f);
   if (!where) return [];
-  const rows = await db.marketRow.findMany({ where, orderBy: [...ORDER], take: f.limit });
+  const rows = await db.marketRow.findMany({ where, orderBy: [...ORDER], take: f.limit ?? DEFAULT_ROW_LIMIT });
   return rows.map(rowOut);
 }
 
