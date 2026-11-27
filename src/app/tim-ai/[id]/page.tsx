@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { DenseTable } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
+import { Link } from '@/components/ui';
 import { flagLinks, mayViewFlags } from '@/lib/agents/finance/view';
 import { RULE } from '@/lib/agents/labels';
 import { machineConfigured } from '@/lib/agents/machine';
@@ -71,6 +72,16 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
       </div>
       <p className="mt-2 text-text-2">Atasan: {row.bossRole}{row.lock ? `. Dihentikan oleh peran ${row.lock.lockedByRole}.` : ''}</p>
       <Result e={one(q.e)} ok={one(q.ok)} />
+      {id === 'konten' ? (
+        <p className="mt-4 flex flex-wrap gap-6">
+          <Link variant="action" arrow href="/konten">
+            Kalender konten
+          </Link>
+          <Link variant="action" arrow href="/klaim">
+            Registri klaim
+          </Link>
+        </p>
+      ) : null}
 
       {row.built ? (
         <>

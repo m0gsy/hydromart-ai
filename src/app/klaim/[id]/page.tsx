@@ -1,0 +1,136 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+
+import { DenseTable } from '@/components/cards';
+import { Link } from '@/components/ui';
+import { CATEGORY_LABEL, CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, SOURCE_LABEL, STATUS_LABEL } from '@/lib/claims/labels';
+import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { prisma } from '@/lib/db';
+import { longDate, wibClock, wibDate } from '@/lib/read/format';
+
+import { Act, Area, one, shortId, Submit } from '../../calon-mitra/ui';
+import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
+import { approveClaimAction, submitClaimAction, updateClaimAction, withdrawClaimAction } from '../actions';
+import { ClaimFields, Notice, StatusChip } from '../ui';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Klaim' };
+
+const H2 = 'type-h2 mt-8 border-t border-ink pt-4';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** AI-30: one claim with its history; a draft is edited here, an approved claim never. */
+export default async function KlaimDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  const { id } = await params;
+  const q = (await searchParams) ?? {};
+  const { session, access } = await openTeam(`/klaim/${UUID.test(id) ? id : ''}`);
+  const stop = gate(access);
+  if (stop || access.kind !== 'ok') {
+    return (
+      <TimFrame section="Klaim">
+        <div className="mt-4">{stop}</div>
+      </TimFrame>
+    );
+  }
+  if (!UUID.test(id)) notFound();
+  const claim = await prisma.claim.findUnique({ where: { id }, include: { events: { orderBy: { at: 'asc' } } } });
+  if (!claim) notFound();
+  const own = claim.createdBy === session.sub;
+  return (
+    <TimFrame section="Klaim">
+      <h1 className="type-display mt-4">Klaim</h1>
+      <p className="mt-2 max-w-3xl">{claim.text}</p>
+      <div className="mt-2">
+        <StatusChip status={claim.status} text={STATUS_LABEL[claim.status] ?? claim.status} />
+      </div>
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={CLAIM_ERROR} done={CLAIM_DONE} />
+      <dl className="mt-4 grid max-w-3xl grid-cols-[auto_1fr] gap-x-6 gap-y-1">
+        <dt className="text-text-2">Kategori</dt>
+        <dd>{CATEGORY_LABEL[claim.category] ?? claim.category}</dd>
+        <dt className="text-text-2">Sumber</dt>
+        <dd>
+          {SOURCE_LABEL[claim.sourceKind] ?? claim.sourceKind}: {claim.sourceRef}
+        </dd>
+        {claim.sourceSha256 ? (
+          <>
+            <dt className="text-text-2">Hash dokumen</dt>
+            <dd className="break-all">{claim.sourceSha256}</dd>
+          </>
+        ) : null}
+        <dt className="text-text-2">Berlaku</dt>
+        <dd>
+          {longDate(claim.validFrom)}
+          {claim.validTo ? ` sampai ${longDate(claim.validTo)}` : ', tanpa batas akhir'}
+        </dd>
+        <dt className="text-text-2">Ditulis oleh</dt>
+        <dd>{own ? 'Anda' : shortId(claim.createdBy)}</dd>
+        {claim.withdrawReason ? (
+          <>
+            <dt className="text-text-2">Alasan ditarik</dt>
+            <dd>{claim.withdrawReason}</dd>
+          </>
+        ) : null}
+      </dl>
+
+      {claim.status === 'DRAFT' ? (
+        <>
+          <h2 className={H2}>Draf</h2>
+          {mayWriteClaim(access) ? (
+            <>
+              <Act action={updateClaimAction} hidden={{ id }}>
+                <ClaimFields v={claim} />
+                <Submit tone="secondary">Simpan</Submit>
+              </Act>
+              <p className="mt-4 text-text-2">{claim.submittedAt ? `Diajukan ${longDate(wibDate(claim.submittedAt))}, menunggu persetujuan di inbox.` : 'Belum diajukan: klaim baru masuk inbox setelah Anda mengajukannya.'}</p>
+              {claim.submittedAt ? null : (
+                <Act action={submitClaimAction} hidden={{ id }}>
+                  <Submit>Ajukan</Submit>
+                </Act>
+              )}
+            </>
+          ) : null}
+          {mayDecideClaim(access) && claim.submittedAt ? (
+            own ? (
+              <p className="mt-4">Anda penulis klaim ini, jadi orang lain yang menyetujuinya.</p>
+            ) : (
+              <Act action={approveClaimAction} hidden={{ id }}>
+                <p className="text-text-2">Buka sumbernya dan cocokkan isinya sebelum menyetujui. Setelah disetujui, teks klaim terkunci.</p>
+                <Submit>Setujui</Submit>
+              </Act>
+            )
+          ) : null}
+        </>
+      ) : null}
+
+      {claim.status === 'APPROVED' && mayDecideClaim(access) ? (
+        <>
+          <h2 className={H2}>Tarik klaim</h2>
+          <p className="mt-2 text-text-2">Naskah yang mengutip klaim ini tidak bisa disetujui lagi. Klaim yang perlu diperbaiki ditulis ulang sebagai klaim baru.</p>
+          <Act action={withdrawClaimAction} hidden={{ id }}>
+            <Area label="Alasan menarik" name="alasan" required maxLength={300} />
+            <Submit tone="secondary">Tarik klaim</Submit>
+          </Act>
+        </>
+      ) : null}
+
+      <h2 className={H2}>Riwayat</h2>
+      <DenseTable
+        columns={[
+          { key: 'at', label: 'Waktu' },
+          { key: 'kind', label: 'Peristiwa' },
+          { key: 'by', label: 'Oleh' },
+          { key: 'note', label: 'Catatan' },
+        ]}
+        rows={claim.events.map((e) => ({
+          id: e.id,
+          cells: { at: `${longDate(wibDate(e.at))} ${wibClock(e.at)}`, kind: EVENT_LABEL[e.kind] ?? e.kind, by: e.by === session.sub ? 'Anda' : shortId(e.by), note: e.note ?? '' },
+        }))}
+      />
+      <div className="mt-6">
+        <Link variant="action" href="/klaim">
+          Kembali ke registri
+        </Link>
+      </div>
+    </TimFrame>
+  );
+}

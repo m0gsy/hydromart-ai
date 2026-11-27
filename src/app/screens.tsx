@@ -22,6 +22,8 @@ export const NAV: NavItem[] = [
   { label: 'Asisten', href: '/asisten' },
   { label: 'Data pasar', href: '/data-pasar' },
   { label: 'Wilayah', href: '/wilayah' },
+  { label: 'Klaim', href: '/klaim' },
+  { label: 'Konten', href: '/konten' },
 ];
 
 /** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */

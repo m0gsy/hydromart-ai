@@ -120,6 +120,31 @@ writes at most one history row a day and never edits the record. Abuse: honeypot
   once per level. Staff are told by hydromart's `notifications/external/ai-lead-notice`.
 - Nothing under `src/lib/leads` or `src/app/daftar-mitra` may reach an LLM (isolation test).
 
+## Klaim dan konten (AI-30)
+
+`/klaim` is the registry of what the brand may say (a sentence, its source, its validity days) and
+`/konten` the content calendar of the next four weeks. Brand data, so no legal-entity isolation:
+read needs `aiTeamRead`; Marketing or `aiTeamManage` writes; approving and withdrawing need
+`aiTeamManage`. Nothing here publishes: "Tandai sudah tayang" only records a post a person made by
+hand on the channel, and no social API or key exists.
+
+- A claim is approved by a second person, then locked (text, source, start day); a correction is a new
+  claim. Money figures come from the prospectus or from a claim that starts "Asumsi HQ: ".
+- A post cites approved claims valid on its day, and every number in it must stand in a cited claim
+  (`src/lib/content/rules.ts`): checked on submit, again on approve, and by the database trigger
+  `content_cites_approved`. Banned: promises, testimonials, the wrong audience wording. No image
+  field: the visual brief always ends with "tanpa orang, depot, atau testimoni buatan AI".
+- The Konten agent (`src/lib/content/plan.ts`) drafts on n8n `ai-content-plan`, Monday 07.15 WIB
+  (`POST /api/internal/n8n/ai-content-plan`). Without a key it fills fixed templates with the
+  claim sentences verbatim; with a key (`LLM_ROUTES` purpose `agent:konten`) the model only words the
+  text around `<<A>>` markers and never writes a digit, any slip falls back to the template. The
+  agent never submits: a person reads and presses Ajukan, a second person approves in `/inbox`.
+- The only env read besides the usual ones is `LEAD_FORM_LEGAL_ENTITY_ID` (through
+  `src/lib/leads/config.ts`): the call to action names `/daftar-mitra` only while the form is open,
+  and the LLM answer trail is written under that entity.
+- Nothing under `src/lib/claims`, `src/lib/content`, `src/app/klaim` or `src/app/konten` may import
+  `src/lib/crm`, and the only LLM door is `askLlm` (isolation test).
+
 ## Events and n8n (AI-5)
 
 hydromart-digital's events come here first and reach n8n only through this app (Plan Eksekusi
