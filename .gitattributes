@@ -2,3 +2,5 @@
 *.png binary
 *.ico binary
 *.woff2 binary
+# AREA-T golden files are the tool output byte for byte (RFC 4180 CRLF rows): never normalise them.
+scripts/area/fixtures/golden/*.csv -text
