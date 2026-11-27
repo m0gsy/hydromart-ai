@@ -23,7 +23,7 @@ export async function createClaimAction(form: FormData) {
 }
 export async function updateClaimAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/klaim', false, (_who, a) => updateClaim(prisma, a, id, input(form)));
+  await act(pathOf(id), '/klaim', false, (who, a) => updateClaim(prisma, who, a, id, input(form)));
 }
 export async function submitClaimAction(form: FormData) {
   const id = text(form, 'id');
@@ -31,7 +31,7 @@ export async function submitClaimAction(form: FormData) {
 }
 export async function approveClaimAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/klaim', false, (who, a) => approveClaim(prisma, who, a, id));
+  await act(pathOf(id), '/klaim', false, (who, a) => approveClaim(prisma, who, a, id, text(form, 'v')));
 }
 export async function withdrawClaimAction(form: FormData) {
   const id = text(form, 'id');

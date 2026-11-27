@@ -1,6 +1,8 @@
 // AI-30: the content rules in one place, used by the claims registry, the drafts, the Konten agent and the
 // approval inbox. Pure: no database. The repo gate forbids spelling the wording of the wrong audience term, so
 // the house rules come from agents/text.ts and the banned list below holds nothing the gate forbids.
+import { createHash } from 'node:crypto';
+
 import { breaksHouseRules } from '@/lib/agents/text';
 
 /** Promises and testimonials no text of ours may carry. Whole phrases, any case; no testimonial text is ever produced or stored. */
@@ -19,9 +21,11 @@ const BANNED_PHRASES = [
   'kata pelanggan',
   'kata mitra',
 ];
-const BANNED = new RegExp(`\\b(?:${BANNED_PHRASES.join('|')})`, 'i');
+// Any run of whitespace stands for the space between the words of a phrase, and the text is read in NFKC first
+// (a no-break space, a full-width letter or a ligature does not hide a phrase).
+const BANNED = new RegExp(`\\b(?:${BANNED_PHRASES.map((p) => p.replace(/ /g, '\\s+')).join('|')})`, 'i');
 
-export const hasBannedPhrase = (text: string): boolean => BANNED.test(text);
+export const hasBannedPhrase = (text: string): boolean => BANNED.test(text.normalize('NFKC'));
 /** The house rules (wording, long dash, emoji) and the banned phrases together. */
 export const breaksContentRules = (text: string): boolean => breaksHouseRules(text) || hasBannedPhrase(text);
 
@@ -58,7 +62,10 @@ export function numbersFromClaims(text: string, cited: readonly Pick<CitedClaim,
 }
 
 export type ContentChecks = { claims: boolean; wording: boolean; numbers: boolean };
-export type ContentCheckInput = { title: string; body: string; scheduledOn: string; topic: string };
+export type ContentCheckInput = { title: string; body: string; scheduledOn: string; topic: string; visualBrief?: string | null };
+
+/** The brief without its fixed last line (which names the testimonials it bans), as the words to check. */
+const briefWords = (brief: string | null | undefined): string => (brief ?? '').replace(NO_AI_PEOPLE, '');
 
 /**
  * The three automatic checks of a post, recomputed whenever they are needed (on submit, on approve,
@@ -67,7 +74,7 @@ export type ContentCheckInput = { title: string; body: string; scheduledOn: stri
  * may cite nothing; any other needs at least one claim.
  */
 export function contentChecks(item: ContentCheckInput, cited: readonly CitedClaim[]): ContentChecks {
-  const text = `${item.title}\n${item.body}`;
+  const text = `${item.title}\n${item.body}\n${briefWords(item.visualBrief)}`;
   const newsWithoutNumber = item.topic === 'KABAR_HYDROMART' && !/\p{N}/u.test(text);
   return {
     claims: cited.every((c) => validOn(c, item.scheduledOn)) && (cited.length > 0 || newsWithoutNumber),
@@ -75,6 +82,13 @@ export function contentChecks(item: ContentCheckInput, cited: readonly CitedClai
     numbers: numbersFromClaims(text, cited),
   };
 }
+
+/** What the approver saw: the post and the state of the claims it cites. Approval is refused when it changed since. */
+export const contentVersion = (item: ContentCheckInput & { channel: string; status: string; submittedAt: Date | null }, cited: readonly CitedClaim[]): string =>
+  createHash('sha256')
+    .update(JSON.stringify([item.title, item.body, item.visualBrief ?? '', item.scheduledOn, item.channel, item.topic, item.status, item.submittedAt?.toISOString() ?? null, cited.map((c) => [c.id, c.status, c.validFrom, c.validTo]).sort()]))
+    .digest('hex')
+    .slice(0, 16);
 
 export const checksPass = (c: ContentChecks): boolean => c.claims && c.wording && c.numbers;
 

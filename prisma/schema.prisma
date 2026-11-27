@@ -982,6 +982,8 @@ model Claim {
   validTo        String?         @map("valid_to") @db.Char(10)
   submittedAt    DateTime?       @map("submitted_at") @db.Timestamptz(3)
   createdBy      String          @map("created_by") @db.Uuid
+  /// The last person who wrote it (the approver is never them nor the creator).
+  lastEditedBy   String?         @map("last_edited_by") @db.Uuid
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   approvedBy     String?         @map("approved_by") @db.Uuid
   approvedAt     DateTime?       @map("approved_at") @db.Timestamptz(3)
@@ -1029,6 +1031,9 @@ model ContentItem {
   createdBy   String?        @map("created_by") @db.Uuid
   createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   submittedAt DateTime?      @map("submitted_at") @db.Timestamptz(3)
+  /// Who pressed Ajukan, and who last edited it (an agent draft included): neither may approve it.
+  submittedBy  String?       @map("submitted_by") @db.Uuid
+  lastEditedBy String?       @map("last_edited_by") @db.Uuid
   decidedBy   String?        @map("decided_by") @db.Uuid
   decidedAt   DateTime?      @map("decided_at") @db.Timestamptz(3)
   rejectNote  String?        @map("reject_note")

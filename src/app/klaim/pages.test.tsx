@@ -136,7 +136,8 @@ describe('/klaim', () => {
   });
 
   it('shows the result code of an action as its fixed text only', async () => {
-    expect(await show(KlaimPage({ searchParams: q({ e: 'SAME_PERSON' }) }))).toContain('Klaim disetujui orang lain, bukan penulisnya.');
+    expect(await show(KlaimPage({ searchParams: q({ e: 'SAME_PERSON' }) }))).toContain('Klaim disetujui orang lain, bukan penulis atau penyunting terakhirnya.');
+    expect(await show(KlaimPage({ searchParams: q({ e: 'STALE' }) }))).toContain('Klaim berubah sejak Anda membukanya.');
     expect(await show(KlaimPage({ searchParams: q({ e: '<script>' }) }))).not.toContain('<script>');
   });
 });
@@ -162,6 +163,7 @@ describe('/klaim/baru and /klaim/[id]', () => {
     access.mockResolvedValue(DIREKSI);
     db.claim.findUnique.mockResolvedValue(claim({ submittedAt: new Date('2026-12-01T01:00:00Z') }));
     expect(await show(KlaimDetailPage({ params: params(CID), searchParams: q() }))).toContain('Setujui');
+    expect(document.querySelector('input[name="v"]')?.getAttribute('value')).toMatch(/^[0-9a-f]{16}$/);
     db.claim.findUnique.mockResolvedValue(claim({ createdBy: ME, submittedAt: new Date('2026-12-01T01:00:00Z') }));
     const own = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
     expect(own).not.toContain('Setujui');
@@ -196,6 +198,17 @@ describe('/konten', () => {
     expect(text).toContain('Tambah naskah');
     expect(text).toContain('Tayang sesudah disetujui.');
     expect(await axe.run(document.body, AXE).then((r) => r.violations.map((v) => v.id))).toEqual([]);
+  });
+
+  it('says the model cannot be used while there is a key but no legal entity for the answer trail', async () => {
+    keyReady.mockResolvedValue(true);
+    const saved = process.env.LEAD_FORM_LEGAL_ENTITY_ID;
+    delete process.env.LEAD_FORM_LEGAL_ENTITY_ID;
+    expect(await show(KontenPage({ searchParams: q() }))).toContain('Agen memakai templat: badan hukum untuk jejak jawaban AI belum diatur.');
+    process.env.LEAD_FORM_LEGAL_ENTITY_ID = '00000000-0000-4000-8000-000000000080';
+    expect(await show(KontenPage({ searchParams: q() }))).not.toContain('badan hukum untuk jejak jawaban AI');
+    if (saved === undefined) delete process.env.LEAD_FORM_LEGAL_ENTITY_ID;
+    else process.env.LEAD_FORM_LEGAL_ENTITY_ID = saved;
   });
 
   it('says the agent runs on templates while no key is set, and stops saying it once there is one', async () => {
@@ -241,6 +254,7 @@ describe('/konten/baru and /konten/[id]', () => {
     const ok = await show(KontenDetailPage({ params: params(PID), searchParams: q() }));
     expect(ok).toContain('Setujui');
     expect(ok).toContain('Tolak');
+    expect(document.querySelector('input[name="v"]')?.getAttribute('value')).toMatch(/^[0-9a-f]{16}$/);
     db.contentItem.findUnique.mockResolvedValue(post({ status: 'PENDING', submittedAt: new Date('2026-12-01T01:00:00Z'), claims: [{ claim: claim({ status: 'WITHDRAWN' }) }] }));
     const blocked = await show(KontenDetailPage({ params: params(PID), searchParams: q() }));
     expect(blocked).not.toContain('Setujui');

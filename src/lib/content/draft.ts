@@ -46,13 +46,18 @@ export function templateDraft(topic: string, claims: readonly DraftClaim[], form
 export const SYSTEM = [
   'Kamu menulis satu posting media sosial untuk Hydromart, bisnis air minum isi ulang.',
   'Aturan: pakai kata "calon mitra" untuk calon pemilik depot; tanpa emoji; tanpa tanda pisah panjang.',
-  'Jangan menulis angka apa pun, dalam bentuk apa pun. Jangan menambah fakta di luar klaim yang diberikan.',
+  'Jangan menulis angka apa pun, dalam bentuk apa pun (juga tidak dengan kata seperti "dua", "puluhan", "persen", "ribu"). Jangan menambah fakta di luar klaim yang diberikan.',
   'Jangan menjanjikan hasil atau keuntungan, jangan menulis testimoni atau kutipan pelanggan atau mitra.',
   'Setiap klaim diberi penanda seperti <<A>>. Tulis setiap penanda tepat satu kali di tempat klaim itu paling pas; aplikasi mengganti penanda dengan kalimat klaimnya.',
   'Jawab hanya dengan isi posting, tanpa judul, tanpa penjelasan.',
 ].join('\n');
 
-export type LlmReason = LlmFailure | 'MARKER' | 'WORDING' | 'NUMBER' | 'LENGTH';
+export type LlmReason = LlmFailure | 'MARKER' | 'WORDING' | 'NUMBER' | 'NUMBER_WORD' | 'LENGTH';
+
+/** Numbers written in words (and the words that make a figure: percent, double, ...): the model may not write them either. */
+const NUMBER_WORDS =
+  /\b(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|belas|puluh|ratus|seratus|ribu|seribu|juta|miliar|triliun|setengah|separuh|persen|kali\s+lipat|dua\s+kali|ganda|berlipat)(?:an)?\b/i;
+export const hasNumberWord = (text: string): boolean => NUMBER_WORDS.test(text.normalize('NFKC'));
 export type LlmDraft = { ok: true; draft: Drafted; costMicroIdr: bigint } | { ok: false; reason: LlmReason; costMicroIdr: bigint };
 
 /** The actor of the answer trail: the schedule, not a person. */
@@ -63,7 +68,8 @@ export function fillMarkers(text: string, claims: readonly DraftClaim[]): string
   const found = text.match(/<<[A-Z]>>/g) ?? [];
   const wanted = claims.map((_, i) => `<<${MARKERS[i]}>>`);
   if (found.length !== wanted.length || !wanted.every((m) => found.filter((f) => f === m).length === 1)) return null;
-  return wanted.reduce((out, m, i) => out.replace(m, claims[i]!.text), text.trim());
+  // One pass with a replacer: a claim containing a dollar-ampersand or a marker is inserted as plain text and never read again.
+  return text.trim().replace(/<<([A-Z])>>/g, (_m, letter: string) => claims[MARKERS.indexOf(letter)]!.text);
 }
 
 export async function llmDraft(
@@ -85,6 +91,8 @@ export async function llmDraft(
   const costMicroIdr = result.costMicroIdr ?? 0n;
   if (!result.ok) return { ok: false, reason: result.reason, costMicroIdr };
   if (breaksContentRules(result.text)) return { ok: false, reason: 'WORDING', costMicroIdr };
+  // What the model wrote itself, before the claims go in: claim sentences inserted verbatim may hold number words.
+  if (hasNumberWord(result.text)) return { ok: false, reason: 'NUMBER_WORD', costMicroIdr };
   const filled = fillMarkers(result.text, req.claims);
   if (filled === null) return { ok: false, reason: 'MARKER', costMicroIdr };
   const body = `${filled} ${ctaLine(req.formOpen)}`;

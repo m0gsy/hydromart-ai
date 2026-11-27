@@ -8,7 +8,7 @@ import type { TeamAccess } from '@/lib/agents/rules';
 import { logWork } from '@/lib/agents/spend';
 
 import type { ClaimDone, ClaimError } from './labels';
-import { claimProblem, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { claimProblem, claimVersion, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
 
 export type ClaimResult = { ok: true; done: ClaimDone; id: string } | { ok: false; error: ClaimError };
 const fail = (error: ClaimError): ClaimResult => ({ ok: false, error });
@@ -31,7 +31,7 @@ export async function createClaim(db: PrismaClient, who: Who, access: TeamAccess
   const problem = claimProblem(input);
   if (problem) return fail(problem);
   const claim = await db.$transaction(async (tx) => {
-    const row = await tx.claim.create({ data: { ...data(input), createdBy: who.sub } });
+    const row = await tx.claim.create({ data: { ...data(input), createdBy: who.sub, lastEditedBy: who.sub } });
     await tx.claimEvent.create({ data: { claimId: row.id, kind: 'CREATED', by: who.sub } });
     return row;
   });
@@ -39,12 +39,12 @@ export async function createClaim(db: PrismaClient, who: Who, access: TeamAccess
 }
 
 /** A draft is edited in place, by anyone who may write claims; an approved or withdrawn claim never. */
-export async function updateClaim(db: PrismaClient, access: TeamAccess, id: string, input: ClaimInput): Promise<ClaimResult> {
+export async function updateClaim(db: PrismaClient, who: Who, access: TeamAccess, id: string, input: ClaimInput): Promise<ClaimResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   const problem = claimProblem(input);
   if (problem) return fail(problem);
   if (!UUID.test(id)) return fail('NO_CLAIM');
-  const { count } = await db.claim.updateMany({ where: { id, status: 'DRAFT' }, data: { ...data(input), submittedAt: null } });
+  const { count } = await db.claim.updateMany({ where: { id, status: 'DRAFT' }, data: { ...data(input), submittedAt: null, lastEditedBy: who.sub } });
   return count === 1 ? { ok: true, done: 'SAVED', id } : fail('WRONG_STATE');
 }
 
@@ -61,15 +61,16 @@ export async function submitClaim(db: PrismaClient, who: Who, access: TeamAccess
 }
 
 /** Approving locks the row, so two approvers (or an approver and a withdrawal) cannot both act. */
-export async function approveClaim(db: PrismaClient, who: Who, access: TeamAccess, id: string, now: Date = new Date()): Promise<ClaimResult> {
+export async function approveClaim(db: PrismaClient, who: Who, access: TeamAccess, id: string, version: string, now: Date = new Date()): Promise<ClaimResult> {
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_CLAIM');
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM claims WHERE id = ${id}::uuid FOR UPDATE`;
     const claim = await tx.claim.findUnique({ where: { id } });
     if (!claim) return fail('NO_CLAIM');
-    if (claim.status !== 'DRAFT') return fail('WRONG_STATE');
-    if (claim.createdBy === who.sub) return fail('SAME_PERSON');
+    if (claim.status !== 'DRAFT' || claim.submittedAt === null) return fail('WRONG_STATE');
+    if (claimVersion(claim) !== version) return fail('STALE');
+    if (claim.createdBy === who.sub || claim.lastEditedBy === who.sub) return fail('SAME_PERSON');
     // The text is checked again: the registry's rules may have grown since it was written.
     const problem = claimProblem({ ...claim, sourceKind: claim.sourceKind, category: claim.category });
     if (problem) return fail(problem);
@@ -93,6 +94,11 @@ export async function withdrawClaim(db: PrismaClient, who: Who, access: TeamAcce
     if (claim.status !== 'APPROVED') return fail('WRONG_STATE');
     await tx.claim.update({ where: { id }, data: { status: 'WITHDRAWN', withdrawnBy: who.sub, withdrawnAt: now, withdrawReason: reason } });
     await tx.claimEvent.create({ data: { claimId: id, kind: 'WITHDRAWN', by: who.sub, note: reason } });
+    // A post that cites it and was approved (not yet live) goes back to REJECTED: it needs a fresh approval without it.
+    await tx.contentItem.updateMany({
+      where: { status: 'APPROVED', claims: { some: { claimId: id } } },
+      data: { status: 'REJECTED', decidedBy: who.sub, decidedAt: now, rejectNote: `Klaim yang dikutip ditarik: ${id.slice(0, 8)}` },
+    });
     await logWork(tx, { agentId: AGENT, kind: 'CLAIM_WITHDRAWN', summary: `claim=${id}`, outcome: 'DONE', at: now });
     return { ok: true, done: 'WITHDRAWN', id } as const;
   });

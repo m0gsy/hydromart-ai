@@ -22,6 +22,10 @@ describe('the banned wording', () => {
     expect(breaksContentRules('Air segar \u{1F4A7}')).toBe(true);
   });
 
+  it.each(['pasti  untung', 'pasti\nuntung', 'pasti\u00a0untung', 'pasti \u00a0\t untung', 'PASTI\r\n  UNTUNG', 'balik\u00a0modal   pasti', 'ｐａｓｔｉ untung'])('refuses the phrase across any whitespace and after NFKC: %j', (text) => {
+    expect(breaksContentRules(`Bergabunglah, ${text} untuk semua.`)).toBe(true);
+  });
+
   it('keeps the file itself clean for the repository gate', () => {
     expect(scan('content/rules.ts', ['pasti untung', 'calon mitra'].join(' '))).toEqual([]);
   });
@@ -94,6 +98,14 @@ describe('contentChecks', () => {
     expect(contentChecks({ ...item, topic: 'KABAR_HYDROMART', body: 'Depot baru dibuka.' }, []).claims).toBe(true);
     expect(contentChecks({ ...item, topic: 'KABAR_HYDROMART', body: 'Depot ke-5 dibuka.' }, []).claims).toBe(false);
     expect(contentChecks({ ...item, topic: 'EDUKASI_AIR', body: 'Air itu penting.' }, []).claims).toBe(false);
+  });
+
+  it('reads the visual brief as words too, without the fixed line that names the testimonials it bans', () => {
+    const rule = ' ' + NO_AI_PEOPLE;
+    expect(contentChecks({ ...item, visualBrief: 'Foto depot.' + rule }, [claim()])).toEqual({ claims: true, wording: true, numbers: true });
+    expect(contentChecks({ ...item, visualBrief: 'Foto, pasti  untung.' + rule }, [claim()]).wording).toBe(false);
+    expect(contentChecks({ ...item, visualBrief: 'Foto 99 galon.' + rule }, [claim()]).numbers).toBe(false);
+    expect(contentChecks({ ...item, visualBrief: 'Foto 07.00.' + rule }, [claim()]).numbers).toBe(true);
   });
 
   it('fails the wording and the number checks on their own', () => {

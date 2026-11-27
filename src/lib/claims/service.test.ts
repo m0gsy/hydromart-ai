@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { CLAIM_DONE, CLAIM_ERROR } from './labels';
-import { claimProblem, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { claimProblem, claimVersion, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
 import { approveClaim, createClaim, submitClaim, updateClaim, withdrawClaim } from './service';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -47,11 +47,12 @@ function fakeDb(start: Row[] = []) {
         return { count: 1 };
       }),
     },
+    contentItem: { updateMany: vi.fn(async () => ({ count: 1 })) },
     claimEvent: { create: vi.fn(async ({ data }: { data: Row }) => events.push(data)) },
     agentWorkLog: { create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
   };
   const db = { ...tx, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) };
-  return { db: db as never, rows, events, logs, queryRaw };
+  return { db: db as never, rows, events, logs, queryRaw, posts: tx.contentItem.updateMany };
 }
 const draft = (over: Row = {}): Row => ({ id: ID(5), ...ok(), createdBy: WRITER.sub, status: 'DRAFT', submittedAt: null, ...over });
 
@@ -61,6 +62,7 @@ describe('claimProblem', () => {
     expect(claimProblem(ok({ text: 'abc' }))).toBe('BAD_TEXT');
     expect(claimProblem(ok({ text: 'x'.repeat(281) }))).toBe('BAD_TEXT');
     expect(claimProblem(ok({ text: 'Pasti untung sejak bulan pertama.' }))).toBe('BAD_TEXT');
+    for (const spaced of ['Pasti  untung', 'Pasti\nuntung', 'Pasti\u00a0untung', 'Pasti\t \u00a0untung']) expect(claimProblem(ok({ text: spaced + ' kok.' })), spaced).toBe('BAD_TEXT');
     expect(claimProblem(ok({ category: 'LAIN' }))).toBe('BAD_CATEGORY');
     expect(claimProblem(ok({ sourceRef: '' }))).toBe('BAD_SOURCE');
     expect(claimProblem(ok({ sourceSha256: 'xyz' }))).toBe('BAD_SOURCE');
@@ -100,10 +102,10 @@ describe('the claim service', () => {
 
   it('edits a draft in place and refuses an approved claim', async () => {
     const { db, rows } = fakeDb([draft(), draft({ id: ID(6), status: 'APPROVED' })]);
-    expect(await updateClaim(db, marketing, ID(5), ok({ text: 'Teks baru yang sah.' }))).toMatchObject({ ok: true, done: 'SAVED' });
-    expect(rows.get(ID(5))!.text).toBe('Teks baru yang sah.');
-    expect(await updateClaim(db, marketing, ID(6), ok())).toEqual({ ok: false, error: 'WRONG_STATE' });
-    expect(await updateClaim(db, marketing, 'nope', ok())).toEqual({ ok: false, error: 'NO_CLAIM' });
+    expect(await updateClaim(db, BOSS, marketing, ID(5), ok({ text: 'Teks baru yang sah.' }))).toMatchObject({ ok: true, done: 'SAVED' });
+    expect(rows.get(ID(5))).toMatchObject({ text: 'Teks baru yang sah.', lastEditedBy: BOSS.sub });
+    expect(await updateClaim(db, WRITER, marketing, ID(6), ok())).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await updateClaim(db, WRITER, marketing, 'nope', ok())).toEqual({ ok: false, error: 'NO_CLAIM' });
   });
 
   it('submits once', async () => {
@@ -113,16 +115,36 @@ describe('the claim service', () => {
     expect(events.filter((e) => e.kind === 'SUBMITTED')).toHaveLength(1);
   });
 
-  it('is approved by a second person: not the writer, not a role without aiTeamManage', async () => {
-    const { db, rows, events, logs, queryRaw } = fakeDb([draft()]);
-    expect(await approveClaim(db, WRITER, direksi, ID(5))).toEqual({ ok: false, error: 'SAME_PERSON' });
-    expect(await approveClaim(db, BOSS, marketing, ID(5))).toEqual({ ok: false, error: 'NOT_ALLOWED' });
-    expect(await approveClaim(db, BOSS, direksi, ID(5), new Date('2026-12-02T00:00:00Z'))).toMatchObject({ ok: true, done: 'APPROVED' });
+  const submitted = (over: Row = {}) => draft({ submittedAt: new Date('2026-12-01T01:00:00Z'), ...over });
+  const v = (rows: Map<string, Row>, id = ID(5)) => claimVersion(rows.get(id) as never);
+
+  it('is approved by a second person: not the writer, not the last editor, not a role without aiTeamManage', async () => {
+    const { db, rows, events, logs, queryRaw } = fakeDb([submitted()]);
+    expect(await approveClaim(db, WRITER, direksi, ID(5), v(rows))).toEqual({ ok: false, error: 'SAME_PERSON' });
+    expect(await approveClaim(db, BOSS, marketing, ID(5), v(rows))).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    rows.get(ID(5))!.lastEditedBy = BOSS.sub;
+    expect(await approveClaim(db, BOSS, direksi, ID(5), v(rows))).toEqual({ ok: false, error: 'SAME_PERSON' });
+    rows.get(ID(5))!.lastEditedBy = WRITER.sub;
+    expect(await approveClaim(db, BOSS, direksi, ID(5), v(rows), new Date('2026-12-02T00:00:00Z'))).toMatchObject({ ok: true, done: 'APPROVED' });
     expect(rows.get(ID(5))).toMatchObject({ status: 'APPROVED', approvedBy: BOSS.sub });
     expect(events.map((e) => e.kind)).toEqual(['APPROVED']);
     expect(logs).toEqual([expect.objectContaining({ agentId: 'konten', kind: 'CLAIM_APPROVED', summary: `claim=${ID(5)}` })]);
     expect(queryRaw).toHaveBeenCalled(); // the row lock
-    expect(await approveClaim(db, BOSS, direksi, ID(5))).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await approveClaim(db, BOSS, direksi, ID(5), v(rows))).toEqual({ ok: false, error: 'WRONG_STATE' });
+  });
+
+  it('refuses a draft nobody submitted', async () => {
+    const { db, rows } = fakeDb([draft()]);
+    expect(await approveClaim(db, BOSS, direksi, ID(5), v(rows))).toEqual({ ok: false, error: 'WRONG_STATE' });
+  });
+
+  it('refuses the approval of a claim that changed after the approver opened it', async () => {
+    const { db, rows } = fakeDb([submitted()]);
+    const seen = v(rows);
+    rows.get(ID(5))!.text = 'Teks yang sudah diubah orang lain.';
+    expect(await approveClaim(db, BOSS, direksi, ID(5), seen)).toEqual({ ok: false, error: 'STALE' });
+    expect(await approveClaim(db, BOSS, direksi, ID(5), '')).toEqual({ ok: false, error: 'STALE' });
+    expect(await approveClaim(db, BOSS, direksi, ID(5), v(rows))).toMatchObject({ ok: true });
   });
 
   it('withdraws an approved claim with a reason, and nothing else', async () => {
@@ -134,5 +156,14 @@ describe('the claim service', () => {
     expect(await withdrawClaim(db, BOSS, direksi, ID(5), 'Harga berubah')).toMatchObject({ ok: true, done: 'WITHDRAWN' });
     expect(rows.get(ID(5))).toMatchObject({ status: 'WITHDRAWN', withdrawReason: 'Harga berubah' });
     expect(events).toEqual([expect.objectContaining({ kind: 'WITHDRAWN', note: 'Harga berubah' })]);
+  });
+
+  it('sends every approved, not yet live post that cites the claim back to REJECTED, in the same transaction', async () => {
+    const { db, posts } = fakeDb([draft({ status: 'APPROVED', approvedBy: BOSS.sub })]);
+    await withdrawClaim(db, BOSS, direksi, ID(5), 'Harga berubah', new Date('2026-12-02T00:00:00Z'));
+    expect(posts).toHaveBeenCalledWith({
+      where: { status: 'APPROVED', claims: { some: { claimId: ID(5) } } },
+      data: { status: 'REJECTED', decidedBy: BOSS.sub, decidedAt: new Date('2026-12-02T00:00:00Z'), rejectNote: 'Klaim yang dikutip ditarik: ' + ID(5).slice(0, 8) },
+    });
   });
 });

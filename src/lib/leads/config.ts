@@ -12,6 +12,12 @@ export type LeadFormConfig = { legalEntityId: string; secret: string; waNumber: 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECRET = /^[!-~]{32,200}$/;
 
+/** The franchisor legal entity id alone (AI-30 files the Konten answer trail under it), whether or not the form is open. */
+export function leadFormEntityId(env: Record<string, string | undefined> = process.env): string | null {
+  const entity = env.LEAD_FORM_LEGAL_ENTITY_ID?.trim() ?? '';
+  return UUID.test(entity) ? entity.toLowerCase() : null;
+}
+
 export function leadFormConfig(env: Record<string, string | undefined> = process.env): LeadFormConfig | null {
   const entity = env.LEAD_FORM_LEGAL_ENTITY_ID?.trim() ?? '';
   const secret = env.LEAD_FORM_SECRET ?? '';

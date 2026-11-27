@@ -6,6 +6,7 @@ import { keyReady } from '@/lib/agents/registry';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
+import { leadFormEntityId } from '@/lib/leads/config';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
 
 import { one, Pick } from '../calon-mitra/ui';
@@ -50,6 +51,11 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
           <Note title="Naskah dari agen memakai templat">Naskah dari agen memakai templat sampai HQ memasukkan kunci LLM. Semua aturan klaim tetap berlaku.</Note>
         </div>
       )}
+      {hasKey && !leadFormEntityId() ? (
+        <div className="mt-4">
+          <Note title="Agen memakai templat">Agen memakai templat: badan hukum untuk jejak jawaban AI belum diatur.</Note>
+        </div>
+      ) : null}
       <Notice e={one(q.e)} ok={one(q.ok)} errors={CONTENT_ERROR} done={CONTENT_DONE} />
       <form method="get" className="mt-4 flex flex-wrap items-end gap-4">
         <Pick label="Status" name="status" options={STATUS_TEXT} defaultValue={status} empty="Semua" />

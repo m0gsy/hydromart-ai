@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { Link } from '@/components/ui';
 import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, FORMAT_TEXT, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
-import { checksPass, contentChecks } from '@/lib/content/rules';
+import { checksPass, contentChecks, contentVersion } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 
@@ -113,7 +113,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         ) : (
           <>
             {checksPass(checks) ? (
-              <Act action={approveContentAction} hidden={{ id }}>
+              <Act action={approveContentAction} hidden={{ id, v: contentVersion(item, cited) }}>
                 <Submit>Setujui</Submit>
               </Act>
             ) : (

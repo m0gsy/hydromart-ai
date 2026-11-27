@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { DenseTable } from '@/components/cards';
 import { Link } from '@/components/ui';
 import { CATEGORY_LABEL, CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, SOURCE_LABEL, STATUS_LABEL } from '@/lib/claims/labels';
-import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { claimVersion, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 import { prisma } from '@/lib/db';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 
@@ -93,7 +93,7 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
             own ? (
               <p className="mt-4">Anda penulis klaim ini, jadi orang lain yang menyetujuinya.</p>
             ) : (
-              <Act action={approveClaimAction} hidden={{ id }}>
+              <Act action={approveClaimAction} hidden={{ id, v: claimVersion(claim) }}>
                 <p className="text-text-2">Buka sumbernya dan cocokkan isinya sebelum menyetujui. Setelah disetujui, teks klaim terkunci.</p>
                 <Submit>Setujui</Submit>
               </Act>

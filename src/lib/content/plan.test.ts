@@ -4,7 +4,7 @@ vi.mock('@/lib/llm/call', () => ({ askLlm: vi.fn() }));
 import { askLlm } from '@/lib/llm/call';
 
 import { fillMarkers, SYSTEM, templateDraft } from './draft';
-import { planContent, postsPerWeek } from './plan';
+import { planContent, POSTS_PER_WEEK } from './plan';
 import { breaksContentRules, numbersFromClaims } from './rules';
 
 const ID = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
@@ -16,36 +16,39 @@ const claim = (n: number, category: string, text: string, over: Record<string, u
 const CLAIMS = [claim(1, 'PRODUK', 'Air diisi ulang dari mesin yang dicek tiap bulan.'), claim(2, 'DUKUNGAN', 'Tim HQ mendampingi depot sejak hari pertama.'), claim(3, 'KEMITRAAN', 'Calon mitra memilih paket sesuai modal.')];
 
 type Row = Record<string, unknown>;
-function fakeDb(opts: { claims?: Row[]; target?: Row | null; existing?: Row[]; logged?: number; last?: Row[] } = {}) {
+function fakeDb(opts: { claims?: Row[]; target?: Row | null; existing?: Row[]; logged?: number; last?: Row[]; takenMeanwhile?: boolean } = {}) {
   const created: Row[] = [];
   const logs: Row[] = [];
+  const executeRaw = vi.fn(async () => 1);
+  const tx = {
+    $executeRaw: executeRaw,
+    contentItem: { count: vi.fn(async () => (opts.takenMeanwhile ? 1 : 0)), create: vi.fn(async ({ data }: { data: Row }) => created.push(data)) },
+  };
   const db = {
+    $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     weeklyTarget: { findUnique: vi.fn(async () => opts.target ?? null) },
     contentItem: {
       findMany: vi.fn(async () => opts.existing ?? []),
       groupBy: vi.fn(async () => opts.last ?? []),
-      create: vi.fn(async ({ data }: { data: Row }) => created.push(data)),
     },
     claim: { findMany: vi.fn(async () => opts.claims ?? CLAIMS) },
     contentClaim: { groupBy: vi.fn(async () => []) },
     playbookVersion: { findFirst: vi.fn(async () => ({ body: 'Nada ramah dan sederhana.' })) },
     agentWorkLog: { count: vi.fn(async () => opts.logged ?? 0), create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
   };
-  return { db: db as never, created, logs };
+  return { db: db as never, created, logs, executeRaw, weeklyTarget: db.weeklyTarget };
 }
 const deps = (over: Record<string, unknown> = {}) => ({ now: NOW, formOpen: false, llm: null, ...over }) as never;
 
 beforeEach(() => vi.mocked(askLlm).mockReset());
 
 describe('how many posts a week', () => {
-  it('is the approved target of the week, clamped, else 3', async () => {
-    const at = (t: Row | null) => postsPerWeek(fakeDb({ target: t }).db, WEEK);
-    expect(await at(null)).toBe(3);
-    expect(await at({ approvedAt: null, proposal: { runs: 6 } })).toBe(3);
-    expect(await at({ approvedAt: NOW, proposal: { runs: 5 } })).toBe(5);
-    expect(await at({ approvedAt: NOW, proposal: { runs: 99 } })).toBe(7);
-    expect(await at({ approvedAt: NOW, proposal: { runs: 0 } })).toBe(1);
-    expect(await at({ approvedAt: NOW, proposal: {} })).toBe(3);
+  it('is a fixed 3, whatever a weekly target says (its runs count work-log lines, not posts)', async () => {
+    expect(POSTS_PER_WEEK).toBe(3);
+    const { db, weeklyTarget } = fakeDb({ target: { approvedAt: NOW, proposal: { runs: 9 } } });
+    const r = await planContent(db, WEEK, deps());
+    expect(r.slots).toBe(6);
+    expect(weeklyTarget.findUnique).not.toHaveBeenCalled();
   });
 });
 
@@ -98,11 +101,15 @@ describe('planContent without a key', () => {
     expect(logs).toEqual([]);
   });
 
-  it('plans as many posts as the approved target says', async () => {
-    const { db, created } = fakeDb({ target: { approvedAt: NOW, proposal: { runs: 5 } } });
-    const r = await planContent(db, WEEK, deps());
-    expect(r.slots).toBe(10);
-    expect(created.length).toBeLessThanOrEqual(10);
+  it('takes the advisory lock before each draft, and a day another run drafted meanwhile is not drafted twice', async () => {
+    const mine = fakeDb();
+    await planContent(mine.db, WEEK, deps());
+    expect(mine.executeRaw.mock.calls.length).toBe(mine.created.length);
+    const racing = fakeDb({ takenMeanwhile: true });
+    const r = await planContent(racing.db, WEEK, deps());
+    expect(racing.executeRaw).toHaveBeenCalled();
+    expect(racing.created).toEqual([]);
+    expect(r.drafts).toBe(0);
   });
 });
 
@@ -129,7 +136,7 @@ describe('planContent with a key', () => {
 
   it.each([
     ['a marker missing', 'Tidak ada penanda sama sekali.', 'MARKER'],
-    ['a marker twice', 'Satu <<A>> dua <<A>>.', 'MARKER'],
+    ['a marker twice', 'Air <<A>> bersih <<A>>.', 'MARKER'],
     ['a banned phrase', 'Pasti untung! <<A>>', 'WORDING'],
     ['a stray digit', 'Sudah 100 depot. <<A>>', 'NUMBER'],
   ])('falls back to the template for %s and logs why', async (_n, text, why) => {
@@ -148,6 +155,30 @@ describe('planContent with a key', () => {
     expect(logs).toContainEqual(expect.objectContaining({ outcome: 'FALLBACK_TEMPLATE', summary: expect.stringContaining(`why=${reason}`) }));
   });
 
+  it('files nothing under a model call without a legal entity: templates, and one NO_ENTITY line per run', async () => {
+    const { db, created, logs } = fakeDb({ claims: [claim(1, 'PRODUK', 'Air diisi ulang dari mesin yang dicek tiap bulan.')] });
+    await planContent(db, WEEK, deps({ llm: { entityId: null } }));
+    expect(askLlm).not.toHaveBeenCalled();
+    expect(created.every((c) => c.author === 'AGENT_TEMPLATE')).toBe(true);
+    expect(logs.filter((l) => l.kind === 'CONTENT_DRAFT')).toEqual([expect.objectContaining({ outcome: 'FALLBACK_TEMPLATE', summary: 'why=NO_ENTITY' })]);
+  });
+
+  it.each(['Ada dua puluh depot. <<A>>', 'Hemat lima puluh persen! <<A>>', 'Ribuan pelanggan puas. <<A>>', 'Kualitas dua kali lipat. <<A>>', 'Sepuluh alasan. <<A>>', 'Hanya seribu langkah. <<A>>', 'Separuh jalan. <<A>>'])('falls back to the template, with its own reason, when the model writes a number in words: %s', async (text) => {
+    ask(text);
+    const { db, created, logs } = fakeDb({ claims: [claim(1, 'PRODUK', 'Air diisi ulang dari mesin yang dicek tiap bulan.')] });
+    await planContent(db, WEEK, deps({ llm }));
+    expect(created[0]).toMatchObject({ author: 'AGENT_TEMPLATE' });
+    expect(logs).toContainEqual(expect.objectContaining({ outcome: 'FALLBACK_TEMPLATE', summary: expect.stringContaining('why=NUMBER_WORD') }));
+  });
+
+  it('lets number words inside a claim sentence inserted verbatim through', async () => {
+    ask('Kenali air Anda. <<A>>');
+    const { db, created } = fakeDb({ claims: [claim(1, 'PRODUK', 'Mesin dicek dua kali sebulan oleh tim.')] });
+    await planContent(db, WEEK, deps({ llm }));
+    expect(created[0]).toMatchObject({ author: 'AGENT_LLM' });
+    expect(String(created[0]!.body)).toContain('dua kali sebulan');
+  });
+
   it('records what the calls cost on the plan line', async () => {
     ask('Air bersih. <<A>>');
     const { db, logs } = fakeDb({ claims: [claim(1, 'PRODUK', 'Air diisi ulang dari mesin yang dicek tiap bulan.')] });
@@ -163,6 +194,11 @@ describe('the pieces of a draft', () => {
     expect(fillMarkers('X <<A>> Y <<B>>', cs)).toBe('X Satu. Y Dua.');
     expect(fillMarkers('X <<A>>', cs)).toBeNull();
     expect(fillMarkers('<<B>> <<A>> <<C>>', cs)).toBeNull();
+  });
+
+  it('inserts a claim in one pass: a dollar-ampersand or another marker inside it is plain text', () => {
+    const cs = [{ id: 'a', text: 'Harga $& tetap <<B>> ya.' }, { id: 'b', text: 'Dua.' }];
+    expect(fillMarkers('X <<A>> Y <<B>>', cs)).toBe('X Harga $& tetap <<B>> ya. Y Dua.');
   });
 
   it('writes the same template for the same input, with the call to action by the form state', () => {

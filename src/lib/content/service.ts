@@ -11,7 +11,7 @@ import { breaksHouseRules } from '@/lib/agents/text';
 import { isDay, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 
 import type { ContentDone, ContentError } from './labels';
-import { checksPass, contentChecks, withBriefRule, type CitedClaim } from './rules';
+import { checksPass, contentChecks, contentVersion, validOn, withBriefRule, type CitedClaim } from './rules';
 
 export type ContentResult = { ok: true; done: ContentDone; id: string } | { ok: false; error: ContentError };
 const fail = (error: ContentError): ContentResult => ({ ok: false, error });
@@ -71,6 +71,7 @@ export async function createContent(db: PrismaClient, who: Who, access: TeamAcce
       visualBrief: withBriefRule(input.visualBrief),
       author: 'PERSON',
       createdBy: who.sub,
+      lastEditedBy: who.sub,
       claims: { create: [...new Set(input.claimIds)].map((claimId) => ({ claimId })) },
     },
   });
@@ -78,7 +79,7 @@ export async function createContent(db: PrismaClient, who: Who, access: TeamAcce
 }
 
 /** A draft or a rejected post is edited in place; anything submitted keeps its words. */
-export async function updateContent(db: PrismaClient, access: TeamAccess, id: string, input: ContentInput): Promise<ContentResult> {
+export async function updateContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, input: ContentInput): Promise<ContentResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   const problem = inputProblem(input);
   if (problem) return fail(problem);
@@ -90,7 +91,7 @@ export async function updateContent(db: PrismaClient, access: TeamAccess, id: st
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
     await tx.contentItem.update({
       where: { id },
-      data: { scheduledOn: input.scheduledOn, channel: input.channel as never, format: input.format as never, topic: input.topic as never, title: input.title, body: input.body, visualBrief: withBriefRule(input.visualBrief) },
+      data: { scheduledOn: input.scheduledOn, channel: input.channel as never, format: input.format as never, topic: input.topic as never, title: input.title, body: input.body, visualBrief: withBriefRule(input.visualBrief), lastEditedBy: who.sub },
     });
     await tx.contentClaim.deleteMany({ where: { contentId: id } });
     await tx.contentClaim.createMany({ data: [...new Set(input.claimIds)].map((claimId) => ({ contentId: id, claimId })) });
@@ -99,7 +100,7 @@ export async function updateContent(db: PrismaClient, access: TeamAccess, id: st
 }
 
 /** "Ajukan": the checks run, then the post is PENDING and appears in the inbox. */
-export async function submitContent(db: PrismaClient, access: TeamAccess, id: string, now: Date = new Date()): Promise<ContentResult> {
+export async function submitContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, now: Date = new Date()): Promise<ContentResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_ITEM');
   return db.$transaction(async (tx) => {
@@ -109,13 +110,13 @@ export async function submitContent(db: PrismaClient, access: TeamAccess, id: st
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
     const problem = citationProblem(item, citedOf(item));
     if (problem) return fail(problem);
-    await tx.contentItem.update({ where: { id }, data: { status: 'PENDING', submittedAt: now, decidedBy: null, decidedAt: null, rejectNote: null } });
+    await tx.contentItem.update({ where: { id }, data: { status: 'PENDING', submittedAt: now, submittedBy: who.sub, decidedBy: null, decidedAt: null, rejectNote: null } });
     return { ok: true, done: 'SUBMITTED', id } as const;
   });
 }
 
 /** Approve or reject: aiTeamManage only, never the writer of a person's own draft. Approving checks everything again. */
-export async function decideContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, decision: 'APPROVED' | 'REJECTED', noteRaw: string, now: Date = new Date()): Promise<ContentResult> {
+export async function decideContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, decision: 'APPROVED' | 'REJECTED', noteRaw: string, version: string, now: Date = new Date()): Promise<ContentResult> {
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_ITEM');
   const note = noteRaw.trim();
@@ -125,8 +126,10 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
     const item = await loadItem(tx, id);
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'PENDING') return fail('WRONG_STATE');
-    if (item.createdBy === who.sub) return fail('SAME_PERSON');
     if (decision === 'APPROVED') {
+      // Never the one who wrote it, submitted it, or last edited it (an agent draft included).
+      if ([item.createdBy, item.submittedBy, item.lastEditedBy].includes(who.sub)) return fail('SAME_PERSON');
+      if (contentVersion(item, citedOf(item)) !== version) return fail('STALE');
       const problem = citationProblem(item, citedOf(item));
       if (problem) return fail(problem);
     }
@@ -136,13 +139,20 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
   });
 }
 
-/** "Tandai sudah tayang": a record of a post made by hand on the channel, only from APPROVED. */
+/** "Tandai sudah tayang": a record of a post made by hand on the channel, only from APPROVED, with every cited claim still approved and valid on that day. */
 export async function markTayang(db: PrismaClient, access: TeamAccess, id: string, day: string, urlRaw: string): Promise<ContentResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_ITEM');
   if (!isDay(day)) return fail('BAD_DAY');
   const url = urlRaw.trim();
   if (url && (!url.startsWith('https://') || url.length > 300)) return fail('BAD_URL');
-  const { count } = await db.contentItem.updateMany({ where: { id, status: 'APPROVED' }, data: { status: 'TAYANG', tayangOn: day, tayangUrl: url || null } });
-  return count === 1 ? { ok: true, done: 'TAYANG', id } : fail('WRONG_STATE');
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
+    const item = await loadItem(tx, id);
+    if (!item) return fail('NO_ITEM');
+    if (item.status !== 'APPROVED') return fail('WRONG_STATE');
+    if (!citedOf(item).every((c) => validOn(c, day))) return fail('CLAIM_NOT_VALID');
+    await tx.contentItem.update({ where: { id }, data: { status: 'TAYANG', tayangOn: day, tayangUrl: url || null } });
+    return { ok: true, done: 'TAYANG', id } as const;
+  });
 }

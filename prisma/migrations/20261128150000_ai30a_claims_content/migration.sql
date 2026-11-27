@@ -27,6 +27,7 @@ CREATE TABLE "claims" (
     "valid_to" CHAR(10),
     "submitted_at" TIMESTAMPTZ(3),
     "created_by" UUID NOT NULL,
+    "last_edited_by" UUID,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "approved_by" UUID,
     "approved_at" TIMESTAMPTZ(3),
@@ -65,6 +66,8 @@ CREATE TABLE "content_items" (
     "created_by" UUID,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "submitted_at" TIMESTAMPTZ(3),
+    "submitted_by" UUID,
+    "last_edited_by" UUID,
     "decided_by" UUID,
     "decided_at" TIMESTAMPTZ(3),
     "reject_note" TEXT,
@@ -108,14 +111,14 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_status_consistent" CHECK (
       AND "withdraw_reason" IS NOT NULL AND length("withdraw_reason") BETWEEN 1 AND 300
   END);
 -- The second person approves: never the one who wrote the claim.
-ALTER TABLE "claims" ADD CONSTRAINT "claims_second_person" CHECK ("approved_by" IS NULL OR "approved_by" <> "created_by");
+ALTER TABLE "claims" ADD CONSTRAINT "claims_second_person" CHECK ("approved_by" IS NULL OR ("approved_by" <> "created_by" AND "approved_by" IS DISTINCT FROM "last_edited_by"));
 -- Numbers only from the prospectus or from labelled HQ assumptions.
 ALTER TABLE "claims" ADD CONSTRAINT "claims_financial_source" CHECK ("category" <> 'KEUANGAN' OR "source_kind" IN ('PROSPEKTUS', 'ASUMSI_HQ'));
 ALTER TABLE "claims" ADD CONSTRAINT "claims_assumption_label" CHECK ("source_kind" <> 'ASUMSI_HQ' OR "text" LIKE 'Asumsi HQ: %');
 -- The banned wording, as one pattern assembled from parts so this file does not spell the word the
 -- repository gate forbids (the same list as src/lib/content/rules.ts).
 ALTER TABLE "claims" ADD CONSTRAINT "claims_banned_wording" CHECK (
-  "text" !~* ('\m(pasti untung|untung pasti|dijamin|bebas risiko|tanpa risiko|penghasilan pasti|balik modal pasti|kaya raya|passive income|testimoni|kesaksian|kata pelanggan|kata mitra|inves' || 't(or|asi))'));
+  "text" !~* ('\m(' || replace('pasti untung|untung pasti|dijamin|bebas risiko|tanpa risiko|penghasilan pasti|balik modal pasti|kaya raya|passive income|testimoni|kesaksian|kata pelanggan|kata mitra', ' ', '[[:space:]\u00a0]+') || '|inves' || 't(or|asi))'));
 ALTER TABLE "claim_events" ADD CONSTRAINT "claim_events_shape" CHECK (
   "kind" IN ('CREATED', 'SUBMITTED', 'APPROVED', 'WITHDRAWN') AND ("note" IS NULL OR length("note") <= 300));
 
@@ -132,13 +135,15 @@ ALTER TABLE "content_items" ADD CONSTRAINT "content_items_author" CHECK (
 ALTER TABLE "content_items" ADD CONSTRAINT "content_items_status_consistent" CHECK (
   CASE "status"
     WHEN 'DRAFT' THEN "decided_by" IS NULL AND "decided_at" IS NULL AND "submitted_at" IS NULL
-    WHEN 'PENDING' THEN "submitted_at" IS NOT NULL AND "decided_by" IS NULL AND "decided_at" IS NULL
+    WHEN 'PENDING' THEN "submitted_at" IS NOT NULL AND "submitted_by" IS NOT NULL AND "decided_by" IS NULL AND "decided_at" IS NULL
     WHEN 'REJECTED' THEN "decided_by" IS NOT NULL AND "decided_at" IS NOT NULL AND "reject_note" IS NOT NULL AND length("reject_note") BETWEEN 1 AND 300
     ELSE "decided_by" IS NOT NULL AND "decided_at" IS NOT NULL
   END);
 ALTER TABLE "content_items" ADD CONSTRAINT "content_items_tayang_only" CHECK (("status" = 'TAYANG') = ("tayang_on" IS NOT NULL) AND ("tayang_url" IS NULL OR "status" = 'TAYANG'));
--- Whoever decides is never the person who wrote it (an agent draft has no person, any manager decides).
-ALTER TABLE "content_items" ADD CONSTRAINT "content_items_second_person" CHECK ("decided_by" IS NULL OR "created_by" IS NULL OR "decided_by" <> "created_by");
+-- An approval is by a second person: never who wrote, submitted or last edited the post (an agent draft has no
+-- person author, but whoever submitted or edited it still cannot approve it).
+ALTER TABLE "content_items" ADD CONSTRAINT "content_items_second_person" CHECK (
+  "status" NOT IN ('APPROVED', 'TAYANG') OR ("decided_by" IS DISTINCT FROM "created_by" AND "decided_by" IS DISTINCT FROM "submitted_by" AND "decided_by" IS DISTINCT FROM "last_edited_by"));
 
 -- An approved claim never changes its words, source or start day; only its end day may move, and it
 -- may be withdrawn once (a corrected claim is a new row, so past content stays explainable).
@@ -149,7 +154,7 @@ BEGIN
   IF NEW."text" IS DISTINCT FROM OLD."text" OR NEW."category" IS DISTINCT FROM OLD."category"
      OR NEW."source_kind" IS DISTINCT FROM OLD."source_kind" OR NEW."source_ref" IS DISTINCT FROM OLD."source_ref"
      OR NEW."source_sha256" IS DISTINCT FROM OLD."source_sha256" OR NEW."valid_from" IS DISTINCT FROM OLD."valid_from"
-     OR NEW."created_by" IS DISTINCT FROM OLD."created_by" OR NEW."created_at" IS DISTINCT FROM OLD."created_at"
+     OR NEW."created_by" IS DISTINCT FROM OLD."created_by" OR NEW."created_at" IS DISTINCT FROM OLD."created_at" OR NEW."last_edited_by" IS DISTINCT FROM OLD."last_edited_by"
      OR NEW."submitted_at" IS DISTINCT FROM OLD."submitted_at" OR NEW."approved_by" IS DISTINCT FROM OLD."approved_by"
      OR NEW."approved_at" IS DISTINCT FROM OLD."approved_at" THEN
     RAISE EXCEPTION 'an approved claim is locked; only its end day and its withdrawal may change';
@@ -158,14 +163,27 @@ BEGIN
 END $$;
 CREATE TRIGGER "claim_locked" BEFORE UPDATE ON "claims" FOR EACH ROW EXECUTE FUNCTION "claim_locked"();
 
+-- A new claim or post is always a DRAFT: the update triggers hold every later step, so an INSERT with another
+-- status would walk round them.
+CREATE FUNCTION "new_row_is_draft"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $
+BEGIN
+  IF NEW."status"::text <> 'DRAFT' THEN RAISE EXCEPTION 'a new % row is always a draft', TG_TABLE_NAME; END IF;
+  RETURN NEW;
+END $;
+CREATE TRIGGER "claims_new_is_draft" BEFORE INSERT ON "claims" FOR EACH ROW EXECUTE FUNCTION "new_row_is_draft"();
+CREATE TRIGGER "content_items_new_is_draft" BEFORE INSERT ON "content_items" FOR EACH ROW EXECUTE FUNCTION "new_row_is_draft"();
+
 -- A post moves only along DRAFT/REJECTED -> PENDING -> APPROVED/REJECTED -> TAYANG, and a post a
--- person has submitted keeps its words (editing means going back through a rejection).
+-- person has submitted keeps its words (editing means going back through a rejection). The one extra
+-- step is APPROVED -> REJECTED, when a claim it cites was withdrawn: it then needs a fresh approval.
 CREATE FUNCTION "content_transition"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW."status" IS DISTINCT FROM OLD."status" AND NOT (
        (OLD."status" IN ('DRAFT', 'REJECTED') AND NEW."status" = 'PENDING')
     OR (OLD."status" = 'PENDING' AND NEW."status" IN ('APPROVED', 'REJECTED'))
-    OR (OLD."status" = 'APPROVED' AND NEW."status" = 'TAYANG')) THEN
+    OR (OLD."status" = 'APPROVED' AND NEW."status" = 'TAYANG')
+    OR (OLD."status" = 'APPROVED' AND NEW."status" = 'REJECTED' AND EXISTS (
+         SELECT 1 FROM "content_claims" cc JOIN "claims" c ON c."id" = cc."claim_id" WHERE cc."content_id" = OLD."id" AND c."status" <> 'APPROVED'))) THEN
     RAISE EXCEPTION 'a post cannot go from % to %', OLD."status", NEW."status";
   END IF;
   IF OLD."status" IN ('PENDING', 'APPROVED', 'TAYANG') AND (
@@ -182,19 +200,32 @@ CREATE TRIGGER "content_transition" BEFORE UPDATE ON "content_items" FOR EACH RO
 -- PENDING or APPROVED only with at least one cited claim, each APPROVED and valid on its day. The one
 -- exception is a news post (KABAR_HYDROMART) whose words hold no digit.
 CREATE FUNCTION "content_cites_approved"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-DECLARE cited integer; bad integer;
+DECLARE cited integer; bad integer; live_on text;
 BEGIN
-  IF NEW."status" NOT IN ('PENDING', 'APPROVED') OR NEW."status" IS NOT DISTINCT FROM OLD."status" THEN RETURN NEW; END IF;
-  SELECT count(*), count(*) FILTER (WHERE c."status" <> 'APPROVED' OR c."valid_from" > NEW."scheduled_on"
-         OR (c."valid_to" IS NOT NULL AND c."valid_to" < NEW."scheduled_on"))
+  IF NEW."status" NOT IN ('PENDING', 'APPROVED', 'TAYANG') OR NEW."status" IS NOT DISTINCT FROM OLD."status" THEN RETURN NEW; END IF;
+  -- Going live is checked on the day it went live; the other steps on the day it should.
+  live_on := CASE WHEN NEW."status" = 'TAYANG' THEN NEW."tayang_on" ELSE NEW."scheduled_on" END;
+  SELECT count(*), count(*) FILTER (WHERE c."status" <> 'APPROVED' OR c."valid_from" > live_on
+         OR (c."valid_to" IS NOT NULL AND c."valid_to" < live_on))
     INTO cited, bad FROM "content_claims" cc JOIN "claims" c ON c."id" = cc."claim_id" WHERE cc."content_id" = NEW."id";
   IF bad > 0 THEN RAISE EXCEPTION 'a post cites a claim that is not approved and valid on its day'; END IF;
-  IF cited = 0 AND NOT (NEW."topic" = 'KABAR_HYDROMART' AND (NEW."title" || NEW."body") !~ '[0-9]') THEN
+  IF NEW."status" <> 'TAYANG' AND cited = 0 AND NOT (NEW."topic" = 'KABAR_HYDROMART' AND (NEW."title" || NEW."body" || NEW."visual_brief") !~ '[0-9]') THEN
     RAISE EXCEPTION 'a post needs at least one approved claim';
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER "content_cites_approved" BEFORE UPDATE ON "content_items" FOR EACH ROW EXECUTE FUNCTION "content_cites_approved"();
+
+-- What a post cites is fixed once it is submitted: a citation is added or removed only while the post is a
+-- DRAFT or REJECTED (a post deleted with its citations is let through).
+CREATE FUNCTION "content_claims_editable"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $
+DECLARE s "ContentStatus";
+BEGIN
+  SELECT "status" INTO s FROM "content_items" WHERE "id" = COALESCE(NEW."content_id", OLD."content_id");
+  IF FOUND AND s NOT IN ('DRAFT', 'REJECTED') THEN RAISE EXCEPTION 'the claims a submitted post cites cannot change'; END IF;
+  RETURN COALESCE(NEW, OLD);
+END $;
+CREATE TRIGGER "content_claims_editable" BEFORE INSERT OR DELETE ON "content_claims" FOR EACH ROW EXECUTE FUNCTION "content_claims_editable"();
 
 -- The claim history is append only for every role, the owner included (as the agent work log).
 CREATE TRIGGER "claim_events_append_only" BEFORE UPDATE OR DELETE ON "claim_events" FOR EACH ROW EXECUTE FUNCTION "append_only"();

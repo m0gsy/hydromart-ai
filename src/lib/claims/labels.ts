@@ -1,7 +1,7 @@
 // AI-30: the words of the claim screens. A result travels in the query string as one of these codes.
 import type { ClaimProblem } from './rules';
 
-export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED';
+export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED' | 'STALE';
 export type ClaimDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'WITHDRAWN';
 
 export const CLAIM_ERROR: Record<ClaimError, string> = {
@@ -14,7 +14,8 @@ export const CLAIM_ERROR: Record<ClaimError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
   NO_CLAIM: 'Klaim tidak ditemukan.',
   WRONG_STATE: 'Klaim ini tidak dalam keadaan yang memungkinkan langkah itu.',
-  SAME_PERSON: 'Klaim disetujui orang lain, bukan penulisnya.',
+  SAME_PERSON: 'Klaim disetujui orang lain, bukan penulis atau penyunting terakhirnya.',
+  STALE: 'Klaim berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
   REASON_REQUIRED: 'Tulis alasan (1 sampai 300 karakter).',
 };
 

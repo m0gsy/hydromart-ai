@@ -1,5 +1,7 @@
 // AI-30: what a claim may say and who may handle it. Pure, so every rule is tested without a database;
 // the database holds the same shapes as CHECK constraints (migration 20261128150000).
+import { createHash } from 'node:crypto';
+
 import type { TeamAccess } from '@/lib/agents/rules';
 import { breaksContentRules } from '@/lib/content/rules';
 
@@ -36,6 +38,16 @@ export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (!isDay(c.validFrom) || (c.validTo !== null && (!isDay(c.validTo) || c.validTo < c.validFrom))) return 'BAD_DAYS';
   return null;
 }
+
+/**
+ * What the approver saw, as a short hash the page posts back: approval is refused when the claim changed since
+ * (an edit, a new submission, another decision).
+ */
+export const claimVersion = (c: ClaimInput & { status: string; submittedAt: Date | null; lastEditedBy: string | null }): string =>
+  createHash('sha256')
+    .update(JSON.stringify([c.text, c.category, c.sourceKind, c.sourceRef, c.sourceSha256, c.validFrom, c.validTo, c.status, c.submittedAt?.toISOString() ?? null, c.lastEditedBy]))
+    .digest('hex')
+    .slice(0, 16);
 
 /** Writing or editing a draft: Marketing (the Konten boss) or whoever may manage the team. */
 export const mayWriteClaim = (a: TeamAccess): boolean => a.manage || a.role === 'MARKETING';

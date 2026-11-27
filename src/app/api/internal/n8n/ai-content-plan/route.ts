@@ -2,7 +2,7 @@ import { keyReady } from '@/lib/agents/registry';
 import { planContent } from '@/lib/content/plan';
 import { mondayOf } from '@/lib/crm/queries';
 import { prisma } from '@/lib/db';
-import { leadFormConfig } from '@/lib/leads/config';
+import { leadFormConfig, leadFormEntityId } from '@/lib/leads/config';
 import { isSwitchedOff } from '@/lib/llm-guard';
 import { json, readN8nCall } from '@/lib/n8n-route';
 import { wibDate } from '@/lib/read/format';
@@ -23,8 +23,8 @@ export async function POST(request: Request) {
   try {
     if (await isSwitchedOff(prisma, 'agent:konten')) return json(200, { weekStart, skipped: 'stopped' });
     const form = leadFormConfig();
-    // Without a key (or a legal entity for the answer trail) the plan still runs, on templates.
-    const llm = form && (await keyReady('konten')) ? { entityId: form.legalEntityId } : null;
+    // Without a key the plan still runs, on templates; the call to action follows the form, the model does not.
+    const llm = (await keyReady('konten')) ? { entityId: leadFormEntityId() } : null;
     return json(200, await planContent(prisma, weekStart, { now, formOpen: form !== null, llm }));
   } catch (error) {
     console.error(`ai content plan: ${(error as Error).name}`);

@@ -24,19 +24,19 @@ export async function createContentAction(form: FormData) {
 }
 export async function updateContentAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/konten', false, (_who, a) => updateContent(prisma, a, id, input(form)));
+  await act(pathOf(id), '/konten', false, (who, a) => updateContent(prisma, who, a, id, input(form)));
 }
 export async function submitContentAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/konten', false, (_who, a) => submitContent(prisma, a, id));
+  await act(pathOf(id), '/konten', false, (who, a) => submitContent(prisma, who, a, id));
 }
 export async function approveContentAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'APPROVED', ''));
+  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'APPROVED', '', text(form, 'v')));
 }
 export async function rejectContentAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'REJECTED', text(form, 'catatan')));
+  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'REJECTED', text(form, 'catatan'), ''));
 }
 export async function tayangContentAction(form: FormData) {
   const id = text(form, 'id');
