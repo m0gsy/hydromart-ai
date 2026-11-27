@@ -10,3 +10,5 @@ next-env.d.ts
 src/generated/
 # Design PDFs stay with the owner (Plan Eksekusi section 5).
 *.pdf
+# AREA-T open-data prospect tool: names and phones live here, never in git.
+/.area-data/

@@ -1,0 +1,84 @@
+# AREA-T: the open-data prospect tool (part 1)
+
+Runs by hand on the IT laptop, once a month. It turns open place data (Overture Maps, OpenStreetMap,
+optionally Foursquare Open Source Places) into candidate files per depot for the HQ import (AREA-1).
+Zero rupiah: no paid service, no API key. No Google, no scraping, no reviews, ever.
+
+Part 1 (this folder) covers `doctor`, `extract` and `build`. Part 2 adds the market aggregates for the
+AI web, the Excel prototype and `all`.
+
+## What never goes in git
+
+Candidate files hold business names and phone numbers. Everything the tool writes lives under
+`.area-data/` (gitignored). `gitignore` is guarded by `pipeline.test.mjs`: the test fails if `.area-data/`
+is not ignored or if any `.ndjson`, `.pbf` or `.xlsx` is tracked outside `scripts/area/fixtures/`.
+The CLI refuses an `--out` inside the repository other than `.area-data/`. The depots file is the HQ
+export and carries bank accounts: delete it after each run.
+
+## Prerequisites
+
+- Node 24, about 5 GB free disk.
+- The DuckDB CLI on the PATH: `winget install DuckDB.cli`. The tool calls it as a child process.
+- The regions asset: copy `services/customer-service/src/infrastructure/geo/regions.json` from
+  hydromart-digital to `.area-data/cache/regions.json`.
+- The HQ "Ekspor depot" file as `.area-data/in/depots.csv` (CSV; an XLSX must be saved as CSV first).
+  Only `code, name, ownershipType, lat, lng, serviceRadiusKm, areaLayanan` are read.
+
+## Commands
+
+```
+npm run area -- doctor
+npm run area -- extract [--sources overture,osm[,fsq]] [--bbox w,s,e,n] [--release 2026-11-18.0]
+                        [--osm pbf|overpass] [--fsq DIR]
+npm run area -- build   [--depots FILE] [--regions FILE] [--exclude-sources osm]
+                        [--min-confidence 0.5] [--min-category-confidence 0.6]
+                        [--max-rows 500] [--parts 1] [--allow-regions-mismatch]
+```
+
+`--out DIR` moves the data root (default `.area-data`). The default bbox is every depot's box plus 15 km.
+`--osm overpass` is for dev runs only; the Geofabrik PBF is the compliant default.
+Foursquare OS Places is off by default (it is gated, and Overture already carries Foursquare records).
+
+First run: `doctor`, then `extract`, then `build`. Check the extract output once by hand: the DuckDB
+SQL (Overture schema, `ST_Read` on the PBF) could not be run during the build of part 1, so the first
+real run is the proof. `run-report.json` records the measured bytes and seconds per source.
+
+## Outputs
+
+```
+.area-data/raw/       overture.ndjson osm.ndjson fsq.ndjson manifest.json
+.area-data/work/      businesses.ndjson            (names and phones, local only)
+.area-data/out/       candidates/{depotCode}-01.csv, opportunity-01.csv, agen-galon-01.csv
+                      unmapped-categories.csv, run-report.json
+```
+
+Each depot file holds at most 500 rows, sorted by category priority, then distance, then name. A
+business goes to the one depot that serves it; with none, it goes to `opportunity`; shops that resell
+gallons go to `agen-galon` for the agen program. Competitors (depot air) and unmapped businesses count
+in the report but are never candidates. The columns are exactly `CANDIDATE_COLUMNS` in `candidates.mjs`
+(the AREA-1 import contract); every row carries `source` and `license`.
+
+`unmapped-categories.csv` lists the source categories that matched no rule: extend
+`data/category-map.json` from it, not the code. The category ids in `data/categories.json` are the
+AREA-1 enum (`B2B_CATEGORY_IDS` in `categories.mjs`).
+
+## Licences
+
+Only these licences are accepted per record: CDLA-Permissive-2.0, Apache-2.0, CC0-1.0, ODbL-1.0
+(`ALLOWED_LICENSES`). A record with any other or unknown licence is dropped as `unlicensed`.
+AllThePlaces (store-locator data) is always excluded (owner rule; it cannot be included). OpenStreetMap rows are ODbL: fine for HQ and
+owned depots; **a legal read is due before the pilot reaches a waralaba depot**. If the answer is no,
+`build --exclude-sources osm` rebuilds the files without them. `run-report.json` carries the attribution
+line for every source used.
+
+## Ported rules
+
+Each port cites the hydromart-digital file and commit it mirrors, and has a test with the same vectors:
+phone (`phone.mjs`), grid cell (`grid.mjs`), distance and serving depot (`geo.mjs`), region lookup
+(`regions.mjs`). If one changes in hydromart-digital, change it here and its test.
+
+## Monthly refresh
+
+1. Export depots from HQ to `.area-data/in/depots.csv`; refresh `.area-data/cache/regions.json` if HD-20a changed.
+2. `doctor`, `extract`, `build`.
+3. Hand the files in `out/candidates/` to HQ for the import; delete `in/depots.csv`.

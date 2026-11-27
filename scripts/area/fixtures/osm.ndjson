@@ -1,0 +1,9 @@
+{"id":"node/1","lat":-6.24005,"lng":106.88005,"tags":{"name":"Salon Contoh Cantik","shop":"hairdresser","phone":"0811 3333 333"},"timestamp":"2026-08-15"}
+{"id":"way/2","lat":-6.265,"lng":106.81,"tags":{"name":"Pondok Pesantren Fiktif Nurul","amenity":"school"},"timestamp":"2026-08-15"}
+{"id":"node/3","lat":-6.242,"lng":106.815,"tags":{"name":"Kost Putri Contoh","building":"dormitory","contact:phone":"0811-4444-444"},"timestamp":"2026-08-15"}
+{"id":"node/4","lat":-6.24502,"lng":106.82502,"tags":{"name":"Masjid Contoh Al Ikhlas","building":"mosque","phone":"0811 4545 454"},"timestamp":"2026-08-15"}
+{"id":"node/5","lat":-6.27,"lng":106.875,"tags":{"name":"Laundry Contoh Bersih","shop":"laundry","phone":"0811 5555 5555"},"timestamp":"2026-08-15"}
+{"id":"node/6","lat":-6.25,"lng":106.87,"tags":{"name":"Warung Contoh","amenity":"restaurant"},"timestamp":"2026-08-15"}
+{"id":"node/7","lat":-6.28,"lng":106.82,"tags":{"name":"Bengkel Motor Fiktif","shop":"motorcycle_repair"},"timestamp":"2026-08-15"}
+{"id":"node/8","lat":-6.262,"lng":106.84,"tags":{"name":"Toko Bangunan Fiktif","shop":"hardware"},"timestamp":"2026-08-15"}
+{"id":"node/9","lat":-6.28,"lng":106.8075,"tags":{"name":"Kios Danau","amenity":"cafe"},"timestamp":"2026-08-15"}

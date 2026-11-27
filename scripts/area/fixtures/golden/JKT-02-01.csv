@@ -1,0 +1,4 @@
+﻿name,category,address,phone,lat,lng,kecamatanCode,kelurahanCode,gridCell,ownerDepotCode,distanceKm,source,license,sourceId,sourceDataset,sourceUpdated,fetchedDate,categoryConfidence,alsoIn
+Salon Contoh Cantik,salon,"Jl. Contoh No. 07, Jakarta, 10000",+628112222222,-6.240000,106.880000,3171020,3171020001,-694:11875,JKT-02,1.112,overture,CDLA-Permissive-2.0,ov-07,Meta,2026-10-01,2026-11-27,0.90,overture:ov-07|osm:node/1
+Warung Contoh,rumah_makan,,,-6.250000,106.870000,3171020,3171020001,-695:11874,JKT-02,1.105,osm,ODbL-1.0,node/6,osm,2026-08-15,2026-11-27,0.80,
+Laundry Contoh Bersih,laundry,,+6281155555555,-6.270000,106.875000,3171020,3171020001,-697:11875,JKT-02,2.292,osm,ODbL-1.0,node/5,osm,2026-08-15,2026-11-27,0.90,

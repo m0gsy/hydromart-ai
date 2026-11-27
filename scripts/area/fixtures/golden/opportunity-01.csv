@@ -1,0 +1,5 @@
+﻿name,category,address,phone,lat,lng,kecamatanCode,kelurahanCode,gridCell,ownerDepotCode,distanceKm,source,license,sourceId,sourceDataset,sourceUpdated,fetchedDate,categoryConfidence,alsoIn
+Bengkel Motor Fiktif,bengkel,,,-6.280000,106.820000,3171010,3171010001,-698:11868,,3.336,osm,ODbL-1.0,node/7,osm,2026-08-15,2026-11-27,0.90,
+Gym Contoh Sehat,kebugaran,"Jl. Contoh No. 12, Jakarta, 10000",,-6.290000,106.870000,3171020,3171020001,-699:11874,,4.583,overture,CDLA-Permissive-2.0,ov-12,Meta,2026-10-01,2026-11-27,0.90,
+Kios Danau,rumah_makan,,,-6.280000,106.807500,3171010,3171010001,-698:11867,,3.611,osm,ODbL-1.0,node/9,osm,2026-08-15,2026-11-27,0.80,
+Hotel Fiktif Indah,penginapan,"Jl. Contoh No. 11, Jakarta, 10000",+628111111116,-6.210000,106.840000,3171010,3171010002,-690:11871,,4.967,overture,CDLA-Permissive-2.0,ov-11,Meta,2026-10-01,2026-11-27,0.90,

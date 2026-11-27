@@ -1,0 +1,17 @@
+[
+  { "id": "kos", "label": "Kos-kosan", "priority": 1, "kind": "b2b" },
+  { "id": "sekolah", "label": "Sekolah", "priority": 2, "kind": "b2b" },
+  { "id": "pesantren", "label": "Pesantren", "priority": 3, "kind": "b2b" },
+  { "id": "tempat_ibadah", "label": "Tempat ibadah", "priority": 4, "kind": "b2b" },
+  { "id": "klinik", "label": "Klinik", "priority": 5, "kind": "b2b" },
+  { "id": "bengkel", "label": "Bengkel", "priority": 6, "kind": "b2b" },
+  { "id": "salon", "label": "Salon", "priority": 7, "kind": "b2b" },
+  { "id": "kebugaran", "label": "Pusat kebugaran", "priority": 8, "kind": "b2b" },
+  { "id": "rumah_makan", "label": "Rumah makan/warung/kafe", "priority": 9, "kind": "b2b" },
+  { "id": "kantor_ruko", "label": "Kantor kecil/ruko", "priority": 10, "kind": "b2b" },
+  { "id": "laundry", "label": "Laundry", "priority": 11, "kind": "b2b" },
+  { "id": "penginapan", "label": "Penginapan", "priority": 12, "kind": "b2b" },
+  { "id": "pabrik_gudang", "label": "Pabrik/gudang kecil", "priority": 13, "kind": "b2b" },
+  { "id": "agen_galon", "label": "Agen galon", "priority": null, "kind": "reseller" },
+  { "id": "depot_air", "label": "Depot air minum isi ulang", "priority": null, "kind": "competitor" }
+]

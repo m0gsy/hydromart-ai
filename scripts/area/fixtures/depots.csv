@@ -1,0 +1,4 @@
+code,name,ownershipType,address,lat,lng,serviceRadiusKm,paymentBankName,paymentBankAccountNumber,areaLayanan
+JKT-01,Depot Contoh Satu,HKP,Jl. Contoh 1,-6.25,106.82,3,BANK CONTOH,0000000000,
+JKT-02,Depot Contoh Dua,WARALABA,Jl. Contoh 2,-6.25,106.88,5,BANK CONTOH,0000000000,"-6.28,106.86|-6.28,106.90|-6.22,106.90|-6.22,106.86"
+BAD-01,Depot Rusak,HKP,Jl. Contoh 3,abc,106.9,5,,,
