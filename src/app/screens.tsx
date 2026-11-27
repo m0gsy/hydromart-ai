@@ -19,6 +19,7 @@ export const NAV: NavItem[] = [
   { label: 'Liga depot', href: '/liga' },
   { label: 'Inbox', href: '/inbox' },
   { label: 'Tim AI', href: '/tim-ai' },
+  { label: 'Data pasar', href: '/data-pasar' },
 ];
 
 /** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */
