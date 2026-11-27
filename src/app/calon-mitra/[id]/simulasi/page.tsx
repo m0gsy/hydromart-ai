@@ -86,7 +86,7 @@ export default async function SimulasiPage({
           <Field label="Agen" name="shareAgen" defaultValue={input.shareAgen} />
           <Field label="Depot (eceran)" name="shareDepot" defaultValue={input.shareDepot} />
         </fieldset>
-        <Field label="Modal awal (Rp)" name="investmentIdr" defaultValue={input.investmentIdr ?? ''} hint="Kosongkan untuk memakai angka HQ" />
+        <Field label="Modal awal (Rp)" name="investmentIdr" defaultValue={input.investmentIdr ?? ''} hint="Paket Grup: isi total untuk semua depot. Kosongkan untuk memakai angka HQ" />
         <div>
           <Submit>Hitung</Submit>
         </div>

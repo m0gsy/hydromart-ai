@@ -112,6 +112,30 @@ describe('/calon-mitra/[id]/simulasi/cetak', () => {
     const result = await axe.run(document.body, AXE);
     expect(result.violations.map((v) => v.id)).toEqual([]);
   });
+
+  it('prints a saved run only under the prospectus it was computed with, and never falls back to defaults for a missing run', async () => {
+    getProspect.mockResolvedValue(prospect([HANDOVER]));
+    const rows = parameterRows(buildAssumptions(null, null, []), 'P-2026.1');
+    const run = (label: string | null) => ({
+      id: RUN, package: 'OWNER', inputs: { package: 'OWNER', gallonsPerDay: 200, shareGrosir: 0, shareAgen: 0, shareDepot: 100, investmentIdr: null },
+      parameters: rows, parametersVersion: null, prospectusVersionLabel: label, results: { scenarios: {} }, createdBy: ME, createdAt: new Date('2026-11-28T03:00:00Z'),
+    });
+    getRun.mockResolvedValue(run('P-2026.1'));
+    let text = await show(CetakPage({ params: params(), searchParams: q({ run: RUN }) }));
+    expect(text).toContain('tidak cocok dengan prospektus yang berlaku');
+    expect(text).toContain('Disimpan dengan prospektus versi P-2026.1; yang berlaku sekarang versi P-2026.2.');
+    expect(text).not.toContain('Tiga skenario');
+    getRun.mockResolvedValue(run(null));
+    expect(await show(CetakPage({ params: params(), searchParams: q({ run: RUN }) }))).toContain('Disimpan sebelum serah terima prospektus');
+    getRun.mockResolvedValue(run('P-2026.2'));
+    text = await show(CetakPage({ params: params(), searchParams: q({ run: RUN }) }));
+    expect(text).toContain('Prospektus yang diserahkan ke calon mitra ini: versi P-2026.2');
+    expect(text).toContain('Parameter: nilai bawaan kode.');
+    getRun.mockResolvedValue(null);
+    text = await show(CetakPage({ params: params(), searchParams: q({ run: RUN }) }));
+    expect(text).toContain('Simulasi tidak ditemukan di badan hukum Anda');
+    expect(text).not.toContain('Asumsi yang dipakai');
+  });
 });
 
 describe('/calon-mitra/[id]/simulasi/[runId]', () => {
@@ -127,6 +151,7 @@ describe('/calon-mitra/[id]/simulasi/[runId]', () => {
     expect(text).toContain('royalti 8% dari omzet');
     expect(text).not.toContain('royalti 20%');
     expect(getAssumptions).not.toHaveBeenCalled();
+    expect(document.body.innerHTML).toContain(`href="/calon-mitra/${PID}/simulasi/cetak?run=${RUN}"`);
   });
 
   it('says so when the run is not found', async () => {

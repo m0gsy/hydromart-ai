@@ -39,6 +39,24 @@ export default async function CetakPage({
   }
   const runId = one(q.run);
   const saved = runId ? await getRun(prisma, ids, id, runId) : null;
+  if (runId && !saved) {
+    return (
+      <main className="px-4 py-4">
+        <Note title="Simulasi tidak ditemukan di badan hukum Anda">Buka simulasi dari halaman calon mitra.</Note>
+      </main>
+    );
+  }
+  // A saved run is printed only under the prospectus it was computed with: shown with today's
+  // prospectus line it would claim figures that version never carried.
+  if (saved && saved.prospectusVersionLabel !== active.versionLabel) {
+    return (
+      <main className="px-4 py-4">
+        <Note title="Simulasi tersimpan ini tidak cocok dengan prospektus yang berlaku.">
+          {`${saved.prospectusVersionLabel ? `Disimpan dengan prospektus versi ${saved.prospectusVersionLabel}` : 'Disimpan sebelum serah terima prospektus'}; yang berlaku sekarang versi ${active.versionLabel}. Hitung ulang simulasi, lalu cetak dari sana.`}
+        </Note>
+      </main>
+    );
+  }
   const a = await getAssumptions(prisma, wibDate(Date.now()).slice(0, 7));
   const rows = saved ? saved.parameters : parameterRows(a, active.versionLabel);
   const input = saved ? saved.inputs : parseRunInput((k) => one(q[k]), defaultInput(rows));

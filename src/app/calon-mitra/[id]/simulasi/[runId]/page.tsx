@@ -45,6 +45,11 @@ export default async function SavedRunPage({ params }: { params: Promise<{ id: s
             Disimpan pada {dayLabel(wibDate(run.createdAt))}, {wibClock(run.createdAt)}, memakai parameter {run.parametersVersion === null ? 'bawaan kode' : `versi ${run.parametersVersion}`}.
             {run.prospectusVersionLabel ? ` Prospektus versi ${run.prospectusVersionLabel}.` : ' Saat itu belum ada serah terima prospektus.'} {PACKAGE_NAME[run.inputs.package]}, {run.inputs.gallonsPerDay} galon per hari.
           </p>
+          <p className="mt-2">
+            <Link variant="action" href={`/calon-mitra/${id}/simulasi/cetak?run=${runId}`}>
+              Cetak simulasi ini
+            </Link>
+          </p>
           <Disclaimer rows={run.parameters} />
           <Scenarios result={sim.result} />
           <MonthlyTable scenario={sim.result.scenarios.dasar} />
