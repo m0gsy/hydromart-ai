@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KNOWN_EVENTS, parseDelivery } from './contract';
+import { ALSO_HANDLED_IN_APP, KNOWN_EVENTS, parseDelivery } from './contract';
 
 const ZWSP = String.fromCodePoint(0x200b);
 const RLO = String.fromCodePoint(0x202e);
@@ -30,7 +30,7 @@ describe('parseDelivery', () => {
       },
       payload: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat' },
     });
-    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested', 'ai.agent_notice']); // the three HD-17 events have no workflow
+    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested', 'ai.agent_notice', 'depot.quality_hold_changed']); // the three HD-17 events have no workflow
   });
 
   it('cleans city and province as the notification route does, and cuts them to 100 characters', () => {
@@ -236,5 +236,33 @@ describe('order and stock events (record only)', () => {
     for (const [body, reason] of cases) {
       expect(parseDelivery(body)).toMatchObject({ kind: 'ignored', unknownEvent: false, reason: `data breaks the contract: ${reason}` });
     }
+  });
+});
+
+describe('depot.quality_hold_changed (handled in the app and forwarded)', () => {
+  const HOLD = '00000000-0000-4000-8000-0000000000a1';
+  const DEPOT = '00000000-0000-4000-8000-0000000000d1';
+  const body = (data: Record<string, unknown> = {}, eventId = `depot.quality_hold_changed:${HOLD}:ACTIVE`) =>
+    envelope({ event: 'depot.quality_hold_changed', eventId }, { applicationId: undefined, city: undefined, province: undefined, depotId: DEPOT, status: 'ACTIVE', changedAt: '2026-11-27T03:10:00.000Z', ...data });
+  it('reads the contract example into exactly its three fields, for n8n, and is applied in the app too', () => {
+    expect(parseDelivery(body())).toMatchObject({ kind: 'known', payload: { depotId: DEPOT, status: 'ACTIVE', changedAt: '2026-11-27T03:10:00.000Z' } });
+    expect(KNOWN_EVENTS).toContain('depot.quality_hold_changed');
+    expect(ALSO_HANDLED_IN_APP).toContain('depot.quality_hold_changed');
+    expect(parseDelivery(body({ status: 'ENDED' }, `depot.quality_hold_changed:${HOLD}:ENDED`))).toMatchObject({ kind: 'known' });
+  });
+  it.each([
+    ['a depot id that is not a UUID', { depotId: 'x' }],
+    ['an uppercase depot id', { depotId: DEPOT.toUpperCase() }],
+    ['a null depot id', { depotId: null }],
+    ['another status', { status: 'PAUSED' }],
+    ['a time that is not a date-time', { changedAt: 'yesterday' }],
+    ['a day that does not exist', { changedAt: '2026-02-30T03:10:00.000Z' }],
+    ['no time', { changedAt: undefined }],
+  ])('refuses %s', (_name, data) => {
+    expect(parseDelivery(body(data as Record<string, unknown>))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+  });
+  it('refuses an eventId that does not name the same status', () => {
+    expect(parseDelivery(body({}, `depot.quality_hold_changed:${HOLD}:ENDED`))).toMatchObject({ kind: 'ignored', unknownEvent: false });
+    expect(parseDelivery(body({}, `depot.quality_hold_changed:${DEPOT}`))).toMatchObject({ kind: 'ignored', unknownEvent: false });
   });
 });

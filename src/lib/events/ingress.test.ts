@@ -28,7 +28,7 @@ const event = (over: Record<string, unknown> = {}) => ({
 });
 
 function deps(createMany: () => Promise<{ count: number }> = async () => ({ count: 1 })) {
-  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn(), onboard: vi.fn<IngressDeps['onboard']>(async (): Promise<OnboardResult> => 'marked') };
+  const calls = { createMany: vi.fn(createMany), forwardLater: vi.fn(), alarmLater: vi.fn(), onboard: vi.fn<IngressDeps['onboard']>(async (): Promise<OnboardResult> => 'marked'), applyHold: vi.fn<IngressDeps['applyHold']>(async () => true) };
   const d: IngressDeps = {
     db: { hdEvent: { createMany: calls.createMany } } as unknown as IngressDeps['db'],
     config: { secrets: [SECRET] },
@@ -36,6 +36,7 @@ function deps(createMany: () => Promise<{ count: number }> = async () => ({ coun
     forwardLater: calls.forwardLater,
     alarmLater: calls.alarmLater,
     onboard: calls.onboard,
+    applyHold: calls.applyHold,
   };
   return { d, calls };
 }
@@ -77,6 +78,61 @@ describe('isDataException', () => {
     expect(isDataException({ cause: { cause: { originalCode: '22001' } } })).toBe(true);
     expect(isDataException(new Error('Raw query failed. Code: `22007`. Message: `bad`'))).toBe(true);
     for (const e of [{ code: '23505' }, { code: '40001' }, { code: 'P1001' }, new Error('connection refused'), new Error('timeout 22 ms'), null, 'text', undefined]) expect(isDataException(e)).toBe(false);
+  });
+});
+
+const HOLD_DEPOT = '00000000-0000-4000-8000-0000000000d1';
+const holdChanged = () =>
+  event({
+    event: 'depot.quality_hold_changed',
+    eventId: 'depot.quality_hold_changed:00000000-0000-4000-8000-0000000000a1:ACTIVE',
+    data: { depotId: HOLD_DEPOT, status: 'ACTIVE', changedAt: '2026-11-27T03:10:00.000Z' },
+  });
+
+describe('depot.quality_hold_changed', () => {
+  it('is applied before it is recorded and then handed to n8n', async () => {
+    const { d, calls } = deps();
+    const { raw, headers } = delivery(holdChanged());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.applyHold).toHaveBeenCalledWith({ depotId: HOLD_DEPOT, status: 'ACTIVE', changedAt: '2026-11-27T03:10:00.000Z' });
+    expect(calls.applyHold.mock.invocationCallOrder[0]).toBeLessThan(calls.createMany.mock.invocationCallOrder[0]!);
+    expect((calls.createMany.mock.calls[0] as unknown as [object])[0]).toMatchObject({ data: [{ state: 'PENDING', data: { depotId: HOLD_DEPOT, status: 'ACTIVE' } }] });
+    expect(calls.forwardLater).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers 503 and records nothing when the state cannot be kept', async () => {
+    const { d, calls } = deps();
+    calls.applyHold.mockRejectedValueOnce(new Error('db down'));
+    const { raw, headers } = delivery(holdChanged());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(503);
+    expect(calls.createMany).not.toHaveBeenCalled();
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+  });
+
+  it('on poison records it IGNORED, alarms once and does not hand it to n8n', async () => {
+    const { d, calls } = deps();
+    calls.applyHold.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '22007' }));
+    const { raw, headers } = delivery(holdChanged());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect((calls.createMany.mock.calls[0] as unknown as [object])[0]).toMatchObject({ data: [{ state: 'IGNORED', data: {} }] });
+    expect(calls.alarmLater).toHaveBeenCalledTimes(1);
+    expect(calls.forwardLater).not.toHaveBeenCalled();
+  });
+
+  it('records and forwards an older or equal event too (applyHold false): hydromart answers it stale', async () => {
+    const { d, calls } = deps();
+    calls.applyHold.mockResolvedValueOnce(false);
+    const { raw, headers } = delivery(holdChanged());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect((calls.createMany.mock.calls[0] as unknown as [object])[0]).toMatchObject({ data: [{ state: 'PENDING' }] });
+    expect(calls.forwardLater).toHaveBeenCalledTimes(1);
+  });
+
+  it('a repeat is applied again (idempotent) but not handed to n8n twice', async () => {
+    const { d, calls } = deps(async () => ({ count: 0 }));
+    const { raw, headers } = delivery(holdChanged());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect(calls.forwardLater).not.toHaveBeenCalled();
   });
 });
 

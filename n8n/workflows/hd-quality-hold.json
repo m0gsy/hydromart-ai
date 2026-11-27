@@ -1,0 +1,222 @@
+{
+  "id": "hdqualityhold001",
+  "name": "Quality hold depot: pemberitahuan staf",
+  "nodes": [
+    {
+      "id": "5d3f17db-1b50-483b-abe3-e14c52205045",
+      "name": "Event dari web AI",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "2769eba4-4a2d-4ad2-9284-523a36161062",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "hd-depot-quality-hold-changed",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "noData",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
+      }
+    },
+    {
+      "id": "58ba0713-fed3-4571-b147-4a9c08c11f9c",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "d41dcbea-0c96-43f5-9322-b657137caf0b",
+      "name": "Kirim notifikasi quality hold ke staf",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/quality-hold",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-quality-hold"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ holdDepotId: $('Event dari web AI').first().json.body.data.depotId, status: $('Event dari web AI').first().json.body.data.status, changedAt: $('Event dari web AI').first().json.body.data.changedAt }) }}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "retryOnFail": true
+    },
+    {
+      "id": "c446c363-66b4-42b6-9510-759bc2c89321",
+      "name": "Selesai? (2xx atau 400)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a47ca6e1-1ae3-4ca3-bc40-265438b6f3bf",
+              "leftValue": "={{ ($json.statusCode >= 200 && $json.statusCode < 300) || $json.statusCode === 400 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b0f5dc8-6462-4875-bdb5-9fb83fc37835",
+      "name": "Bunyikan alarm: hydromart menolak",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        120
+      ],
+      "parameters": {
+        "errorMessage": "hydromart-digital menjawab notifikasi quality hold dengan status selain 2xx atau 400 (akun mesin tanpa hak, terlalu banyak panggilan, atau hydromart sedang bermasalah). Web AI mengulang hand-over."
+      }
+    }
+  ],
+  "connections": {
+    "Event dari web AI": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Token akun mesin": {
+      "main": [
+        [
+          {
+            "node": "Kirim notifikasi quality hold ke staf",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim notifikasi quality hold ke staf": {
+      "main": [
+        [
+          {
+            "node": "Selesai? (2xx atau 400)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Selesai? (2xx atau 400)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Bunyikan alarm: hydromart menolak",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 60,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

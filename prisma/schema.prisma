@@ -661,3 +661,21 @@ model FinanceSettings {
 
   @@map("finance_settings")
 }
+
+enum HoldStatus {
+  ACTIVE
+  ENDED
+}
+
+/// AI-12a: whether a depot is on quality hold, as depot.quality_hold_changed last told us. One row
+/// per depot that ever had an event; no row = unknown. `changedAt` is the producer's clock for the
+/// change (not ours), so an event older than the stored one is ignored. Read-only for the AI web
+/// itself: it never starts or ends a hold.
+model DepotHoldState {
+  depotId   String     @id @map("depot_id") @db.Uuid
+  status    HoldStatus
+  changedAt DateTime   @map("changed_at") @db.Timestamptz(3)
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("depot_hold_states")
+}

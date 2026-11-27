@@ -3,6 +3,7 @@ import { sendAlarm } from '@/lib/alarm';
 import { prisma } from '@/lib/db';
 import { eventGateConfig, n8nConfig } from '@/lib/events/config';
 import { markOnboarded } from '@/lib/crm/onboarded';
+import { applyHoldChange } from '@/lib/depot/hold';
 import { forwardDue } from '@/lib/events/forward';
 import { MAX_BODY_BYTES, receiveDelivery } from '@/lib/events/ingress';
 import { readBody } from '@/lib/http-body';
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
     config: eventGateConfig(),
     nowSeconds: Math.floor(Date.now() / 1000),
     onboard: (payload) => markOnboarded(prisma, payload),
+    applyHold: (payload) => applyHoldChange(prisma, payload),
     forwardLater: (eventId) =>
       after(async () => {
         const n8n = n8nConfig();

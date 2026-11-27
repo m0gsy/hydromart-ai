@@ -13,6 +13,12 @@ export const CREDENTIAL_TYPES = ['httpHeaderAuth', 'httpCustomAuth'];
  * The one node allowed a timeout above 30 s, up to 120 s (workflow file to node name): the AI web
  * computes and writes a report per legal entity, each possibly with an LLM call.
  */
+/**
+ * The one call that may read an error answer itself (neverError): hd-quality-hold ends well on 2xx and on
+ * 400 (an ENDED hold older than 24 h, which no retry can mend) and stops with an error on anything else, in the nodes after it.
+ */
+const NEVER_ERROR = { 'n8n/workflows/hd-quality-hold.json': 'Kirim notifikasi quality hold ke staf' };
+
 export const LONG_TIMEOUT = {
   'n8n/workflows/ai-sales-weekly.json': 'Hitung laporan di web AI',
   'n8n/workflows/ai-finance-scan.json': 'Pindai di web AI',
@@ -338,7 +344,7 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
         if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > (LONG_TIMEOUT[file] === n.name ? 120_000 : 30_000)) bad(file, `${label} needs options.timeout of at most 30000 ms`);
         if (o.redirect?.redirect?.followRedirects !== false) bad(file, `${label} must not follow redirects`);
         if (o.allowUnauthorizedCerts === true) bad(file, `${label} must check certificates`);
-        if (o.response?.response?.neverError === true) {
+        if (o.response?.response?.neverError === true && NEVER_ERROR[file] !== n.name) {
           bad(file, `${label} must fail on an error answer (no neverError), or the run ends well having done nothing`);
         }
         // `keypair` is n8n's default, which an export from the editor leaves out.
