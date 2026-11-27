@@ -7,7 +7,7 @@ const DEPOT = ID(9);
 const NOW = new Date('2026-12-01T00:00:00Z');
 const OLD = new Date('2026-11-20T00:00:00Z');
 
-function fakeDb(over: { escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+function fakeDb(over: { targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -22,7 +22,7 @@ function fakeDb(over: { escalations?: { kind: string; itemId: string; escalatedT
       ]),
       groupBy: vi.fn(async () => [{ agentId: 'kepala-tim', _max: { version: 2 } }]),
     },
-    weeklyTarget: { findMany: vi.fn(async () => [{ id: ID(3), agentId: 'kepala-tim', weekStart: '2026-11-30', proposedAt: NOW }]) },
+    weeklyTarget: { findMany: vi.fn(async () => over.targets ?? [{ id: ID(3), agentId: 'kepala-tim', weekStart: '2026-11-30', proposedAt: NOW }]) },
     financeFlag: { findMany: vi.fn(async () => [{ id: ID(4), rule: 'LARGE_SHORTFALL', period: '2026-11-20..2026-11-26', depotId: DEPOT, createdAt: OLD }]) },
     approvalEscalation: { findMany: vi.fn(async () => over.escalations ?? []), createMany },
     depotHoldState: { findUnique: vi.fn(async () => (over.hold ? { status: over.hold } : null)) },
@@ -66,6 +66,27 @@ describe('loadInbox', () => {
     const items = await loadInbox(fakeDb({ hold }).db, me('DIREKTUR', true), NOW);
     expect(items.find((i) => i.kind === 'FLAG')!.checks[0]!.result).toBe(result);
     expect(items.find((i) => i.kind === 'PLAYBOOK')!.checks.map((c) => c.result)).toEqual(['manual']);
+  });
+});
+
+describe('a target with a malformed weekStart', () => {
+  const bad = [{ id: ID(5), agentId: 'kepala-tim', weekStart: 'not-a-date', proposedAt: NOW }];
+
+  it('is listed last, never overdue, and warned about once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const items = await loadInbox(fakeDb({ targets: bad }).db, me('DIREKTUR', true), NOW);
+    expect(items.at(-1)).toMatchObject({ kind: 'TARGET', id: ID(5), overdue: false });
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+  });
+
+  it('is not escalated', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { db, createMany } = fakeDb({ targets: bad });
+    await escalateOverdue(db, NOW);
+    const data = (createMany.mock.calls[0]![0] as { data: { itemId: string }[] }).data;
+    expect(data.some((d) => d.itemId === ID(5))).toBe(false);
+    warn.mockRestore();
   });
 });
 

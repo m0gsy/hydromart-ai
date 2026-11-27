@@ -7,7 +7,8 @@ export const dynamic = 'force-dynamic';
 /**
  * AI-12b: n8n's call every 30 minutes. Marks each overdue approval (playbook, weekly target, finance flag) as
  * escalated to its next approver, once. Body `{eventId: "ai-approval-escalate:<WIB day>T<hour>"}`;
- * answers a count. Idempotent: an item already marked is left alone.
+ * answers a count. The eventId is only shape-checked, the route does not dedupe on it: the work is
+ * idempotent through the unique (kind, item id) index, so a repeated call marks nothing twice.
  */
 export async function POST(request: Request) {
   const call = await readN8nCall(request);

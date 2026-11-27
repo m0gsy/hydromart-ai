@@ -37,7 +37,10 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
   }
   if (kinds.includes('TARGET')) {
     for (const t of await db.weeklyTarget.findMany({ where: { approvedAt: null } })) {
-      out.push({ kind: 'TARGET', id: t.id, title: `Target mingguan ${name(t.agentId)}, pekan ${t.weekStart}`, createdAt: t.proposedAt, dueAt: dueAt('TARGET', t.weekStart), href: `/tim-ai/${t.agentId}`, depotId: null });
+      const due = dueAt('TARGET', t.weekStart);
+      // A malformed weekStart gives an Invalid Date: never overdue (so never escalated); sorted last below.
+      if (Number.isNaN(due.getTime())) console.warn(`approval inbox: target ${t.id} has an invalid weekStart`);
+      out.push({ kind: 'TARGET', id: t.id, title: `Target mingguan ${name(t.agentId)}, pekan ${t.weekStart}`, createdAt: t.proposedAt, dueAt: due, href: `/tim-ai/${t.agentId}`, depotId: null });
     }
   }
   if (kinds.includes('FLAG')) {
@@ -45,7 +48,8 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
       out.push({ kind: 'FLAG', id: f.id, title: `Tanda Keuangan: ${RULE[f.rule] ?? f.rule} (${f.period})`, createdAt: f.createdAt, dueAt: dueAt('FLAG', f.createdAt), href: '/tim-ai/keuangan', depotId: f.depotId });
     }
   }
-  return out.sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
+  const when = (i: OpenItem) => (Number.isNaN(i.dueAt.getTime()) ? Infinity : i.dueAt.getTime());
+  return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
 
 /** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */

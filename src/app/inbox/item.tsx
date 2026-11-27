@@ -67,9 +67,12 @@ export function InboxItem({ row }: { row: InboxRow }) {
             Buka dan putuskan
           </Link>
         ) : (
-          <span aria-disabled="true" className="inline-flex min-h-11 items-center text-text-2">
-            Buka dan putuskan (selesaikan pemeriksaan dulu)
-          </span>
+          <>
+            <span aria-disabled="true" className="inline-flex min-h-11 items-center text-text-2">
+              Buka dan putuskan (selesaikan pemeriksaan dulu)
+            </span>
+            {row.checks.some((c) => c.result === 'fail') ? <p className="type-caption text-label">Depot sedang quality hold. Putuskan setelah hold selesai.</p> : null}
+          </>
         )}
       </div>
     </li>
