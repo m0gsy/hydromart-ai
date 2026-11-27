@@ -47,6 +47,14 @@ describe('a price sighting', () => {
     ['a day that does not exist', { seenOn: '2026-02-30' }, 'BAD_DAY'],
     ['an unknown product', { product: 'AIR_BOTOL' }, 'BAD_PRODUCT'],
     ['a negative price', { priceIdr: -1 }, 'BAD_PRICE'],
+    ['a price of zero', { priceIdr: 0 }, 'BAD_PRICE'],
+    ['a WhatsApp link', { sourceUrl: 'https://wa.me/628123456789' }, 'BAD_URL'],
+    ['a WhatsApp API link', { sourceUrl: 'https://api.whatsapp.com/send?text=hai' }, 'BAD_URL'],
+    ['a Telegram link', { sourceUrl: 'https://t.me/depotsegar' }, 'BAD_URL'],
+    ['a mailto link', { sourceUrl: 'https://x.id/mailto:a' }, 'BAD_URL'],
+    ['an email in the query', { sourceUrl: 'https://x.id/h?u=a%40b.id&e=a@b.id' }, 'BAD_URL'],
+    ['a login in the address', { sourceUrl: 'https://user:pw@x.id/harga' }, 'BAD_URL'],
+    ['a run of 7 digits in the link', { sourceUrl: 'https://x.id/p/6281234567' }, 'BAD_URL'],
     ['a price above one million', { priceIdr: 1_000_001 }, 'BAD_PRICE'],
     ['a price that is not whole', { priceIdr: 6000.5 }, 'BAD_PRICE'],
     ['a price that is not a number', { priceIdr: Number.NaN }, 'BAD_PRICE'],
@@ -58,8 +66,8 @@ describe('a price sighting', () => {
     expect(sightingProblem({ ...SEEN, ...over }, TODAY)).toBe(problem);
   });
 
-  it('allows the boundary prices 0 and 1.000.000', () => {
-    expect(sightingProblem({ ...SEEN, priceIdr: 0 }, TODAY)).toBeNull();
+  it('allows the boundary prices 1 and 1.000.000', () => {
+    expect(sightingProblem({ ...SEEN, priceIdr: 1 }, TODAY)).toBeNull();
     expect(sightingProblem({ ...SEEN, priceIdr: 1_000_000 }, TODAY)).toBeNull();
   });
 });

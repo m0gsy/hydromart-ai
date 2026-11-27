@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { addCompetitor, addSighting, deleteSighting } from './service';
+import { addCompetitor, addSighting, deleteSighting, leaveRegister } from './service';
 
 const ME = '11111111-1111-4111-8111-111111111111';
 const CID = '33333333-3333-4333-8333-333333333333';
@@ -63,5 +63,37 @@ describe('a sighting', () => {
     expect(await deleteSighting(db, direksi, CID)).toEqual({ ok: true, done: 'DELETED' });
     raw.competitorSighting.deleteMany.mockResolvedValueOnce({ count: 0 });
     expect(await deleteSighting(db, direksi, CID)).toEqual({ ok: false, error: 'NO_SIGHTING' });
+  });
+});
+
+describe('leaving the register', () => {
+  function leaving(count = 1) {
+    const logs: unknown[] = [];
+    const tx = {
+      competitor: { deleteMany: vi.fn<(a: unknown) => Promise<{ count: number }>>(async () => ({ count })), updateMany: vi.fn<(a: unknown) => Promise<{ count: number }>>(async () => ({ count })) },
+      agentWorkLog: { create: vi.fn(async ({ data }: { data: unknown }) => logs.push(data)) },
+    };
+    return { db: { $transaction: async (f: (t: unknown) => unknown) => f(tx) } as never, tx, logs };
+  }
+  it('lets a manager deactivate, keeping the sightings, and logs ids and a coded reason only', async () => {
+    const { db, tx, logs } = leaving();
+    expect(await leaveRegister(db, direksi, 'deactivate', CID, 'TIDAK_BEROPERASI')).toEqual({ ok: true, done: 'DEACTIVATED' });
+    expect(tx.competitor.updateMany).toHaveBeenCalledWith({ where: { id: CID, active: true }, data: { active: false } });
+    expect(tx.competitor.deleteMany).not.toHaveBeenCalled();
+    expect(logs).toEqual([expect.objectContaining({ agentId: 'riset-pasar', kind: 'COMPETITOR_DEACTIVATED', summary: `competitor=${CID} reason=TIDAK_BEROPERASI` })]);
+  });
+  it('lets a manager erase a competitor with its sightings (the cascade), logging no name', async () => {
+    const { db, tx, logs } = leaving();
+    expect(await leaveRegister(db, direksi, 'erase', CID, 'PERMINTAAN_PEMILIK')).toEqual({ ok: true, done: 'ERASED' });
+    expect(tx.competitor.deleteMany).toHaveBeenCalledWith({ where: { id: CID } });
+    expect(logs).toEqual([expect.objectContaining({ kind: 'COMPETITOR_ERASED', summary: `competitor=${CID} reason=PERMINTAAN_PEMILIK` })]);
+  });
+  it('refuses Marketing, a bad id, a reason outside the list and a competitor that is gone, logging nothing', async () => {
+    const { db, logs } = leaving();
+    expect(await leaveRegister(db, marketing, 'erase', CID, 'SALAH_CATAT')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await leaveRegister(db, direksi, 'erase', 'x', 'SALAH_CATAT')).toEqual({ ok: false, error: 'NO_COMPETITOR' });
+    expect(await leaveRegister(db, direksi, 'erase', CID, 'Depot Air Segar')).toEqual({ ok: false, error: 'BAD_REASON' });
+    expect(await leaveRegister(leaving(0).db, direksi, 'deactivate', CID, 'SALAH_CATAT')).toEqual({ ok: false, error: 'NO_COMPETITOR' });
+    expect(logs).toEqual([]);
   });
 });

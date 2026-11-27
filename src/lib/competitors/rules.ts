@@ -14,6 +14,9 @@ export const MIN_GROUP = 3;
 
 /** A phone (a run of 7 digits), an email or a link: none belongs in a register of public observations. */
 export const personal = (text: string): boolean => /[0-9]{7}/.test(text) || text.includes('@') || /http/i.test(text) || hidePersonalData([text]).texts[0] !== text;
+/** A public page of a business, not a chat link, an email or an address with a login or a phone number in it. */
+export const publicUrl = (url: string): boolean =>
+  url.length <= 300 && /^https:\/\/[^\s@]+$/.test(url) && !/[0-9]{7}/.test(url) && !/wa\.me|whatsapp|t\.me|telegram|mailto/i.test(url) && hidePersonalData([url]).texts[0] === url;
 const clean = (text: string, max: number): boolean => text.length <= max && !personal(text) && !breaksHouseRules(text);
 
 export type CompetitorInput = { name: string; brand: string; kind: string; kecamatanCode: string; kelurahanCode: string | null; source: string; note: string };
@@ -34,8 +37,8 @@ export type SightingProblem = 'BAD_DAY' | 'BAD_PRODUCT' | 'BAD_PRICE' | 'BAD_URL
 export function sightingProblem(s: SightingInput, today: string): SightingProblem | null {
   if (!isDay(s.seenOn) || s.seenOn > today) return 'BAD_DAY';
   if (!(PRODUCTS as readonly string[]).includes(s.product)) return 'BAD_PRODUCT';
-  if (s.priceIdr !== null && (!Number.isInteger(s.priceIdr) || s.priceIdr < 0 || s.priceIdr > MAX_PRICE_IDR)) return 'BAD_PRICE';
-  if (s.sourceUrl !== null && (s.sourceUrl.length > 300 || !/^https:\/\/[^\s]+$/.test(s.sourceUrl))) return 'BAD_URL';
+  if (s.priceIdr !== null && (!Number.isInteger(s.priceIdr) || s.priceIdr < 1 || s.priceIdr > MAX_PRICE_IDR)) return 'BAD_PRICE';
+  if (s.sourceUrl !== null && !publicUrl(s.sourceUrl)) return 'BAD_URL';
   return clean(s.note, 300) ? null : 'BAD_NOTE';
 }
 

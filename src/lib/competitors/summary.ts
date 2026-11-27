@@ -4,7 +4,7 @@
 // A rerun changes nothing: one row per Monday.
 import type { PrismaClient } from '@/generated/prisma/client';
 import { logWork } from '@/lib/agents/spend';
-import { getAssumptions, getCompetitors, getCurrentDataset, getMarketRows, listDatasets } from '@/lib/area/read';
+import { getCurrentDataset, getMarketRows, listDatasets, loadStored } from '@/lib/area/read';
 import { breaksContentRules } from '@/lib/content/rules';
 import { askLlm } from '@/lib/llm/call';
 import type { NumberSlots } from '@/lib/llm/numbers';
@@ -73,23 +73,22 @@ export async function buildSummary(db: PrismaClient, weekStart: string): Promise
     db.competitor.count({ where: { createdAt: { gte: from, lt: to } } }),
     db.competitorSighting.count({ where: { enteredAt: { gte: from, lt: to } } }),
     db.competitorSighting.findMany({ where: { seenOn: { gte: addDays(weekStart, -PRICE_DAYS), lt: weekStart } }, select: { product: true, priceIdr: true } }),
-    getAssumptions(db, weekStart.slice(0, 7)),
+    loadStored(db, weekStart.slice(0, 7)),
   ]);
   const index = datasets.findIndex((d) => d.id === current?.id);
   const previous = index >= 0 ? (datasets[index + 1] ?? null) : null;
   let moves: { up: Move[]; down: Move[] } = { up: [], down: [] };
   if (current && previous) {
-    const [now, before, names] = await Promise.all([
-      getCompetitors(db, { datasetId: current.id, kecamatanCodes: await codesOf(db, current.id) }),
-      getCompetitors(db, { datasetId: previous.id, kecamatanCodes: await codesOf(db, previous.id) }),
-      getMarketRows(db, { datasetId: current.id, level: 'kecamatan', category: 'all', limit: 20_000 }),
-    ]);
-    moves = movesOf(now, before, new Map(names.map((r) => [r.code, r.name])));
+    // One read per dataset: its depot-water rows carry the counts and the region names.
+    const [now, before] = await Promise.all([depotRows(db, current.id), depotRows(db, previous.id)]);
+    const count = (rows: typeof now) => new Map(rows.map((r) => [r.code, r.businesses]));
+    moves = movesOf(count(now), count(before), new Map([...before, ...now].map((r) => [r.code, r.name])));
   }
   const prices = priceGroups(seen);
   const refill = prices.find((p) => p.product === 'ISI_ULANG_19L');
+  // Only a price someone stored in an assumption version counts; a code default is never compared.
   // ponytail: the "DEPOT" segment price is the refill price the assumptions hold; a dedicated key can replace it.
-  const own = assumptions.get('priceIdr', 'seg:DEPOT')?.value;
+  const own = assumptions.version === null ? undefined : assumptions.entries.find((e) => e.key === 'priceIdr' && e.scope === 'seg:DEPOT')?.num;
   const hydromartRefillIdr = typeof own === 'number' ? own : null;
   return {
     weekStart,
@@ -105,11 +104,7 @@ export async function buildSummary(db: PrismaClient, weekStart: string): Promise
   };
 }
 
-/** Every kecamatan code that holds depot-water rows in a dataset. */
-async function codesOf(db: PrismaClient, datasetId: string): Promise<string[]> {
-  const rows = await getMarketRows(db, { datasetId, level: 'kecamatan', category: 'depot_air', limit: 20_000 });
-  return rows.map((r) => r.code);
-}
+const depotRows = (db: PrismaClient, datasetId: string) => getMarketRows(db, { datasetId, level: 'kecamatan', category: 'depot_air', limit: 20_000 });
 
 /**
  * Sightings older than 24 months go, and so do inactive competitors that were never sighted and are

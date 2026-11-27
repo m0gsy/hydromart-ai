@@ -54,7 +54,7 @@ function fakeDb(over: { sightings?: Row[]; weekly?: Row | null; assumptions?: Ro
     marketRow: {
       findMany: vi.fn(async ({ where }: { where: { datasetId: string; category: string } }) =>
         where.datasetId === 'new'
-          ? where.category === 'all' ? [marketRow('3171', 'Menteng', 90, 'all'), marketRow('3172', 'Gambir', 60, 'all')] : [marketRow('3171', 'Menteng', 9, 'depot_air'), marketRow('3172', 'Gambir', 2, 'depot_air')]
+          ? [marketRow('3171', 'Menteng', 9, 'depot_air'), marketRow('3172', 'Gambir', 2, 'depot_air')]
           : [marketRow('3171', 'Menteng', 4, 'depot_air'), marketRow('3172', 'Gambir', 5, 'depot_air')],
       ),
     },
@@ -82,8 +82,18 @@ describe('the summary of a week', () => {
     expect(s.up).toEqual([{ code: '3171', name: 'Menteng', from: 4, to: 9 }]);
     expect(s.down).toEqual([{ code: '3172', name: 'Gambir', from: 5, to: 2 }]);
     expect(s.prices[0]).toMatchObject({ n: 3, median: 7000 });
-    expect(s.hydromartRefillIdr).toBe(7000); // the code default of the DEPOT segment price
-    expect(s.refillGapIdr).toBe(0);
+    expect(s.hydromartRefillIdr).toBeNull(); // no stored assumption version: the code default 7000 is never compared
+    expect(s.refillGapIdr).toBeNull();
+  });
+
+  it('sets the refill price against a stored assumption, and reads each dataset once', async () => {
+    const { db, raw } = fakeDb({ sightings: sightings([6500, 7500, 7000]) });
+    raw.assumptionVersion.findFirst.mockResolvedValue({ id: 'v1', number: 3, effectiveFrom: '2026-11' } as never);
+    raw.assumptionValue.findMany.mockResolvedValue([{ key: 'priceIdr', scope: 'seg:DEPOT', num: { toString: () => '8000' }, text: null, source: 'TYPED' }] as never);
+    const s = await buildSummary(db, WEEK);
+    expect(s).toMatchObject({ hydromartRefillIdr: 8000, refillGapIdr: -1000 });
+    expect(raw.marketRow.findMany).toHaveBeenCalledTimes(2);
+    expect(raw.marketRow.findMany.mock.calls.every((c) => !('code' in (c[0] as { where: object }).where))).toBe(true);
   });
 
   it('omits the gap when fewer than 3 prices were seen, and the moves when there is no earlier dataset', async () => {

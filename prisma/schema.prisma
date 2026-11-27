@@ -1080,7 +1080,7 @@ enum SightingProduct {
 }
 
 /// AI-30: a competitor as staff saw it in public: name, kind and kecamatan only, no street, phone or owner.
-/// Brand data, no legal-entity isolation. `nameKey` is the lower-cased name (a CHECK holds it), so
+/// Brand data, no legal-entity isolation. `nameKey` is the app's lower-cased name (the unique key holds it), so
 /// (nameKey, kecamatanCode) is the dedupe rule.
 model Competitor {
   id            String           @id @default(uuid()) @db.Uuid

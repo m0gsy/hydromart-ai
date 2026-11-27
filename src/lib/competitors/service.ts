@@ -4,9 +4,10 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { Who } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
+import { logWork } from '@/lib/agents/spend';
 import { wibDate } from '@/lib/read/format';
 
-import type { CompetitorDone, CompetitorError } from './labels';
+import { REASON_LABEL, type CompetitorDone, type CompetitorError } from './labels';
 import { competitorProblem, mayDeleteSighting, mayWriteCompetitor, nameKey, sightingProblem, type CompetitorInput, type SightingInput } from './rules';
 
 export type CompetitorResult = { ok: true; done: CompetitorDone } | { ok: false; error: CompetitorError };
@@ -42,4 +43,21 @@ export async function deleteSighting(db: PrismaClient, access: TeamAccess, id: s
   if (!UUID.test(id)) return fail('NO_SIGHTING');
   const { count } = await db.competitorSighting.deleteMany({ where: { id } });
   return count === 1 ? { ok: true, done: 'DELETED' } : fail('NO_SIGHTING');
+}
+
+/**
+ * Manager only: take a competitor out of the register. `deactivate` keeps it and its sightings (the
+ * retention deletes them later); `erase` deletes it with every sighting (an erasure request). The work
+ * log keeps ids and a coded reason, never a name.
+ */
+export async function leaveRegister(db: PrismaClient, access: TeamAccess, mode: 'deactivate' | 'erase', id: string, reason: string, now: Date = new Date()): Promise<CompetitorResult> {
+  if (!mayDeleteSighting(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_COMPETITOR');
+  if (!Object.hasOwn(REASON_LABEL, reason)) return fail('BAD_REASON');
+  return db.$transaction(async (tx) => {
+    const { count } = mode === 'erase' ? await tx.competitor.deleteMany({ where: { id } }) : await tx.competitor.updateMany({ where: { id, active: true }, data: { active: false } });
+    if (count !== 1) return fail('NO_COMPETITOR');
+    await logWork(tx, { agentId: 'riset-pasar', kind: mode === 'erase' ? 'COMPETITOR_ERASED' : 'COMPETITOR_DEACTIVATED', summary: `competitor=${id} reason=${reason}`, outcome: 'DONE', at: now });
+    return { ok: true, done: mode === 'erase' ? 'ERASED' : 'DEACTIVATED' } as const;
+  });
 }

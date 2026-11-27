@@ -31,6 +31,7 @@ export function PasarFrame({ children, now = Date.now() }: { children: React.Rea
         <Link href="/data-pasar/asumsi">Asumsi harga dan biaya</Link>
         <Link href="/data-pasar/unggah">Unggah bulanan</Link>
         <Link href="/wilayah">Wilayah</Link>
+        <Link href="/pesaing">Pesaing</Link>
       </nav>
       <main>{children}</main>
     </div>

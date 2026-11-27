@@ -2,13 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
-import { addCompetitor, addSighting } from '@/lib/competitors/service';
+import { addCompetitor, addSighting, leaveRegister } from '@/lib/competitors/service';
 import { purgeOld, runWeekly } from '@/lib/competitors/summary';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-30 PR-2 on real Postgres, as the app's role: the dedupe key, the note and price checks, the
 // cascade of sightings, the retention and the weekly row. CI is the proof (no Docker locally).
 const WRITER = randomUUID();
+const ERASE_ID = randomUUID();
 const marketing = { read: true, manage: false, stop: false, role: 'MARKETING' };
 const who = { sub: WRITER, role: 'MARKETING' };
 const input = { name: 'Depot Air Segar', brand: '', kind: 'DEPOT_ISI_ULANG', kecamatanCode: '317101', kelurahanCode: null, source: 'LAPANGAN', note: '' };
@@ -35,7 +36,8 @@ describeDb('AI-30: the competitor watch on real Postgres', () => {
     expect(await addCompetitor(app, who, marketing as never, input)).toEqual({ ok: true, done: 'ADDED' });
     expect(await addCompetitor(app, who, marketing as never, { ...input, name: 'DEPOT AIR SEGAR' })).toEqual({ ok: false, error: 'DUPLICATE' });
     expect(await addCompetitor(app, who, marketing as never, { ...input, kecamatanCode: '317102' })).toEqual({ ok: true, done: 'ADDED' });
-    await expect(app.competitor.create({ data: row({ name: 'x', nameKey: 'X' }) })).rejects.toThrow(); // the key is the lower-cased name
+    // the key is the app's lower-cased name; Postgres lower() may differ for exotic letters, so no CHECK ties them
+    await app.competitor.create({ data: row({ name: 'Ä', nameKey: 'ä' }) });
   });
 
   it('refuses a note with a phone number, an email or a link, however it was written', async () => {
@@ -51,7 +53,7 @@ describeDb('AI-30: the competitor watch on real Postgres', () => {
     const c = await app.competitor.create({ data: row() });
     await app.competitorSighting.create({ data: seen(c.id) });
     await app.competitorSighting.create({ data: seen(c.id, { priceIdr: null, sourceUrl: 'https://contoh.id/harga' }) });
-    for (const bad of [{ seenOn: '2026-02-30' }, { priceIdr: -1 }, { priceIdr: 1_000_001 }, { sourceUrl: 'http://x.id' }, { note: '081234567890' }]) {
+    for (const bad of [{ seenOn: '2026-02-30' }, { priceIdr: -1 }, { priceIdr: 0 }, { priceIdr: 1_000_001 }, { sourceUrl: 'https://wa.me/6281234567' }, { sourceUrl: 'https://u:p@x.id/' }, { sourceUrl: 'https://x.id/?e=a@b.id' }, { sourceUrl: 'https://t.me/x' }, { sourceUrl: 'http://x.id' }, { note: '081234567890' }]) {
       await expect(app.competitorSighting.create({ data: seen(c.id, bad) }), JSON.stringify(bad)).rejects.toThrow();
     }
     expect(await addSighting(app, who, marketing as never, c.id, { seenOn: '2026-11-20', product: 'GALON_BARU', priceIdr: 45_000, sourceUrl: null, note: '' })).toEqual({ ok: true, done: 'SIGHTED' });
@@ -62,6 +64,15 @@ describeDb('AI-30: the competitor watch on real Postgres', () => {
     await app.competitorSighting.create({ data: seen(c.id) });
     await app.competitor.delete({ where: { id: c.id } });
     expect(await app.competitorSighting.count()).toBe(0);
+  });
+
+  it('erases a competitor with its sightings through the manager action, leaving only a coded log line', async () => {
+    await app.competitor.create({ data: row({ id: ERASE_ID, name: 'Hapus Aku', nameKey: 'hapus aku' }) });
+    await app.competitorSighting.create({ data: seen(ERASE_ID) });
+    expect(await leaveRegister(app, { read: true, manage: true, stop: true, role: 'DIREKTUR' }, 'erase', ERASE_ID, 'PERMINTAAN_PEMILIK')).toEqual({ ok: true, done: 'ERASED' });
+    expect(await app.competitor.count({ where: { id: ERASE_ID } })).toBe(0);
+    expect(await app.competitorSighting.count()).toBe(0);
+    expect((await app.agentWorkLog.findMany({ where: { kind: 'COMPETITOR_ERASED' } })).map((l) => l.summary)).toEqual([`competitor=${ERASE_ID} reason=PERMINTAAN_PEMILIK`]);
   });
 
   it('purges sightings older than 24 months and inactive competitors never sighted, and nothing else', async () => {

@@ -1,7 +1,7 @@
 'use server';
 
 // AI-30: the writes of the competitor register; each hands the decision to src/lib/competitors/service.ts.
-import { addCompetitor, addSighting, deleteSighting } from '@/lib/competitors/service';
+import { addCompetitor, addSighting, deleteSighting, leaveRegister } from '@/lib/competitors/service';
 import { prisma } from '@/lib/db';
 
 import { act, text } from '../klaim/act';
@@ -40,6 +40,18 @@ export async function addSightingAction(form: FormData) {
 export async function deleteSightingAction(form: FormData) {
   await act('/pesaing', '/pesaing', false, async (_who, a) => {
     const r = await deleteSighting(prisma, a, text(form, 'id'));
+    return r.ok ? { ok: true, done: r.done, id: '' } : r;
+  });
+}
+export async function deactivateCompetitorAction(form: FormData) {
+  await act('/pesaing', '/pesaing', false, async (_who, a) => {
+    const r = await leaveRegister(prisma, a, 'deactivate', text(form, 'id'), text(form, 'alasan'));
+    return r.ok ? { ok: true, done: r.done, id: '' } : r;
+  });
+}
+export async function eraseCompetitorAction(form: FormData) {
+  await act('/pesaing', '/pesaing', false, async (_who, a) => {
+    const r = await leaveRegister(prisma, a, 'erase', text(form, 'id'), text(form, 'alasan'));
     return r.ok ? { ok: true, done: r.done, id: '' } : r;
   });
 }

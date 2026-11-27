@@ -35,7 +35,7 @@ async function show(query: Record<string, string> = {}) {
   return document.body.textContent ?? '';
 }
 const sighting = { id: '44444444-4444-4444-8444-444444444444', seenOn: '2026-11-20', product: 'ISI_ULANG_19L', priceIdr: 6000, competitor: { name: 'Depot Air Segar' } };
-const competitor = { id: CID, name: 'Depot Air Segar', brand: '', kind: 'DEPOT_ISI_ULANG', kecamatanCode: '317101', source: 'PUBLIK_DIAMATI_STAF', sightings: [sighting] };
+const competitor = { id: CID, active: true, name: 'Depot Air Segar', brand: '', kind: 'DEPOT_ISI_ULANG', kecamatanCode: '317101', source: 'PUBLIK_DIAMATI_STAF', sightings: [sighting] };
 const summary = {
   weekStart: '2026-11-23', period: '2026-11', previousPeriod: '2026-10', up: [{ code: '317101', name: 'Menteng', from: 4, to: 9 }], down: [], newCompetitors: 1, sightings: 4,
   prices: [{ product: 'ISI_ULANG_19L', n: 3, min: 5000, median: 6000, max: 7000 }, { product: 'GALON_BARU', n: 1, min: null, median: null, max: null }, { product: 'ONGKIR_ANTAR', n: 0, min: null, median: null, max: null }],
@@ -86,7 +86,16 @@ describe('/pesaing', () => {
 
   it('lets a manager delete a sighting', async () => {
     access.mockResolvedValue(DIREKSI);
-    expect(await show()).toContain('Hapus');
+    const text = await show();
+    expect(text).toContain('Hapus');
+    expect(text).toContain('Nonaktifkan');
+    expect(text).toContain('Hapus beserta pengamatan');
+  });
+
+  it('gives Marketing no way to deactivate or erase a competitor', async () => {
+    const text = await show();
+    expect(text).not.toContain('Nonaktifkan');
+    expect(text).not.toContain('Hapus beserta pengamatan');
   });
 
   it('shows the existing gate to a role without aiTeamRead, and reads nothing', async () => {

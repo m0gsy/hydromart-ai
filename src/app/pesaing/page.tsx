@@ -4,7 +4,7 @@ import { DenseTable } from '@/components/cards';
 import { EmptyNote, Note } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { getCurrentDataset, getMarketRows } from '@/lib/area/read';
-import { COMPETITOR_DONE, COMPETITOR_ERROR, KIND_LABEL, PRODUCT_LABEL, SOURCE_LABEL } from '@/lib/competitors/labels';
+import { COMPETITOR_DONE, COMPETITOR_ERROR, KIND_LABEL, PRODUCT_LABEL, REASON_LABEL, SOURCE_LABEL } from '@/lib/competitors/labels';
 import { mayDeleteSighting, mayWriteCompetitor } from '@/lib/competitors/rules';
 import type { Summary } from '@/lib/competitors/summary';
 import { prisma } from '@/lib/db';
@@ -14,7 +14,7 @@ import { Act, Area, Field, one, Pick, Submit } from '../calon-mitra/ui';
 import { MarketAttribution } from '../data-pasar/ui';
 import { Notice } from '../klaim/ui';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
-import { addCompetitorAction, addSightingAction, deleteSightingAction } from './actions';
+import { addCompetitorAction, addSightingAction, deactivateCompetitorAction, deleteSightingAction, eraseCompetitorAction } from './actions';
 import { WeeklySummary } from './ui';
 
 export const dynamic = 'force-dynamic';
@@ -92,6 +92,7 @@ export default async function PesaingPage({ searchParams }: { searchParams?: Pro
               { key: 'last', label: 'Pengamatan terakhir' },
               { key: 'price', label: 'Harga terakhir', numeric: true },
               { key: 'source', label: 'Sumber' },
+              ...(mayDeleteSighting(access) ? [{ key: 'manage', label: 'Kelola' }] : []),
             ]}
             rows={competitors.map((c) => ({
               id: c.id,
@@ -102,7 +103,21 @@ export default async function PesaingPage({ searchParams }: { searchParams?: Pro
                 kec: kecamatan[c.kecamatanCode] ?? c.kecamatanCode,
                 last: c.sightings[0] ? `${longDate(c.sightings[0].seenOn)} (${PRODUCT_LABEL[c.sightings[0].product] ?? c.sightings[0].product})` : '-',
                 price: c.sightings[0]?.priceIdr != null ? rupiah(c.sightings[0].priceIdr) : '-',
-                source: SOURCE_LABEL[c.source] ?? c.source,
+                source: `${SOURCE_LABEL[c.source] ?? c.source}${c.active ? '' : ' (nonaktif)'}`,
+                manage: mayDeleteSighting(access) ? (
+                  <div className="flex flex-col gap-2">
+                    {c.active ? (
+                      <Act action={deactivateCompetitorAction} hidden={{ id: c.id }} className="flex flex-wrap items-end gap-2">
+                        <Pick label="Alasan" name="alasan" options={REASON_LABEL} />
+                        <Submit tone="secondary">Nonaktifkan</Submit>
+                      </Act>
+                    ) : null}
+                    <Act action={eraseCompetitorAction} hidden={{ id: c.id }} className="flex flex-wrap items-end gap-2">
+                      <Pick label="Alasan" name="alasan" options={REASON_LABEL} />
+                      <Submit tone="secondary">Hapus beserta pengamatan</Submit>
+                    </Act>
+                  </div>
+                ) : null,
               },
             }))}
           />

@@ -62,16 +62,16 @@ ALTER TABLE "competitor_sightings" ADD CONSTRAINT "competitor_sightings_competit
 
 -- Shapes the app also checks, held here as well so no writer can break them. A note holds no phone
 -- number (a run of 7 digits), no email (@) and no link (http): that does not belong in a register of
--- what staff saw in public. The dedupe key is the lower-cased name per kecamatan.
+-- what staff saw in public. The dedupe key is the name_key (the app's lower-cased name) per kecamatan.
 ALTER TABLE "competitors" ADD CONSTRAINT "competitors_shape" CHECK (
   length("name") BETWEEN 1 AND 100 AND length("brand") <= 60 AND length("note") <= 300
-  AND "name_key" = lower("name")
   AND "kecamatan_code" ~ '^[0-9]{4,10}$' AND ("kelurahan_code" IS NULL OR "kelurahan_code" ~ '^[0-9]{4,12}$')
   AND "note" !~ '[0-9]{7}' AND "note" !~ '@' AND "note" !~* 'http');
 ALTER TABLE "competitor_sightings" ADD CONSTRAINT "competitor_sightings_shape" CHECK (
   "seen_on" ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
-  AND ("price_idr" IS NULL OR "price_idr" BETWEEN 0 AND 1000000)
-  AND ("source_url" IS NULL OR ("source_url" ~ '^https://' AND length("source_url") <= 300))
+  AND ("price_idr" IS NULL OR "price_idr" BETWEEN 1 AND 1000000)
+  AND ("source_url" IS NULL OR ("source_url" ~ '^https://[^[:space:]@]+$' AND length("source_url") <= 300
+    AND "source_url" !~ '[0-9]{7}' AND "source_url" !~* '(wa\.me|whatsapp|t\.me|telegram|mailto)'))
   AND length("note") <= 300 AND "note" !~ '[0-9]{7}' AND "note" !~ '@' AND "note" !~* 'http');
 ALTER TABLE "competitor_weekly" ADD CONSTRAINT "competitor_weekly_shape" CHECK (
   "week_start" ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$' AND jsonb_typeof("summary") = 'object');
