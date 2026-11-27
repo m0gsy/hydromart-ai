@@ -32,7 +32,7 @@ npm run area -- extract [--sources overture,osm[,fsq]] [--bbox w,s,e,n] [--relea
                         [--osm pbf|overpass] [--fsq DIR]
 npm run area -- build   [--depots FILE] [--regions FILE] [--exclude-sources osm]
                         [--min-confidence 0.5] [--min-category-confidence 0.6]
-                        [--max-rows 500] [--parts 1] [--include-datasets alltheplaces]
+                        [--max-rows 500] [--parts 1] [--allow-regions-mismatch]
 ```
 
 `--out DIR` moves the data root (default `.area-data`). The default bbox is every depot's box plus 15 km.
@@ -66,7 +66,7 @@ AREA-1 enum (`B2B_CATEGORY_IDS` in `categories.mjs`).
 
 Only these licences are accepted per record: CDLA-Permissive-2.0, Apache-2.0, CC0-1.0, ODbL-1.0
 (`ALLOWED_LICENSES`). A record with any other or unknown licence is dropped as `unlicensed`.
-AllThePlaces (store-locator data) is excluded by default. OpenStreetMap rows are ODbL: fine for HQ and
+AllThePlaces (store-locator data) is always excluded (owner rule; it cannot be included). OpenStreetMap rows are ODbL: fine for HQ and
 owned depots; **a legal read is due before the pilot reaches a waralaba depot**. If the answer is no,
 `build --exclude-sources osm` rebuilds the files without them. `run-report.json` carries the attribution
 line for every source used.

@@ -2,14 +2,21 @@
 const BOM = String.fromCharCode(0xfeff);
 const needsQuote = /[,"\r\n]/;
 
-const cell = (v) => {
-  const s = v === null || v === undefined ? '' : String(v);
+// A cell a spreadsheet would run as a formula gets a leading quote (CSV injection).
+const formula = /^[=+\-@\t\r]/;
+
+const cell = (v, exempt) => {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (!exempt && formula.test(s)) s = `'${s}`;
   return needsQuote.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
 };
 
-/** @param {string[]} columns @param {Record<string, unknown>[]} rows */
-export function toCsv(columns, rows) {
-  const lines = [columns.join(','), ...rows.map((r) => columns.map((c) => cell(r[c])).join(','))];
+/**
+ * @param {string[]} columns @param {Record<string, unknown>[]} rows
+ * @param {string[]} [exempt] columns whose values are numbers or E.164 phones, written as they are
+ */
+export function toCsv(columns, rows, exempt = []) {
+  const lines = [columns.join(','), ...rows.map((r) => columns.map((c) => cell(r[c], exempt.includes(c))).join(','))];
   return `${BOM}${lines.join('\r\n')}\r\n`;
 }
 

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync,
-  renameSync, statSync, statfsSync, unlinkSync, utimesSync, writeFileSync,
+  realpathSync, renameSync, statSync, statfsSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -20,11 +20,14 @@ import { parseCsv } from './csv.mjs';
 import {
   categoryField, fsqSql, osmPbfSql, overtureSql, parseBbox, runDuckdb, schemaSql, validateRelease,
 } from './extract-sql.mjs';
-import { jakartaDate } from './normalize.mjs';
+import { jakartaDate, sanitizeOsmRow } from './normalize.mjs';
 import { buildQueries, fetchOverpass } from './overpass.mjs';
 import { runPipeline } from './pipeline.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const STAC_TIMEOUT_MS = 30_000;
+export const PBF_TIMEOUT_MS = 30 * 60_000;
+const STAC_URL = 'https://stac.overturemaps.org/catalog.json';
 const PBF_URL = 'https://download.geofabrik.de/asia/indonesia/java-latest.osm.pbf';
 const USER_AGENT = 'hydromart-area-tool/1 (internal monthly prospect data refresh)';
 
@@ -41,6 +44,7 @@ const OPTIONS = {
   'include-datasets': { type: 'string', default: '' },
   'exclude-sources': { type: 'string', default: '' },
   'min-category-confidence': { type: 'string', default: '0.6' },
+  'allow-regions-mismatch': { type: 'boolean', default: false },
   'max-rows': { type: 'string', default: '500' },
   parts: { type: 'string', default: '1' },
 };
@@ -83,7 +87,12 @@ async function downloadIfStale(url, dest, maxAgeDays = 30) {
     if (Date.now() - mtime.getTime() < maxAgeDays * 86_400_000) return;
     headers['If-Modified-Since'] = mtime.toUTCString();
   }
-  const res = await fetch(url, { headers });
+  let res;
+  try {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(PBF_TIMEOUT_MS) });
+  } catch (e) {
+    throw new Error(`PBF download failed: ${e?.name === 'TimeoutError' ? 'timed out' : e?.message}`);
+  }
   if (res.status === 304) {
     utimesSync(dest, new Date(), new Date());
     return;
@@ -92,6 +101,46 @@ async function downloadIfStale(url, dest, maxAgeDays = 30) {
   const tmp = `${dest}.part`;
   await streamPipeline(Readable.fromWeb(res.body), createWriteStream(tmp));
   renameSync(tmp, dest);
+}
+
+/** The newest Overture release id from the STAC catalog; a clear error on a timeout or a bad answer. */
+export async function fetchLatestRelease(doFetch = fetch, timeoutMs = STAC_TIMEOUT_MS) {
+  let res;
+  try {
+    res = await doFetch(STAC_URL, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) {
+    throw new Error(`Overture STAC catalog request failed: ${e?.name === 'TimeoutError' ? 'timed out' : e?.message}; pass --release`);
+  }
+  if (!res.ok) throw new Error(`Overture STAC catalog answered HTTP ${res.status}; pass --release`);
+  const { latest } = await res.json();
+  if (!latest) throw new Error('Overture STAC catalog names no latest release; pass --release');
+  return latest;
+}
+
+/** Throws unless regions.json matches the pinned sha256 (when one is pinned), or the mismatch is allowed. */
+export function checkRegionsHash(file, allowMismatch = false, pinFile = new URL('./data/regions.sha256', import.meta.url)) {
+  const pinned = readFileSync(pinFile, 'utf8')
+    .split('\n').find((l) => l.trim() && !l.startsWith('#'))?.trim().split(/\s+/)[0];
+  if (pinned && pinned !== sha256(file) && !allowMismatch) {
+    throw new Error(`${file} does not match the pinned sha256 in data/regions.sha256; rerun with --allow-regions-mismatch if the asset was updated on purpose`);
+  }
+}
+
+/**
+ * Refuse a data root that lies inside a git work tree where it is not ignored (so names and
+ * phones could be committed). The target is resolved through symlinks first.
+ */
+export function assertNotInTrackedTree(target) {
+  let dir = resolve(target);
+  while (!existsSync(dir)) dir = dirname(dir);
+  const real = join(realpathSync(dir), relative(dir, resolve(target)));
+  const top = spawnSync('git', ['-C', realpathSync(dir), 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  if (top.status !== 0) return; // not inside any work tree
+  const probe = join(real, 'probe');
+  const ignored = spawnSync('git', ['-C', top.stdout.trim(), 'check-ignore', '-q', probe], { encoding: 'utf8' });
+  if (ignored.status !== 0) {
+    throw new Error(`--out ${target} is inside a git work tree and is not ignored there; use a gitignored folder or a path outside any repository`);
+  }
 }
 
 function paths(root) {
@@ -170,8 +219,7 @@ async function extract(p, values) {
   if (sources.includes('overture')) {
     let release = values.release;
     if (!release) {
-      const cat = await (await fetch('https://stac.overturemaps.org/catalog.json', { headers: { 'User-Agent': USER_AGENT } })).json();
-      release = cat.latest;
+      release = await fetchLatestRelease();
     }
     validateRelease(release);
     manifest.sources.overture = { release };
@@ -194,6 +242,9 @@ async function extract(p, values) {
         const pbf = join(p.cache, 'java-latest.osm.pbf');
         await downloadIfStale(PBF_URL, pbf);
         runDuckdb(osmPbfSql({ pbf, bbox, outFile }));
+        // Keep only the tags the tool reads before anything else touches the file.
+        const rows = (await readNdjson(outFile)).map(sanitizeOsmRow);
+        writeFileSync(outFile, rows.map((r) => JSON.stringify(r)).join('\n'));
       }
       return outFile;
     });
@@ -215,6 +266,7 @@ async function extract(p, values) {
 async function build(p, values) {
   const depotsFile = values.depots ?? join(p.inDir, 'depots.csv');
   const regionsFile = values.regions ?? join(p.cache, 'regions.json');
+  checkRegionsHash(regionsFile, values['allow-regions-mismatch']);
   const rawOf = async (name) => (existsSync(join(p.raw, name)) ? readNdjson(join(p.raw, name)) : []);
   const manifestFile = join(p.raw, 'manifest.json');
   const manifest = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) : {};
@@ -266,7 +318,9 @@ async function build(p, values) {
 export async function main(argv) {
   const { positionals, values } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
   const [command] = positionals;
-  const p = paths(assertSafeOut(REPO, values.out ?? '.area-data'));
+  const root = assertSafeOut(REPO, values.out ?? '.area-data');
+  assertNotInTrackedTree(root);
+  const p = paths(root);
   if (command === 'doctor') return doctor(p, values);
   if (command === 'extract') return extract(p, values);
   if (command === 'build') return build(p, values);

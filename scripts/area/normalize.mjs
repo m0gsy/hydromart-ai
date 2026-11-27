@@ -75,13 +75,18 @@ function finish(base, ctx) {
  * @param {{bbox?:object, minConfidence:number, excludeDatasets:Set<string>}} ctx
  */
 export function normalizeOverture(row, ctx) {
-  const src = row.sources?.[0] ?? {};
+  const sources = row.sources?.length ? row.sources : [{}];
+  const src = sources[0];
   const dataset = String(src.dataset ?? '');
-  if (ctx.excludeDatasets.has(dataset.toLowerCase())) return { drop: 'excludedDataset' };
+  // Every merged source entry is judged: one excluded dataset or one unlicensed entry drops the row.
+  if (sources.some((s) => ctx.excludeDatasets.has(String(s.dataset ?? '').toLowerCase()))) return { drop: 'excludedDataset' };
   if (row.operating_status != null && row.operating_status !== 'open') return { drop: 'closed' };
   if (!(Number(row.confidence) >= ctx.minConfidence)) return { drop: 'lowConfidence' };
-  const license = src.license ? canonicalLicense(src.license) : (DATASET_LICENSE.get(dataset.toLowerCase()) ?? '');
-  if (!license) return { drop: 'unlicensed' };
+  const licenses = sources.map((s) =>
+    s.license ? canonicalLicense(s.license) : (DATASET_LICENSE.get(String(s.dataset ?? '').toLowerCase()) ?? ''),
+  );
+  if (licenses.some((l) => !l)) return { drop: 'unlicensed' };
+  const license = [...new Set(licenses)].join(';');
   const a = row.addresses?.[0] ?? {};
   return finish(
     {
@@ -115,14 +120,26 @@ export function parseOtherTags(text) {
 }
 
 export const OSM_FAMILIES = ['amenity', 'shop', 'leisure', 'tourism', 'building', 'office', 'craft'];
+const OSM_KEEP = new Set(['name', 'phone', 'contact:phone', 'contact:mobile', 'religion', ...OSM_FAMILIES]);
+
+/** Only the tags the tool reads; operator, email and any person name never reach a file. */
+export function filterOsmTags(tags) {
+  return Object.fromEntries(Object.entries(tags).filter(([k]) => OSM_KEEP.has(k) || k.startsWith('addr:')));
+}
+
+/** A raw OSM row (Overpass or DuckDB ST_Read) reduced to {id, lat, lng, tags, timestamp}. */
+export function sanitizeOsmRow(row) {
+  const tags = { ...parseOtherTags(row.other_tags), ...(row.tags ?? {}) };
+  for (const k of [...OSM_FAMILIES, 'name']) if (row[k]) tags[k] = row[k];
+  return { id: row.id, lat: row.lat, lng: row.lng, tags: filterOsmTags(tags), timestamp: row.timestamp };
+}
 
 /**
  * @param {object} row {id:'node/1', lat, lng, tags?:object, other_tags?:string, amenity?.., timestamp?}
  * The row is either the Overpass shape (tags) or a DuckDB ST_Read row (other_tags + family columns).
  */
 export function normalizeOsm(row, ctx) {
-  const tags = { ...parseOtherTags(row.other_tags), ...(row.tags ?? {}) };
-  for (const k of [...OSM_FAMILIES, 'name']) if (row[k]) tags[k] = row[k];
+  const { tags } = sanitizeOsmRow(row);
   const phones = ['phone', 'contact:phone', 'contact:mobile'].flatMap((k) => (tags[k] ? String(tags[k]).split(/[;,]/) : []));
   return finish(
     {

@@ -24,6 +24,9 @@ export function runPipeline(input) {
     minConfidence = 0.5, minCategoryConfidence = 0.6, maxRows = 500, parts = 1,
     excludeSources = [], includeDatasets = [], marginKm = 15,
   } = input;
+  if (includeDatasets.some((d) => d.toLowerCase() === 'alltheplaces')) {
+    throw new Error('AllThePlaces is excluded by owner rule and cannot be included');
+  }
   const bbox = input.bbox ?? bboxFromDepots(depots, marginKm);
   const excludeDatasets = new Set(DEFAULT_EXCLUDED_DATASETS.filter((d) => !includeDatasets.map((x) => x.toLowerCase()).includes(d)));
   const ctx = { bbox, minConfidence, excludeDatasets };

@@ -1,8 +1,10 @@
 // Overpass client for dev runs (spec 2.2): sequential, identifying User-Agent, 30 s pause after
 // 429 or 406. The public instance is not for the monthly production run; the PBF route is.
 import { validateBbox } from './extract-sql.mjs';
+import { filterOsmTags } from './normalize.mjs';
 
 const ENDPOINT = 'https://overpass-api.de/api/interpreter';
+export const OVERPASS_TIMEOUT_MS = 330_000; // the query's own [timeout:300] plus slack
 const SAFE = /^[a-z0-9_:]+$/;
 
 /** One query per tag family, with the values the category map can use (never operator or email tags). */
@@ -29,7 +31,7 @@ export function elementsToRows(elements) {
       id: `${el.type}/${el.id}`,
       lat: el.lat ?? el.center?.lat,
       lng: el.lon ?? el.center?.lon,
-      tags: el.tags ?? {},
+      tags: filterOsmTags(el.tags ?? {}),
       timestamp: el.timestamp,
     }))
     .filter((r) => r.lat !== undefined && r.lng !== undefined);
@@ -45,12 +47,23 @@ export async function fetchOverpass(queries, opts) {
   const rows = [];
   for (const query of queries) {
     for (let attempt = 0; ; attempt += 1) {
-      const res = await doFetch(ENDPOINT, {
-        method: 'POST',
-        headers: { 'User-Agent': opts.userAgent, 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `data=${encodeURIComponent(query)}`,
-      });
-      if (res.status === 429 || res.status === 406) {
+      let res;
+      try {
+        res = await doFetch(ENDPOINT, {
+          method: 'POST',
+          headers: { 'User-Agent': opts.userAgent, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `data=${encodeURIComponent(query)}`,
+          signal: AbortSignal.timeout(opts.timeoutMs ?? OVERPASS_TIMEOUT_MS),
+        });
+      } catch (e) {
+        // A network error or a timeout is retried like a busy server, a bounded number of times.
+        if (attempt >= (opts.maxRetries ?? 3)) {
+          throw new Error(`Overpass request failed: ${e?.name === 'TimeoutError' ? 'timed out' : e?.message}`);
+        }
+        await sleep(30_000);
+        continue;
+      }
+      if (res.status === 429 || res.status === 406 || res.status >= 500) {
         if (attempt >= (opts.maxRetries ?? 3)) throw new Error(`Overpass kept answering ${res.status}`);
         await sleep(30_000);
         continue;

@@ -12,6 +12,8 @@ export const CANDIDATE_COLUMNS = [
 /** A file holds at most this many rows, so AREA-1 never refuses one for size. */
 export const HARD_MAX_ROWS = 500;
 const SOURCES = new Set(['overture', 'osm', 'foursquare_os']);
+/** File stems the tool writes itself: a depot code may not take one. */
+export const FIXED_STEMS = ['opportunity', 'agen-galon'];
 const CODE = /^[A-Za-z0-9_-]+$/;
 
 const priorityOf = (r) => categoryById(r.category)?.priority ?? 99;
@@ -75,5 +77,5 @@ export function candidateCsv(rows, fetchedDate) {
       fetchedDate,
     };
   });
-  return toCsv(CANDIDATE_COLUMNS, out);
+  return toCsv(CANDIDATE_COLUMNS, out, ['phone', 'lat', 'lng', 'gridCell', 'distanceKm']);
 }

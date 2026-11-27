@@ -3,6 +3,7 @@
 // carries bank accounts: those columns are never read, kept or written anywhere.
 import { depotServes, haversineKm, servingDepot } from './geo.mjs';
 import { parseCsv } from './csv.mjs';
+import { FIXED_STEMS } from './candidates.mjs';
 
 export const DEPOT_NEEDED_COLUMNS = ['code', 'lat', 'lng', 'serviceRadiusKm'];
 
@@ -38,6 +39,12 @@ export function parseDepots(text) {
   if (missing.length) throw new Error(`depots file lacks columns: ${missing.join(', ')}`);
   return rows
     .filter((r) => r.code)
+    .map((r) => {
+      if (FIXED_STEMS.includes(r.code.toLowerCase())) {
+        throw new Error(`depot code "${r.code}" collides with a fixed candidate file name`);
+      }
+      return r;
+    })
     .map((r) => ({
       id: r.code,
       code: r.code,
