@@ -1,0 +1,35 @@
+[
+  { "source": "any", "match": { "nameRegex": "\\b(pesantren|ponpes|pondok)\\b" }, "category": "pesantren", "confidence": 0.9 },
+  { "source": "any", "match": { "nameRegex": "\\b(kos|kost|kosan|kos-kosan|indekos)\\b" }, "category": "kos", "confidence": 0.85 },
+  { "source": "any", "match": { "nameRegex": "depot air|air minum isi ulang|isi ulang" }, "category": "depot_air", "confidence": 0.9 },
+  { "source": "any", "match": { "nameRegex": "\\b(agen|toko) (air|galon)\\b" }, "category": "agen_galon", "confidence": 0.85 },
+
+  { "source": "overture", "match": { "primaryIn": ["elementary_school", "high_school", "middle_school", "preschool", "school", "kindergarten"] }, "category": "sekolah", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["mosque", "church_cathedral", "buddhist_temple", "hindu_temple", "religious_organization"] }, "category": "tempat_ibadah", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["hospital", "medical_center", "doctor", "dentist", "clinic"] }, "category": "klinik", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["automotive_repair", "motorcycle_repair", "auto_body_shop"] }, "category": "bengkel", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["beauty_salon", "hair_salon", "barber", "nail_salon"] }, "category": "salon", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["gym", "fitness_center", "yoga_studio"] }, "category": "kebugaran", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["restaurant", "cafe", "fast_food_restaurant"] }, "category": "rumah_makan", "confidence": 0.8 },
+  { "source": "overture", "match": { "primaryIn": ["laundromat", "dry_cleaning"] }, "category": "laundry", "confidence": 0.9 },
+  { "source": "overture", "match": { "primaryIn": ["hotel", "guest_house", "hostel", "motel"] }, "category": "penginapan", "confidence": 0.9 },
+
+  { "source": "osm", "match": { "tag": "amenity", "in": ["school", "kindergarten"] }, "category": "sekolah", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "amenity", "in": ["place_of_worship"] }, "category": "tempat_ibadah", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "building", "in": ["mosque", "church", "temple"] }, "category": "tempat_ibadah", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "amenity", "in": ["clinic", "doctors", "hospital", "dentist"] }, "category": "klinik", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "shop", "in": ["car_repair", "motorcycle_repair"] }, "category": "bengkel", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "shop", "in": ["hairdresser", "beauty"] }, "category": "salon", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "leisure", "in": ["fitness_centre"] }, "category": "kebugaran", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "amenity", "in": ["restaurant", "cafe", "fast_food", "food_court"] }, "category": "rumah_makan", "confidence": 0.8 },
+  { "source": "osm", "match": { "tag": "shop", "in": ["laundry", "dry_cleaning"] }, "category": "laundry", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "tourism", "in": ["hotel", "guest_house", "hostel", "motel"] }, "category": "penginapan", "confidence": 0.9 },
+  { "source": "osm", "match": { "tag": "building", "in": ["dormitory"] }, "category": "kos", "confidence": 0.6 },
+  { "source": "osm", "match": { "tag": "shop", "in": ["water"] }, "category": "agen_galon", "confidence": 0.8 },
+
+  { "source": "fsq", "match": { "labelPrefix": "Community and Government > Education" }, "category": "sekolah", "confidence": 0.7 },
+  { "source": "fsq", "match": { "labelPrefix": "Spiritual Center" }, "category": "tempat_ibadah", "confidence": 0.7 },
+  { "source": "fsq", "match": { "labelPrefix": "Health and Medicine" }, "category": "klinik", "confidence": 0.6 },
+  { "source": "fsq", "match": { "labelPrefix": "Dining and Drinking" }, "category": "rumah_makan", "confidence": 0.7 },
+  { "source": "fsq", "match": { "labelPrefix": "Travel and Transportation > Lodging" }, "category": "penginapan", "confidence": 0.7 }
+]

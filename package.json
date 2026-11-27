@@ -14,6 +14,7 @@
     "test": "vitest run",
     "test:db": "vitest run --config vitest.db.config.ts",
     "llm:eval": "vitest run --config vitest.eval.config.ts",
+    "area": "node scripts/area/cli.mjs",
     "check:rules": "node scripts/check-repo-rules.mjs",
     "check:n8n": "node scripts/check-n8n-workflows.mjs",
     "db:up": "docker compose up -d --wait postgres",

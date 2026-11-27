@@ -1,0 +1,7 @@
+﻿name,category,address,phone,lat,lng,kecamatanCode,kelurahanCode,gridCell,ownerDepotCode,distanceKm,source,license,sourceId,sourceDataset,sourceUpdated,fetchedDate,categoryConfidence,alsoIn
+Kos Contoh Satu,kos,"Jl. Contoh No. 01, Jakarta, 10000",+628111111111,-6.250000,106.820000,3171010,3171010001,-695:11868,JKT-01,0.000,overture,CDLA-Permissive-2.0,ov-01,Meta,2026-10-01,2026-11-27,0.85,
+Kost Putri Contoh,kos,,+628114444444,-6.242000,106.815000,3171010,3171010001,-694:11868,JKT-01,1.047,osm,ODbL-1.0,node/3,osm,2026-08-15,2026-11-27,0.85,
+SDN Contoh 01,sekolah,"Jl. Contoh No. 02, Jakarta, 10000",+628117777777,-6.252000,106.835000,3171010,3171010002,-695:11870,JKT-01,1.673,overture,CDLA-Permissive-2.0;Apache-2.0,ov-02,Meta,2026-10-01,2026-11-27,0.90,foursquare_os:fsq-2
+Pondok Pesantren Fiktif Nurul,pesantren,,,-6.265000,106.810000,3171010,3171010001,-697:11867,JKT-01,2.001,osm,ODbL-1.0,way/2,osm,2026-08-15,2026-11-27,0.90,
+Masjid Contoh Al Ikhlas,tempat_ibadah,"Jl. Contoh No. 03, Jakarta, 10000",+628114545454,-6.245000,106.825000,3171010,3171010001,-694:11869,JKT-01,0.784,overture,CDLA-Permissive-2.0;ODbL-1.0,ov-03,Meta,2026-10-01,2026-11-27,0.90,osm:node/4
+Klinik Contoh Sentosa,klinik,"Jl. Contoh, Jakarta, 10000",+628116666666,-6.238000,106.840000,3171010,3171010002,-694:11871,JKT-01,2.582,foursquare_os,Apache-2.0,fsq-1,foursquare_os,2026-07-01,2026-11-27,0.60,
