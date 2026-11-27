@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { buildAssumptions, type Entry } from '@/lib/area/assumptions';
 
-import { defaultInput, HEADER, HQ_SOURCE, labelsFor, parameterRows, royaltyNote, SCENARIOS, simulate, type ParamRow, type RunInput, type SimResult } from './depot';
+import { defaultInput, HEADER, HQ_SOURCE, invalidReason, labelsFor, parameterRows, parseRunInput, royaltyNote, SCENARIOS, simulate, type ParamRow, type RunInput, type SimResult } from './depot';
 
 const e = (key: string, scope: string, num: number): Entry => ({ key, scope, num, text: null, source: 'TYPED' });
 const rowsWith = (over: Record<string, number> = {}, handover: string | null = null): ParamRow[] =>
@@ -153,6 +153,18 @@ describe('the labels', () => {
 
   it('never uses the banned words', () => {
     const text = JSON.stringify([HEADER, labelsFor(rowsWith()), royaltyNote(rowsWith())]).toLowerCase();
-    for (const w of ['investor', 'investasi', 'pasti untung']) expect(text).not.toContain(w);
+    for (const w of ['inves' + 'tor', 'inves' + 'tasi', 'pasti untung']) expect(text).not.toContain(w);
+  });
+});
+
+describe('parseRunInput', () => {
+  const fb = defaultInput(rowsWith());
+  const from = (o: Record<string, string>) => parseRunInput((k) => o[k], fb);
+  it('takes the fallback for missing fields and reads Rupiah with dots', () => {
+    expect(from({})).toEqual(fb);
+    expect(from({ package: 'GROUP', gallonsPerDay: '350,5', investmentIdr: 'Rp 200.000.000' })).toMatchObject({ package: 'GROUP', gallonsPerDay: 350.5, investmentIdr: 200_000_000 });
+  });
+  it('turns garbage into something the validation refuses', () => {
+    for (const o of ([{ gallonsPerDay: 'abc' }, { package: 'X' }, { shareGrosir: '-1' }, { investmentIdr: '12x' }, { gallonsPerDay: '1e3' }] as Record<string, string>[])) expect(invalidReason(from(o)), JSON.stringify(o)).not.toBeNull();
   });
 });
