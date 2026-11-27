@@ -11,6 +11,10 @@ import { requireSession } from '@/lib/auth/session';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import { CONSENT_SOURCE, CONSENT_VERSION } from '@/lib/crm/consent';
+import { getAssumptions } from '@/lib/area/read';
+import { saveSimulation } from '@/lib/crm/simulation';
+import { defaultInput, parameterRows, parseRunInput } from '@/lib/sim/depot';
+import { wibDate } from '@/lib/read/format';
 import { createDraft } from '@/lib/crm/draft-service';
 import { fetchLegacy, importLegacy } from '@/lib/crm/legacy';
 import { hashPdf } from '@/lib/crm/pdf';
@@ -338,4 +342,15 @@ export async function setCostAction(form: FormData): Promise<void> {
       : { ok: false, error: 'INVALID' },
     'cost',
   );
+}
+
+// ---- the business simulation (AI-16) ----------------------------------------------------
+
+/** Saves one run: the result is recomputed here from the posted inputs and the parameters in force; nothing posted but the inputs is read. */
+export async function saveSimulationAction(form: FormData): Promise<void> {
+  return onProspect(form, 'simulation', async (o, id) => {
+    const a = await getAssumptions(prisma, wibDate(Date.now()).slice(0, 7));
+    const input = parseRunInput((k) => text(form, k), defaultInput(parameterRows(a, null)));
+    return saveSimulation(o.ctx, id, a, input);
+  });
 }

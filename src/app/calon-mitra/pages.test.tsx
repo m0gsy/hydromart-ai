@@ -37,6 +37,8 @@ const { listProspects, summary, getProspect } = vi.hoisted(() => ({ listProspect
 vi.mock('@/lib/crm/queries', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/queries')>()), listProspects, summary, getProspect }));
 const { getScoreSettings } = vi.hoisted(() => ({ getScoreSettings: vi.fn() }));
 vi.mock('@/lib/crm/settings', () => ({ getScoreSettings }));
+const { lastRuns } = vi.hoisted(() => ({ lastRuns: vi.fn(async () => []) }));
+vi.mock('@/lib/crm/simulation', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/simulation')>()), lastRuns }));
 const { picCandidates } = vi.hoisted(() => ({ picCandidates: vi.fn() }));
 const { readDraft } = vi.hoisted(() => ({ readDraft: vi.fn() }));
 const { fetchLegacy, previewLegacy } = vi.hoisted(() => ({ fetchLegacy: vi.fn(), previewLegacy: vi.fn() }));

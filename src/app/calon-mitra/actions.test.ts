@@ -39,6 +39,12 @@ vi.mock('@/lib/crm/legacy', () => ({ fetchLegacy, importLegacy }));
 vi.mock('@/lib/crm/draft-service', () => ({ createDraft }));
 const settings = { setThresholds: vi.fn(), setSourceCost: vi.fn(), setPoints: vi.fn() };
 vi.mock('@/lib/crm/settings', () => settings);
+const { saveSimulation } = vi.hoisted(() => ({ saveSimulation: vi.fn() }));
+vi.mock('@/lib/crm/simulation', () => ({ saveSimulation }));
+vi.mock('@/lib/area/read', async () => {
+  const { buildAssumptions } = await import('@/lib/area/assumptions');
+  return { getAssumptions: vi.fn(async () => buildAssumptions(null, null, [])) };
+});
 
 const actions = await import('./actions');
 const { DEFAULT_POINTS } = await import('@/lib/crm/score');
@@ -332,5 +338,30 @@ describe('the weekly cost', () => {
     expect(await go(actions.setCostAction(form({ ...base, amountIdr: '1.5' })))).toBe('/calon-mitra/setelan?e=INVALID');
     expect(await go(actions.setCostAction(form({ ...base, source: 'X', amountIdr: '1' })))).toBe('/calon-mitra/setelan?e=INVALID');
     expect(settings.setSourceCost).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('saveSimulationAction (AI-16)', () => {
+  const post = (over: Record<string, string> = {}) => form({ id: PID, package: 'OWNER', gallonsPerDay: '300', shareGrosir: '0', shareAgen: '0', shareDepot: '100', ...over });
+
+  it('forbids a person without full access and writes nothing', async () => {
+    access.mockResolvedValue({ kind: 'aggregate', legalEntities: [] });
+    expect(await go(actions.saveSimulationAction(post()))).toBe(`/calon-mitra/${PID}?e=FORBIDDEN`);
+    expect(saveSimulation).not.toHaveBeenCalled();
+  });
+
+  it('recomputes from the posted inputs only: a forged results field is never read', async () => {
+    saveSimulation.mockResolvedValue({ ok: true, runId: 'r' });
+    expect(await go(actions.saveSimulationAction(post({ results: '{"paybackMonth":1}', paybackMonth: '1' })))).toBe(`/calon-mitra/${PID}?ok=simulation`);
+    const [ctx, id, a, input] = saveSimulation.mock.calls[0] as [{ actor: string }, string, { version: number | null }, Record<string, unknown>];
+    expect(ctx.actor).toBe(ME);
+    expect(id).toBe(PID);
+    expect(a.version).toBeNull();
+    expect(input).toEqual({ package: 'OWNER', gallonsPerDay: 300, shareGrosir: 0, shareAgen: 0, shareDepot: 100, investmentIdr: null });
+  });
+
+  it('passes a refusal back as its code', async () => {
+    saveSimulation.mockResolvedValue({ ok: false, error: 'SIM_INPUT_INVALID' });
+    expect(await go(actions.saveSimulationAction(post({ shareDepot: '99' })))).toBe(`/calon-mitra/${PID}?e=SIM_INPUT_INVALID`);
   });
 });

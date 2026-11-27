@@ -61,7 +61,8 @@ export type CrmError =
   | 'CHECKLIST_INCOMPLETE'
   | 'FORBIDDEN'
   | 'POINTS_INVALID'
-  | 'LABEL_NOTE_REQUIRED';
+  | 'LABEL_NOTE_REQUIRED'
+  | 'SIM_INPUT_INVALID';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });
@@ -75,16 +76,16 @@ const tooLong = (max: number, ...values: (string | null | undefined)[]) => value
 const isDay = (s: string) => /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(s) && addDays(s, 0) === s;
 
 /** Locks the prospect row for this transaction and returns it; null when it is not in scope. */
-async function lockProspect(tx: Prisma.TransactionClient, id: string) {
+export async function lockProspect(tx: Prisma.TransactionClient, id: string) {
   if (badId(id)) return null;
   await tx.$queryRaw`SELECT 1 FROM prospects WHERE id = ${id}::uuid FOR UPDATE`;
   return tx.prospect.findUnique({ where: { id } });
 }
 
 type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
-type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS';
+type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION';
 
-const history = (
+export const history = (
   tx: Prisma.TransactionClient,
   p: Pick<Prospect, 'id' | 'legalEntityId'>,
   kind: Kind,
