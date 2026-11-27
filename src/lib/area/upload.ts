@@ -60,7 +60,7 @@ export async function uploadMarket(db: PrismaClient, who: Who, access: TeamAcces
             generatedAt: d.generatedAt,
             csvSha256: sha,
             rowCount: d.rowCount,
-            counts: d.counts,
+            counts: d.counts, // the five whitelisted counts, built in market-file.ts
             bbox: d.bbox ?? undefined,
             attributions: d.attributions,
             thirdPartyCostIdr: d.thirdPartyCostIdr,

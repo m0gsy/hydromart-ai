@@ -66,7 +66,7 @@ type Meta = {
 /** The meta fields the checks lean on, each of its own type. Null when one is missing or of the wrong kind. */
 function readMeta(m: Record<string, unknown>): Meta | null {
   const rc = m.rowCounts;
-  if (typeof m.runDate !== 'string' || !DAY.test(m.runDate) || Number.isNaN(Date.parse(m.runDate))) return null;
+  if (typeof m.runDate !== 'string' || !DAY.test(m.runDate) || new Date(`${m.runDate}T00:00:00Z`).toISOString().slice(0, 10) !== m.runDate) return null;
   if (typeof m.release !== 'string' || !RELEASE.test(m.release)) return null;
   if (typeof m.generatedAt !== 'string' || !INSTANT.test(m.generatedAt) || Number.isNaN(Date.parse(m.generatedAt))) return null;
   if (!isObject(rc) || !(['businesses', 'kecamatan', 'kelurahan', 'cell1km', 'csvRows'] as const).every((k) => int(rc[k]))) return null;
@@ -76,7 +76,7 @@ function readMeta(m: Record<string, unknown>): Meta | null {
     runDate: m.runDate,
     release: m.release,
     generatedAt: m.generatedAt,
-    rowCounts: rc as ParsedMarket['counts'],
+    rowCounts: { businesses: rc.businesses, kecamatan: rc.kecamatan, kelurahan: rc.kelurahan, cell1km: rc.cell1km, csvRows: rc.csvRows } as ParsedMarket['counts'],
     columns: m.columns,
     thirdPartyCostIdr: cost,
   };

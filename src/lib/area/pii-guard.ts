@@ -34,10 +34,15 @@ const REST = String.raw`@|https?:\/\/|www\.|-?\d{1,3}\.\d{4,}`;
 const ANY = new RegExp(`${PHONE}|\\d{9,}|${REST}`, 'i');
 const NO_RUN = new RegExp(`${PHONE}|${REST}`, 'i');
 const PROPORTION = /^(?:0|1|0\.\d{4}|1\.0000)$/;
+// Known limit: without a BPS name list, a region `name` is checked only to be letters, spaces and . ' / -
+// up to 60 characters, so a letters-only business name on a region row is not caught here. AREA-T writes BPS names.
 const REGION_NAME = /^[\p{L} .'/-]{1,60}$/u;
+const FREE = new Set(['servedByDepot', 'release']);
 const NAME_HINT = /[\d@,]|https?|www/i;
 
-export const looksPersonal = (cell: string): boolean => ANY.test(cell);
+/** A hyphen, dot or space between digits hides a phone from the shape test; the digits alone give it away. */
+const digitRun = (s: string) => /\d{9,}/.test(s.replace(/\d{4}-\d{2}-\d{2}/g, '').replace(/[\s.-]/g, ''));
+export const looksPersonal = (cell: string): boolean => ANY.test(cell) || digitRun(cell);
 
 /** G2 and G4 over every row of the CSV body (line 1 is the header). */
 export function guardRows(headers: readonly string[], rows: readonly (readonly string[])[]): Fail | null {
@@ -60,6 +65,7 @@ export function guardRows(headers: readonly string[], rows: readonly (readonly s
       if (cell === '') continue;
       if (name === 'pctWithPhone' && PROPORTION.test(cell)) continue;
       if ((name === 'code' && isKel ? NO_RUN : ANY).test(cell)) return hit();
+      if (FREE.has(name ?? '') && digitRun(cell)) return hit();
     }
   }
   return null;
@@ -80,6 +86,7 @@ const BPS = ATTRIBUTION_FAMILIES[3] as RegExp;
 const isAttribution = (s: string) => s.length <= 600 && ATTRIBUTION_FAMILIES.some((re) => re.test(s));
 
 const META_KEYS = new Set(['generatedAt', 'runDate', 'release', 'bbox', 'attributions', 'rowCounts', 'columns', 'thirdPartyCostIdr', 'paidServicesUsed']);
+const COUNT_KEYS = new Set(['businesses', 'kecamatan', 'kelurahan', 'cell1km', 'csvRows']);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** A bbox as [west, south, east, north], from the array or the {west,south,east,north} object AREA-T writes; null for none; undefined for a malformed one. */
@@ -96,6 +103,11 @@ export function guardMeta(meta: unknown): Fail | null {
   if (!isObject(meta)) return { error: 'BAD_META' };
   const extra = Object.keys(meta).find((k) => !META_KEYS.has(k));
   if (extra !== undefined) return { error: 'PII_COLUMN', kolom: safeName(extra) };
+  // rowCounts holds the five counts and nothing else: a free key there would be stored as it came.
+  if (isObject(meta.rowCounts)) {
+    const odd = Object.keys(meta.rowCounts).find((k) => !COUNT_KEYS.has(k));
+    if (odd !== undefined) return { error: 'PII_COLUMN', kolom: safeName(odd) };
+  }
   const box = readBbox(meta.bbox);
   if (box === undefined) return { error: 'BAD_META' };
   if (box && (box[2] - box[0] < 0.05 || box[3] - box[1] < 0.05)) return { error: 'PII_VALUE', berkas: 'meta', kolom: 'bbox' };
@@ -134,7 +146,7 @@ export function cleanRunReport(raw: unknown): { ok: true; report: Record<string,
     if (isObject(v)) return Object.entries(v).every(([k, x]) => REPORT_KEY.test(k) && !ANY.test(k) && walk(x, depth + 1, k));
     leaves += 1;
     if (leaves > MAX_LEAVES) return false;
-    if (typeof v === 'string') return isAttribution(v) || (SAFE_TEXT.test(v) && !ANY.test(v));
+    if (typeof v === 'string') return isAttribution(v) || (SAFE_TEXT.test(v) && !looksPersonal(v));
     if (typeof v === 'number') return Number.isFinite(v) && !(Number.isInteger(v) && Math.abs(v) >= 1e8 && key !== 'bytes') && !/\.\d{5,}/.test(String(v));
     return typeof v === 'boolean' || v === null;
   };

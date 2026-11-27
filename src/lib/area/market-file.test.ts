@@ -170,6 +170,16 @@ describe('the market file, refusals (first failure wins, nothing is stored)', ()
     expect(r.ok && r.data.thirdPartyCostIdr).toBe(150000);
   });
 
+  it('refuses a run date that is not a calendar day', () => {
+    expect(refused(run(pair.csv, { ...pair.meta, runDate: '2026-02-30' }))).toEqual({ error: 'BAD_META' });
+    expect(run(pair.csv, { ...pair.meta, runDate: '2026-11-27' }).ok).toBe(true);
+  });
+
+  it('stores only the five counts of the meta file', () => {
+    const r = run(pair.csv);
+    expect(r.ok && Object.keys(r.data.counts).sort()).toEqual(['businesses', 'cell1km', 'csvRows', 'kecamatan', 'kelurahan']);
+  });
+
   it('refuses a file with a header and no rows', () => {
     expect(refused(run(toText(parseCsv(pair.csv).headers, [])))).toEqual({ error: 'BAD_HEADER' });
   });

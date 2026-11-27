@@ -123,6 +123,27 @@ describe('the PII guard: the meta file', () => {
   });
 });
 
+describe('the PII guard: hidden shapes', () => {
+  it('refuses a rowCounts with a key of its own, whatever it holds', () => {
+    const rc = { ...(pair.meta.rowCounts as object), x: { nama: 'Toko Contoh', hp: '62-811-1111-1111' } };
+    expect(refused(run(pair.csv, { ...pair.meta, rowCounts: rc }))).toEqual({ error: 'PII_COLUMN', kolom: 'x' });
+  });
+
+  it('refuses a hyphenated phone in servedByDepot, release and a run-report string', () => {
+    for (const v of ['62-811-1111-1111', '+62-811-1111-1111', '0811.1111.1111']) {
+      expect(refused(run(setCell(pair.csv, kec, 'servedByDepot', v))).error, v).toBe('PII_VALUE');
+    }
+    expect(refused(run(setCell(pair.csv, kec, 'release', '62-811-1111-1111'))).error).toBe('PII_VALUE');
+    expect(refused(run(pair.csv, pair.meta, { ...pair.report, command: '62-811-1111-1111' })).error).toBe('PII_VALUE');
+    expect(refused(run(pair.csv, { ...pair.meta, release: '62-811-1111-1111' })).error).toBe('PII_VALUE');
+  });
+
+  it('still accepts a release like 2026-11-18.0 and a depot code with hyphens', () => {
+    expect(run(setCell(pair.csv, kec, 'servedByDepot', 'JKT-01')).ok).toBe(true);
+    expect(run(pair.csv).ok).toBe(true);
+  });
+});
+
 describe('the PII guard: the run report', () => {
   it('drops every key off the whitelist without a word, candidateFiles first', () => {
     const r = cleanRunReport({ ...pair.report, extra: 'x', candidateFiles: { 'JKT-01-01.csv': 3 } });
