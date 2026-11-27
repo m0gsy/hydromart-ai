@@ -123,6 +123,8 @@ describe('reading a per-depot answer', () => {
     expect(u05Shortfall({ shiftVariance: { status: 'belum_ada', reason: 'x' } })).toBeNull();
     expect(u02Bucket8({ byAge: { '8+': { totalIdr: 900, count: 3 } } })).toEqual({ totalIdr: 900, count: 3 });
     expect(u02Bucket8({ byAge: { '8+': 700 } })).toEqual({ totalIdr: 700, count: 0 });
+    // The shape hydromart really sends (money-metrics.ts tally): amountIdr, not totalIdr.
+    expect(u02Bucket8({ byAge: { '8+': { amountIdr: 2_500_000, count: 3 } } })).toEqual({ totalIdr: 2_500_000, count: 3 });
     expect(u02Bucket8({ byAge: {} })).toBeNull();
   });
 });

@@ -102,9 +102,13 @@ model AnswerTrail {
   tokensOut      Int?          @map("tokens_out")
   costMicroIdr   BigInt?       @map("cost_micro_idr")
   latencyMs      Int?          @map("latency_ms")
+  /// AI-21: which role assistant answered (`supervisor`, `keuangan`, `sdm`) and the fixed intent key; null for anything else. Never the question.
+  assistant      String?
+  intent         String?
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([createdAt])
+  @@index([assistant, createdAt])
   @@map("answer_trail")
 }
 
@@ -587,6 +591,17 @@ model AgentSpendCap {
   changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
 
   @@map("agent_spend_caps")
+}
+
+/// AI-21: one role assistant's monthly cap (micro-rupiah). Fails closed: an `assistant:<id>` purpose
+/// without a row here is refused (CAPPED_ASSISTANT); the global `llm` cap still applies, the team cap does not.
+model AssistantSpendCap {
+  assistantId        String   @id @map("assistant_id")
+  monthlyCapMicroIdr BigInt   @map("monthly_cap_micro_idr")
+  changedBy          String   @map("changed_by") @db.Uuid
+  changedAt          DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@map("assistant_spend_caps")
 }
 
 /// Every change of an agent's cap, kept (append only, like kill_switch_events).

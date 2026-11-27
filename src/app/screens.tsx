@@ -19,6 +19,7 @@ export const NAV: NavItem[] = [
   { label: 'Liga depot', href: '/liga' },
   { label: 'Inbox', href: '/inbox' },
   { label: 'Tim AI', href: '/tim-ai' },
+  { label: 'Asisten', href: '/asisten' },
   { label: 'Data pasar', href: '/data-pasar' },
   { label: 'Wilayah', href: '/wilayah' },
 ];

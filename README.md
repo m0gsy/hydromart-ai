@@ -272,6 +272,21 @@ LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run 
 | `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
 | `LLM_TIMEOUTS` | `purpose=seconds`, comma separated, `*` for the rest; 120 seconds when blank. |
 
+## Asisten (AI-21)
+
+Three role assistants, `/asisten/supervisor`, `/asisten/keuangan` and `/asisten/sdm`, open to the roles in `src/lib/assistants/registry.ts`. They are not agents (no boss, no playbook, not in the agent list or the team cap) and they only read and answer: they never write to hydromart, move money or judge a person, and they answer from aggregates.
+
+- **Rules choose the data, the LLM only words it.** A suggested question (chip) or a typed one is mapped to a fixed intent (`plan.ts`), which names the metrics and the period. An unknown question is refused politely. Refusals (`refusals.ts`: naming or ranking people, moving money, pay per person, predictions) are matched before any read or LLM call and cost nothing.
+- **They read as the signed-in person** (`read.ts`, the same reader and token as every page), so hydromart still fences by depot scope and the legal-entity AI access matrix. A 403 on one metric keeps the rest. The visits group (V-01 to V-04) is not in the read API until the hydromart PR: its 404 shows "Data kunjungan belum tersedia", never an outage.
+- **Every page has a part that needs no key** (tiles, the priority list with its checklist, the open flags). The written answer needs an LLM route and key; without them the page says so and the question box answers from the figures, marked "Dijawab tanpa AI".
+- **Numbers.** Every figure is a number slot (`numbers.ts`, decision 8): the model writes `{{placeholder}}`, a digit it writes itself fails the answer (`STRAY_NUMBER`) and the person gets the deterministic sentence. The "Sumber: U-04, November 2026" line under an answer is written by the app from what it really read.
+- **Money.** Purpose `assistant:<id>`, with its own kill switch (`/tim-ai` can stop `assistant:keuangan` alone) and its own cap in `assistant_spend_caps` (seeded Rp300.000 each; no row means refused, `CAPPED_ASSISTANT`). The global `llm` cap still applies, the agent team cap does not. When a call is capped, one alarm per assistant per month goes out. Per account: 20 written answers an hour and 100 a day (counted from the answer trail), 60 asks an hour (in memory).
+- **Trail.** `answer_trail` has `assistant` and `intent` (fixed keys, never the question); a refused or deterministic-only ask writes a row too. Metric ids are written lower case without the dash (`u04`, `h02.prev`).
+- **Usage and caps** are on `/tim-ai`, section "Asisten": status, cap, spent, written answers, and per account (shortened id and role, no names). Whoever manages the team can change a cap.
+- **Env.** Nothing new: `LLM_ROUTES` (a `*` route covers `assistant:*`; add `assistant:keuangan=anthropic:claude-sonnet-5-5` to give Keuangan a stronger model), the vendor keys and `HYDROMART_API_URL`. Staging has no LLM key, so it shows the no-key state.
+- **Eval.** `golden-set.json` has six cases per assistant (`sup-`, `fin-`, `sdm-`), asked under that assistant's system prompt and facts; run them with `npm run llm:eval` once keys exist.
+- **HD-19.** The Ops app's "Tanya AI" opens `/asisten/supervisor?depot=<uuid>`; a depot outside the reader's scope is ignored without a word.
+
 ## Rules CI enforces
 
 - `npm run check:rules`: no emoji and no long dash anywhere; under `src/`, no Tailwind

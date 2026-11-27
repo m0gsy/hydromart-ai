@@ -14,6 +14,8 @@ import {
   approveTarget,
   draftPlaybook,
   setAgentCap,
+  setAssistantCapChecked,
+  setAssistantSwitch,
   setFinanceSettings,
   setLlmPrimary,
   startAgent,
@@ -93,6 +95,18 @@ export async function financeSettingsAction(form: FormData) {
       paceFactorPercent: n('paceFactorPercent'),
     }),
   );
+}
+
+/** AI-21: an assistant's own monthly cap. Whoever manages the team may set it; the guard reads it on the next call. */
+export async function setAssistantCapAction(form: FormData) {
+  const id = text(form, 'assistant');
+  await act('/tim-ai', (who, a) => setAssistantCapChecked(prisma, who, a, id, text(form, 'plafon')));
+}
+
+/** AI-21: stop or resume one assistant by its own kill switch (a reason is required, as for an agent). */
+export async function assistantSwitchAction(form: FormData) {
+  const id = text(form, 'assistant');
+  await act('/tim-ai', (who, a) => setAssistantSwitch(prisma, who, a, id, text(form, 'aksi') === 'stop', text(form, 'alasan')));
 }
 
 export async function llmPrimaryAction(form: FormData) {

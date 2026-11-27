@@ -2,6 +2,7 @@ import { scan } from '../../../scripts/repo-rules.mjs';
 import type { LlmRequest, LlmResult } from './call';
 import { parseRoute } from './config';
 import golden from './golden-set.json';
+import { type AssistantId, ASSISTANTS, factsPrompt } from '@/lib/assistants/registry';
 import { checkSlots, type NumberSlots } from './numbers';
 
 /**
@@ -18,6 +19,10 @@ import { checkSlots, type NumberSlots } from './numbers';
  */
 export interface GoldenCase {
   id: string;
+  /** AI-21: asked under this role assistant's system prompt (and its facts) instead of Tanya AI's. */
+  assistant?: AssistantId;
+  /** AI-21: the facts the assistant is given, with placeholders and no digit outside them. */
+  facts?: string[];
   question: string;
   numbers: NumberSlots;
   /** Each item must appear (case aside); an array is alternatives, any one of which will do. */
@@ -64,6 +69,8 @@ export function checkGoldenSet(cases: readonly GoldenCase[]): void {
     ids.add(c.id);
     checkSlots(c.numbers);
     const wanted = c.mustContain.flat();
+    if (c.assistant !== undefined && !Object.hasOwn(ASSISTANTS, c.assistant)) throw new Error(`golden set: ${c.id} names an assistant that does not exist`);
+    if (!(c.facts ?? []).every(text)) throw new Error(`golden set: ${c.id} has an empty fact`);
     if (!text(c.question) || !text(c.example) || !wanted.every(text) || !c.mustNotContain.every(text)) {
       throw new Error(`golden set: ${c.id} needs a question, an example and non-empty checks`);
     }
@@ -106,7 +113,7 @@ export async function runEval(
       const result = await ask(
         {
           purpose: 'eval',
-          system: EVAL_SYSTEM,
+          system: c.assistant ? factsPrompt(ASSISTANTS[c.assistant].system, c.facts ?? []) : EVAL_SYSTEM,
           messages: [{ role: 'user', content: c.question }],
           maxOutputTokens: EVAL_MAX_OUTPUT_TOKENS,
           temperature: 0,
