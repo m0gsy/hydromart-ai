@@ -8,6 +8,9 @@
  */
 
 import { GROUPS } from '@/lib/access-request/target';
+import { isQueue } from '@/lib/leads/queue';
+// the twin of PLACE_NAME_PATTERN, kept in src/lib/leads/schema.ts (no import: schema.ts pulls in the CRM)
+const PLACE_NAME = /^(?=.*\p{L})(?!.*\.[\p{L}\p{M}]{2})[\p{L}\p{M} .,'’()-]+$/u;
 
 /** One event's envelope, as recorded at the ingress. Its `data` is read, never stored whole. */
 export type HdEnvelope = {
@@ -89,6 +92,16 @@ function readOrderCommon(data: Record<string, unknown>): { orderId: string; chan
   return { orderId: orderId, channel, ...(depotId === null ? {} : { depotId: (depotId as string) }) };
 }
 
+/** The legal entity and the place a lead event carries, as hydromart-digital takes them. */
+function leadPlace(data: Record<string, unknown>, base: Record<string, unknown>): Record<string, string | string[]> | string {
+  if (!isUuid(base.legalEntityId)) return 'legalEntityId is not a UUID';
+  const city = typeof data.city === 'string' ? oneLine(data.city) : '';
+  const province = typeof data.province === 'string' ? oneLine(data.province) : '';
+  if (!city || !PLACE_NAME.test(city)) return 'city is not a place name';
+  if (!province || !PLACE_NAME.test(province)) return 'province is not a place name';
+  return { ...(base as Record<string, string>), city, province };
+}
+
 /**
  * The closed list of events a workflow takes, each with what it reads from `data`. A reader
  * answers the payload n8n gets, or why the data breaks the contract. Only these fields travel
@@ -124,6 +137,25 @@ const READERS: Record<string, Reader> = {
       payload.legalEntityIds = ids as string[];
     }
     if (!payload.group && !payload.legalEntityIds) return 'asks for neither a group nor a legal entity';
+    return payload;
+  },
+  // Raised by this app itself (src/lib/leads): a calon mitra filled in the public form (AI-14).
+  // Ids and the place only, never a name or a phone number.
+  'ai.lead_submitted': (data, eventId) => {
+    const { prospectId, legalEntityId } = data;
+    if (!isUuid(prospectId)) return 'prospectId is not a UUID';
+    if (eventId !== `ai-lead:${prospectId}`) return 'eventId does not name the lead';
+    return leadPlace(data, { prospectId, legalEntityId });
+  },
+  // Raised by this app itself (src/lib/leads/sla.ts): a form lead waited past a first-contact limit.
+  'ai.lead_overdue': (data, eventId) => {
+    const { prospectId, legalEntityId, level, picAccountId } = data;
+    if (!isUuid(prospectId)) return 'prospectId is not a UUID';
+    if (level !== 'REMIND' && level !== 'ESCALATE') return 'level is not REMIND or ESCALATE';
+    if (eventId !== `ai-lead-overdue:${prospectId}:${level}`) return 'eventId does not name the lead and its level';
+    const payload = leadPlace(data, { prospectId, legalEntityId, level });
+    // The queue stands in for a PIC until Sales takes the lead: it is not an account to notify.
+    if (typeof payload !== 'string' && typeof picAccountId === 'string' && UUID4.test(picAccountId) && !isQueue(picAccountId)) payload.picAccountId = picAccountId.toLowerCase();
     return payload;
   },
   // Raised by this app itself (src/lib/agents/notice.ts): an agent was stopped, hit its cap or
@@ -247,7 +279,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * Events this app raises itself (src/lib/access-request/request.ts). They are never taken from
  * hydromart-digital's signed deliveries, which would skip the limits the AI web puts on them.
  */
-const INTERNAL_ONLY: readonly string[] = ['ai.access_requested', 'ai.agent_notice'];
+const INTERNAL_ONLY: readonly string[] = ['ai.access_requested', 'ai.agent_notice', 'ai.lead_submitted', 'ai.lead_overdue'];
 
 /** Reads a verified body. `from`: the signed ingress, or this app's own outbox (never throws either way). */
 export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'ingress'): ParsedDelivery {

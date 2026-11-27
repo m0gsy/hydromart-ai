@@ -340,6 +340,7 @@ model Prospect {
   notes     ProspectNote[]
   checklist ProspectChecklist[]
   simulations ProspectSimulation[]
+  slaMarks  LeadSlaMark[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
   @@unique([id, legalEntityId])
@@ -509,6 +510,24 @@ model LeadSourceCost {
 
   @@unique([legalEntityId, weekStart, source])
   @@map("lead_source_costs")
+}
+
+enum LeadSlaLevel {
+  REMIND
+  ESCALATE
+}
+
+/// AI-14: a public-form lead that waited past a first-contact limit (src/lib/leads/sla.ts), once per level.
+model LeadSlaMark {
+  prospectId    String       @map("prospect_id") @db.Uuid
+  level         LeadSlaLevel
+  legalEntityId String       @map("legal_entity_id") @db.Uuid
+  markedAt      DateTime     @default(now()) @map("marked_at") @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@id([prospectId, level])
+  @@map("lead_sla_marks")
 }
 
 /// Every legal entity that has a prospect, kept by a trigger. Not isolated: it holds ids only,

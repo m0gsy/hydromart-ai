@@ -30,6 +30,7 @@ import {
   requestProspectusCorrection,
   overrideLabel,
   requestPurge,
+  takeFromQueue,
   setAssessment,
   setChecklistItem,
   setPhoneConsent,
@@ -148,6 +149,8 @@ export const changeStageAction = async (form: FormData) =>
 
 export const assignPicAction = async (form: FormData) =>
   onProspect(form, 'pic', (o, id) => assignPic(o.ctx, id, text(form, 'pic') || o.ctx.actor, text(form, 'note') || undefined));
+
+export const takeFromQueueAction = async (form: FormData) => onProspect(form, 'take', (o, id) => takeFromQueue(o.ctx, id));
 
 export const addFollowUpAction = async (form: FormData) =>
   onProspect(form, 'followup', (o, id) => {

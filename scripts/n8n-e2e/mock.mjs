@@ -13,6 +13,9 @@
 //   POST /crm/api/v1/notifications/external/ai-access-requested
 //                                          AI-7d's trigger as crm-service takes it: ids only, and the
 //                                          first try of each eventId answers 503 (the retry path)
+//   POST /crm/api/v1/notifications/external/ai-lead-notice
+//                                          AI-14: a lead of the public form (kind NEW, REMIND or ESCALATE), ids and the
+//                                          place only; the first try of each eventId answers 503
 //   POST /alert                            the alert webhook the AI web posts to
 //   GET  /calls                            what arrived, for the driver to check
 //
@@ -22,7 +25,7 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], alerts: [] };
 
 // The driver flips which reminder kind answers truncated: true (none at first): POST /mode.
 let truncatedKind = null;
@@ -121,6 +124,25 @@ createServer(async (req, res) => {
     }
     calls.accessAttempts.push({ eventId: body.eventId, status: 200 });
     calls.accessRequests.push({ workflow: req.headers['x-workflow'] ?? null, body });
+    return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
+  }
+  if (req.method === 'POST' && req.url === '/crm/api/v1/notifications/external/ai-lead-notice') {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    // As crm-service: only these fields (never a name or a phone number), a known kind.
+    const known = ['eventId', 'kind', 'prospectId', 'legalEntityId', 'city', 'province', 'picAccountId'];
+    if (!body || Object.keys(body).some((k) => !known.includes(k)) || !['NEW', 'REMIND', 'ESCALATE'].includes(body.kind) || !/^ai-lead(-overdue)?:/.test(String(body.eventId))) {
+      calls.leadAttempts.push({ eventId: body?.eventId ?? null, status: 400 });
+      return send(res, 400, { message: 'VALIDATION_ERROR' });
+    }
+    if (!calls.leadAttempts.some((a) => a.eventId === body.eventId)) {
+      calls.leadAttempts.push({ eventId: body.eventId, status: 503 });
+      return send(res, 503, { message: 'simulated outage' });
+    }
+    calls.leadAttempts.push({ eventId: body.eventId, status: 200 });
+    calls.leadNotices.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
   }
   if (req.method === 'POST' && req.url === '/mode') {

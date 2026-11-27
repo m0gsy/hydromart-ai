@@ -6,6 +6,8 @@ import type { PrismaClient, ProspectSource, ProspectStage, ScoreLabel } from '@/
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 
+import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
+
 import { mondayOf, summary, type Summary } from './queries';
 
 export type WeeklyNumbers = {
@@ -75,7 +77,8 @@ export async function weeklyNumbers(db: PrismaClient, legalEntityId: string, wee
     open: Object.fromEntries(Object.entries(s.byStage).filter(([stage]) => !CLOSED.includes(stage as ProspectStage))),
     followUps: { overdue: extra.overdue, openWithout: extra.without },
     labels,
-    byPic: s.byPic,
+    // The form queue is not a Sales person (AI-14): the report counts only people in charge.
+    byPic: s.byPic.filter((p) => p.pic !== FORM_QUEUE_ACCOUNT),
     cost: { totalIdr, perLeadIdr: totalIdr !== null && newLeads > 0 ? Math.round(totalIdr / newLeads) : null },
     trend: [3, 2, 1, 0].map((back) => {
       const start = addDays(weekStart, -7 * back);

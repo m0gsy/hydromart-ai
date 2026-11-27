@@ -22,6 +22,8 @@ import type {
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 
+import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
+
 import { toE164 } from './phone';
 import { rescoreProspect, scoreColumns, scoreSettings } from './scoring';
 import { CAPITAL, OWNERSHIP, SOURCE, START_PLAN } from './labels';
@@ -39,6 +41,7 @@ export type Ctx = {
 export type CrmError =
   | StageError
   | 'NOT_FOUND'
+  | 'ALREADY_TAKEN'
   | 'INVALID'
   | 'PHONE_INVALID'
   | 'ENTITY_NOT_ALLOWED'
@@ -239,6 +242,22 @@ export async function assignPic(ctx: Ctx, prospectId: string, picAccountId: stri
     if (p.picAccountId === picAccountId) return { ok: true };
     await tx.prospect.update({ where: { id: p.id }, data: { picAccountId } });
     await history(tx, p, 'PIC', ctx.actor, { from: p.picAccountId, to: picAccountId, note: text(note) || null }, nowOf(ctx));
+    return { ok: true };
+  });
+}
+
+/**
+ * Ambil (AI-14): the caller takes a lead of the public form out of the shared queue. One guarded
+ * update, so of two people who tap at once exactly one wins and the other is told ALREADY_TAKEN.
+ */
+export async function takeFromQueue(ctx: Ctx, prospectId: string): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
+  return run(ctx, async (tx) => {
+    const p = await tx.prospect.findUnique({ where: { id: prospectId } });
+    if (!p) return fail('NOT_FOUND');
+    const { count } = await tx.prospect.updateMany({ where: { id: p.id, picAccountId: FORM_QUEUE_ACCOUNT }, data: { picAccountId: ctx.actor } });
+    if (count === 0) return fail('ALREADY_TAKEN');
+    await history(tx, p, 'PIC', ctx.actor, { from: FORM_QUEUE_ACCOUNT, to: ctx.actor, note: 'diambil dari antrean formulir' }, nowOf(ctx));
     return { ok: true };
   });
 }

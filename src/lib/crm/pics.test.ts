@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 import { picCandidates, picName } from './pics';
 
 const A = '3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90';
@@ -47,5 +48,12 @@ describe('picName', () => {
     expect(picName(people, A, B)).toBe('Sari');
     expect(picName(people, B, A)).toBe(B.slice(0, 8));
     expect(picName([], A)).toBe(A.slice(0, 8));
+  });
+});
+
+describe('the form queue (AI-14)', () => {
+  it('is shown by its name, never as Anda or a short id', () => {
+    expect(picName([], FORM_QUEUE_ACCOUNT, A)).toBe('Antrean formulir');
+    expect(picName([], FORM_QUEUE_ACCOUNT, FORM_QUEUE_ACCOUNT)).toBe('Antrean formulir');
   });
 });
