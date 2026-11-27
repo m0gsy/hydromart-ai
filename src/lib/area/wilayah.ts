@@ -224,3 +224,32 @@ export async function loadHeadline(db: Db, sh: Shared): Promise<Headline> {
   lines.sort((x, y) => y.p.volumeTanpaBatas - x.p.volumeTanpaBatas || (x.code ?? '').localeCompare(y.code ?? ''));
   return { depots: lines.slice(0, MAX_DEPOTS), truncated: rows.length >= HEADLINE_ROWS, moreDepots: lines.length > MAX_DEPOTS };
 }
+
+export const BOOK_ROWS_PER_SHEET = 20_000;
+export const BOOK_ROWS_ALL = 30_000;
+
+export type BookData = {
+  sh: Shared;
+  hl: Headline;
+  levels: Record<LevelKey, { rows: Row[]; truncated: boolean }>;
+  /** Sel rows outside every depot's area (network callers, depot "all" or "luar"); null otherwise. */
+  luar: { rows: Row[]; truncated: boolean; opportunity: { held: boolean; total: number | null } | null } | null;
+};
+
+/** Everything the workbook shows: the three levels (15 hydromart calls in parallel), the headline and the unserved cells. */
+export async function loadBook(run: Run, db: Db, p: Params): Promise<BookData | null> {
+  const [sh, kel, sel] = await Promise.all([loadShared(run, db, p, 'kecamatan'), askLevel(run, 'kelurahan', p.bulan), askLevel(run, 'sel', p.bulan)]);
+  if (!sh) return null;
+  const hl = await loadHeadline(db, sh);
+  const kec = await loadAll(db, sh, 'kecamatan', sh.asked, BOOK_ROWS_PER_SHEET);
+  const kl = await loadAll(db, sh, 'kelurahan', kel, Math.min(BOOK_ROWS_PER_SHEET, BOOK_ROWS_ALL - kec.rows.length));
+  const sl = await loadAll(db, sh, 'sel', sel, Math.max(0, Math.min(BOOK_ROWS_PER_SHEET, BOOK_ROWS_ALL - kec.rows.length - kl.rows.length)));
+  const wantsLuar = sh.networkWide && (sh.depot === undefined || sh.depot === '');
+  const lr = wantsLuar ? await loadAll(db, sh, 'sel', sel, BOOK_ROWS_PER_SHEET, { servedByDepot: '' }) : null;
+  return {
+    sh,
+    hl,
+    levels: { kecamatan: kec, kelurahan: kl, sel: sl },
+    luar: lr ? { ...lr, opportunity: sel.b01.data?.opportunity ?? null } : null,
+  };
+}
