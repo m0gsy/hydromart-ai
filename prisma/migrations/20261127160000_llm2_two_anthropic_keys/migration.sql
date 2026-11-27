@@ -25,7 +25,7 @@ CREATE TABLE "llm_key_switches" (
     "purpose" TEXT NOT NULL,
 
     CONSTRAINT "llm_key_switches_pkey" PRIMARY KEY ("id"),
-    CONSTRAINT "llm_key_switches_shape" CHECK ("from" <> "to" AND "reason" = 'kredit habis' AND "purpose" ~ '^[a-z][a-z0-9:-]{0,63}$')
+    CONSTRAINT "llm_key_switches_shape" CHECK ("from" <> "to" AND "reason" = 'kredit habis' AND "purpose" ~ '^[a-z][a-z0-9:-]{0,79}$')
 );
 
 -- CreateIndex
