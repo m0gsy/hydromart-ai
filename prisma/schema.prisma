@@ -725,3 +725,126 @@ model LlmKeySwitch {
   @@index([at])
   @@map("llm_key_switches")
 }
+
+// ---- AREA-4: market data and assumptions -------------------------------------------------
+// Network-wide aggregates, not isolated per legal entity: no legal entity column, no row level
+// security. Records stay records: the migration revokes UPDATE and DELETE from the app's role.
+
+enum MarketLevel {
+  KECAMATAN
+  KELURAHAN
+  CELL1KM
+}
+
+/// ASSUMED is a code default nobody has confirmed: shown as "ASUMSI AWAL" until a person types or surveys a value.
+enum ValueSource {
+  ASSUMED
+  TYPED
+  SURVEY
+}
+
+/// AREA-4: one upload of the AREA-T pair (market-aggregates.csv + .meta.json [+ run-report.json]). Append only.
+model MarketDataset {
+  id                String   @id @default(uuid()) @db.Uuid
+  /// YYYY-MM of meta.runDate (WIB).
+  period            String   @db.Char(7)
+  runDate           String   @map("run_date") @db.Char(10)
+  /// Overture release id, empty when none.
+  release           String
+  generatedAt       DateTime @map("generated_at") @db.Timestamptz(3)
+  /// The same file twice is refused.
+  csvSha256         String   @unique @map("csv_sha256") @db.Char(64)
+  rowCount          Int      @map("row_count")
+  /// meta.rowCounts: businesses, kecamatan, kelurahan, cell1km, csvRows.
+  counts            Json
+  /// [west, south, east, north] or null.
+  bbox              Json?
+  /// Lines from meta.json, shown wherever the data is shown.
+  attributions      String[]
+  thirdPartyCostIdr Int      @default(0) @map("third_party_cost_idr")
+  /// A whitelisted subset of run-report.json: data age and coverage.
+  runReport         Json?    @map("run_report")
+  uploadedBy        String   @map("uploaded_by") @db.Uuid
+  uploadedByRole    String   @map("uploaded_by_role")
+  uploadedAt        DateTime @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+
+  rows    MarketRow[]
+  current MarketCurrent?
+
+  @@index([period, uploadedAt])
+  @@map("market_datasets")
+}
+
+/// One row of market-aggregates.csv. Key = (dataset, level, code, category); category `all` is the total.
+model MarketRow {
+  datasetId         String      @map("dataset_id") @db.Uuid
+  level             MarketLevel
+  /// Kecamatan 7 digits, kelurahan 10 digits, cell id "-687:11869".
+  code              String
+  /// all, a b2b id, agen_galon, depot_air or unmapped.
+  category          String
+  /// The BPS region name; empty for a cell.
+  name              String
+  /// Depot code; empty = outside every area.
+  servedByDepot     String      @map("served_by_depot")
+  businesses        Int
+  withPhone         Int         @map("with_phone")
+  pctWithPhone      Decimal     @map("pct_with_phone") @db.Decimal(5, 4)
+  dataAgeDaysMedian Int?        @map("data_age_days_median")
+  dataAgeDaysMax    Int?        @map("data_age_days_max")
+  bySource          Json        @map("by_source")
+
+  dataset MarketDataset @relation(fields: [datasetId], references: [id])
+
+  @@id([datasetId, level, code, category])
+  @@index([datasetId, level, category, businesses(sort: Desc)])
+  @@index([datasetId, level, servedByDepot, category])
+  @@map("market_rows")
+}
+
+/// Which dataset is current: one row (id 1), the only updatable table of the market data. No row = no market data yet.
+model MarketCurrent {
+  id        Int           @id @default(1)
+  datasetId String        @unique @map("dataset_id") @db.Uuid
+  changedBy String        @map("changed_by") @db.Uuid
+  changedAt DateTime      @default(now()) @map("changed_at") @db.Timestamptz(3)
+  dataset   MarketDataset @relation(fields: [datasetId], references: [id])
+
+  @@map("market_current")
+}
+
+/// A full snapshot of every price, cost and volume input, effective from a month. Append only: an edit is a new version.
+model AssumptionVersion {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// 1, 2, 3...: taken under pg_advisory_xact_lock('assumption-version').
+  number        Int      @unique
+  /// YYYY-MM (WIB).
+  effectiveFrom String   @map("effective_from") @db.Char(7)
+  /// Why, 1 to 300 characters.
+  note          String
+  /// The changed values come from the Tahap 1 survey.
+  fromSurvey    Boolean  @default(false) @map("from_survey")
+  createdBy     String   @map("created_by") @db.Uuid
+  createdByRole String   @map("created_by_role")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  values AssumptionValue[]
+
+  @@index([effectiveFrom, number])
+  @@map("assumption_versions")
+}
+
+model AssumptionValue {
+  versionId String      @map("version_id") @db.Uuid
+  key       String
+  /// all, cat:kos, seg:GROSIR, ramp:3, prov:31, kec:3171010 or depot:JKT-01.
+  scope     String
+  num       Decimal?    @db.Decimal(18, 4)
+  text      String?
+  source    ValueSource
+
+  version AssumptionVersion @relation(fields: [versionId], references: [id])
+
+  @@id([versionId, key, scope])
+  @@map("assumption_values")
+}
