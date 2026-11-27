@@ -8,6 +8,7 @@ import { addMonths, importHouseholds, monthAllowed, saveAssumptions, type SaveIn
 const WHO = { sub: '00000000-0000-4000-8000-000000000001', role: 'DIREKTUR' };
 const manage: TeamAccess = { read: true, manage: true, stop: true, role: 'DIREKTUR' };
 const viewer: TeamAccess = { read: true, manage: false, stop: false, role: 'FINANCE' };
+const superAdmin: TeamAccess = { read: true, manage: true, stop: true, role: 'SUPER_ADMIN' };
 const NOW = new Date('2026-11-27T05:00:00Z');
 /** A database that fails the test if anything reaches it: every refusal here comes before a write. */
 const untouched = new Proxy({}, { get: () => { throw new Error('the database was touched'); } }) as unknown as PrismaClient;
@@ -49,7 +50,11 @@ describe('saving a version of the assumptions: refusals', () => {
 });
 
 describe('importing BPS households: refusals', () => {
-  const imp = (text: string, access = manage) => importHouseholds(untouched, WHO, access, text, NOW);
+  const imp = (text: string, access = superAdmin) => importHouseholds(untouched, WHO, access, text, NOW);
+
+  it('refuses Direksi: only SUPER_ADMIN imports BPS households (owner, 27 Nov)', async () => {
+    expect(await imp('kecamatanCode,households\r\n3171010,1000\r\n', manage)).toMatchObject({ error: 'NOT_ALLOWED' });
+  });
 
   it('refuses a role that may not manage', async () => {
     expect(await imp('kecamatanCode,households\r\n3171010,1000\r\n', viewer)).toMatchObject({ error: 'NOT_ALLOWED' });

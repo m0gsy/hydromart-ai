@@ -180,7 +180,13 @@ describe('Asumsi harga dan biaya', () => {
     expect(document.querySelector('input[name="v:conversion|cat:kos"]')?.getAttribute('value')).toBe('10');
     expect(document.querySelector('select[name="t:segment|cat:agen_galon"]')).not.toBeNull();
     expect(document.querySelectorAll('input[name^="v:"]').length).toBeGreaterThan(50);
-    expect(t).toContain('Impor rumah tangga BPS');
+    // Direksi edits the assumptions but does not import BPS households (owner, 27 Nov: SUPER_ADMIN only).
+    expect(t).not.toContain('Impor rumah tangga BPS');
+  });
+
+  it('gives only SUPER_ADMIN the BPS households import', async () => {
+    access.mockResolvedValue(ok('SUPER_ADMIN', true));
+    expect(await show(AsumsiPage)).toContain('Impor rumah tangga BPS');
   });
 
   it('shows the source of a saved value and the version history', async () => {

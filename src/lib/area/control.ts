@@ -98,9 +98,9 @@ export async function saveAssumptions(db: PrismaClient, who: Who, access: TeamAc
 export const MAX_HOUSEHOLD_ROWS = 1000;
 export const HOUSEHOLD_BYTES = 1024 * 1024;
 
-/** BPS households per kecamatan (`kecamatanCode,households`), as a new version from this month. */
+/** BPS households per kecamatan (`kecamatanCode,households`), as a new version from this month. SUPER_ADMIN only (owner, 27 Nov 2026). */
 export async function importHouseholds(db: PrismaClient, who: Who, access: TeamAccess, text: string, now = new Date()): Promise<Result> {
-  if (!access.manage) return fail('NOT_ALLOWED');
+  if (!access.manage || access.role !== 'SUPER_ADMIN') return fail('NOT_ALLOWED');
   const csv = parseCsv(text);
   const pii = guardHeader(csv.headers);
   if (pii) return fail(pii.error, { kolom: pii.kolom });

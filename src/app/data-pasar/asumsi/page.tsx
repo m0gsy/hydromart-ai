@@ -184,7 +184,7 @@ export default async function AsumsiPage({ searchParams }: { searchParams?: Prom
         />
       )}
 
-      {manage ? (
+      {manage && access.role === 'SUPER_ADMIN' ? (
         <>
           <h2 className="type-h2 mt-8 border-t border-ink pt-4">Impor rumah tangga BPS</h2>
           <p className="mt-2 text-text-2">
