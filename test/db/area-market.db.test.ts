@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
+import type { PrismaClient } from '@/generated/prisma/client';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { saveAssumptions } from '@/lib/area/control';
 import { getAssumptions, getCompetitors, getCurrentDataset, getMarketRows, versionHistory } from '@/lib/area/read';
@@ -67,22 +68,25 @@ describeDb('AREA-4: market data and assumptions on real Postgres', () => {
     expect(await db.app.marketRow.count()).toBe(67);
   });
 
-  it('rolls the whole upload back when one row breaks a check', async () => {
-    await expect(
-      db.app.$transaction(async (tx) => {
-        const ds = await tx.marketDataset.create({
-          data: { period: '2026-11', runDate: '2026-11-27', release: '', generatedAt: new Date(), csvSha256: 'a'.repeat(64), rowCount: 2, counts: {}, attributions: ['x'], uploadedBy: ME, uploadedByRole: 'DIREKTUR' },
-        });
-        await tx.marketRow.createMany({
-          data: [
-            { datasetId: ds.id, level: 'KECAMATAN', code: '3171010', category: 'all', name: 'A', servedByDepot: '', businesses: 1, withPhone: 1, pctWithPhone: '1.0000', bySource: {} },
-            { datasetId: ds.id, level: 'KECAMATAN', code: '3171011', category: 'all', name: 'B', servedByDepot: '', businesses: 1, withPhone: 5, pctWithPhone: '1.0000', bySource: {} },
-          ],
-        });
-      }),
-    ).rejects.toThrow();
-    expect(await db.app.marketDataset.count()).toBe(0);
-    expect(await db.app.marketRow.count()).toBe(0);
+  it('rolls the whole upload back when a later write fails, and leaves the pointer where it was', async () => {
+    await uploadMarket(db.app, WHO, MANAGE, files());
+    const before = await getCurrentDataset(db.app);
+    // The real uploadMarket, on a valid second file, with the last write of its transaction (the pointer) made to fail:
+    // the dataset and its 67 rows were already written inside it, so they must be rolled back.
+    const failing = new Proxy(db.app, {
+      get: (target, key) =>
+        key === '$transaction'
+          ? (fn: (tx: unknown) => Promise<unknown>, opts?: object) =>
+              target.$transaction(
+                (tx) => fn(new Proxy(tx, { get: (t, k) => (k === 'marketCurrent' ? { upsert: async () => Promise.reject(new Error('forced failure at the pointer')) } : Reflect.get(t, k)) })),
+                opts,
+              )
+          : Reflect.get(target, key),
+    });
+    await expect(uploadMarket(failing as PrismaClient, WHO, MANAGE, files(setCell(pair.csv, 0, 'dataAgeDaysMax', '151')))).rejects.toThrow('forced failure');
+    expect(await db.app.marketDataset.count()).toBe(1);
+    expect(await db.app.marketRow.count()).toBe(67);
+    expect((await getCurrentDataset(db.app))?.id).toBe(before?.id);
   });
 
   it('keeps records as records: the app may not update or delete them, but may move the pointer', async () => {
