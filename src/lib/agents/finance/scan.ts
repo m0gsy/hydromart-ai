@@ -42,7 +42,9 @@ export function u02Bucket8(value: unknown): { totalIdr: number; count: number } 
   if (!isObject(value) || !isObject(value.byAge)) return null;
   const b = value.byAge['8+'];
   if (num(b) !== null) return { totalIdr: b as number, count: 0 };
-  return isObject(b) && num(b.totalIdr) !== null ? { totalIdr: b.totalIdr as number, count: num(b.count) ?? 0 } : null;
+  // HD's tally() writes { amountIdr, count }; totalIdr is the older spelling this scan was first written against.
+  const amount = isObject(b) ? (num(b.amountIdr) ?? num(b.totalIdr)) : null;
+  return amount !== null ? { totalIdr: amount, count: num((b as Record<string, unknown>).count) ?? 0 } : null;
 }
 
 /** `unreadable`: days (U-04, U-05) or answers (U-02) that could not be read, per source: a partial read is not a quiet day. */
