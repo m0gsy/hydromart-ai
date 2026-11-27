@@ -1,0 +1,143 @@
+{
+  "id": "hdcompliancedue1",
+  "name": "Izin dan uji lab jatuh tempo",
+  "nodes": [
+    {
+      "id": "586ce435-0e35-4044-b316-0593c9fff0d0",
+      "name": "Setiap pagi 07.35 WIB",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 7,
+              "triggerAtMinute": 35
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "7d58141e-b000-4306-a95e-3d39ad188b5d",
+      "name": "Token akun mesin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/auth/api/v1/auth/machine/token",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpCustomAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpCustomAuth": {
+          "id": "hdmachine0000001",
+          "name": "hydromart-digital (akun mesin n8n)"
+        }
+      }
+    },
+    {
+      "id": "a853eac0-ecb7-4c2d-ad0a-c11d4f02531e",
+      "name": "Minta hydromart menjalankan cek izin dan uji lab",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        520,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hydromart-digital.com/crm/api/v1/notifications/external/compliance-due",
+        "sendHeaders": true,
+        "specifyHeaders": "keypair",
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $json.accessToken }}"
+            },
+            {
+              "name": "X-Workflow",
+              "value": "hd-compliance-due"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ date: $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Token akun mesin": {
+      "main": [
+        [
+          {
+            "node": "Minta hydromart menjalankan cek izin dan uji lab",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Setiap pagi 07.35 WIB": {
+      "main": [
+        [
+          {
+            "node": "Token akun mesin",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 180,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

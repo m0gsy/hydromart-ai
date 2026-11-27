@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { EventGateConfig } from './config';
-import { parseDelivery } from './contract';
+import { ALSO_HANDLED_IN_APP, parseDelivery, type ParsedDelivery } from './contract';
 import { recordDelivery } from './forward';
 import type { OnboardResult } from '@/lib/crm/onboarded';
 import { verifyDelivery } from './verify';
@@ -58,6 +58,8 @@ export type IngressDeps = {
   nowSeconds: number;
   /** An event the AI web handles itself (depot.onboarded): idempotent, and a throw is a 503 the producer retries. */
   onboard: (payload: { prospectId: string; depotId: string; depotCode: string; occurredAt: string }) => Promise<OnboardResult>;
+  /** depot.quality_hold_changed: keeps the depot's state; false when the event was older or a repeat. Idempotent, a throw is a 503. */
+  applyHold: (payload: { depotId: string; status: string; changedAt: string }) => Promise<boolean>;
   /** Work for after the answer: hand a new event to n8n. */
   forwardLater: (eventId: string) => void;
   /** Work for after the answer: tell on-call something is wrong with what hydromart sent. */
@@ -96,44 +98,62 @@ export async function receiveDelivery(
     return 204;
   }
   let poison = false;
-  if (parsed.kind === 'handled') {
+  let toRecord: Exclude<ParsedDelivery, { kind: 'unusable' }> = parsed;
+  const apply =
+    parsed.kind === 'handled'
+      ? async () => {
+          const p = parsed.payload;
+          const result = await deps.onboard({ prospectId: p.prospectId!, depotId: p.depotId!, depotCode: p.depotCode!, occurredAt: p.occurredAt! });
+          // A depot activated for a calon mitra the CRM does not hold as WON is worth a look, never a retry.
+          if (result === 'unknown' || result === 'not_won' || result === 'depot_taken') {
+            const why = { unknown: 'not known here', not_won: 'not WON', depot_taken: 'for a depot that already marks another calon mitra' }[result];
+            deps.alarmLater(`event ${parsed.envelope.eventId}: depot.onboarded for a calon mitra that is ${why}`);
+          }
+        }
+      : parsed.kind === 'known' && ALSO_HANDLED_IN_APP.includes(parsed.envelope.event)
+        ? async () => {
+            const p = parsed.payload as { depotId: string; status: string; changedAt: string };
+            await deps.applyHold(p);
+          }
+        : null;
+  if (apply) {
     try {
-      const result = await deps.onboard({ prospectId: parsed.payload.prospectId!, depotId: parsed.payload.depotId!, depotCode: parsed.payload.depotCode!, occurredAt: parsed.payload.occurredAt! });
-      // A depot activated for a calon mitra the CRM does not hold as WON is worth a look, never a retry.
-      if (result === 'unknown' || result === 'not_won' || result === 'depot_taken') {
-        const why = { unknown: 'not known here', not_won: 'not WON', depot_taken: 'for a depot that already marks another calon mitra' }[result];
-        deps.alarmLater(`event ${parsed.envelope.eventId}: depot.onboarded for a calon mitra that is ${why}`);
-      }
+      await apply();
     } catch (error) {
-      console.error('event gate: could not apply depot.onboarded', (error as Error)?.name);
+      const event = parsed.envelope.event;
+      console.error(`event gate: could not apply ${event}`, (error as Error)?.name);
       if (isDataException(error)) {
         // The same data fails the same way on every retry: record it, say so once below, answer 2xx.
         poison = true;
+        // Not handed to n8n either: it would announce a state the app refused to keep.
+        toRecord = { kind: 'ignored', envelope: parsed.envelope, reason: 'the database refused the data', unknownEvent: false };
       } else {
         // An outage or a bug of ours: the producer retries, and on-call hears of it once an hour.
-        if (dueRetryAlarm(parsed.envelope.eventId, deps.nowSeconds)) deps.alarmLater(`event ${parsed.envelope.eventId}: depot.onboarded could not be applied and is being retried`);
+        if (dueRetryAlarm(parsed.envelope.eventId, deps.nowSeconds)) deps.alarmLater(`event ${parsed.envelope.eventId}: ${event} could not be applied and is being retried`);
         return 503;
       }
     }
   }
   let created: boolean;
   try {
-    created = await recordDelivery(deps.db, parsed);
+    created = await recordDelivery(deps.db, toRecord);
   } catch (error) {
     console.error('event gate: could not record an event', error);
     return 503;
   }
   if (!created) return 204;
-  if (parsed.kind === 'known') {
+  if (poison) {
+    deps.alarmLater(`event ${parsed.envelope.eventId}: ${parsed.envelope.event} was refused by the database as data it cannot hold, and was dropped`);
+  } else if (toRecord.kind === 'known') {
     deps.forwardLater(parsed.envelope.eventId);
-  } else if (parsed.kind === 'handled') {
-    // Applied above (or poison); kept for dedupe.
-    if (poison) deps.alarmLater(`event ${parsed.envelope.eventId}: depot.onboarded was refused by the database as data it cannot hold, and was dropped`);
-  } else if (parsed.unknownEvent) {
-    // An endpoint subscribed to more than a workflow takes: kept for dedupe, nothing to do.
-    console.warn(`event gate: ${parsed.envelope.eventId} recorded, no workflow takes ${parsed.envelope.event}`);
-  } else {
-    deps.alarmLater(`event ${parsed.envelope.eventId} was ignored: ${parsed.reason}`);
+  } else if (toRecord.kind === 'ignored') {
+    if (toRecord.unknownEvent) {
+      // An endpoint subscribed to more than a workflow takes: kept for dedupe, nothing to do.
+      console.warn(`event gate: ${parsed.envelope.eventId} recorded, no workflow takes ${parsed.envelope.event}`);
+    } else {
+      deps.alarmLater(`event ${parsed.envelope.eventId} was ignored: ${toRecord.reason}`);
+    }
   }
+  // A handled event was applied above and is kept for dedupe.
   return 204;
 }

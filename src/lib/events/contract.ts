@@ -202,6 +202,17 @@ const READERS: Record<string, Reader> = {
     if (productId !== null) payload.productId = productId as string;
     return payload;
   },
+  // HD-14 (events.openapi.json): a depot's quality hold started or ended. The app keeps the state
+  // (ALSO_HANDLED_IN_APP) and n8n tells staff. The reason and note never leave hydromart.
+  'depot.quality_hold_changed': (data, eventId) => {
+    const { depotId, status, changedAt } = data;
+    if (!isUuid(depotId)) return 'depotId is not a UUID';
+    if (status !== 'ACTIVE' && status !== 'ENDED') return 'status is not ACTIVE or ENDED';
+    if (!isDateTime(changedAt)) return 'changedAt is not a date-time';
+    const m = /^depot\.quality_hold_changed:([0-9a-f-]{36}):(ACTIVE|ENDED)$/.exec(eventId);
+    if (!m || !LUUID.test(m[1]!) || m[2] !== status) return 'eventId does not name a hold and the same status';
+    return { depotId, status, changedAt };
+  },
 };
 
 /**
@@ -218,6 +229,12 @@ const RECORD_ONLY: readonly string[] = ['order.created', 'order.status_changed',
  * producer retries.
  */
 export const HANDLED_IN_APP: readonly string[] = ['depot.onboarded'];
+
+/**
+ * Events n8n takes AND the ingress applies itself first (src/lib/events/ingress.ts), with the
+ * same idempotent, 503-on-failure handler as HANDLED_IN_APP. They are recorded PENDING and forwarded.
+ */
+export const ALSO_HANDLED_IN_APP: readonly string[] = ['depot.quality_hold_changed'];
 
 /** The events n8n has a workflow for; its webhook is `hd/<event>` (n8n/workflows). */
 export const KNOWN_EVENTS: readonly string[] = Object.keys(READERS).filter((e) => !RECORD_ONLY.includes(e) && !HANDLED_IN_APP.includes(e));
