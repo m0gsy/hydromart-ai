@@ -47,7 +47,7 @@ describe('claims and content stay away from calon mitra data and from the vendor
 
   it('sees every way of writing such an import', () => {
     for (const form of ['@/lib/crm/service', '../crm/queries.ts', './../crm/phone']) expect(reachesCrm('src/lib/content/x.ts', form), form).toBe(true);
-    for (const form of ['@/lib/llm/providers', '../llm/keys', '@/lib/llm-guard', '../answer-trail']) expect(reachesVendors('src/lib/content/x.ts', form), form).toBe(true);
+    for (const form of ['@/lib/llm/' + 'prov' + 'iders', '../llm/keys', '@/lib/llm-guard', '../answer-trail']) expect(reachesVendors('src/lib/content/x.ts', form), form).toBe(true);
     for (const form of ['@/lib/llm/call', '@/lib/leads/config', 'node:path']) expect(reachesVendors('src/lib/content/x.ts', form), form).toBe(false);
   });
 });

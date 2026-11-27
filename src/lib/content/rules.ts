@@ -1,6 +1,6 @@
-// AI-30: the content rules in one place, used by the claims registry, the drafts, the Konten agent
-// and the approval inbox. Pure: no database. The repo gate forbids spelling the "investor" wording,
-// so house rules come from agents/text.ts and the banned list below holds nothing it forbids.
+// AI-30: the content rules in one place, used by the claims registry, the drafts, the Konten agent and the
+// approval inbox. Pure: no database. The repo gate forbids spelling the wording of the wrong audience term, so
+// the house rules come from agents/text.ts and the banned list below holds nothing the gate forbids.
 import { breaksHouseRules } from '@/lib/agents/text';
 
 /** Promises and testimonials no text of ours may carry. Whole phrases, any case; no testimonial text is ever produced or stored. */

@@ -105,7 +105,7 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_status_consistent" CHECK (
     WHEN 'DRAFT' THEN "approved_by" IS NULL AND "approved_at" IS NULL AND "withdrawn_by" IS NULL AND "withdrawn_at" IS NULL AND "withdraw_reason" IS NULL
     WHEN 'APPROVED' THEN "approved_by" IS NOT NULL AND "approved_at" IS NOT NULL AND "withdrawn_by" IS NULL AND "withdrawn_at" IS NULL AND "withdraw_reason" IS NULL
     ELSE "approved_by" IS NOT NULL AND "approved_at" IS NOT NULL AND "withdrawn_by" IS NOT NULL AND "withdrawn_at" IS NOT NULL
-      AND length("withdraw_reason") BETWEEN 1 AND 300
+      AND "withdraw_reason" IS NOT NULL AND length("withdraw_reason") BETWEEN 1 AND 300
   END);
 -- The second person approves: never the one who wrote the claim.
 ALTER TABLE "claims" ADD CONSTRAINT "claims_second_person" CHECK ("approved_by" IS NULL OR "approved_by" <> "created_by");
@@ -133,7 +133,7 @@ ALTER TABLE "content_items" ADD CONSTRAINT "content_items_status_consistent" CHE
   CASE "status"
     WHEN 'DRAFT' THEN "decided_by" IS NULL AND "decided_at" IS NULL AND "submitted_at" IS NULL
     WHEN 'PENDING' THEN "submitted_at" IS NOT NULL AND "decided_by" IS NULL AND "decided_at" IS NULL
-    WHEN 'REJECTED' THEN "decided_by" IS NOT NULL AND "decided_at" IS NOT NULL AND length("reject_note") BETWEEN 1 AND 300
+    WHEN 'REJECTED' THEN "decided_by" IS NOT NULL AND "decided_at" IS NOT NULL AND "reject_note" IS NOT NULL AND length("reject_note") BETWEEN 1 AND 300
     ELSE "decided_by" IS NOT NULL AND "decided_at" IS NOT NULL
   END);
 ALTER TABLE "content_items" ADD CONSTRAINT "content_items_tayang_only" CHECK (("status" = 'TAYANG') = ("tayang_on" IS NOT NULL) AND ("tayang_url" IS NULL OR "status" = 'TAYANG'));
