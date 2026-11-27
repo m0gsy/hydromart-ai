@@ -101,11 +101,15 @@ describe('who sees what', () => {
     expect(document.querySelector('nav a[href="/calon-mitra"]')).toBeNull();
   });
 
-  it('says a role with no legal entity needs SUPER_ADMIN to set it up', async () => {
+  it('says where legal entities and their role grants are set when none is open to the person', async () => {
     access.mockResolvedValue({ kind: 'none', reason: 'no-legal-entity' });
     const text = await show(CalonMitraPage({ searchParams: q() }));
-    expect(text).toContain('Peran Anda belum diberi izin badan hukum untuk CRM calon mitra.');
-    expect(text).toContain('Minta SUPER_ADMIN mengaturnya di Akses.');
+    expect(text).toContain('Belum ada badan hukum yang terbuka untuk Anda di CRM calon mitra.');
+    // Both causes are named: no active legal entity at all, or none granted to the role.
+    expect(text).toContain('menu HQ, Badan hukum');
+    expect(text).toContain('Jika belum ada badan hukum aktif, tambahkan dulu di sana');
+    expect(text).toContain('minta SUPER_ADMIN memberi izin untuk peran Anda');
+    expect(text).not.toContain('di Akses');
     expect(listProspects).not.toHaveBeenCalled();
   });
 
