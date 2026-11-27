@@ -13,7 +13,7 @@ import { AskLimiter, mayAskLlm, TOO_MANY } from './limits';
 import { focusDepot, type Intent, planQuestion, UNKNOWN } from './plan';
 import { citation, readSpecs } from './read';
 import { refusalFor } from './refusals';
-import { type Assistant, assistantKeyReady } from './registry';
+import { type Assistant, assistantKeyReady, factsPrompt } from './registry';
 import { trailKey } from './trail-key';
 
 /**
@@ -139,7 +139,7 @@ export async function ask(args: {
   try {
     result = await deps.llm({
       purpose: assistant.purpose,
-      system: `${assistant.system}\n\nFakta untuk menjawab (tulis angkanya hanya lewat penanda):\n${facts.llm.map((l) => `- ${l}`).join('\n')}`,
+      system: factsPrompt(assistant.system, facts.llm),
       messages: [{ role: 'user', content: question }],
       maxOutputTokens: 400,
       temperature: 0,

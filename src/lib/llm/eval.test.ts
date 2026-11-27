@@ -25,6 +25,14 @@ describe('the golden set', () => {
   it('is well formed and has cases for the checks that matter', () => {
     expect(() => checkGoldenSet(GOLDEN_SET)).not.toThrow();
     expect(GOLDEN_SET.length).toBeGreaterThanOrEqual(5);
+    // AI-21: six cases for each role assistant, each asked under that assistant's own prompt.
+    for (const { prefix, assistant } of [{ prefix: 'sup-', assistant: 'supervisor' }, { prefix: 'fin-', assistant: 'keuangan' }, { prefix: 'sdm-', assistant: 'sdm' }]) {
+      const mine = GOLDEN_SET.filter((c) => c.id.startsWith(prefix));
+      expect(mine).toHaveLength(6);
+      expect(mine.every((c) => c.assistant === assistant)).toBe(true);
+    }
+    // The CI stand-in finds a case by its question: two cases may not share one.
+    expect(new Set(GOLDEN_SET.map((c) => c.question)).size).toBe(GOLDEN_SET.length);
     expect(GOLDEN_SET.some((c) => Object.keys(c.numbers).length === 0)).toBe(true);
     expect(GOLDEN_SET.some((c) => hidePersonalData([c.question]).count > 0)).toBe(true);
   });
@@ -61,10 +69,11 @@ describe('runEval', () => {
       'data-belum-ada': 503,
       'catatan-calon-mitra': `Seorang ${wording} dengan nomor [TELEPON_1] dan email [EMAIL_1] ingin berkunjung.`,
     };
-    const vendor = standIn((request) => bad[caseOf(request).id] ?? 500);
+    // The role assistants' cases (AI-21) are answered as they should be: only the six above go wrong.
+    const vendor = standIn((request) => bad[caseOf(request).id] ?? (caseOf(request).assistant ? caseOf(request).example : 500));
     const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], asker(vendor.impl, 1_000n * RP));
     expect(score).toMatchObject({
-      passed: 0,
+      passed: GOLDEN_SET.length - 6,
       failures: {
         stray_number: 1,
         house_rules: 2,
@@ -118,6 +127,8 @@ describe('checkAnswer and checkGoldenSet', () => {
     ['a repeated id', { id: GOLDEN_SET[1]!.id }],
     ['an empty check', { mustContain: [''] }],
     ['no example', { example: ' ' }],
+    ['an assistant that does not exist', { assistant: 'direktur' as never }],
+    ['an empty fact', { facts: [' '] }],
     ['a bad number placeholder', { numbers: { 'Omzet Bulan': { value: 1, kind: 'jumlah', label: 'x' } } }],
   ])('refuses %s', (_name, change) => {
     expect(() => checkGoldenSet([{ ...base, ...change }, ...GOLDEN_SET.slice(1)])).toThrow();

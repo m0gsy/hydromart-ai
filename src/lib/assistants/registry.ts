@@ -65,6 +65,10 @@ export const ASSISTANTS: Record<AssistantId, Assistant> = {
   }),
 };
 
+/** The facts an assistant words, as the part of its system prompt that follows the rules. */
+export const factsPrompt = (system: string, lines: readonly string[]): string =>
+  lines.length === 0 ? system : `${system}\n\nFakta untuk menjawab (tulis angkanya hanya lewat penanda):\n${lines.map((l) => `- ${l}`).join('\n')}`;
+
 export const isAssistantId = (id: string): id is AssistantId => (ASSISTANT_IDS as readonly string[]).includes(id);
 
 /** The assistants a role may open. */

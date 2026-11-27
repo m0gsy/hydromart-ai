@@ -145,7 +145,7 @@ const LABEL: Record<string, string> = {
   overdue: 'tindak lanjut lewat tenggat',
   open: 'tindak lanjut masih terbuka',
   stale: 'hari sejak kunjungan terakhir',
-  findings: 'temuan dalam 30 hari terakhir',
+  findings: 'temuan dalam sebulan terakhir',
   target: 'poin omzet di belakang laju target',
 };
 
@@ -250,7 +250,7 @@ function keuangan(intent: Intent, ctx: FactsCtx): Facts {
       const old = t.byAge['8+'];
       const amount = num(field(old, 'amountIdr')) ?? num(field(old, 'totalIdr')) ?? 0;
       const count = num(field(old, 'count')) ?? 0;
-      b.say(`Pembayaran yang menunggu 8 hari atau lebih: ${b.slot('count', count, 'jumlah', 'transaksi menunggu 8 hari atau lebih')} transaksi senilai ${b.slot('amount', amount, 'rupiah', 'nilai pembayaran menunggu 8 hari atau lebih')}.`);
+      b.say(`Pembayaran yang menunggu delapan hari atau lebih: ${b.slot('count', count, 'jumlah', 'transaksi menunggu delapan hari atau lebih')} transaksi senilai ${b.slot('amount', amount, 'rupiah', 'nilai pembayaran menunggu delapan hari atau lebih')}.`);
     }
     return b.facts();
   }
@@ -289,7 +289,7 @@ function keuangan(intent: Intent, ctx: FactsCtx): Facts {
 // ---------- SDM ----------
 
 const SMALL = 'kurang dari 3 karyawan';
-const HELD = 'ditahan karena kelompoknya kurang dari 3; jangan menyebut jumlahnya.';
+const HELD = 'ditahan karena kelompoknya kurang dari tiga; jangan menyebut jumlahnya.';
 
 function sdm(intent: Intent, ctx: FactsCtx): Facts {
   const b = new Builder(ctx);

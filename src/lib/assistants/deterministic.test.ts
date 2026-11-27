@@ -70,7 +70,7 @@ describe('Keuangan', () => {
   });
 
   it('waiting 8+ days', async () => {
-    expect(plain(await facts('waiting-8', KEUANGAN_METRICS))).toBe('Pembayaran yang menunggu 8 hari atau lebih: 3 transaksi senilai Rp2.500.000.');
+    expect(plain(await facts('waiting-8', KEUANGAN_METRICS))).toBe('Pembayaran yang menunggu delapan hari atau lebih: 3 transaksi senilai Rp2.500.000.');
   });
 
   it('net profit held back says so with HD reason and carries no number', async () => {
@@ -134,6 +134,24 @@ describe('SDM', () => {
   it('headcount and late days', async () => {
     expect(plain(await facts('headcount', SDM_METRICS))).toBe('Karyawan aktif saat ini: 42.');
     expect(plain(await facts('late', SDM_METRICS))).toBe('Hari terlambat pada bulan terakhir yang sudah tutup: 30 hari.');
+  });
+});
+
+describe('what the model is given', () => {
+  const sets: [string, Metrics][] = [['supervisor', SUPERVISOR_METRICS], ['keuangan', KEUANGAN_METRICS], ['sdm', SDM_METRICS]];
+
+  it('has a digit nowhere but in a placeholder, for every intent, in every state, and every slot passes the label check', async () => {
+    const held = { metricId: 'H-02', value: { present: null, late: null, absent: 3, leave: 4, pending: 0, scheduledDays: null, rate: { status: 'ditahan', reason: 'Karyawan di balik tingkat hadir kurang dari 3.' } } };
+    const variants: Metrics[] = [{}, { 'H-02@2026-10': held, 'H-01': { metricId: 'H-01', value: { total: null } } }];
+    for (const [assistant, base] of sets) {
+      for (const variant of variants) {
+        for (const i of INTENTS.filter((x) => x.assistant === assistant)) {
+          const f = await facts(i.key, { ...base, ...variant }, { holds: new Map([[D1, true]]), flags: [{ rule: 'REPEATED_SHORTFALL', depotId: D1, period: '2026-W46' }] });
+          for (const line of f.llm) expect(line.replace(/\{\{[^}]+\}\}/g, ''), `${i.key}: ${line}`).not.toMatch(/\d/);
+          expect(() => checkSlots(f.slots), i.key).not.toThrow();
+        }
+      }
+    }
   });
 });
 

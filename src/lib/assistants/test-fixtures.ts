@@ -65,7 +65,7 @@ export function runFor(metrics: Metrics, role = 'HEAD_OFFICE', routes: Record<st
 export const session = (role = 'HEAD_OFFICE') => ({ sub: ACTOR, role, depotId: null, exp: 0, token: 'jwt-of-the-person' });
 
 /** A database that remembers the trail rows and answers the few reads the assistants make. */
-export function fakeDb(over: { holds?: { depotId: string; status: string }[]; flags?: { rule: string; depotId: string | null; period: string }[]; counts?: number[] } = {}) {
+export function fakeDb(over: { holds?: { depotId: string; status: string }[]; flags?: { rule: string; depotId: string | null; period: string }[]; cap?: bigint | null; spent?: bigint } = {}) {
   const rows: Record<string, unknown>[] = [];
   const tx = {
     $executeRaw: async () => 0,
@@ -75,6 +75,8 @@ export function fakeDb(over: { holds?: { depotId: string; status: string }[]; fl
     $transaction: async (work: (t: typeof tx) => unknown) => work(tx),
     depotHoldState: { findMany: async () => over.holds ?? [] },
     financeFlag: { findMany: async () => over.flags ?? [] },
+    assistantSpendCap: { findUnique: async () => (over.cap === null ? null : { monthlyCapMicroIdr: over.cap ?? 300_000_000_000n }) },
+    $queryRaw: async () => (over.spent ? [{ purpose: 'assistant:keuangan', spent: String(over.spent) }, { purpose: 'assistant:supervisor', spent: String(over.spent) }, { purpose: 'assistant:sdm', spent: String(over.spent) }] : []),
   } as unknown as PrismaClient;
   return { db, rows };
 }

@@ -78,7 +78,8 @@ describe('the guard is the only way to a vendor', () => {
 
   it('lets only call.ts, the live evaluation and tests use runLlm, budgetLedger and guardLedger', () => {
     const bypass = /\b(?:runLlm|budgetLedger|guardLedger)\b/;
-    const allowed = (p: string) => isTest(p) || p === 'src/lib/llm/call.ts' || p === 'src/lib/llm/eval.live.ts';
+    // src/lib/assistants/test-fixtures.ts is the assistants' tests' stand-in over runLlm (never imported by the app).
+    const allowed = (p: string) => isTest(p) || ['src/lib/llm/call.ts', 'src/lib/llm/eval.live.ts', 'src/lib/assistants/test-fixtures.ts'].includes(p);
     expect(sources.filter((s) => bypass.test(s.text) && !allowed(s.path)).map((s) => s.path)).toEqual([]);
   });
 
@@ -98,6 +99,7 @@ describe('the guard is the only way to a vendor', () => {
       'src/app/masuk/kode/code-step.test.ts',
       'src/app/masuk/sign-in.test.ts',
       'src/app/read-pages.test.tsx',
+      'src/app/asisten/pages.test.tsx',
       'src/app/wilayah/pages.test.tsx',
     ]);
     expect(sources.filter((s) => replaces.test(s.text) && !allowed.has(s.path)).map((s) => s.path)).toEqual([]);
