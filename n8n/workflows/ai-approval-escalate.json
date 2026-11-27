@@ -1,0 +1,87 @@
+{
+  "id": "aiapprovalesc001",
+  "name": "Eskalasi persetujuan yang lewat jatuh tempo",
+  "nodes": [
+    {
+      "id": "c3f27a18-90d5-4e6b-b1a4-7d58e2c09f63",
+      "name": "Setiap 30 menit",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "6d94b0e1-2a73-4c58-8f1d-e5a07b3c4d92",
+      "name": "Eskalasikan di web AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://aiweb:3000/api/internal/n8n/ai-approval-escalate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'ai-approval-escalate:' + $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') + 'T' + $now.setZone('Asia/Jakarta').toFormat('HH') }) }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap 30 menit": {
+      "main": [
+        [
+          {
+            "node": "Eskalasikan di web AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 60,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

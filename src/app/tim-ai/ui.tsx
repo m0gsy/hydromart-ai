@@ -16,11 +16,11 @@ export async function openTeam(here: string) {
   return { session, access: await teamAccess(session.token) };
 }
 
-export function TimFrame({ children, now = Date.now() }: { children: React.ReactNode; now?: number }) {
+export function TimFrame({ children, now = Date.now(), section = 'Tim AI' }: { children: React.ReactNode; now?: number; section?: string }) {
   return (
     <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
       <Masthead
-        section="Tim AI"
+        section={section}
         items={NAV}
         meta={`${longDate(wibDate(now))} · sumber: database AI web · semua saran agen bukan keputusan`}
         metaShort={longDate(wibDate(now))}
