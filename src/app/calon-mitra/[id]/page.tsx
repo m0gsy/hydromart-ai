@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 
 import { EmptyNote } from '@/components/data-state';
+import { Link } from '@/components/ui';
 import { prisma } from '@/lib/db';
 import { advise } from '@/lib/crm/advice';
 import { buildDraftBody, defaultDepotName, draftBlockers, readDraft, type DraftSource } from '@/lib/crm/draft';
@@ -9,6 +10,7 @@ import { FACTOR_NAME, type Factor } from '@/lib/crm/score';
 import { historyValue } from '@/lib/crm/history';
 import { picCandidates, picName } from '@/lib/crm/pics';
 import { getProspect } from '@/lib/crm/queries';
+import { lastRuns } from '@/lib/crm/simulation';
 import { dayLabel, longDate, wibClock, wibDate } from '@/lib/read/format';
 
 import {
@@ -55,7 +57,8 @@ export default async function DetailPage({
       </CrmFrame>
     );
   }
-  const [p, people] = await Promise.all([getProspect(prisma, access.legalEntities.map((e) => e.id), id), picCandidates(session.token)]);
+  const entityIds = access.legalEntities.map((e) => e.id);
+  const [p, people, runs] = await Promise.all([getProspect(prisma, entityIds, id), picCandidates(session.token), lastRuns(prisma, entityIds, id)]);
   // What HQ did with the draft is asked only of a calon mitra that can have one, and fails soft.
   const draft = p && (p.stage === 'WON' || p.stage === 'ONBOARDING') ? await readDraft(session.token, p.id) : null;
   const nm = (account: string) => picName(people, account, session.sub);
@@ -294,6 +297,27 @@ export default async function DetailPage({
           </div>
         </Act>
       )}
+
+      <h2 className={H2}>Simulasi usaha</h2>
+      <p className="mt-2">
+        <Link variant="action" arrow href={`/calon-mitra/${p.id}/simulasi`}>
+          Buka simulasi usaha
+        </Link>
+      </p>
+      {runs.length > 0 ? (
+        <ul className="mt-2">
+          {runs.map((r) => (
+            <li key={r.id} className="border-b border-rule py-2">
+              {at(r.createdAt)} · {r.inputs.package === 'GROUP' ? 'Paket Grup' : 'Paket Owner'} · {r.inputs.gallonsPerDay} galon/hari · dasar:{' '}
+              {r.results.scenarios.dasar?.paybackMonth ? `pengembalian modal bulan ${r.results.scenarios.dasar.paybackMonth}` : 'pengembalian modal lebih dari 36 bulan'} · parameter{' '}
+              {r.parametersVersion === null ? 'bawaan kode' : `versi ${r.parametersVersion}`} · oleh {nm(r.createdBy)}{' '}
+              <Link variant="action" href={`/calon-mitra/${p.id}/simulasi/${r.id}`}>
+                Buka
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       <h2 className={H2}>Daftar periksa</h2>
       <ul className="mt-2">
