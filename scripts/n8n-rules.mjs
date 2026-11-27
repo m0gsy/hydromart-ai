@@ -23,6 +23,7 @@ export const LONG_TIMEOUT = {
   'n8n/workflows/ai-sales-weekly.json': 'Hitung laporan di web AI',
   'n8n/workflows/ai-finance-scan.json': 'Pindai di web AI',
   'n8n/workflows/ai-content-plan.json': 'Susun kalender di web AI',
+  'n8n/workflows/ai-competitor-weekly.json': 'Susun ringkasan di web AI',
 };
 
 /** The headings a workflow's plain-language summary (n8n/workflows/<name>.md) must have. */
