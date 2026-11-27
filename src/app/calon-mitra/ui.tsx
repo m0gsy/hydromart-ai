@@ -70,10 +70,13 @@ export function blocked(access: CrmAccess, allowAggregate: boolean): React.React
       </Note>
     );
   }
+  // no-legal-entity has two causes that look the same from here: no ACTIVE legal entity exists yet
+  // (SUPER_ADMIN, who gets every active one, lands here too), or the role was given none.
   if (access.kind === 'none') {
     return (
-      <Note title="Peran Anda belum diberi izin badan hukum untuk CRM calon mitra." icon={<LockIcon />} look="border-dashed border-ink">
-        Minta SUPER_ADMIN mengaturnya di Akses.
+      <Note title="Belum ada badan hukum yang terbuka untuk Anda di CRM calon mitra." icon={<LockIcon />} look="border-dashed border-ink">
+        Badan hukum dan izinnya per peran diatur di aplikasi HYDROMART, menu HQ, Badan hukum. Jika belum ada badan
+        hukum aktif, tambahkan dulu di sana; jika sudah ada, minta SUPER_ADMIN memberi izin untuk peran Anda.
       </Note>
     );
   }
