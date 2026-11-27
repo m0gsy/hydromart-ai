@@ -69,6 +69,12 @@ export default async function WilayahPage({ searchParams }: { searchParams?: Pro
   return (
     <WilayahFrame>
       <h1 className="type-display mt-4">Wilayah</h1>
+      <p className="mt-2 text-text-2">
+        Kolom Celah B2C dan Omzet celah menunjukkan wilayah dengan permintaan tinggi tetapi belum terlayani; ini peta peluang Riset Pasar.{' '}
+        <Link variant="action" href="/pesaing">
+          Pantauan pesaing
+        </Link>
+      </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Chip kind="attention">ESTIMASI</Chip>
         <Chip kind="plain">
