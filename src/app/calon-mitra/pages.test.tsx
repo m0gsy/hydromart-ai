@@ -503,3 +503,24 @@ describe('accessibility', () => {
     }
   });
 });
+
+describe('the form queue (AI-14)', () => {
+  const QUEUE = '00000000-0000-4000-8000-000000000014';
+  it('shows the queue link with its count, the queue name and an Ambil button on a queue row', async () => {
+    listProspects.mockResolvedValue({ rows: [{ ...ROW, source: 'FORM_WARALABA', picAccountId: QUEUE }], stageCounts: { NEW: 1 }, pics: [QUEUE], total: 1, page: 1, pageCount: 1, from: 1, to: 1, queueCount: 1 });
+    const text = await show(CalonMitraPage({ searchParams: q({ antrean: '1' }) }));
+    expect(listProspects).toHaveBeenCalledWith(expect.anything(), [ENTITY], expect.objectContaining({ antrean: true }), 1);
+    expect(text).toContain('Antrean formulir: 1');
+    expect(text).toContain('Antrean formulir');
+    const take = [...document.querySelectorAll('button')].filter((b) => b.textContent === 'Ambil');
+    expect(take.length).toBeGreaterThanOrEqual(1); // the table and its narrow-screen cards
+    expect(take[0]!.closest('form')?.querySelector('input[name="id"]')?.getAttribute('value')).toBe(PID);
+  });
+  it('shows no Ambil on a row somebody holds', async () => {
+    await show(CalonMitraPage({ searchParams: q() }));
+    expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Ambil')).toBe(false);
+  });
+  it('words the lost race as Sudah diambil Sales lain', async () => {
+    expect(await show(Promise.resolve(<Result e="ALREADY_TAKEN" ok={undefined} />))).toContain('Sudah diambil Sales lain.');
+  });
+});

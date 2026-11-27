@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 import { filterWhere, mondayOf, pageOf, searchWhere } from './queries';
 
 describe('mondayOf', () => {
@@ -34,5 +35,12 @@ describe('search', () => {
   });
   it('filters by the label shown: the manual one first', () => {
     expect(JSON.stringify(filterWhere({ label: 'HOT' }))).toContain('scoreLabelOverride');
+  });
+});
+
+describe('the antrean filter (AI-14)', () => {
+  it('is the form leads still NEW and held by the queue', () => {
+    expect(filterWhere({ antrean: true })).toEqual({ AND: [{ source: 'FORM_WARALABA', picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' }] });
+    expect(filterWhere({ antrean: false })).toEqual({});
   });
 });
