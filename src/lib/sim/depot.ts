@@ -179,3 +179,22 @@ export const summaryOf = (s: ScenarioResult) => ({
   stable: { volGallons: s.stableMonthly.volGallons, omzet: s.stableMonthly.omzet, net: s.stableMonthly.net },
   capped: s.capped,
 });
+
+/** The run inputs from a form or query (`get` gives the raw text). A missing field takes the fallback; text that is not a number becomes NaN, which `invalidReason` refuses. */
+export function parseRunInput(get: (name: string) => string | undefined, fallback: RunInput): RunInput {
+  const field = (name: string) => get(name)?.trim() ?? '';
+  const number = (name: string, dflt: number) => {
+    const v = field(name).replace(',', '.');
+    return v === '' ? dflt : /^\d+(?:\.\d+)?$/.test(v) ? Number(v) : Number.NaN;
+  };
+  const invest = field('investmentIdr').replace(/^Rp/i, '').replace(/[.\s]/g, '');
+  const pkg = field('package');
+  return {
+    package: pkg === 'GROUP' ? 'GROUP' : pkg === 'OWNER' || pkg === '' ? 'OWNER' : ('?' as Package),
+    gallonsPerDay: number('gallonsPerDay', fallback.gallonsPerDay),
+    shareGrosir: number('shareGrosir', fallback.shareGrosir),
+    shareAgen: number('shareAgen', fallback.shareAgen),
+    shareDepot: number('shareDepot', fallback.shareDepot),
+    investmentIdr: invest === '' ? null : /^\d+$/.test(invest) ? Number(invest) : Number.NaN,
+  };
+}

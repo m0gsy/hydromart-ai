@@ -85,10 +85,12 @@ export const HISTORY_KIND: Record<HistoryKind, string> = {
   CONSENT: 'Persetujuan',
   ASSESSMENT: 'Penilaian',
   DETAILS: 'Data diubah',
+  SIMULATION: 'Simulasi usaha',
 };
 
 /** Why an action was refused, in words for the person who pressed the button. */
 export const REFUSAL: Record<string, string> = {
+  SIM_INPUT_INVALID: 'Isian simulasi tidak valid: galon per hari 10 sampai 2.000, bauran penjualan bilangan bulat berjumlah 100, modal Rp1 juta sampai Rp50 miliar.',
   POINTS_INVALID: 'Poin harus bilangan bulat 0 sampai 20 untuk setiap pilihan di kelima faktor.',
   LABEL_NOTE_REQUIRED: 'Mengubah label dengan tangan wajib disertai catatan.',
   DRAFT_NOT_READY: 'Draft depot belum bisa dibuat: calon mitra harus Menang, tanggal perjanjian terisi, prospektus tercatat, dan keempat item daftar periksa Terverifikasi.',
@@ -142,6 +144,7 @@ export const BLOCKER: Record<string, string> = {
 /** Confirmations, by key. */
 export const DONE: Record<string, string> = {
   created: 'Calon mitra tersimpan.',
+  simulation: 'Simulasi disimpan di calon mitra ini.',
   purged: 'Calon mitra dan semua catatannya sudah dihapus.',
   stage: 'Tahap diubah.',
   pic: 'PIC diubah.',

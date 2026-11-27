@@ -262,6 +262,7 @@ enum HistoryKind {
   CONSENT
   ASSESSMENT
   DETAILS
+  SIMULATION
 }
 
 enum HandoverStatus {
@@ -338,6 +339,7 @@ model Prospect {
   followUps ProspectFollowUp[]
   notes     ProspectNote[]
   checklist ProspectChecklist[]
+  simulations ProspectSimulation[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
   @@unique([id, legalEntityId])
@@ -438,6 +440,30 @@ model ProspectNote {
 
   @@index([prospectId, at])
   @@map("prospect_notes")
+}
+
+/// AI-16: one saved run of the business simulation. Append-only: the app role may add and read, never change.
+model ProspectSimulation {
+  id                     String   @id @default(uuid()) @db.Uuid
+  prospectId             String   @map("prospect_id") @db.Uuid
+  legalEntityId          String   @map("legal_entity_id") @db.Uuid
+  /// OWNER or GROUP (a CHECK in the migration).
+  package                String
+  inputs                 Json
+  /// The parameter rows used (key, scope, value, AREA source, source text).
+  parameters             Json
+  /// Null: the code defaults were in force.
+  parametersVersion      Int?     @map("parameters_version")
+  handoverId             String?  @map("handover_id") @db.Uuid
+  prospectusVersionLabel String?  @map("prospectus_version_label")
+  results                Json
+  createdBy              String   @map("created_by") @db.Uuid
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId, createdAt])
+  @@map("prospect_simulations")
 }
 
 model ProspectChecklist {
