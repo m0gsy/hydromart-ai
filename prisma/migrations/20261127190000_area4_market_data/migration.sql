@@ -156,8 +156,7 @@ ALTER TABLE "assumption_values" ADD CONSTRAINT "assumption_values_shape" CHECK (
 -- dataset changes) but never emptied. The owner keeps everything, so a wrong upload can be
 -- purged by hand. Role-agnostic, so it holds wherever this migration runs.
 DO $$
-DECLARE r record;
-DECLARE t text;
+DECLARE r record; t text;
 BEGIN
   FOR t IN SELECT unnest(ARRAY['market_datasets', 'market_rows', 'assumption_versions', 'assumption_values', 'market_current'])
   LOOP

@@ -61,8 +61,6 @@ export const MISMATCH = {
   KELURAHAN: 'jumlah kelurahan',
   CELLS: 'jumlah sel 1 km',
   BUSINESSES: 'jumlah usaha',
-  RELEASE: 'rilis data',
-  GENERATED: 'waktu pembuatan',
 } as const;
 export type Mismatch = keyof typeof MISMATCH;
 
