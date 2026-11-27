@@ -80,6 +80,7 @@ describe('aggregate', () => {
     expect(meta).toMatchObject({ release: '2026-11-18.0', thirdPartyCostIdr: 0, paidServicesUsed: [], bbox: { west: 106 } });
     expect(meta.attributions.join(' ')).toContain('Overture Maps Foundation');
     expect(meta.attributions.join(' ')).toContain('OpenStreetMap');
+    expect(meta.attributions).toContain('Contains data from Badan Pusat Statistik (BPS), via OCHA ROAP / HDX, CC BY-IGO');
     expect(meta.rowCounts.businesses).toBe(businesses.length);
   });
 });

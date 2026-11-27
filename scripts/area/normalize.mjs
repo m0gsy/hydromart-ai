@@ -23,6 +23,8 @@ export const ATTRIBUTION = {
   foursquare:
     'Data from Foursquare. Copyright 2024 Foursquare Labs, Inc. All rights reserved. Available under Apache 2.0. Foursquare data was transformed to the Overture schema.',
   osm: 'Contains information from OpenStreetMap, (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright',
+  // Region codes and names (kecamatan, kelurahan) come from the BPS boundaries on every run.
+  bps: 'Contains data from Badan Pusat Statistik (BPS), via OCHA ROAP / HDX, CC BY-IGO',
 };
 
 /** Run date in Asia/Jakarta, YYYY-MM-DD (never toISOString). */

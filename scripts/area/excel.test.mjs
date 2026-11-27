@@ -73,6 +73,7 @@ describe('excel prototype', () => {
     for (const sheet of [SHEETS[1], SHEETS[5]]) {
       expect(column1(wb.getWorksheet(sheet))).toContain('Overture Maps Foundation');
       expect(column1(wb.getWorksheet(sheet))).toContain('OpenStreetMap');
+      expect(column1(wb.getWorksheet(sheet))).toContain('Badan Pusat Statistik (BPS), via OCHA ROAP / HDX, CC BY-IGO');
     }
   });
   it('--no-prospects leaves sheet 02 with headers only', async () => {
@@ -80,7 +81,7 @@ describe('excel prototype', () => {
     const rowsWithData = [];
     ws.eachRow((row, n) => {
       const first = String(row.getCell(1).value ?? '');
-      if (n > 1 && first && !/^(Data from|Contains information)/.test(first)) rowsWithData.push(n);
+      if (n > 1 && first && !/^(Data from|Contains (information|data) from)/.test(first)) rowsWithData.push(n);
     });
     expect(rowsWithData).toEqual([]);
     let leaked = false;

@@ -390,7 +390,7 @@ export async function main(argv) {
     }
     return 0;
   }
-  console.error('usage: npm run area -- <doctor|extract|build> [options]  (see scripts/area/README.md)');
+  console.error('usage: npm run area -- <doctor|extract|build|aggregate|excel|all> [options]  (see scripts/area/README.md)');
   return 2;
 }
 

@@ -50,6 +50,7 @@ export function attributionsFor(businesses, release, runDate) {
     ...(sources.has('overture') || sources.has('foursquare_os') ? [ATTRIBUTION.overture(release || 'unknown', runDate)] : []),
     ...(licenses.has('Apache-2.0') ? [ATTRIBUTION.foursquare] : []),
     ...(licenses.has('ODbL-1.0') ? [ATTRIBUTION.osm] : []),
+    ATTRIBUTION.bps,
   ];
 }
 
