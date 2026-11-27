@@ -908,3 +908,147 @@ model AssumptionValue {
   @@id([versionId, key, scope])
   @@map("assumption_values")
 }
+
+enum ClaimCategory {
+  PRODUK
+  HARGA
+  KEMITRAAN
+  DUKUNGAN
+  KEUANGAN
+  LAINNYA
+}
+
+enum ClaimSourceKind {
+  PROSPEKTUS
+  DOKUMEN
+  PENGUKURAN
+  ASUMSI_HQ
+}
+
+enum ClaimStatus {
+  DRAFT
+  APPROVED
+  WITHDRAWN
+}
+
+enum ContentChannel {
+  INSTAGRAM
+  FACEBOOK
+  TIKTOK
+  WHATSAPP_STATUS
+  WEBSITE
+  LAINNYA
+}
+
+enum ContentFormat {
+  POSTINGAN
+  KARUSEL
+  ARTIKEL
+}
+
+enum ContentTopic {
+  EDUKASI_AIR
+  LAYANAN_DEPOT
+  PROSES_KEMITRAAN
+  KABAR_HYDROMART
+}
+
+enum ContentStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  TAYANG
+}
+
+enum ContentAuthor {
+  AGENT_TEMPLATE
+  AGENT_LLM
+  PERSON
+}
+
+/// AI-30: a sentence the brand may say, with its source. Brand data, no legal-entity isolation.
+/// Once APPROVED its text and source are locked by a trigger; a correction is a new row.
+model Claim {
+  id             String          @id @default(uuid()) @db.Uuid
+  text           String
+  category       ClaimCategory
+  sourceKind     ClaimSourceKind @map("source_kind")
+  sourceRef      String          @map("source_ref")
+  sourceSha256   String?         @map("source_sha256") @db.Char(64)
+  status         ClaimStatus     @default(DRAFT)
+  /// WIB days, YYYY-MM-DD.
+  validFrom      String          @map("valid_from") @db.Char(10)
+  validTo        String?         @map("valid_to") @db.Char(10)
+  submittedAt    DateTime?       @map("submitted_at") @db.Timestamptz(3)
+  createdBy      String          @map("created_by") @db.Uuid
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  approvedBy     String?         @map("approved_by") @db.Uuid
+  approvedAt     DateTime?       @map("approved_at") @db.Timestamptz(3)
+  withdrawnBy    String?         @map("withdrawn_by") @db.Uuid
+  withdrawnAt    DateTime?       @map("withdrawn_at") @db.Timestamptz(3)
+  withdrawReason String?         @map("withdraw_reason")
+
+  events  ClaimEvent[]
+  content ContentClaim[]
+
+  @@index([status, category])
+  @@map("claims")
+}
+
+/// Append only (a trigger holds it): CREATED, SUBMITTED, APPROVED, WITHDRAWN.
+model ClaimEvent {
+  id      String   @id @default(uuid()) @db.Uuid
+  claimId String   @map("claim_id") @db.Uuid
+  kind    String
+  by      String   @db.Uuid
+  at      DateTime @default(now()) @db.Timestamptz(3)
+  note    String?
+
+  claim Claim @relation(fields: [claimId], references: [id])
+
+  @@index([claimId, at])
+  @@map("claim_events")
+}
+
+/// AI-30: one post of the content calendar. Posting is a human act; TAYANG only records it.
+model ContentItem {
+  id          String         @id @default(uuid()) @db.Uuid
+  /// The WIB day it should go live.
+  scheduledOn String         @map("scheduled_on") @db.Char(10)
+  channel     ContentChannel
+  format      ContentFormat  @default(POSTINGAN)
+  topic       ContentTopic
+  title       String
+  body        String
+  visualBrief String         @default("") @map("visual_brief")
+  status      ContentStatus  @default(DRAFT)
+  author      ContentAuthor
+  model       String?
+  /// Null for an agent draft.
+  createdBy   String?        @map("created_by") @db.Uuid
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  submittedAt DateTime?      @map("submitted_at") @db.Timestamptz(3)
+  decidedBy   String?        @map("decided_by") @db.Uuid
+  decidedAt   DateTime?      @map("decided_at") @db.Timestamptz(3)
+  rejectNote  String?        @map("reject_note")
+  tayangOn    String?        @map("tayang_on") @db.Char(10)
+  tayangUrl   String?        @map("tayang_url")
+
+  claims ContentClaim[]
+
+  @@index([scheduledOn])
+  @@index([status])
+  @@map("content_items")
+}
+
+model ContentClaim {
+  contentId String @map("content_id") @db.Uuid
+  claimId   String @map("claim_id") @db.Uuid
+
+  content ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
+  claim   Claim       @relation(fields: [claimId], references: [id])
+
+  @@id([contentId, claimId])
+  @@map("content_claims")
+}

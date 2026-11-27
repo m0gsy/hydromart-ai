@@ -1,0 +1,87 @@
+// AI-30: the content rules in one place, used by the claims registry, the drafts, the Konten agent
+// and the approval inbox. Pure: no database. The repo gate forbids spelling the "investor" wording,
+// so house rules come from agents/text.ts and the banned list below holds nothing it forbids.
+import { breaksHouseRules } from '@/lib/agents/text';
+
+/** Promises and testimonials no text of ours may carry. Whole phrases, any case; no testimonial text is ever produced or stored. */
+const BANNED_PHRASES = [
+  'pasti untung',
+  'untung pasti',
+  'dijamin',
+  'bebas risiko',
+  'tanpa risiko',
+  'penghasilan pasti',
+  'balik modal pasti',
+  'kaya raya',
+  'passive income',
+  'testimoni',
+  'kesaksian',
+  'kata pelanggan',
+  'kata mitra',
+];
+const BANNED = new RegExp(`\\b(?:${BANNED_PHRASES.join('|')})`, 'i');
+
+export const hasBannedPhrase = (text: string): boolean => BANNED.test(text);
+/** The house rules (wording, long dash, emoji) and the banned phrases together. */
+export const breaksContentRules = (text: string): boolean => breaksHouseRules(text) || hasBannedPhrase(text);
+
+/** The last line of every visual brief: a real photo by the team, never AI people, depots or testimonials. */
+export const NO_AI_PEOPLE = 'Gunakan foto asli dari tim; tanpa orang, depot, atau testimoni buatan AI.';
+export const withBriefRule = (brief: string): string => {
+  const b = brief.trim();
+  return b.endsWith(NO_AI_PEOPLE) ? b : `${b} ${NO_AI_PEOPLE}`.trim();
+};
+
+/** The call to action: fixed text with no digit, the lead form's page only while that form is open (AI-14). */
+export const ctaLine = (formOpen: boolean): string =>
+  formOpen ? 'Ingin jadi calon mitra Hydromart? Isi formulir di halaman /daftar-mitra.' : 'Hubungi tim kemitraan Hydromart.';
+
+export type CitedClaim = { id: string; text: string; status: 'DRAFT' | 'APPROVED' | 'WITHDRAWN'; validFrom: string; validTo: string | null };
+
+/** A claim may be cited on a day when it is APPROVED and the day lies within its validity. */
+export const validOn = (claim: Pick<CitedClaim, 'status' | 'validFrom' | 'validTo'>, day: string): boolean =>
+  claim.status === 'APPROVED' && claim.validFrom <= day && (claim.validTo === null || day <= claim.validTo);
+
+const tokensWithDigit = (text: string): string[] =>
+  text
+    .split(/\s+/)
+    .map((t) => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase())
+    .filter((t) => /\p{N}/u.test(t));
+
+/**
+ * Every word of the text that holds a digit must stand in the text of a cited claim; a text with a
+ * digit and no cited claim fails. Titles are checked the same way as bodies.
+ */
+export function numbersFromClaims(text: string, cited: readonly Pick<CitedClaim, 'text'>[]): boolean {
+  const allowed = new Set(cited.flatMap((c) => tokensWithDigit(c.text)));
+  return tokensWithDigit(text).every((t) => allowed.has(t));
+}
+
+export type ContentChecks = { claims: boolean; wording: boolean; numbers: boolean };
+export type ContentCheckInput = { title: string; body: string; scheduledOn: string; topic: string };
+
+/**
+ * The three automatic checks of a post, recomputed whenever they are needed (on submit, on approve,
+ * and every time the inbox is read): every cited claim approved and valid on the day, no forbidden
+ * wording, no number that is not from a cited claim. A news post (KABAR_HYDROMART) with no digit
+ * may cite nothing; any other needs at least one claim.
+ */
+export function contentChecks(item: ContentCheckInput, cited: readonly CitedClaim[]): ContentChecks {
+  const text = `${item.title}\n${item.body}`;
+  const newsWithoutNumber = item.topic === 'KABAR_HYDROMART' && !/\p{N}/u.test(text);
+  return {
+    claims: cited.every((c) => validOn(c, item.scheduledOn)) && (cited.length > 0 || newsWithoutNumber),
+    wording: !breaksContentRules(text),
+    numbers: numbersFromClaims(text, cited),
+  };
+}
+
+export const checksPass = (c: ContentChecks): boolean => c.claims && c.wording && c.numbers;
+
+/** The claim categories a topic may draw from (3.5). */
+export const TOPIC_CATEGORIES: Record<string, readonly string[]> = {
+  EDUKASI_AIR: ['PRODUK'],
+  LAYANAN_DEPOT: ['PRODUK', 'DUKUNGAN'],
+  PROSES_KEMITRAAN: ['KEMITRAAN', 'KEUANGAN'],
+  KABAR_HYDROMART: ['PRODUK', 'HARGA', 'KEMITRAAN', 'DUKUNGAN', 'KEUANGAN', 'LAINNYA'],
+};

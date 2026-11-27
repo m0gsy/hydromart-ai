@@ -1,0 +1,57 @@
+// AI-30: the words of the content calendar. A result travels in the query string as one of these codes.
+export type ContentError =
+  | 'NOT_ALLOWED'
+  | 'NO_ITEM'
+  | 'WRONG_STATE'
+  | 'BAD_FIELDS'
+  | 'BAD_DAY'
+  | 'NO_CLAIM'
+  | 'CLAIM_NOT_VALID'
+  | 'BAD_WORDING'
+  | 'STRAY_NUMBER'
+  | 'SAME_PERSON'
+  | 'NOTE_REQUIRED'
+  | 'BAD_URL';
+export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG';
+
+export const CONTENT_ERROR: Record<ContentError, string> = {
+  NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
+  NO_ITEM: 'Naskah tidak ditemukan.',
+  WRONG_STATE: 'Naskah ini tidak dalam keadaan yang memungkinkan langkah itu.',
+  BAD_FIELDS: 'Judul 1 sampai 100 karakter, isi 1 sampai 2000, brief visual paling banyak 300; pilih kanal dan topik dari daftar.',
+  BAD_DAY: 'Hari tayang harus tanggal yang nyata (YYYY-MM-DD).',
+  NO_CLAIM: 'Naskah harus mengutip paling sedikit satu klaim yang disetujui (kecuali kabar tanpa angka).',
+  CLAIM_NOT_VALID: 'Ada klaim yang dikutip yang belum disetujui, sudah ditarik, atau tidak berlaku pada hari tayang.',
+  BAD_WORDING: 'Naskah memuat kata terlarang (janji pasti, testimoni), emoji, tanda pisah panjang, atau tidak memakai "calon mitra".',
+  STRAY_NUMBER: 'Ada angka di naskah yang tidak berasal dari klaim yang dikutip.',
+  SAME_PERSON: 'Naskah disetujui orang lain, bukan penulisnya.',
+  NOTE_REQUIRED: 'Tulis catatan penolakan (1 sampai 300 karakter).',
+  BAD_URL: 'Tautan harus dimulai dengan https:// dan paling banyak 300 karakter.',
+};
+
+export const CONTENT_DONE: Record<ContentDone, string> = {
+  CREATED: 'Naskah disimpan sebagai draf.',
+  SAVED: 'Naskah disimpan.',
+  SUBMITTED: 'Naskah diajukan untuk disetujui.',
+  APPROVED: 'Naskah disetujui. Tayangnya dilakukan manual di kanal, lalu tandai di sini.',
+  REJECTED: 'Naskah ditolak.',
+  TAYANG: 'Naskah ditandai sudah tayang.',
+};
+
+export const STATUS_TEXT: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', TAYANG: 'Sudah tayang' };
+export const CHANNEL_TEXT: Record<string, string> = {
+  INSTAGRAM: 'Instagram',
+  FACEBOOK: 'Facebook',
+  TIKTOK: 'TikTok',
+  WHATSAPP_STATUS: 'Status WhatsApp',
+  WEBSITE: 'Situs',
+  LAINNYA: 'Lainnya',
+};
+export const TOPIC_TEXT: Record<string, string> = {
+  EDUKASI_AIR: 'Edukasi air',
+  LAYANAN_DEPOT: 'Layanan depot',
+  PROSES_KEMITRAAN: 'Proses kemitraan',
+  KABAR_HYDROMART: 'Kabar Hydromart',
+};
+export const FORMAT_TEXT: Record<string, string> = { POSTINGAN: 'Postingan', KARUSEL: 'Karusel', ARTIKEL: 'Artikel' };
+export const AUTHOR_TEXT: Record<string, string> = { AGENT_TEMPLATE: 'Agen (templat)', AGENT_LLM: 'Agen (LLM)', PERSON: 'Orang' };

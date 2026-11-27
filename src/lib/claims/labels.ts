@@ -1,0 +1,44 @@
+// AI-30: the words of the claim screens. A result travels in the query string as one of these codes.
+import type { ClaimProblem } from './rules';
+
+export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED';
+export type ClaimDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'WITHDRAWN';
+
+export const CLAIM_ERROR: Record<ClaimError, string> = {
+  BAD_TEXT: 'Teks klaim 4 sampai 280 karakter, tanpa kata terlarang (janji pasti, testimoni), tanpa emoji dan tanda pisah panjang, dan pakai "calon mitra".',
+  BAD_CATEGORY: 'Pilih kategori dan jenis sumber dari daftar.',
+  BAD_SOURCE: 'Sumber wajib diisi (1 sampai 200 karakter); hash dokumen, bila ada, 64 karakter heksadesimal.',
+  FINANCE_SOURCE: 'Klaim keuangan hanya boleh bersumber dari prospektus atau asumsi HQ.',
+  ASSUMPTION_LABEL: 'Klaim bersumber asumsi HQ harus diawali "Asumsi HQ: ".',
+  BAD_DAYS: 'Hari berlaku harus tanggal yang nyata (YYYY-MM-DD) dan hari akhir tidak boleh sebelum hari awal.',
+  NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
+  NO_CLAIM: 'Klaim tidak ditemukan.',
+  WRONG_STATE: 'Klaim ini tidak dalam keadaan yang memungkinkan langkah itu.',
+  SAME_PERSON: 'Klaim disetujui orang lain, bukan penulisnya.',
+  REASON_REQUIRED: 'Tulis alasan (1 sampai 300 karakter).',
+};
+
+export const CLAIM_DONE: Record<ClaimDone, string> = {
+  CREATED: 'Klaim disimpan sebagai draf.',
+  SAVED: 'Draf klaim disimpan.',
+  SUBMITTED: 'Klaim diajukan untuk disetujui.',
+  APPROVED: 'Klaim disetujui. Naskah boleh mengutipnya selama masih berlaku.',
+  WITHDRAWN: 'Klaim ditarik. Naskah yang mengutipnya tidak bisa disetujui.',
+};
+
+export const CATEGORY_LABEL: Record<string, string> = {
+  PRODUK: 'Produk',
+  HARGA: 'Harga',
+  KEMITRAAN: 'Kemitraan',
+  DUKUNGAN: 'Dukungan',
+  KEUANGAN: 'Keuangan',
+  LAINNYA: 'Lainnya',
+};
+export const SOURCE_LABEL: Record<string, string> = {
+  PROSPEKTUS: 'Prospektus',
+  DOKUMEN: 'Dokumen',
+  PENGUKURAN: 'Pengukuran',
+  ASUMSI_HQ: 'Asumsi HQ',
+};
+export const STATUS_LABEL: Record<string, string> = { DRAFT: 'Draf', APPROVED: 'Disetujui', WITHDRAWN: 'Ditarik' };
+export const EVENT_LABEL: Record<string, string> = { CREATED: 'Dibuat', SUBMITTED: 'Diajukan', APPROVED: 'Disetujui', WITHDRAWN: 'Ditarik' };
