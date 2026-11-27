@@ -176,3 +176,29 @@ describe('the competitor cut', () => {
     expect(competitorFactor(100, 0.02, 0.6)).toBeCloseTo(0.4, 10);
   });
 });
+
+describe('the simulation keys (AI-16)', () => {
+  it('answers the HQ defaults, royalty 5% and no fixed fee', () => {
+    const a = buildAssumptions(null, null, []);
+    expect(a.num('simGallonsPerDay')).toBe(200);
+    expect(a.num('simInvestOwnerIdr')).toBe(150_000_000);
+    expect(a.num('simInvestGroupPerDepotIdr')).toBe(120_000_000);
+    expect(a.num('simGroupDepots')).toBe(3);
+    expect(a.num('simRoyaltyPct')).toBe(0.05);
+    expect(a.num('simFeeMonthlyIdr')).toBe(0);
+    expect(a.num('simVolMultPesimis')).toBe(0.7);
+    expect(a.num('simVolMultOptimis')).toBe(1.2);
+    expect(a.get('simRoyaltyPct')?.source).toBe('ASSUMED');
+  });
+
+  it('takes only scope all and holds bounds', () => {
+    for (const key of ['simGallonsPerDay', 'simInvestOwnerIdr', 'simInvestGroupPerDepotIdr', 'simGroupDepots', 'simRoyaltyPct', 'simFeeMonthlyIdr', 'simVolMultPesimis', 'simVolMultOptimis']) {
+      expect(isScopeOf(key, 'all'), key).toBe(true);
+      expect(isScopeOf(key, 'depot:X1'), key).toBe(false);
+    }
+    const royalty = KEY_BY_NAME.get('simRoyaltyPct')!;
+    expect(readValue(royalty, '8')).toEqual({ num: 0.08, text: null });
+    expect(readValue(royalty, '101')).toBe('range');
+    expect(readValue(KEY_BY_NAME.get('simGroupDepots')!, '1')).toBe('range');
+  });
+});

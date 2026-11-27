@@ -27,7 +27,7 @@ export const metadata: Metadata = { title: 'Asumsi harga dan biaya' };
 const FILE =
   'min-h-11 w-full rounded-hm border border-ink bg-surface px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 const INPUT = 'min-h-11 w-40 rounded-hm border border-ink bg-surface px-3 text-right text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
-const GROUPS: Group[] = ['volume', 'harga', 'biaya', 'b2c', 'pesaing'];
+const GROUPS: Group[] = ['volume', 'harga', 'biaya', 'b2c', 'pesaing', 'simulasi'];
 const when = (at: Date) => `${longDate(wibDate(at))}, ${wibClock(at)}`;
 
 /** The row's name: a category, a month since start, a segment, a province, or the key's own label. */
@@ -86,6 +86,12 @@ export default async function AsumsiPage({ searchParams }: { searchParams?: Prom
   const section = (group: Group) => (
     <section key={group}>
       <h2 className="type-h2 mt-8 border-t border-ink pt-4">{GROUP_TITLE[group]}</h2>
+      {group === 'simulasi' ? (
+        <p className="mt-2 text-text-2">
+          Tarif royalti dan biaya: isi hanya dari prospektus terdaftar; ubah tarif lewat perubahan prospektus, perjanjian, dan STPW (PP 35/2024 Ps. 18) sebelum dipakai di sini. Sampai
+          itu, 5% dari omzet tanpa biaya tetap adalah asumsi HQ sementara.
+        </p>
+      ) : null}
       {ASSUMPTION_KEYS.filter((d) => d.group === group).map((def) => {
         if (def.key === 'households') {
           const filled = stored.entries.filter((e) => e.key === 'households').length;

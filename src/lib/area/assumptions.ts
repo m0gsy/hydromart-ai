@@ -8,13 +8,14 @@ import { B2B_IDS, CATEGORIES } from './categories';
 export type Source = 'ASSUMED' | 'TYPED' | 'SURVEY';
 export type Segment = 'GROSIR' | 'AGEN' | 'DEPOT';
 export const SEGMENTS: readonly Segment[] = ['GROSIR', 'AGEN', 'DEPOT'];
-export type Group = 'volume' | 'harga' | 'biaya' | 'b2c' | 'pesaing';
+export type Group = 'volume' | 'harga' | 'biaya' | 'b2c' | 'pesaing' | 'simulasi';
 export const GROUP_TITLE: Record<Group, string> = {
   volume: 'Volume per kategori',
   harga: 'Harga efektif',
   biaya: 'Biaya dan kapasitas',
   b2c: 'Rumah tangga (B2C)',
   pesaing: 'Pesaing',
+  simulasi: 'Simulasi usaha depot',
 };
 
 export type KeyDef = {
@@ -66,6 +67,15 @@ export const ASSUMPTION_KEYS: readonly KeyDef[] = [
   { key: 'b2cConversion', label: 'Bagian potensi B2C yang berhasil digaet', unit: '%', group: 'b2c', percent: true, min: 0, max: 1, rows: ['all'], scope: ALL, defaults: { all: 0.05 } },
   { key: 'competitorCutEach', label: 'Potensi berkurang tiap depot air pesaing', unit: '%', group: 'pesaing', percent: true, min: 0, max: 0.5, rows: ['all'], scope: ALL, defaults: { all: 0.02 } },
   { key: 'competitorCutMax', label: 'Batas pengurangan oleh pesaing', unit: '%', group: 'pesaing', percent: true, min: 0, max: 1, rows: ['all'], scope: ALL, defaults: { all: 0.6 } },
+  // AI-16: the business simulation's inputs. placeholder, HQ replaces via Data pasar. Scope `all` only (the DB CHECK allows no other).
+  { key: 'simGallonsPerDay', label: 'Simulasi: galon per hari per depot (stabil)', unit: 'galon/hari', group: 'simulasi', min: 10, max: 2000, rows: ['all'], scope: ALL, defaults: { all: 200 } },
+  { key: 'simInvestOwnerIdr', label: 'Simulasi: modal awal Paket Owner (satu depot)', unit: 'Rp', group: 'simulasi', min: 1e6, max: 5e10, rows: ['all'], scope: ALL, defaults: { all: 150_000_000 } },
+  { key: 'simInvestGroupPerDepotIdr', label: 'Simulasi: modal awal Paket Grup per depot', unit: 'Rp/depot', group: 'simulasi', min: 1e6, max: 5e10, rows: ['all'], scope: ALL, defaults: { all: 120_000_000 } },
+  { key: 'simGroupDepots', label: 'Simulasi: jumlah depot Paket Grup', unit: 'depot', group: 'simulasi', min: 2, max: 20, rows: ['all'], scope: ALL, defaults: { all: 3 } },
+  { key: 'simRoyaltyPct', label: 'Simulasi: royalti (bagian omzet per bulan)', unit: '%', group: 'simulasi', percent: true, min: 0, max: 1, rows: ['all'], scope: ALL, defaults: { all: 0.05 } },
+  { key: 'simFeeMonthlyIdr', label: 'Simulasi: biaya tetap bulanan ke HQ per depot', unit: 'Rp/bulan/depot', group: 'simulasi', min: 0, max: 1e9, rows: ['all'], scope: ALL, defaults: { all: 0 } },
+  { key: 'simVolMultPesimis', label: 'Simulasi: pengali volume skenario pesimis', unit: 'x', group: 'simulasi', min: 0.1, max: 1, rows: ['all'], scope: ALL, defaults: { all: 0.7 } },
+  { key: 'simVolMultOptimis', label: 'Simulasi: pengali volume skenario optimis', unit: 'x', group: 'simulasi', min: 1, max: 3, rows: ['all'], scope: ALL, defaults: { all: 1.2 } },
 ];
 
 export const KEY_BY_NAME: ReadonlyMap<string, KeyDef> = new Map(ASSUMPTION_KEYS.map((d) => [d.key, d]));
