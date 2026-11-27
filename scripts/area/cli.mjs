@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// AREA-T1: the open-data prospect tool. `npm run area -- <doctor|extract|build> [options]`.
+// AREA-T1: the open-data prospect tool. `npm run area -- <doctor|extract|build|aggregate|excel|all> [options]`.
 // All file I/O lives here; the stages are pure (pipeline.mjs and friends). Nothing this prints
 // holds a name or a phone, and everything it writes lives under .area-data/ (gitignored).
 import { spawnSync } from 'node:child_process';
@@ -22,6 +22,8 @@ import {
 } from './extract-sql.mjs';
 import { jakartaDate, sanitizeOsmRow } from './normalize.mjs';
 import { buildQueries, fetchOverpass } from './overpass.mjs';
+import { aggregate } from './aggregate.mjs';
+import { buildWorkbook } from './excel.mjs';
 import { runPipeline } from './pipeline.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -47,6 +49,7 @@ const OPTIONS = {
   'allow-regions-mismatch': { type: 'boolean', default: false },
   'max-rows': { type: 'string', default: '500' },
   parts: { type: 'string', default: '1' },
+  'no-prospects': { type: 'boolean', default: false },
 };
 
 /** The data root must be .area-data inside the repo, or a place outside the repo altogether. */
@@ -315,6 +318,60 @@ async function build(p, values) {
   return 0;
 }
 
+/** Write files under a temp name first, then rename: no half-written output is left behind. */
+function writeAtomic(file, data) {
+  const tmp = `${file}.part`;
+  writeFileSync(tmp, data);
+  renameSync(tmp, file);
+}
+
+/** What aggregate and excel both read: the build output, the regions asset and the depots. */
+async function loadWorking(p, values) {
+  const businessesFile = join(p.work, 'businesses.ndjson');
+  if (!existsSync(businessesFile)) throw new Error('no work/businesses.ndjson: run build first');
+  const manifestFile = join(p.raw, 'manifest.json');
+  const manifest = existsSync(manifestFile) ? JSON.parse(readFileSync(manifestFile, 'utf8')) : {};
+  return {
+    businesses: await readNdjson(businessesFile),
+    regions: JSON.parse(readFileSync(values.regions ?? join(p.cache, 'regions.json'), 'utf8')),
+    depots: loadDepots(values.depots ?? join(p.inDir, 'depots.csv')),
+    release: manifest.sources?.overture?.release ?? '',
+    bbox: values.bbox ? parseBbox(values.bbox) : (manifest.bbox ?? null),
+    runDate: jakartaDate(),
+    generatedAt: new Date().toISOString(),
+  };
+}
+
+async function aggregateCmd(p, values) {
+  const input = await loadWorking(p, values);
+  const { csv, meta, rows } = aggregate(input);
+  ensure(p.out);
+  writeAtomic(join(p.out, 'market-aggregates.csv'), csv);
+  writeAtomic(join(p.out, 'market-aggregates.meta.json'), `${JSON.stringify(meta, null, 2)}
+`);
+  console.log(`wrote market-aggregates.csv: ${rows.length} rows; ${JSON.stringify(meta.rowCounts)}`);
+  return 0;
+}
+
+async function excelCmd(p, values) {
+  const input = await loadWorking(p, values);
+  const noProspects = values['no-prospects'];
+  const wb = buildWorkbook({
+    ...input,
+    noProspects,
+    minCategoryConfidence: num('min-category-confidence', values['min-category-confidence'], { min: 0, max: 1 }),
+    maxRows: num('max-rows', values['max-rows'], { min: 1, max: 500 }),
+    parts: num('parts', values.parts, { min: 1, max: 20 }),
+  });
+  ensure(p.out);
+  const name = `prototipe-area-${input.runDate}${noProspects ? '-tanpa-prospek' : ''}.xlsx`;
+  const tmp = join(p.out, `${name}.part`);
+  await wb.xlsx.writeFile(tmp);
+  renameSync(tmp, join(p.out, name));
+  console.log(`wrote ${name}${noProspects ? ' (sheet 02 has headers only, safe to share)' : ' (names and phones inside: local use only)'}`);
+  return 0;
+}
+
 export async function main(argv) {
   const { positionals, values } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
   const [command] = positionals;
@@ -324,6 +381,15 @@ export async function main(argv) {
   if (command === 'doctor') return doctor(p, values);
   if (command === 'extract') return extract(p, values);
   if (command === 'build') return build(p, values);
+  if (command === 'aggregate') return aggregateCmd(p, values);
+  if (command === 'excel') return excelCmd(p, values);
+  if (command === 'all') {
+    for (const step of [extract, build, aggregateCmd, excelCmd]) {
+      const code = await step(p, values);
+      if (code) return code;
+    }
+    return 0;
+  }
   console.error('usage: npm run area -- <doctor|extract|build> [options]  (see scripts/area/README.md)');
   return 2;
 }
