@@ -78,7 +78,9 @@ describe('guards', () => {
     expect(readFileSync(join(REPO, '.gitignore'), 'utf8').split(/\r?\n/)).toContain('/.area-data/');
     const tracked = execFileSync('git', ['ls-files'], { cwd: REPO, encoding: 'utf8' }).split('\n').filter(Boolean);
     expect(tracked.filter((f) => f.startsWith('.area-data/'))).toEqual([]);
-    const strays = tracked.filter((f) => /\.(ndjson|pbf|xlsx)$/.test(f) && !f.startsWith('scripts/area/fixtures/'));
+    const strays = tracked.filter(
+      (f) => (/\.(ndjson|pbf|xlsx)$/.test(f) || f.includes('market-aggregates')) && !f.startsWith('scripts/area/fixtures/'),
+    );
     expect(strays).toEqual([]);
   });
 });

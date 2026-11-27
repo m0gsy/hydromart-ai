@@ -33,6 +33,9 @@ npm run area -- extract [--sources overture,osm[,fsq]] [--bbox w,s,e,n] [--relea
 npm run area -- build   [--depots FILE] [--regions FILE] [--exclude-sources osm]
                         [--min-confidence 0.5] [--min-category-confidence 0.6]
                         [--max-rows 500] [--parts 1] [--allow-regions-mismatch]
+npm run area -- aggregate              (after build: market-aggregates.csv + .meta.json for the AI web)
+npm run area -- excel [--no-prospects] (after build: the 10-sheet prototype workbook)
+npm run area -- all                    (extract, build, aggregate, excel: the monthly refresh)
 ```
 
 `--out DIR` moves the data root (default `.area-data`). The default bbox is every depot's box plus 15 km.
@@ -50,7 +53,15 @@ real run is the proof. `run-report.json` records the measured bytes and seconds 
 .area-data/work/      businesses.ndjson            (names and phones, local only)
 .area-data/out/       candidates/{depotCode}-01.csv, opportunity-01.csv, agen-galon-01.csv
                       unmapped-categories.csv, run-report.json
+                      market-aggregates.csv, market-aggregates.meta.json
+                      prototipe-area-YYYY-MM-DD.xlsx (names and phones: local only)
+                      prototipe-area-YYYY-MM-DD-tanpa-prospek.xlsx (sheet 02 headers only: safe to share)
 ```
+
+The AI web receives only `market-aggregates.csv`, its `.meta.json` (attributions, release, bbox, counts) and
+`run-report.json`: no names, phones, ids or coordinates finer than the 1 km cell. Sheet 10 of the workbook
+holds starting assumptions (all 0, marked "ASUMSI AWAL, ganti dengan hasil survei Tahap 1"); the owner types
+the B2B price and the per-category numbers into the shaded cells and every formula recalculates.
 
 Each depot file holds at most 500 rows, sorted by category priority, then distance, then name. A
 business goes to the one depot that serves it; with none, it goes to `opportunity`; shops that resell
@@ -80,5 +91,5 @@ phone (`phone.mjs`), grid cell (`grid.mjs`), distance and serving depot (`geo.mj
 ## Monthly refresh
 
 1. Export depots from HQ to `.area-data/in/depots.csv`; refresh `.area-data/cache/regions.json` if HD-20a changed.
-2. `doctor`, `extract`, `build`.
+2. `doctor`, then `all` (or `extract`, `build`, `aggregate`, `excel` one by one).
 3. Hand the files in `out/candidates/` to HQ for the import; delete `in/depots.csv`.
