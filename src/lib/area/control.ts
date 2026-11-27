@@ -85,6 +85,8 @@ export async function saveAssumptions(db: PrismaClient, who: Who, access: TeamAc
   for (const [name, raw] of Object.entries(input.posted)) {
     const f = fieldOf(name);
     if (!f) continue;
+    // Households come only from the BPS import, which is SUPER_ADMIN's.
+    if (f.key === 'households' && access.role !== 'SUPER_ADMIN') return fail('NOT_ALLOWED');
     const def = KEY_BY_NAME.get(f.key);
     if (!def || !isScopeOf(f.key, f.scope)) return fail('BAD_ASSUMPTION', { key: f.key });
     if (raw.trim() === '') continue;

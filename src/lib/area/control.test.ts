@@ -42,10 +42,14 @@ describe('saving a version of the assumptions: refusals', () => {
     expect(await save({ posted: { 't:segment|cat:kos': 'MURAH' } })).toMatchObject({ error: 'BAD_ASSUMPTION', detail: { key: 'segment' } });
   });
 
+  it('leaves households to SUPER_ADMIN: a Direksi may not post them through the form', async () => {
+    expect(await save({ posted: { 'v:households|kec:3171010': '85000' } })).toMatchObject({ ok: false, error: 'NOT_ALLOWED' });
+  });
+
   it('refuses a key or a scope that is not in the definition', async () => {
     expect(await save({ posted: { 'v:nothing|all': '1' } })).toMatchObject({ error: 'BAD_ASSUMPTION' });
     expect(await save({ posted: { 'v:priceIdr|all': '1000' } })).toMatchObject({ error: 'BAD_ASSUMPTION', detail: { key: 'priceIdr' } });
-    expect(await save({ posted: { 'v:households|kec:12': '100' } })).toMatchObject({ error: 'BAD_ASSUMPTION' });
+    expect(await save({ posted: { 'v:conversion|kec:12': '10' } })).toMatchObject({ error: 'BAD_ASSUMPTION' });
   });
 });
 
