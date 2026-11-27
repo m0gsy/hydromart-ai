@@ -14,8 +14,8 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 /** The cap every LLM call counts against, Tanya AI and agents alike. */
 export const LLM_SCOPE = 'llm';
 
-/** `ask` (Tanya AI), `eval` (the evaluation harness, AI-8) or `agent:<id>` (the agent registry, AI-29). */
-const PURPOSE = /^(ask|eval|agent:[a-z0-9-]{1,64})$/;
+/** `ask` (Tanya AI), `eval` (the evaluation harness, AI-8), `agent:<id>` (the agent registry, AI-29) or `assistant:<id>` (the role assistants, AI-21). */
+const PURPOSE = /^(ask|eval|agent:[a-z0-9-]{1,64}|assistant:[a-z0-9-]{1,64})$/;
 
 /** A reason as a person writes it: required, and bounded like the column. */
 const MAX_REASON = 500;
@@ -23,8 +23,8 @@ const MAX_REASON = 500;
 /** The team cap: what all agents together may spend (beside the global `llm` cap, which stays). */
 export const TEAM_SCOPE = 'agent-team';
 
-/** CAPPED_AGENT: the agent's own cap, or the team's, would be passed (AI-29). */
-export type Refusal = 'SWITCHED_OFF' | 'NO_CAP' | 'CAPPED' | 'CAPPED_AGENT';
+/** CAPPED_AGENT: the agent's own cap, or the team's, would be passed (AI-29). CAPPED_ASSISTANT: the assistant's own cap would be passed, or it has none (AI-21). */
+export type Refusal = 'SWITCHED_OFF' | 'NO_CAP' | 'CAPPED' | 'CAPPED_AGENT' | 'CAPPED_ASSISTANT';
 
 export type Decision =
   | { ok: true; usedPercent: number; warn: boolean }
@@ -71,6 +71,20 @@ export function decideAgentSpend(input: {
   const over = (cap: bigint | null, spent: bigint) => cap !== null && spent + input.estimateMicroIdr > cap;
   return over(input.agentCapMicroIdr, input.agentSpentMicroIdr) || over(input.teamCapMicroIdr, input.teamSpentMicroIdr)
     ? { ok: false, refusal: 'CAPPED_AGENT' }
+    : { ok: true };
+}
+
+/**
+ * AI-21: whether one more call stays inside a role assistant's own cap. Unlike an agent, an
+ * assistant with no cap row is refused: it fails closed (the global cap still applies on top).
+ */
+export function decideAssistantSpend(input: {
+  capMicroIdr: bigint | null;
+  spentMicroIdr: bigint;
+  estimateMicroIdr: bigint;
+}): { ok: true } | { ok: false; refusal: 'CAPPED_ASSISTANT' } {
+  return input.capMicroIdr === null || input.capMicroIdr <= 0n || input.spentMicroIdr + input.estimateMicroIdr > input.capMicroIdr
+    ? { ok: false, refusal: 'CAPPED_ASSISTANT' }
     : { ok: true };
 }
 
@@ -175,6 +189,20 @@ export async function reserveLlmSpend(
           estimateMicroIdr: request.estimateMicroIdr,
         });
         if (!agentDecision.ok) return agentDecision;
+      }
+      if (request.purpose.startsWith('assistant:')) {
+        // Same lock, same month: this assistant's own spend against its own cap (not the team's).
+        const cap = await tx.assistantSpendCap.findUnique({ where: { assistantId: request.purpose.slice('assistant:'.length) } });
+        const [own] = await tx.$queryRaw<{ spent: string }[]>`
+          SELECT COALESCE(SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END), 0)::text AS spent
+          FROM llm_spend
+          WHERE scope = ${LLM_SCOPE} AND month = ${month} AND purpose = ${request.purpose} AND status IN ('SETTLED', 'RESERVED')`;
+        const assistantDecision = decideAssistantSpend({
+          capMicroIdr: cap?.monthlyCapMicroIdr ?? null,
+          spentMicroIdr: BigInt(own?.spent ?? '0'),
+          estimateMicroIdr: request.estimateMicroIdr,
+        });
+        if (!assistantDecision.ok) return assistantDecision;
       }
       const row = await tx.llmSpend.create({
         data: { scope: LLM_SCOPE, purpose: request.purpose, month, reservedMicroIdr: request.estimateMicroIdr },

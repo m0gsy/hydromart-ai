@@ -20,6 +20,9 @@ export interface AnswerTrailEntry {
   tokensOut?: number;
   costMicroIdr?: bigint;
   latencyMs?: number;
+  /** AI-21: the role assistant that answered and its fixed intent key; never the question. */
+  assistant?: string;
+  intent?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -29,6 +32,8 @@ const ROLE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const METRIC = /^[a-z][a-z0-9_.]{0,63}$/;
 /** A vendor's model id: `claude-haiku-5-5`, `gpt-5-nano`. */
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+/** An assistant id or an intent key: `supervisor`, `cash-cod`. */
+const KEY = /^[a-z][a-z0-9-]{0,39}$/;
 /** Seven digits in a row: no role or metric key needs them, and a phone number does. */
 const DIGIT_RUN = /\d{7}/;
 /** As the CHECK in the migration holds them. */
@@ -59,6 +64,9 @@ export function checkAnswerTrailEntry(entry: AnswerTrailEntry): void {
   if (badMetric !== undefined) throw new Error(`not a metric key: ${JSON.stringify(badMetric)}`);
   if (entry.model !== undefined && !MODEL.test(entry.model)) {
     throw new Error(`not a model id: ${JSON.stringify(entry.model)}`);
+  }
+  for (const key of [entry.assistant, entry.intent]) {
+    if (key !== undefined && !KEY.test(key)) throw new Error(`not an assistant or intent key: ${JSON.stringify(key)}`);
   }
   count('tokensIn', entry.tokensIn);
   count('tokensOut', entry.tokensOut);

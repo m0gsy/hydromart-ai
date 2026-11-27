@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
-import { decideAgentSpend, decideSpend, isSwitchedOff, wibMonth } from './llm-guard';
+import { assertPurpose, decideAgentSpend, decideAssistantSpend, decideSpend, isSwitchedOff, wibMonth } from './llm-guard';
 
 const base = {
   switchedOff: false,
@@ -75,5 +75,37 @@ describe('decideAgentSpend', () => {
 
   it('refuses a call that would pass the team cap although the agent is inside its own', () => {
     expect(decideAgentSpend({ ...room, teamSpentMicroIdr: room.teamCapMicroIdr! })).toEqual({ ok: false, refusal: 'CAPPED_AGENT' });
+  });
+});
+
+describe('assistant purposes (AI-21)', () => {
+  it('accepts assistant:<id> and still refuses anything else', () => {
+    for (const ok of ['assistant:keuangan', 'assistant:sdm', 'agent:keuangan', 'ask', 'eval']) expect(() => assertPurpose(ok)).not.toThrow();
+    for (const bad of ['assistant:', 'assistant:Keuangan', 'assistant:a b', 'assistants:x', 'assistant:keuangan:2']) expect(() => assertPurpose(bad)).toThrow();
+  });
+
+  it('one assistant is switched off by its own switch and by `all`, not by another assistant or an agent of the same name', async () => {
+    const engaged = (scopes: string[]) => ({ killSwitch: { count: async ({ where }: { where: { scope: { in: string[] } } }) => where.scope.in.filter((s) => scopes.includes(s)).length } }) as unknown as PrismaClient;
+    expect(await isSwitchedOff(engaged(['assistant:keuangan']), 'assistant:keuangan')).toBe(true);
+    expect(await isSwitchedOff(engaged(['assistant:keuangan']), 'assistant:sdm')).toBe(false);
+    expect(await isSwitchedOff(engaged(['agent:keuangan']), 'assistant:keuangan')).toBe(false);
+    expect(await isSwitchedOff(engaged(['all']), 'assistant:sdm')).toBe(true);
+  });
+});
+
+describe('decideAssistantSpend', () => {
+  const room = { capMicroIdr: 300_000_000_000n, spentMicroIdr: 0n, estimateMicroIdr: 500_000n };
+
+  it('lets a call through inside the cap, exactly at the line, and refuses one past it', () => {
+    expect(decideAssistantSpend(room)).toEqual({ ok: true });
+    const edge = { ...room, spentMicroIdr: room.capMicroIdr - room.estimateMicroIdr };
+    expect(decideAssistantSpend(edge)).toEqual({ ok: true });
+    expect(decideAssistantSpend({ ...edge, spentMicroIdr: edge.spentMicroIdr + 1n })).toEqual({ ok: false, refusal: 'CAPPED_ASSISTANT' });
+  });
+
+  it('fails closed: no cap row, or a cap of zero, is a refusal (unlike an agent)', () => {
+    expect(decideAssistantSpend({ ...room, capMicroIdr: null })).toEqual({ ok: false, refusal: 'CAPPED_ASSISTANT' });
+    expect(decideAssistantSpend({ ...room, capMicroIdr: 0n })).toEqual({ ok: false, refusal: 'CAPPED_ASSISTANT' });
+    expect(decideAgentSpend({ agentCapMicroIdr: null, agentSpentMicroIdr: 0n, teamCapMicroIdr: null, teamSpentMicroIdr: 0n, estimateMicroIdr: 1n })).toEqual({ ok: true });
   });
 });

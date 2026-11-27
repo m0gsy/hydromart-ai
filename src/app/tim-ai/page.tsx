@@ -1,14 +1,18 @@
 import type { Metadata } from 'next';
 
 import { DenseTable } from '@/components/cards';
+import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { loadTeam } from '@/lib/agents/registry';
 import { NOT_A_DECISION } from '@/lib/agents/rules';
+import { ASSISTANT_IDS, ASSISTANTS, assistantKeyReady } from '@/lib/assistants/registry';
+import { assistantUsage } from '@/lib/assistants/spend';
 import { prisma } from '@/lib/db';
 import { rupiah } from '@/lib/read/format';
+import { readerFor, Run, yesterdayOf } from '@/lib/read/load';
 
-import { Act, Area, one, Submit } from '../calon-mitra/ui';
-import { stopAllAction } from './actions';
+import { Act, Area, Field, one, Submit } from '../calon-mitra/ui';
+import { setAssistantCapAction, stopAllAction } from './actions';
 import { gate, openTeam, Result, StatusChip, TimFrame } from './ui';
 
 export const dynamic = 'force-dynamic';
@@ -17,7 +21,7 @@ export const metadata: Metadata = { title: 'Tim AI' };
 /** AI-29: the twelve agents of the Plan, their status, cap and this month's spend. */
 export default async function TimAiPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
-  const { access } = await openTeam('/tim-ai');
+  const { access, session } = await openTeam('/tim-ai');
   const stop = gate(access);
   if (stop || access.kind !== 'ok') {
     return (
@@ -27,6 +31,10 @@ export default async function TimAiPage({ searchParams }: { searchParams?: Promi
     );
   }
   const team = await loadTeam(prisma);
+  const run = new Run(readerFor(session).reader, Date.now(), session.role, '/tim-ai');
+  const scope = await run.scope(yesterdayOf(run.now));
+  const usage = await assistantUsage(prisma, scope.view.data?.scope.legalEntityIds ?? []);
+  const ready = await Promise.all(ASSISTANT_IDS.map((id) => assistantKeyReady(ASSISTANTS[id])));
   const confirming = one(q.hentikan) === 'semua' && (access.manage || access.stop);
   return (
     <TimFrame>
@@ -61,6 +69,51 @@ export default async function TimAiPage({ searchParams }: { searchParams?: Promi
           }))}
         />
       </div>
+      <section className="mt-8 border-t border-ink pt-4" aria-label="Asisten">
+        <h2 className="type-h2">Asisten</h2>
+        <p className="mt-1 text-text-2">Asisten Supervisor, Keuangan dan SDM punya plafon sendiri, di luar plafon tim agen. Biaya per akun memakai id yang dipendekkan dan peran, tanpa nama.</p>
+        <div className="mt-3">
+          <DenseTable
+            columns={[
+              { key: 'name', label: 'Asisten' },
+              { key: 'status', label: 'Status' },
+              { key: 'cap', label: 'Plafon bulanan', numeric: true },
+              { key: 'spent', label: 'Terpakai bulan ini', numeric: true },
+              { key: 'answers', label: 'Jawaban tertulis', numeric: true },
+              { key: 'edit', label: 'Ubah plafon' },
+            ]}
+            rows={usage.map((u, i) => ({
+              id: u.id,
+              cells: {
+                name: ASSISTANTS[u.id].name,
+                status: <Chip kind={u.cap.capped ? 'attention' : ready[i] ? 'complete' : 'empty'}>{u.cap.capped ? 'Plafon tercapai' : ready[i] ? 'Siap' : 'Belum aktif'}</Chip>,
+                cap: u.cap.capIdr === null ? 'belum diatur' : rupiah(u.cap.capIdr),
+                spent: rupiah(u.cap.spentIdr),
+                answers: String(u.answers),
+                edit: access.manage ? (
+                  <Act action={setAssistantCapAction} hidden={{ assistant: u.id }} className="flex items-end gap-2">
+                    <Field label="Plafon (Rp)" name="plafon" required maxLength={9} />
+                    <Submit tone="secondary">Simpan</Submit>
+                  </Act>
+                ) : (
+                  'hanya dibaca'
+                ),
+              },
+            }))}
+          />
+        </div>
+        {usage.some((u) => u.users.length > 0) ? (
+          <ul className="mt-3 list-disc pl-5">
+            {usage.flatMap((u) =>
+              u.users.map((x) => (
+                <li key={`${u.id}-${x.actorId}`}>
+                  {ASSISTANTS[u.id].name}: akun {x.actorId.slice(0, 8)} ({x.role}), {x.answers} jawaban, {rupiah(x.costIdr)}
+                </li>
+              )),
+            )}
+          </ul>
+        ) : null}
+      </section>
       {access.manage || access.stop ? (
         confirming ? (
           <section className="mt-8 border-t border-ink pt-4" aria-label="Konfirmasi hentikan semua agen">

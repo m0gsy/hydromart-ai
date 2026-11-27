@@ -42,3 +42,21 @@ describe('checkAnswerTrailEntry', () => {
     expect(() => checkAnswerTrailEntry({ ...entry, ...change })).toThrow();
   });
 });
+
+describe('the assistant columns (AI-21)', () => {
+  it('take an assistant id and a fixed intent key', () => {
+    expect(() => checkAnswerTrailEntry({ ...entry, assistant: 'keuangan', intent: 'cash-cod' })).not.toThrow();
+    expect(() => checkAnswerTrailEntry({ ...entry, assistant: 'sdm' })).not.toThrow();
+  });
+
+  it.each<[string, Partial<AnswerTrailEntry>]>([
+    ['a question for an intent', { intent: 'berapa selisih kas Galaxy?' }],
+    ['a capital in an assistant', { assistant: 'Keuangan' }],
+    ['an intent with a phone number', { intent: '081234567890' }],
+    ['an empty assistant', { assistant: '' }],
+    ['an assistant longer than the column check', { assistant: `a${'b'.repeat(40)}` }],
+  ])('refuses %s', (_name, change) => {
+    expect(() => checkAnswerTrailEntry({ ...entry, ...change })).toThrow();
+  });
+});
+

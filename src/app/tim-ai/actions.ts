@@ -22,7 +22,9 @@ import {
   type Result,
   type Who,
 } from '@/lib/agents/control';
-import type { TeamAccess } from '@/lib/agents/rules';
+import { parseIdr, type TeamAccess } from '@/lib/agents/rules';
+import { isAssistantId } from '@/lib/assistants/registry';
+import { setAssistantCap } from '@/lib/assistants/spend';
 import { requireSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
 
@@ -93,6 +95,19 @@ export async function financeSettingsAction(form: FormData) {
       paceFactorPercent: n('paceFactorPercent'),
     }),
   );
+}
+
+/** AI-21: an assistant's own monthly cap. Whoever manages the team may set it; the guard reads it on the next call. */
+export async function setAssistantCapAction(form: FormData) {
+  const id = text(form, 'assistant');
+  await act('/tim-ai', async (who, a): Promise<Result> => {
+    if (!a.manage) return { ok: false, error: 'NOT_ALLOWED' };
+    const idr = parseIdr(text(form, 'plafon'));
+    if (!isAssistantId(id)) return { ok: false, error: 'NO_AGENT' };
+    if (idr === null) return { ok: false, error: 'BAD_CAP' };
+    await setAssistantCap(prisma, id, idr, who.sub);
+    return { ok: true, done: 'CAP_SET' };
+  });
 }
 
 export async function llmPrimaryAction(form: FormData) {

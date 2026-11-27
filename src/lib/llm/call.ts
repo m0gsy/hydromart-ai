@@ -67,7 +67,7 @@ const EXPECTED_RAN = new Set(['service_tier=default', 'service_tier=standard', '
 const OVERHEAD_TOKENS = 16;
 
 export interface LlmRequest {
-  /** `ask` (Tanya AI) or `agent:<id>`: which kill switch and route apply. */
+  /** `ask` (Tanya AI), `agent:<id>` or `assistant:<id>`: which kill switch and route apply. */
   purpose: string;
   system: string;
   /** User first and last, turns alternating. */
@@ -90,7 +90,7 @@ export interface LlmRequest {
 }
 
 /** Who asked, for the answer trail (src/lib/answer-trail.ts). */
-export type TrailContext = Pick<AnswerTrailEntry, 'legalEntityIds' | 'actorId' | 'actorRole' | 'metricKeys'>;
+export type TrailContext = Pick<AnswerTrailEntry, 'legalEntityIds' | 'actorId' | 'actorRole' | 'metricKeys' | 'assistant' | 'intent'>;
 
 type Outcome = Pick<AnswerTrailEntry, 'outcome' | 'model' | 'tokensIn' | 'tokensOut' | 'costMicroIdr' | 'latencyMs'>;
 
