@@ -1,6 +1,6 @@
 import { assertPurpose } from '@/lib/llm-guard';
 import { type ModelPrice, PRICES } from './prices';
-import { KEY_ENV, type Vendor, VENDORS } from './vendors';
+import { KEY_ENV, type KeySlot, KEY_SLOTS, SLOT_ENV, type Vendor, VENDORS } from './vendors';
 
 /**
  * AI-8: which vendor and model serve which purpose, from the environment (README, "LLM (AI-8)").
@@ -10,6 +10,7 @@ import { KEY_ENV, type Vendor, VENDORS } from './vendors';
  * - LLM_ROUTES: `purpose=vendor:model`, comma separated, `*` for every purpose not named, e.g.
  *   `ask=anthropic:claude-haiku-5-5,agent:konten=gemini:gemini-3.1-flash-lite,*=openai:gpt-5-nano`.
  * - LLM_ANTHROPIC_API_KEY, LLM_OPENAI_API_KEY, LLM_GEMINI_API_KEY: each from a paid account.
+ *   LLM_ANTHROPIC_API_KEY_PAYG is Anthropic's second key (anthropicKeys).
  * - LLM_PERSONAL_DATA_VENDORS: the vendors the owner approved to receive personal data (a DPA,
  *   the transfer register and a DPIA done for each), comma separated. Blank is none.
  * - LLM_USD_IDR: whole rupiah per US dollar, for the spend cap's arithmetic.
@@ -86,6 +87,22 @@ export function vendorKey(vendor: Vendor, env: Env): string {
   if (!key) throw new Error(`${name} is not set`);
   if (!KEY.test(key)) throw new Error(`${name} is not a key (printable characters, no spaces)`);
   return key;
+}
+
+/**
+ * The Anthropic keys that are set, by slot. One at least; each one set is held to the same shape
+ * as any key, so a malformed second key refuses the call as a malformed first one does.
+ */
+export function anthropicKeys(env: Env): Partial<Record<KeySlot, string>> {
+  const keys: Partial<Record<KeySlot, string>> = {};
+  for (const slot of KEY_SLOTS) {
+    const key = env[SLOT_ENV[slot]];
+    if (!key) continue;
+    if (!KEY.test(key)) throw new Error(`${SLOT_ENV[slot]} is not a key (printable characters, no spaces)`);
+    keys[slot] = key;
+  }
+  if (Object.keys(keys).length === 0) throw new Error(`${KEY_ENV.anthropic} is not set`);
+  return keys;
 }
 
 export function personalDataVendors(env: Env): Set<Vendor> {

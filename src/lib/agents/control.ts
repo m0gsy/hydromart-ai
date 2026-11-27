@@ -8,6 +8,8 @@ import { applyKillSwitch, TEAM_SCOPE } from '@/lib/llm-guard';
 
 import { queueAgentNotice } from './notice';
 import { canStop, canSwitchOn, mayReplaceLock, parseIdr, toMicro, type TeamAccess } from './rules';
+import { forgetPrimary } from '@/lib/llm/keys';
+import { KEY_SLOTS, type KeySlot } from '@/lib/llm/vendors';
 import { logWork } from './spend';
 import { breaksHouseRules } from './text';
 
@@ -33,7 +35,8 @@ export type Done =
   | 'TARGET_APPROVED'
   | 'FLAG_ACKNOWLEDGED'
   | 'FLAG_DISMISSED'
-  | 'SETTINGS_SET';
+  | 'SETTINGS_SET'
+  | 'LLM_PRIMARY_SET';
 export type Result = { ok: true; done: Done } | { ok: false; error: AgentError };
 
 const fail = (error: AgentError): Result => ({ ok: false, error });
@@ -218,4 +221,18 @@ export async function setFinanceSettings(db: PrismaClient, who: Who, access: Tea
   await db.financeSettings.update({ where: { id: 1 }, data: { ...s, changedBy: who.sub, changedAt: new Date() } });
   await logWork(db, { agentId: 'keuangan', kind: 'SETTINGS_SET', summary: `by=${access.role}`, outcome: 'DONE' });
   return ok('SETTINGS_SET');
+}
+
+/** AI-LLM2: which Anthropic key serves first. SUPER_ADMIN only (by the role asked of Ops just now, not the token's). */
+export async function setLlmPrimary(db: PrismaClient, who: Who, access: TeamAccess, slot: string): Promise<Result> {
+  if (access.role !== 'SUPER_ADMIN') return fail('NOT_ALLOWED');
+  if (!(KEY_SLOTS as readonly string[]).includes(slot)) return fail('BAD_SETTINGS');
+  await db.llmKeySettings.upsert({
+    where: { id: 1 },
+    create: { id: 1, primary: slot as KeySlot, updatedBy: who.sub },
+    update: { primary: slot as KeySlot, updatedBy: who.sub, updatedAt: new Date() },
+  });
+  forgetPrimary();
+  await logWork(db, { agentId: 'llm', kind: 'LLM_PRIMARY_SET', summary: `by=${access.role} primary=${slot}`, outcome: 'DONE' });
+  return ok('LLM_PRIMARY_SET');
 }

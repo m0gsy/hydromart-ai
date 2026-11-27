@@ -26,6 +26,7 @@ export const DONE: Record<Done, string> = {
   FLAG_ACKNOWLEDGED: 'Tanda ditandai sudah dilihat.',
   FLAG_DISMISSED: 'Tanda ditutup.',
   SETTINGS_SET: 'Setelan disimpan.',
+  LLM_PRIMARY_SET: 'Kunci utama disimpan. Panggilan berikutnya memakainya dalam setengah menit.',
 };
 
 export const RULE: Record<string, string> = {

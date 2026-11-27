@@ -18,7 +18,10 @@ import {
   timeoutFor,
   usdIdr,
   vendorKey,
+  anthropicKeys,
 } from './config';
+import { type KeySwitch, orderSlots, primaryOf, recordSwitch, restKey } from './keys';
+import type { KeySlot } from './vendors';
 import { checkSlots, type NumberSlots, numbersPrompt, renderNumbers } from './numbers';
 import { costMicroIdr } from './prices';
 import { hidePersonalData, placeholderNote } from './privacy';
@@ -177,6 +180,12 @@ export interface LlmDeps {
   env?: Env;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** Anthropic's primary key: the setting askLlm reads from the database; SUBSCRIPTION unless given. */
+  keyPrimary?: () => Promise<KeySlot>;
+  /** Writes the record of a move to the other Anthropic key; askLlm's writes it to the database. */
+  recordSwitch?: (change: KeySwitch) => Promise<unknown>;
+  /** Wall-clock milliseconds, for how long a key rests. */
+  wallNow?: () => number;
 }
 
 const join = (...parts: (string | undefined)[]): string => parts.filter(Boolean).join('\n\n');
@@ -216,7 +225,8 @@ async function resolveTarget(purpose: string, routes: RouteSource, env: Env) {
     vendor,
     model,
     price,
-    key: vendorKey(vendor, env),
+    // Only Anthropic has a second key; any other vendor's one key goes in the SUBSCRIPTION slot.
+    keys: vendor === 'anthropic' ? anthropicKeys(env) : ({ SUBSCRIPTION: vendorKey(vendor, env) } as Partial<Record<KeySlot, string>>),
     timeoutMs: checkTimeout(timeoutFor(purpose, env)),
     idrPerUsd: usdIdr(env),
     personalData: personalDataVendors(env),
@@ -232,6 +242,34 @@ async function bookkeeping(step: string, run: () => Promise<unknown>): Promise<v
   } catch (error) {
     console.error(`llm: ${step} failed after the vendor was called (${(error as Error)?.name ?? 'error'}); the reservation stays until the stale sweep`);
   }
+}
+
+/**
+ * The vendor call. With two Anthropic keys, the primary goes first; when it answers "out of
+ * credit" the same request is retried once on the other, and the first rests for an hour. Nothing
+ * else moves a call to another key (isOutOfCredit), and with one key there is no retry.
+ */
+async function complete(request: LlmRequest, call: ProviderCall, target: Target, deps: LlmDeps): Promise<Completion> {
+  const wall = deps.wallNow ?? Date.now;
+  const configured = Object.keys(target.keys) as KeySlot[];
+  const order =
+    configured.length > 1 ? orderSlots(configured, await (deps.keyPrimary?.() ?? 'SUBSCRIPTION'), wall()) : configured;
+  for (const [i, slot] of order.entries()) {
+    try {
+      return await PROVIDERS[target.vendor].complete(call, target.keys[slot] as string, deps.fetchImpl ?? fetch);
+    } catch (error) {
+      if (!(error instanceof VendorHttpError && error.outOfCredit)) throw error;
+      restKey(slot, wall());
+      const to = order[i + 1];
+      if (to === undefined) throw error;
+      console.warn(`llm: anthropic key ${slot} is out of credit, ${request.purpose} moves to ${to}`);
+      // The record is for the page: failing to write it never stops the retry.
+      await Promise.resolve(deps.recordSwitch?.({ from: slot, to, purpose: request.purpose })).catch(() =>
+        console.error('llm: the key switch could not be recorded'),
+      );
+    }
+  }
+  throw new Error('no key to call with');
 }
 
 /** One LLM call through the guard; askLlm is this with the database's guard and trail. */
@@ -304,7 +342,7 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
   const started = now();
   let completion: Completion;
   try {
-    completion = await PROVIDERS[target.vendor].complete(call, target.key, deps.fetchImpl ?? fetch);
+    completion = await complete(request, call, target, deps);
   } catch (error) {
     const latencyMs = since(started);
     // From here the vendor has been called: a failure of our own bookkeeping must not lose what
@@ -415,6 +453,8 @@ export async function askLlm(
   const { trail, ...rest } = request;
   const { budget, ...options } = deps;
   const guard = budget ? bothLedgers(guardLedger(db), budget) : guardLedger(db);
+  options.keyPrimary ??= () => primaryOf(db);
+  options.recordSwitch ??= (change) => recordSwitch(db, change);
   if (trail === undefined) {
     if (request.purpose !== 'eval') throw new Error('an answer needs its trail: who asked, about which legal entities');
     return runLlm(rest, { ...options, ledger: guard });
