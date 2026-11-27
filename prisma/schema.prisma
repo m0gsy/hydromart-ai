@@ -1057,3 +1057,77 @@ model ContentClaim {
   @@id([contentId, claimId])
   @@map("content_claims")
 }
+
+enum CompetitorKind {
+  DEPOT_ISI_ULANG
+  AGEN_GALON
+  MEREK_GALON
+  ANTAR_ONLINE
+  LAINNYA
+}
+
+enum CompetitorSource {
+  LAPANGAN
+  DATA_TERBUKA
+  PUBLIK_DIAMATI_STAF
+  LAINNYA
+}
+
+enum SightingProduct {
+  ISI_ULANG_19L
+  GALON_BARU
+  ONGKIR_ANTAR
+}
+
+/// AI-30: a competitor as staff saw it in public: name, kind and kecamatan only, no street, phone or owner.
+/// Brand data, no legal-entity isolation. `nameKey` is the lower-cased name (a CHECK holds it), so
+/// (nameKey, kecamatanCode) is the dedupe rule.
+model Competitor {
+  id            String           @id @default(uuid()) @db.Uuid
+  name          String
+  nameKey       String           @map("name_key")
+  brand         String           @default("")
+  kind          CompetitorKind
+  kecamatanCode String           @map("kecamatan_code")
+  kelurahanCode String?          @map("kelurahan_code")
+  source        CompetitorSource
+  active        Boolean          @default(true)
+  note          String           @default("")
+  createdBy     String           @map("created_by") @db.Uuid
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  sightings CompetitorSighting[]
+
+  @@unique([nameKey, kecamatanCode])
+  @@index([kecamatanCode])
+  @@map("competitors")
+}
+
+/// A price seen on a public page or place. Deleted only by a manager or by the 24 month retention.
+model CompetitorSighting {
+  id           String          @id @default(uuid()) @db.Uuid
+  competitorId String          @map("competitor_id") @db.Uuid
+  /// WIB day, YYYY-MM-DD.
+  seenOn       String          @map("seen_on") @db.Char(10)
+  product      SightingProduct
+  priceIdr     Int?            @map("price_idr")
+  sourceUrl    String?         @map("source_url")
+  note         String          @default("")
+  enteredBy    String          @map("entered_by") @db.Uuid
+  enteredAt    DateTime        @default(now()) @map("entered_at") @db.Timestamptz(3)
+
+  competitor Competitor @relation(fields: [competitorId], references: [id], onDelete: Cascade)
+
+  @@index([competitorId, seenOn])
+  @@index([seenOn])
+  @@map("competitor_sightings")
+}
+
+/// One row per Monday: counts and prices only (shape-checked in code), never a name.
+model CompetitorWeekly {
+  weekStart String   @id @map("week_start") @db.Char(10)
+  summary   Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("competitor_weekly")
+}
