@@ -77,6 +77,11 @@ describe('POST /api/public/leads', () => {
     expect(sixth.status).toBe(429);
     expect(Number(sixth.headers.get('retry-after'))).toBeGreaterThan(0);
   });
+  it('counts junk against the address before reading it: the 31st request in an hour is 429 even when every one was refused', async () => {
+    const same = { 'x-forwarded-for': '8.8.8.8', 'content-type': 'text/plain' };
+    for (let i = 0; i < 30; i++) expect((await post('x', same)).status).toBe(415);
+    expect((await post(lead(), { 'x-forwarded-for': '8.8.8.8' })).status).toBe(429);
+  });
   it('answers a filled honeypot 200 and writes nothing', async () => {
     const res = await post(lead({ kantor_url: 'http://spam' }));
     expect(res.status).toBe(200);

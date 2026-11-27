@@ -9,7 +9,7 @@ import { AlarmThrottle } from '@/lib/n8n-failure';
 import { sendAlarm } from '@/lib/alarm';
 import { leadFormConfig } from '@/lib/leads/config';
 import { createIntake } from '@/lib/leads/intake';
-import { clientIp, ipWait, Limits } from '@/lib/leads/limits';
+import { clientIp, holdUntil, ipWait, Limits } from '@/lib/leads/limits';
 import { parseLead } from '@/lib/leads/schema';
 import { checkToken } from '@/lib/leads/token';
 
@@ -24,6 +24,8 @@ export const dynamic = 'force-dynamic';
  */
 const MAX_BODY = 8 * 1024;
 const DAILY_CAP = 200;
+// Every 200 takes at least this long (see holdUntil); 0 under vitest so the route tests stay fast.
+const FLOOR_MS = process.env.VITEST ? 0 : 1000;
 const limits = new Limits();
 const alarms = new AlarmThrottle(60 * 60_000);
 
@@ -43,8 +45,14 @@ export async function OPTIONS(request: Request) {
 }
 
 export async function POST(request: Request) {
+  const started = Date.now();
   const config = leadFormConfig();
   if (!config) return reply(503, { code: 'CLOSED' });
+  // Every POST counts against its address before anything is read, junk included.
+  const ip = clientIp(request.headers);
+  const wait = ipWait(limits, ip);
+  if (wait > 0) return reply(429, { code: 'LIMIT' }, { 'retry-after': String(wait) });
+  limits.add(`any:${ip}`);
   if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return reply(415, { code: 'TYPE' });
   const raw = await readBody(request, MAX_BODY);
   if (!raw) return reply(413, { code: 'SIZE' });
@@ -67,14 +75,12 @@ export async function POST(request: Request) {
   if (origin && origin !== own && !config.origins.includes(origin)) return reply(403, { code: 'ORIGIN' });
   const cors = corsFor(origin, config.origins);
 
-  const ip = clientIp(request.headers);
-  const wait = ipWait(limits, ip);
-  if (wait > 0) return reply(429, { code: 'LIMIT' }, { ...cors, 'retry-after': String(wait) });
-  limits.add(`any:${ip}`);
-
   const fields = body as Record<string, unknown>;
   // The honeypot: a person never sees it. Answered as success, and nothing is written.
-  if (typeof fields.kantor_url === 'string' && fields.kantor_url !== '') return reply(200, { status: 'ok' }, cors);
+  if (typeof fields.kantor_url === 'string' && fields.kantor_url !== '') {
+    await holdUntil(started, FLOOR_MS);
+    return reply(200, { status: 'ok' }, cors);
+  }
 
   const token = checkToken(config.secret, fields.formToken);
   if (token === 'TOKEN') return reply(400, { code: 'TOKEN' }, cors);
@@ -87,7 +93,8 @@ export async function POST(request: Request) {
 
   try {
     const day = await withLegalEntities(prisma, [config.legalEntityId], (tx) =>
-      tx.prospect.count({ where: { source: 'FORM_WARALABA', createdAt: { gt: new Date(Date.now() - 24 * 3_600_000) } } }),
+      // Only leads that came through this form (as the SLA sweep reads them), not staff-made ones.
+      tx.prospect.count({ where: { source: 'FORM_WARALABA', legacyApplicationId: null, formConsentAt: { not: null }, createdAt: { gt: new Date(Date.now() - 24 * 3_600_000) } } }),
     );
     if (day >= DAILY_CAP) {
       if (alarms.admit('lead-form-cap') !== null) {
@@ -103,6 +110,7 @@ export async function POST(request: Request) {
         if (n8n) await forwardDue({ db: prisma, n8n }, { eventId }).catch((error: unknown) => console.error('lead form: hand-over failed', (error as Error)?.name));
       });
     }
+    await holdUntil(started, FLOOR_MS);
     return reply(200, { status: 'ok' }, cors);
   } catch (error) {
     console.error('lead form: not saved', (error as Error)?.name);

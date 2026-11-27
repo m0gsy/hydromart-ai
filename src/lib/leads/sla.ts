@@ -59,6 +59,8 @@ export async function sweepLeads(db: PrismaClient, now: Date): Promise<SweepResu
           createdAt: { gte: since, lte: new Date(now.getTime() - GRACE_MS) },
         },
         select: { id: true, createdAt: true, picAccountId: true, city: true, province: true, slaMarks: { select: { level: true } } },
+        // Oldest first: past 500 open leads the ones nearest their reminder are the ones swept.
+        orderBy: { createdAt: 'asc' },
         take: 500,
       });
       if (leads.length === 0) return;

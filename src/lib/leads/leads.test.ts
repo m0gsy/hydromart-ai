@@ -5,7 +5,7 @@ import { parseDelivery } from '@/lib/events/contract';
 
 import { FORM_CONSENT_TEXT, FORM_CONSENT_VERSION } from './consent-text';
 import { leadFormConfig } from './config';
-import { clientIp, ipWait, Limits } from './limits';
+import { clientIp, holdUntil, ipWait, Limits } from './limits';
 import { FORM_QUEUE_ACCOUNT } from './queue';
 import { parseLead, PLACE_NAME } from './schema';
 import { ESCALATE_MINUTES, REMIND_MINUTES, workingMinutesBetween } from './sla';
@@ -94,6 +94,13 @@ describe('the per-IP limits', () => {
     const l = new Limits(() => 0);
     for (let i = 0; i < 30; i++) l.add('any:ip');
     expect(ipWait(l, 'ip')).toBeGreaterThan(0);
+  });
+  it('holds a fast answer until the floor and leaves a slow one alone', async () => {
+    const slept: number[] = [];
+    const sleep = async (ms: number) => void slept.push(ms);
+    await holdUntil(1000, 1000, () => 1300, sleep);
+    await holdUntil(1000, 1000, () => 2500, sleep);
+    expect(slept).toEqual([700]);
   });
 });
 
