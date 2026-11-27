@@ -84,6 +84,8 @@ export type RowFilter = {
   codes?: string[];
   /** '' = outside every depot's area; omitted: any. */
   servedByDepot?: string;
+  /** Only these depots (a depot-level caller's own); wins over servedByDepot. */
+  servedByDepotIn?: string[];
 };
 
 const rowOut = (r: {
@@ -111,7 +113,7 @@ async function whereOf(db: Db, f: RowFilter) {
     level: LEVEL[f.level],
     ...(f.category ? { category: f.category } : {}),
     ...(f.codes ? { code: { in: f.codes } } : {}),
-    ...(f.servedByDepot !== undefined ? { servedByDepot: f.servedByDepot } : {}),
+    ...(f.servedByDepotIn ? { servedByDepot: { in: f.servedByDepotIn } } : f.servedByDepot !== undefined ? { servedByDepot: f.servedByDepot } : {}),
   };
 }
 
