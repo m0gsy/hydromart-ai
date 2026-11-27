@@ -43,7 +43,7 @@ const result = (ws: ExcelJS.Worksheet, a: string) => (ws.getCell(a).value as { r
 const formula = (ws: ExcelJS.Worksheet, a: string) => (ws.getCell(a).value as { formula: string }).formula;
 const sheets = async (b: BookData) => {
   const wb = await buildWilayahWorkbook(b);
-  return { wb, byName: Object.fromEntries(SHEET_NAMES.map((n) => [n, wb.getWorksheet(n) as ExcelJS.Worksheet])) };
+  return { wb, byName: Object.fromEntries(SHEET_NAMES.map((n) => [n, wb.getWorksheet(n)])) as Record<(typeof SHEET_NAMES)[number], ExcelJS.Worksheet> };
 };
 const allCells = (wb: ExcelJS.Workbook) => wb.worksheets.flatMap((ws) => ws.getSheetValues().flatMap((r) => (Array.isArray(r) ? r : [])));
 

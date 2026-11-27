@@ -52,7 +52,6 @@ export default async function WilayahPage({ searchParams }: { searchParams?: Pro
   }
   const [page, hl] = await Promise.all([loadPage(prisma, sh, p.tingkat, p.hal), loadHeadline(prisma, sh)]);
   const { a, dataset: ds, asked } = sh;
-  const kec = p.tingkat === 'kecamatan';
   const bulanOptions = Object.fromEntries(bulanList(run.now).map((m) => [m, monthLabel(`${m}-01`)]));
   const depotOptions = { ...Object.fromEntries(sh.depots.map((d) => [d.code, `${d.name} (${d.code})`])), ...(sh.networkWide ? { luar: 'Di luar area' } : {}) };
   const href = (n: number) => `/wilayah?${new URLSearchParams({ tingkat: p.tingkat, bulan: p.bulan, ...(sh.depot !== undefined ? { depot: sh.depot === '' ? 'luar' : sh.depot } : {}), hal: String(n) })}`;
