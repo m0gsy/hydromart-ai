@@ -1,0 +1,64 @@
+// AI-12b: the unified approval inbox's pure rules: when each kind is due, who it goes to when
+// overdue, who may decide it, and its rule checks. No database here, so each is tested alone.
+import type { RuleCheck } from '@/components/approval';
+import type { TeamAccess } from '@/lib/agents/rules';
+import type { HoldVerdict } from '@/lib/depot/hold';
+
+export type ApprovalKind = 'PLAYBOOK' | 'TARGET' | 'FLAG';
+export const KINDS: readonly ApprovalKind[] = ['PLAYBOOK', 'TARGET', 'FLAG'];
+
+const DAY_MS = 86_400_000;
+
+/** The due rules, in one place (owner, 27 Nov 2026). */
+export const DUE = {
+  /** A playbook version is due this many days after it was proposed. */
+  playbookDays: 3,
+  /** A finance flag is due this many days after it was raised. */
+  flagDays: 2,
+  /** A weekly target is due on Monday of its week at this hour, WIB. */
+  targetHourWib: 12,
+} as const;
+
+/** The role an overdue item is escalated to. */
+export const ESCALATE_TO: Record<ApprovalKind, string> = { PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR' };
+
+/** `at` is the proposal/raise time; for a target it is its weekStart (a WIB Monday, YYYY-MM-DD). */
+export function dueAt(kind: ApprovalKind, at: Date | string): Date {
+  if (kind === 'TARGET') return new Date(`${at as string}T${String(DUE.targetHourWib).padStart(2, '0')}:00:00+07:00`);
+  return new Date(new Date(at).getTime() + (kind === 'PLAYBOOK' ? DUE.playbookDays : DUE.flagDays) * DAY_MS);
+}
+
+export const isOverdue = (due: Date, now: Date): boolean => now.getTime() > due.getTime();
+
+/**
+ * Exactly the checks of the existing actions (control.ts): playbook and target need aiTeamManage;
+ * a flag needs aiTeamManage or the role of the Keuangan agent's boss.
+ */
+export function mayDecide(kind: ApprovalKind, access: TeamAccess, keuanganBossRole: string | null): boolean {
+  if (kind === 'FLAG') return access.manage || (keuanganBossRole !== null && access.role === keuanganBossRole);
+  return access.manage;
+}
+
+const MANUAL: Record<ApprovalKind, string> = {
+  PLAYBOOK: 'Isi playbook sudah dibaca dan sesuai aturan',
+  TARGET: 'Angka usulan target masuk akal',
+  FLAG: 'Angka di balik tanda sudah dilihat di layar hydromart',
+};
+
+/**
+ * The rule checks of an item. The only automatic one is the depot's quality hold (AI-12a), for an item
+ * tied to a depot: held fails, silence (unknown) is manual, never a pass. Every kind keeps a manual check.
+ */
+export function checksFor(kind: ApprovalKind, hold: HoldVerdict | null): RuleCheck[] {
+  const checks: RuleCheck[] = [{ result: 'manual', text: MANUAL[kind] }];
+  if (hold === null) return checks;
+  const text = 'Depot tidak sedang quality hold';
+  checks.unshift(
+    hold === 'NOT_HELD'
+      ? { result: 'pass', text, automatic: true }
+      : hold === 'HELD'
+        ? { result: 'fail', text, automatic: true }
+        : { result: 'manual', text: `${text} (status belum diketahui, periksa sendiri)` },
+  );
+  return checks;
+}

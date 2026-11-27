@@ -679,3 +679,19 @@ model DepotHoldState {
 
   @@map("depot_hold_states")
 }
+
+/// AI-12b: marks that an overdue approval was escalated, once. NOT a generic approval table: the
+/// items stay in their own tables (playbook_versions, weekly_targets, finance_flags); this only
+/// remembers which of them (kind + item id) went to the next approver, and to which role.
+model ApprovalEscalation {
+  id          String   @id @default(uuid()) @db.Uuid
+  /// PLAYBOOK, TARGET or FLAG.
+  kind        String
+  itemId      String   @map("item_id") @db.Uuid
+  escalatedAt DateTime @default(now()) @map("escalated_at") @db.Timestamptz(3)
+  /// The hydromart-digital role the item went to (SUPER_ADMIN, DIREKTUR).
+  escalatedTo String   @map("escalated_to")
+
+  @@unique([kind, itemId])
+  @@map("approval_escalations")
+}

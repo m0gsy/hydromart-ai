@@ -17,6 +17,7 @@ import type { PendingApprovals } from '@/lib/read/types';
 export const NAV: NavItem[] = [
   { label: 'Ringkasan', href: '/' },
   { label: 'Liga depot', href: '/liga' },
+  { label: 'Inbox', href: '/inbox' },
   { label: 'Tim AI', href: '/tim-ai' },
 ];
 
