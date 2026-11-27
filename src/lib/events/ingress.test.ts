@@ -119,6 +119,15 @@ describe('depot.quality_hold_changed', () => {
     expect(calls.forwardLater).not.toHaveBeenCalled();
   });
 
+  it('records and forwards an older or equal event too (applyHold false): hydromart answers it stale', async () => {
+    const { d, calls } = deps();
+    calls.applyHold.mockResolvedValueOnce(false);
+    const { raw, headers } = delivery(holdChanged());
+    await expect(receiveDelivery(raw, headers, d)).resolves.toBe(204);
+    expect((calls.createMany.mock.calls[0] as unknown as [object])[0]).toMatchObject({ data: [{ state: 'PENDING' }] });
+    expect(calls.forwardLater).toHaveBeenCalledTimes(1);
+  });
+
   it('a repeat is applied again (idempotent) but not handed to n8n twice', async () => {
     const { d, calls } = deps(async () => ({ count: 0 }));
     const { raw, headers } = delivery(holdChanged());

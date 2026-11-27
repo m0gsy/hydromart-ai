@@ -100,12 +100,65 @@
             "redirect": {
               "followRedirects": false
             }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
           }
         }
       },
-      "retryOnFail": true,
       "maxTries": 3,
-      "waitBetweenTries": 5000
+      "waitBetweenTries": 5000,
+      "retryOnFail": true
+    },
+    {
+      "id": "c446c363-66b4-42b6-9510-759bc2c89321",
+      "name": "Selesai? (2xx atau 400)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a47ca6e1-1ae3-4ca3-bc40-265438b6f3bf",
+              "leftValue": "={{ ($json.statusCode >= 200 && $json.statusCode < 300) || $json.statusCode === 400 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2b0f5dc8-6462-4875-bdb5-9fb83fc37835",
+      "name": "Bunyikan alarm: hydromart menolak",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1040,
+        120
+      ],
+      "parameters": {
+        "errorMessage": "hydromart-digital menjawab notifikasi quality hold dengan status selain 2xx atau 400 (akun mesin tanpa hak, terlalu banyak panggilan, atau hydromart sedang bermasalah). Web AI mengulang hand-over."
+      }
     }
   ],
   "connections": {
@@ -125,6 +178,29 @@
         [
           {
             "node": "Kirim notifikasi quality hold ke staf",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kirim notifikasi quality hold ke staf": {
+      "main": [
+        [
+          {
+            "node": "Selesai? (2xx atau 400)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Selesai? (2xx atau 400)": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Bunyikan alarm: hydromart menolak",
             "type": "main",
             "index": 0
           }

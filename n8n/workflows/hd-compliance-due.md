@@ -24,7 +24,8 @@ Ketiganya dikirim hydromart-digital sendiri; n8n hanya memanggil satu alamat not
 - WhatsApp: menunggu nomor dan template Meta. Sekarang jawaban hydromart-digital selalu
   `pending`, tidak pernah `sent`. Begitu siap, ikut terkirim tanpa mengubah workflow ini.
 
-Setiap penerima bisa mematikan push dan email lewat saklar "Izin dan uji lab jatuh tempo" di
+Setiap penerima bisa mematikan push dan email lewat saklar "Perawatan alat jatuh tempo" (satu saklar
+untuk perawatan alat, izin, dan uji lab) di
 /hq/profile (menyala sejak awal); baris di lonceng tetap ada.
 
 ## Template

@@ -24,6 +24,10 @@ Ketiganya dikirim hydromart-digital sendiri; n8n hanya memanggil satu alamat not
 - WhatsApp: menunggu nomor dan template Meta. Begitu siap, ikut terkirim tanpa mengubah
   workflow ini.
 
+Setiap penerima bisa mematikan push dan email lewat saklar "Perawatan alat jatuh tempo" di
+/hq/profile (satu saklar untuk perawatan alat, izin, uji lab, dan quality hold; menyala sejak
+awal); baris di lonceng tetap ada.
+
 ## Template
 
 Teks ditulis dan disimpan di hydromart-digital, bukan di n8n. n8n hanya mengirim id depot, status
@@ -32,12 +36,13 @@ dari hydromart-digital.
 
 ## Jadwal
 
-Tidak terjadwal: berjalan sekali setiap hold dimulai atau berakhir. Kalau panggilan ke
-hydromart-digital gagal (termasuk 503, atau saat ditolak karena akun mesin n8n belum punya hak
-`qualityHoldNotify`), n8n mencoba lagi dua kali dengan jeda 5 detik; kalau masih gagal, web AI
-mengulang hand-over sampai berhasil dan alarm workflow gagal berbunyi. Mengulang aman:
-hydromart-digital menjawab `stale` untuk event yang lebih lama dari yang sudah diumumkan, jadi
-tidak ada pemberitahuan ganda.
+Tidak terjadwal: berjalan sekali setiap hold dimulai atau berakhir. Selesai (workflow berhasil) kalau hydromart-digital menjawab 2xx atau 400. 400 berarti akhir hold
+yang sudah lebih dari 24 jam (misalnya setelah n8n mati lama): mengulang tidak akan menolong.
+Jawaban 200 `stale` berarti status itu tidak cocok dengan keadaan sekarang di hydromart-digital;
+tidak ada pemberitahuan ganda. Jawaban lain (401, 403, 429, 5xx, atau jaringan putus, termasuk saat
+akun mesin n8n belum punya hak `qualityHoldNotify`) dianggap gagal: n8n mencoba lagi dua kali
+dengan jeda 5 detik untuk gangguan jaringan, lalu workflow berhenti dengan error dan alarm
+workflow gagal berbunyi. Web AI lalu mengulang hand-over sampai berhasil, jadi 5xx diulang oleh web AI.
 
 ## Cek consent
 
