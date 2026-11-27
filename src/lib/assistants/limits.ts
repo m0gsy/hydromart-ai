@@ -6,7 +6,9 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
  * using a whole cap. Written answers: at most 20 an hour and 100 a day per account, across all
  * assistants, counted from the answer trail. Asks of any kind: 60 an hour, in memory.
  * ponytail: the in-memory count is per server process; a second instance doubles it, which the
- * trail count (the one that protects the money) does not.
+ * trail count (the one that protects the money) does not. The 20 an hour and 100 a day count runs
+ * under the viewer's own legal-entity RLS, so it can undercount when their scope changes; the 60 an
+ * hour in memory, the assistant cap and the global cap still bind.
  */
 export const LLM_PER_HOUR = 20;
 export const LLM_PER_DAY = 100;
@@ -32,6 +34,8 @@ export class AskLimiter {
       return false;
     }
     this.hits.set(actor, [...recent, now]);
+    // Forget accounts that have been quiet for an hour, so the map does not grow for ever.
+    if (this.hits.size > 1000) for (const [key, times] of this.hits) if (times.every((t) => now - t >= HOUR)) this.hits.delete(key);
     return true;
   }
 }

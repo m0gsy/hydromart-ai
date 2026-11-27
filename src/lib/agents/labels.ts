@@ -19,6 +19,8 @@ export const DONE: Record<Done, string> = {
   STOPPED: 'Agen dihentikan.',
   STOPPED_ALL: 'Semua agen dihentikan. Tanya AI tetap berjalan.',
   STARTED: 'Agen dinyalakan.',
+  ASSISTANT_STOPPED: 'Asisten dihentikan. Halamannya tetap menampilkan angka, tanpa jawaban tertulis.',
+  ASSISTANT_STARTED: 'Asisten dinyalakan lagi.',
   CAP_SET: 'Plafon agen disimpan.',
   PLAYBOOK_DRAFTED: 'Draf playbook disimpan. Versi yang berlaku tidak berubah sampai draf ini disetujui.',
   PLAYBOOK_APPROVED: 'Playbook disetujui dan sekarang berlaku.',

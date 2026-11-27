@@ -10,6 +10,8 @@ import { queueAgentNotice } from './notice';
 import { canStop, canSwitchOn, mayReplaceLock, parseIdr, toMicro, type TeamAccess } from './rules';
 import { forgetPrimary } from '@/lib/llm/keys';
 import { KEY_SLOTS, type KeySlot } from '@/lib/llm/vendors';
+import { type AssistantId, isAssistantId } from '@/lib/assistants/registry';
+import { setAssistantCap } from '@/lib/assistants/spend';
 import { logWork } from './spend';
 import { breaksHouseRules } from './text';
 
@@ -29,6 +31,8 @@ export type Done =
   | 'STOPPED'
   | 'STOPPED_ALL'
   | 'STARTED'
+  | 'ASSISTANT_STOPPED'
+  | 'ASSISTANT_STARTED'
   | 'CAP_SET'
   | 'PLAYBOOK_DRAFTED'
   | 'PLAYBOOK_APPROVED'
@@ -79,6 +83,32 @@ export async function stopAgent(db: PrismaClient, who: Who, access: TeamAccess, 
   await logWork(db, { agentId: agent.id, kind: 'STOPPED', summary: `by=${access.role}`, outcome: 'DONE' });
   await queueAgentNotice(db, { kind: 'STOPPED', agentId: agent.id, agentName: agent.name, bossRole: agent.bossRole });
   return ok('STOPPED');
+}
+
+/**
+ * AI-21: the kill switch of one role assistant (purpose `assistant:<id>`), through the same
+ * applyKillSwitch and reason as an agent's. Whoever may stop agents may stop and resume an assistant:
+ * an assistant has no boss and no lock.
+ */
+export async function setAssistantSwitch(db: PrismaClient, who: Who, access: TeamAccess, id: string, engaged: boolean, reasonRaw: string): Promise<Result> {
+  if (!(access.manage || access.stop)) return fail('NOT_ALLOWED');
+  if (!isAssistantId(id)) return fail('NO_AGENT');
+  const reason = reasonOf(reasonRaw);
+  if (!reason) return fail('REASON_REQUIRED');
+  await db.$transaction((tx) => applyKillSwitch(tx, { scope: `assistant:${id}`, engaged, reason, changedBy: who.sub }));
+  await logWork(db, { agentId: `assistant:${id}`, kind: engaged ? 'STOPPED' : 'STARTED', summary: `by=${access.role}`, outcome: 'DONE' });
+  return ok(engaged ? 'ASSISTANT_STOPPED' : 'ASSISTANT_STARTED');
+}
+
+/** AI-21: an assistant's own monthly cap; every change leaves a work-log line (ids and amounts only). */
+export async function setAssistantCapChecked(db: PrismaClient, who: Who, access: TeamAccess, id: string, rawIdr: string): Promise<Result> {
+  if (!access.manage) return fail('NOT_ALLOWED');
+  if (!isAssistantId(id)) return fail('NO_AGENT');
+  const idr = parseIdr(rawIdr);
+  if (idr === null) return fail('BAD_CAP');
+  await setAssistantCap(db, id as AssistantId, idr, who.sub);
+  await logWork(db, { agentId: `assistant:${id}`, kind: 'CAP_SET', summary: `idr=${idr}`, outcome: 'DONE' });
+  return ok('CAP_SET');
 }
 
 export async function startAgent(db: PrismaClient, who: Who, access: TeamAccess, agentId: string, reasonRaw: string): Promise<Result> {

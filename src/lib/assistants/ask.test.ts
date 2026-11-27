@@ -46,6 +46,17 @@ describe('with a key', () => {
     expect(rows).toEqual([expect.objectContaining({ assistant: 'keuangan', intent: 'cash-cod', metricKeys: ['u04'], outcome: 'ANSWERED', model: 'claude-haiku-5-5' })]);
   });
 
+  it('the typed words never reach the vendor: a name and a phone typed in leave nothing, and the answer still follows the intent', async () => {
+    const { db } = fakeDb();
+    const { llm, sent } = llmStandIn(db, () => 'Hari terlambat bulan terakhir yang sudah tutup {{late}}.');
+    const { run } = runFor(SDM_METRICS, 'HR');
+    const reply = await ask({ assistant: sdm, session: session('HR'), run, input: { text: 'Berapa kali Budi Santoso terlambat? hubungi 0812-3456-7890' }, deps: depsFor(db, { llm }) });
+    expect(reply).toMatchObject({ kind: 'answer', byAi: true, text: 'Hari terlambat bulan terakhir yang sudah tutup 30.' });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.question).toBe('Berapa hari terlambat bulan ini?');
+    expect(sent[0]!.prompt).not.toMatch(/Budi|Santoso|0812|3456/);
+  });
+
   it('a phone number typed into the question never reaches the vendor', async () => {
     const { db } = fakeDb();
     const { llm, sent } = llmStandIn(db, () => 'Kekurangan setoran COD {{shortfall}}.');
@@ -88,6 +99,19 @@ describe('with a key', () => {
     expect(alarms[0]).toContain('Asisten Keuangan');
     expect(alarms[0]).toContain('2026-11');
     expect(rows.map((r) => r.outcome)).toEqual(['CAPPED', 'CAPPED']);
+  });
+
+  it('the global llm cap has its own alarm, once a month, naming the global cap', async () => {
+    const { db } = fakeDb();
+    const { llm } = llmStandIn(db, () => 'x', { reserve: async () => ({ ok: false, refusal: 'CAPPED' }) });
+    const alarms: string[] = [];
+    const deps = depsFor(db, { llm, alarms: new AlarmThrottle(), alarm: async (t) => alarms.push(t) });
+    const go = async () => ask({ assistant: keuangan, session: session('FINANCE'), run: runFor(KEUANGAN_METRICS, 'FINANCE').run, input: CHIP_COD, deps });
+    await go();
+    await go();
+    expect(alarms).toHaveLength(1);
+    expect(alarms[0]).toContain('Plafon LLM global');
+    expect(alarms[0]).not.toContain('Asisten Keuangan: plafon bulanan');
   });
 
   it('the person past the written-answer limit is refused before the call', async () => {

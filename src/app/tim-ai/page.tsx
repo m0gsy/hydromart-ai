@@ -12,7 +12,7 @@ import { rupiah } from '@/lib/read/format';
 import { readerFor, Run, yesterdayOf } from '@/lib/read/load';
 
 import { Act, Area, Field, one, Submit } from '../calon-mitra/ui';
-import { setAssistantCapAction, stopAllAction } from './actions';
+import { assistantSwitchAction, setAssistantCapAction, stopAllAction } from './actions';
 import { gate, openTeam, Result, StatusChip, TimFrame } from './ui';
 
 export const dynamic = 'force-dynamic';
@@ -34,7 +34,9 @@ export default async function TimAiPage({ searchParams }: { searchParams?: Promi
   const run = new Run(readerFor(session).reader, Date.now(), session.role, '/tim-ai');
   const scope = await run.scope(yesterdayOf(run.now));
   const usage = await assistantUsage(prisma, scope.view.data?.scope.legalEntityIds ?? []);
+  const engaged = new Set((await prisma.killSwitch.findMany({ where: { engaged: true } }).catch(() => null))?.map((k) => k.scope) ?? ['all']);
   const ready = await Promise.all(ASSISTANT_IDS.map((id) => assistantKeyReady(ASSISTANTS[id])));
+  const off = (id: string) => engaged.has(`assistant:${id}`);
   const confirming = one(q.hentikan) === 'semua' && (access.manage || access.stop);
   return (
     <TimFrame>
@@ -81,12 +83,13 @@ export default async function TimAiPage({ searchParams }: { searchParams?: Promi
               { key: 'spent', label: 'Terpakai bulan ini', numeric: true },
               { key: 'answers', label: 'Jawaban tertulis', numeric: true },
               { key: 'edit', label: 'Ubah plafon' },
+              { key: 'switch', label: 'Hentikan atau nyalakan' },
             ]}
             rows={usage.map((u, i) => ({
               id: u.id,
               cells: {
                 name: ASSISTANTS[u.id].name,
-                status: <Chip kind={u.cap.capped ? 'attention' : ready[i] ? 'complete' : 'empty'}>{u.cap.capped ? 'Plafon tercapai' : ready[i] ? 'Siap' : 'Belum aktif'}</Chip>,
+                status: <Chip kind={off(u.id) ? 'hold' : u.cap.capped ? 'attention' : ready[i] ? 'complete' : 'empty'}>{off(u.id) ? 'Dihentikan' : u.cap.capped ? 'Plafon tercapai' : ready[i] ? 'Siap' : 'Belum aktif'}</Chip>,
                 cap: u.cap.capIdr === null ? 'belum diatur' : rupiah(u.cap.capIdr),
                 spent: rupiah(u.cap.spentIdr),
                 answers: String(u.answers),
@@ -98,6 +101,15 @@ export default async function TimAiPage({ searchParams }: { searchParams?: Promi
                 ) : (
                   'hanya dibaca'
                 ),
+                switch:
+                  access.manage || access.stop ? (
+                    <Act action={assistantSwitchAction} hidden={{ assistant: u.id, aksi: off(u.id) ? 'start' : 'stop' }} className="flex items-end gap-2">
+                      <Field label="Alasan" name="alasan" required maxLength={500} />
+                      <Submit tone="secondary">{off(u.id) ? 'Nyalakan' : 'Hentikan'}</Submit>
+                    </Act>
+                  ) : (
+                    'hanya dibaca'
+                  ),
               },
             }))}
           />

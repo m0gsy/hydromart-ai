@@ -134,7 +134,9 @@ export async function ask(args: {
   }
   if (!(await deps.mayLlm(legalEntityIds, session.sub, now))) return reply('limit', TOO_MANY);
 
-  const question = (input.chip ? intent.question : (typed ?? '')).trim();
+  // Privacy: the person's own words never leave the AI web. The rules already chose the intent, so the model is
+  // given the intent's fixed question and the facts; a name or number typed into the box goes nowhere.
+  const question = intent.question;
   let result: LlmResult;
   try {
     result = await deps.llm({
@@ -158,8 +160,14 @@ export async function ask(args: {
   }
   if (result.reason === 'CAPPED' || result.reason === 'CAPPED_ASSISTANT') {
     const month = wibMonth(new Date(now));
-    if (deps.alarms.admit(`${assistant.id}:${month}`) !== null) {
-      await deps.alarm(`${assistant.name}: plafon bulanan tercapai (${month}). Jawaban tertulis berhenti sampai bulan depan atau plafon dinaikkan.`);
+    // The assistant's own cap and the global llm cap are different alarms, each once a month.
+    const own = result.reason === 'CAPPED_ASSISTANT';
+    if (deps.alarms.admit(own ? `${assistant.id}:${month}` : `llm-global:${month}`) !== null) {
+      await deps.alarm(
+        own
+          ? `${assistant.name}: plafon bulanan tercapai (${month}). Jawaban tertulis berhenti sampai bulan depan atau plafon dinaikkan.`
+          : `Plafon LLM global (llm) tercapai (${month}): semua jawaban tertulis asisten berhenti, tidak hanya ${assistant.name}. Dinaikkan di Tim AI atau menunggu bulan depan.`,
+      );
     }
     return withoutAi(CAPPED_NOTICE);
   }
