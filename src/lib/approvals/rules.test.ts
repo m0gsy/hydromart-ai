@@ -27,9 +27,31 @@ describe('dueAt', () => {
   });
 });
 
+describe('dueAt for claims and posts (AI-30)', () => {
+  it('is 3 days after a claim was submitted', () => {
+    expect(dueAt('CLAIM', new Date('2026-12-01T03:00:00Z')).toISOString()).toBe('2026-12-04T03:00:00.000Z');
+  });
+
+  it('is 2 days after a post was submitted, or noon WIB the day before it should go live, whichever is earlier', () => {
+    expect(dueAt('CONTENT', new Date('2026-12-01T03:00:00Z'), '2026-12-20').toISOString()).toBe('2026-12-03T03:00:00.000Z');
+    expect(dueAt('CONTENT', new Date('2026-12-01T03:00:00Z'), '2026-12-02').toISOString()).toBe('2026-12-01T05:00:00.000Z');
+    expect(dueAt('CONTENT', new Date('2026-12-01T03:00:00Z')).toISOString()).toBe('2026-12-03T03:00:00.000Z');
+  });
+});
+
 describe('escalation targets', () => {
   it('sends a playbook to SUPER_ADMIN and a target or flag to DIREKTUR', () => {
-    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR' });
+    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR' });
+  });
+});
+
+describe('mayDecide for claims and posts', () => {
+  it('needs aiTeamManage, whatever the role', () => {
+    for (const kind of ['CLAIM', 'CONTENT'] as const) {
+      expect(mayDecide(kind, access('DIREKTUR', true), 'FINANCE')).toBe(true);
+      expect(mayDecide(kind, access('MARKETING', false), 'FINANCE')).toBe(false);
+      expect(mayDecide(kind, access('FINANCE', false), 'FINANCE')).toBe(false);
+    }
   });
 });
 
@@ -42,6 +64,16 @@ describe('mayDecide', () => {
     expect(mayDecide('FLAG', access('HEAD_OFFICE', false), 'FINANCE')).toBe(false);
     expect(mayDecide('FLAG', access('FINANCE', false), null)).toBe(false);
     expect(mayDecide('FLAG', access('SUPER_ADMIN', true), null)).toBe(true);
+  });
+});
+
+describe('checksFor the automatic checks of a claim or a post', () => {
+  it('puts them before the one manual check; a failing one blocks the approval', () => {
+    const c = checksFor('CONTENT', null, [{ result: 'pass', text: 'a', automatic: true }, { result: 'fail', text: 'b', automatic: true }]);
+    expect(c.map((x) => x.result)).toEqual(['pass', 'fail', 'manual']);
+    expect(c.at(-1)!.text).toBe('Naskah sudah dibaca dan sesuai aturan');
+    expect(canApprove(c, new Set([2]))).toBe(false);
+    expect(checksFor('CLAIM', null).at(-1)!.text).toBe('Sumber klaim sudah dibuka dan isinya cocok');
   });
 });
 

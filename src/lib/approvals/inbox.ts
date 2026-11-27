@@ -5,6 +5,8 @@ import type { RuleCheck } from '@/components/approval';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { RULE } from '@/lib/agents/labels';
 import type { TeamAccess } from '@/lib/agents/rules';
+import { claimTextClean } from '@/lib/claims/rules';
+import { contentChecks } from '@/lib/content/rules';
 import { isDepotOnHold } from '@/lib/depot/hold';
 
 import { checksFor, dueAt, ESCALATE_TO, isOverdue, KINDS, mayDecide, type ApprovalKind } from './rules';
@@ -18,6 +20,8 @@ export type OpenItem = {
   /** The existing screen where it is decided today. */
   href: string;
   depotId: string | null;
+  /** Automatic checks computed from the item itself (a claim's wording, a post's citations), AI-30. */
+  auto?: RuleCheck[];
 };
 export type InboxItem = OpenItem & { overdue: boolean; escalatedTo: string | null; checks: RuleCheck[] };
 
@@ -48,6 +52,43 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
       out.push({ kind: 'FLAG', id: f.id, title: `Tanda Keuangan: ${RULE[f.rule] ?? f.rule} (${f.period})`, createdAt: f.createdAt, dueAt: dueAt('FLAG', f.createdAt), href: '/tim-ai/keuangan', depotId: f.depotId });
     }
   }
+  if (kinds.includes('CLAIM')) {
+    // Only a claim its writer submitted ("Ajukan") is open for approval.
+    for (const c of await db.claim.findMany({ where: { status: 'DRAFT', submittedAt: { not: null } } })) {
+      const clean = claimTextClean(c.text);
+      out.push({
+        kind: 'CLAIM',
+        id: c.id,
+        title: `Klaim: ${c.text.length > 80 ? `${c.text.slice(0, 80)}...` : c.text}`,
+        createdAt: c.submittedAt!,
+        dueAt: dueAt('CLAIM', c.submittedAt!),
+        href: `/klaim/${c.id}`,
+        depotId: null,
+        auto: [{ result: clean ? 'pass' : 'fail', text: 'Teks klaim tidak memuat kata terlarang', automatic: true }],
+      });
+    }
+  }
+  if (kinds.includes('CONTENT')) {
+    for (const p of await db.contentItem.findMany({ where: { status: 'PENDING' }, include: { claims: { include: { claim: true } } } })) {
+      const cited = p.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo }));
+      const r = contentChecks(p, cited);
+      const at = p.submittedAt ?? p.createdAt;
+      out.push({
+        kind: 'CONTENT',
+        id: p.id,
+        title: `Naskah ${p.channel}, tayang ${p.scheduledOn}: ${p.title}`,
+        createdAt: at,
+        dueAt: dueAt('CONTENT', at, p.scheduledOn),
+        href: `/konten/${p.id}`,
+        depotId: null,
+        auto: [
+          { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true },
+          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
+          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+        ],
+      });
+    }
+  }
   const when = (i: OpenItem) => (Number.isNaN(i.dueAt.getTime()) ? Infinity : i.dueAt.getTime());
   return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
@@ -64,7 +105,7 @@ export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date 
       ...i,
       overdue: isOverdue(i.dueAt, now),
       escalatedTo: escalated.get(`${i.kind}:${i.id}`) ?? null,
-      checks: checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null),
+      checks: checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null, i.auto),
     })),
   );
 }
