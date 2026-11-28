@@ -1,0 +1,176 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { waConfig } from '@/lib/wa/config';
+import { claim, close, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
+import { raiseHandoff } from '@/lib/wa/handoff';
+import { sweepCs } from '@/lib/wa/sla';
+import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
+
+// AI-11 on real Postgres: the guarantees that live in SQL (one winner per claim, one send per request id, the
+// hand-over event with its transaction, the SLA marks once). Meta is a fake; nothing leaves the test.
+const A = randomUUID();
+const ADMIN = randomUUID();
+const ANI = randomUUID();
+const RINA = randomUUID();
+const DAY = 86_400_000;
+const PHONE = '6281200000202';
+
+const cfgReady = waConfig({
+  WA2_ENABLED: 'true',
+  WA2_ACCESS_TOKEN: 'A'.repeat(40),
+  WA2_APP_SECRET: 's'.repeat(40),
+  WA2_VERIFY_TOKEN: 'v'.repeat(40),
+  WA2_PHONE_NUMBER_ID: '555666777',
+  WA2_WABA_ID: '100200300',
+  WA2_GRAPH_VERSION: 'v21.0',
+  WA2_LEGAL_ENTITY_ID: A,
+});
+if (!cfgReady.ready) throw new Error('test config');
+const cfg = cfgReady;
+const ani: Who = { id: ANI, name: 'Ani', reply: true, manage: false };
+const rina: Who = { id: RINA, name: 'Rina', reply: true, manage: false };
+const boss: Who = { id: ADMIN, name: 'Direktur', reply: false, manage: true };
+
+let db: FreshDatabase;
+const meta = () => vi.fn(async () => new Response(JSON.stringify({ messages: [{ id: `wamid.${randomUUID()}` }] }), { status: 200 }));
+const deps = (fetchImpl: typeof fetch = meta()) => ({ db: db.app, cfg, fetchImpl });
+const chat = async (over: Record<string, unknown> = {}, phone = PHONE) => {
+  const contact = await withLegalEntities(db.app, [A], (tx) => tx.waContact.upsert({ where: { legalEntityId_phone: { legalEntityId: A, phone } }, create: { legalEntityId: A, phone }, update: {}, select: { id: true } }));
+  return withLegalEntities(db.app, [A], (tx) =>
+    tx.waConversation.create({ data: { legalEntityId: A, contactId: contact.id, state: 'WAITING_CS', handoffAt: new Date(), windowUntil: new Date(Date.now() + DAY), ...over } }),
+  );
+};
+const events = () => db.superuser.hdEvent.findMany({ where: { event: { in: ['ai.cs_handoff', 'ai.cs_overdue'] } }, orderBy: { eventId: 'asc' } });
+
+describeDb('the CS inbox on real Postgres', () => {
+  beforeAll(async () => {
+    db = await freshDatabase();
+  }, 180_000);
+  afterAll(async () => db?.drop());
+  beforeEach(async () => {
+    await db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts, wa_caps, wa_cost_counters, wa_templates, wa_audit, hd_events CASCADE');
+    for (const category of ['SERVICE', 'UTILITY'] as const) await db.superuser.waCap.create({ data: { category, monthlyMessages: 100, updatedBy: ADMIN } });
+  });
+
+  it('lets exactly one of two parallel claims win, and names the loser the right reason', async () => {
+    const c = await chat();
+    const out = await Promise.all([claim(deps(), ani, c.id, 'CLAIM'), claim(deps(), rina, c.id, 'CLAIM')]);
+    expect(out.filter((o) => o.ok)).toHaveLength(1);
+    expect(out.find((o) => !o.ok)).toEqual({ ok: false, error: 'TAKEN' });
+    const row = await db.superuser.waConversation.findUniqueOrThrow({ where: { id: c.id } });
+    expect(row.state).toBe('WITH_CS');
+    expect([ANI, RINA]).toContain(row.assignedTo);
+  });
+
+  it('keeps the claim with its holder: others cannot release or close it, a manager can take it over', async () => {
+    const c = await chat();
+    expect((await claim(deps(), ani, c.id, 'CLAIM')).ok).toBe(true);
+    expect(await release(deps(), rina, c.id)).toEqual({ ok: false, error: 'NOT_YOURS' });
+    expect(await close(deps(), rina, c.id, 'RESOLVED')).toEqual({ ok: false, error: 'NOT_YOURS' });
+    expect(await claim(deps(), { ...boss, manage: true }, c.id, 'TAKE_OVER')).toEqual({ ok: true, done: 'TAKEN_OVER' });
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: c.id } })).assignedTo).toBe(ADMIN);
+  });
+
+  it('sends a double-clicked reply once (the page\'s request id is unique per chat) and counts one message', async () => {
+    const c = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani' });
+    const f = meta();
+    const requestId = randomUUID();
+    const out = await Promise.all([replyText(deps(f), ani, c.id, 'Halo kak', requestId), replyText(deps(f), ani, c.id, 'Halo kak', requestId)]);
+    expect(out.every((o) => o.ok)).toBe(true);
+    expect(await db.superuser.waMessage.count({ where: { conversationId: c.id, direction: 'OUT' } })).toBe(1);
+    expect(f).toHaveBeenCalledTimes(1);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: c.id } })).firstResponseAt).not.toBeNull();
+  });
+
+  it('refuses a reply from someone who does not hold the chat, and after the window closed', async () => {
+    const mine = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani' });
+    expect(await replyText(deps(), rina, mine.id, 'Halo', randomUUID())).toEqual({ ok: false, error: 'NOT_YOURS' });
+    const late = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani', windowUntil: new Date(Date.now() - 1000) }, '6281200000203');
+    expect(await replyText(deps(), ani, late.id, 'Halo', randomUUID())).toEqual({ ok: false, error: 'WINDOW_CLOSED' });
+    expect(await db.superuser.waMessage.count({ where: { conversationId: late.id } })).toBe(0);
+  });
+
+  it('writes the hand-over event with the id hydromart-digital takes, and a repeat for a reopened chat as :<n>', async () => {
+    const c = await chat({ state: 'BOT', handoffAt: null });
+    const at = new Date();
+    await withLegalEntities(db.app, [A], (tx) => raiseHandoff(tx, c.id, A, at));
+    await withLegalEntities(db.app, [A], (tx) => raiseHandoff(tx, c.id, A, at));
+    expect((await events()).map((e) => e.eventId)).toEqual([`ai-cs:${c.id}`, `ai-cs:${c.id}:1`]);
+    expect((await events())[0]).toMatchObject({ event: 'ai.cs_handoff', state: 'PENDING', data: { conversationId: c.id, legalEntityId: A } });
+  });
+
+  it('closes and reopens within 7 days (marks cleared, a new hand-over event), refuses later, and refuses when a newer chat is open', async () => {
+    const c = await chat();
+    await db.superuser.waSlaMark.create({ data: { conversationId: c.id, legalEntityId: A, level: 'REMIND' } });
+    expect(await close(deps(), ani, c.id, 'RESOLVED')).toEqual({ ok: true, done: 'CLOSED' });
+    expect(await reopen(deps(), ani, c.id)).toEqual({ ok: true, done: 'REOPENED' });
+    expect(await db.superuser.waSlaMark.count({ where: { conversationId: c.id } })).toBe(0);
+    expect((await events()).map((e) => e.eventId)).toEqual([`ai-cs:${c.id}`]);
+
+    // closed 8 days ago: too late
+    await close(deps(), ani, c.id, 'RESOLVED');
+    await db.superuser.waConversation.update({ where: { id: c.id }, data: { closedAt: new Date(Date.now() - 8 * DAY) } });
+    expect(await reopen(deps(), ani, c.id)).toEqual({ ok: false, error: 'REOPEN_EXPIRED' });
+
+    // the customer wrote again and a newer chat is open: the partial unique index refuses a second open one
+    await db.superuser.waConversation.update({ where: { id: c.id }, data: { closedAt: new Date() } });
+    await chat({ state: 'BOT', handoffAt: null });
+    expect(await reopen(deps(), ani, c.id)).toEqual({ ok: false, error: 'ALREADY_OPEN' });
+  });
+
+  it('marks the waiting chat once per level, from the working minutes since the hand-over', async () => {
+    // Monday 30 Nov 2026, 08:00 WIB
+    const handoff = new Date('2026-11-30T01:00:00Z');
+    const c = await chat({ handoffAt: handoff });
+    const run = (iso: string) => sweepCs(db.app, cfg, new Date(iso));
+    expect(await run('2026-11-30T01:14:00Z')).toEqual({ reminded: 0, escalated: 0 });
+    expect(await run('2026-11-30T01:15:00Z')).toEqual({ reminded: 1, escalated: 0 });
+    expect(await run('2026-11-30T01:30:00Z')).toEqual({ reminded: 0, escalated: 0 });
+    expect(await run('2026-11-30T02:00:00Z')).toEqual({ reminded: 0, escalated: 1 });
+    expect(await run('2026-11-30T05:00:00Z')).toEqual({ reminded: 0, escalated: 0 });
+    expect((await events()).map((e) => e.eventId)).toEqual([`ai-cs-overdue:${c.id}:ESCALATE`, `ai-cs-overdue:${c.id}:REMIND`]);
+    expect((await events())[0]).toMatchObject({ event: 'ai.cs_overdue', data: { conversationId: c.id, legalEntityId: A, level: 'ESCALATE' } });
+  });
+
+  it('does not count the night: a chat handed over at 16:50 has waited 10 minutes at 08:00 the next day', async () => {
+    await chat({ handoffAt: new Date('2026-11-30T09:50:00Z') }); // Monday 16:50 WIB
+    expect(await sweepCs(db.app, cfg, new Date('2026-12-01T01:00:00Z'))).toEqual({ reminded: 0, escalated: 0 }); // Tuesday 08:00 WIB = 10 working minutes
+    expect(await sweepCs(db.app, cfg, new Date('2026-12-01T01:05:00Z'))).toEqual({ reminded: 1, escalated: 0 }); // 15
+  });
+
+  it('writes an audit row with ids only on opening a chat (once per 15 minutes) and refuses to change one', async () => {
+    const c = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani', unread: 3 });
+    await db.superuser.waMessage.create({ data: { legalEntityId: A, conversationId: c.id, direction: 'IN', sender: 'CUSTOMER', kind: 'TEXT', body: 'rahasia', status: 'RECEIVED', monthKey: '2026-11' } });
+    const first = await openThread(deps(), ani, c.id);
+    await openThread(deps(), ani, c.id);
+    expect(first?.messages.map((m) => m.body)).toEqual(['rahasia']);
+    expect(await db.superuser.waAudit.count({ where: { action: 'OPEN', conversationId: c.id } })).toBe(1);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: c.id } })).unread).toBe(0);
+    expect(JSON.stringify(await db.superuser.waAudit.findMany())).not.toContain('rahasia');
+    await expect(db.app.$executeRawUnsafe(`UPDATE wa_audit SET action = 'CLOSE'`)).rejects.toThrow();
+  });
+
+  it('lists without a body, newest first, and only the waiting chats on the Menunggu tab', async () => {
+    await chat({ handoffAt: new Date(Date.now() - 60_000) });
+    await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani' }, '6281200000204');
+    const waiting = await listConversations(deps(), ani, 'menunggu', null);
+    expect(waiting?.rows).toHaveLength(1);
+    expect(waiting?.rows[0]?.preview).toBeNull();
+    expect((await listConversations(deps(), ani, 'saya', null))?.rows).toHaveLength(1);
+    expect((await listConversations(deps(), ani, 'semua', null))?.rows).toHaveLength(2);
+  });
+
+  it('sets caps, audits the edit, and the pause stops every send until a manager resumes', async () => {
+    expect(await setCap(deps(), rina, 'SERVICE', '10', '', '')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await setCap(deps(), boss, 'SERVICE', '10', '', '')).toEqual({ ok: true, done: 'CAP_SAVED' });
+    expect((await db.superuser.waCap.findUniqueOrThrow({ where: { category: 'SERVICE' } })).monthlyMessages).toBe(10);
+    const c = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani' });
+    expect(await setPaused(deps(), ani, true)).toEqual({ ok: true, done: 'PAUSED' });
+    expect(await replyText(deps(), ani, c.id, 'Halo', randomUUID())).toEqual({ ok: false, error: 'PAUSED' });
+    expect(await setPaused(deps(), ani, false)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await setPaused(deps(), boss, false)).toEqual({ ok: true, done: 'RESUMED' });
+    expect((await replyText(deps(), ani, c.id, 'Halo', randomUUID())).ok).toBe(true);
+    expect(await db.superuser.waAudit.count({ where: { action: { in: ['CAP_EDIT', 'PAUSE', 'RESUME'] } } })).toBe(3);
+  });
+});
