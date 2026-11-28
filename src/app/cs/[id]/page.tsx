@@ -101,7 +101,7 @@ export default async function CsThreadPage({ params, searchParams }: { params: P
                   {label(m, thread.profileName, thread.assignedTo, thread.assignedName)} · {at(m.createdAt)}
                   {m.direction === 'OUT' && TICK[m.status] ? ` · ${TICK[m.status]}${m.errorCode ? ` (${m.errorCode})` : ''}` : ''}
                 </p>
-                <p className="mt-1 whitespace-pre-wrap break-words">{m.kind === 'UNSUPPORTED' ? '(pesan bukan teks)' : (m.body ?? '(isi sudah dihapus)')}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words">{m.kind === 'UNSUPPORTED' ? '(pesan bukan teks)' : m.kind === 'INTERACTIVE' ? '(menu pilihan dari bot)' : (m.body ?? '(isi sudah dihapus)')}</p>
               </li>
             ))}
           </ol>

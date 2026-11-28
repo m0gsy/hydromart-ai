@@ -2,11 +2,11 @@ import type { Prisma } from '@/generated/prisma/client';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { wibDate } from '@/lib/read/format';
-import { monthKey, type Category } from './cap';
+import { monthKey } from './cap';
 import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
 import { raiseHandoff } from './handoff';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
-import { WA2_TEMPLATES, type WaTemplateName } from './templates';
+import { WA2_TEMPLATES } from './templates';
 
 /**
  * AI-11: everything the CS inbox reads and writes. Each function takes the person (`Who`, from csAccess
@@ -89,7 +89,7 @@ export async function listConversations(d: WaDeps, who: Pick<Who, 'id'>, tab: Ta
       tx.waConversation.count({ where: { state: 'WAITING_CS' } }),
       tx.waConversation.findFirst({ where: { state: 'WAITING_CS', handoffAt: { not: null } }, orderBy: { handoffAt: 'asc' }, select: { handoffAt: true } }),
       tx.waConversation.count({ where: { firstResponseAt: { gte: today } } }),
-      tx.waCostCounter.findMany({ where: { monthKey: monthKey(now) }, select: { warnedAt: true, stoppedAt: true } }),
+      tx.waCostCounter.findMany({ where: { line: 'CS', monthKey: monthKey(now) }, select: { warnedAt: true, stoppedAt: true } }),
     ]);
     return {
       rows: page.map((c) => ({
@@ -117,7 +117,7 @@ export async function listConversations(d: WaDeps, who: Pick<Who, 'id'>, tab: Ta
 
 // ---- the thread ---------------------------------------------------------------------------------
 
-export type Message = { id: string; direction: 'IN' | 'OUT'; sender: 'CUSTOMER' | 'BOT' | 'CS' | 'SYSTEM'; senderAccount: string | null; kind: 'TEXT' | 'TEMPLATE' | 'UNSUPPORTED'; body: string | null; status: string; errorCode: string | null; createdAt: Date };
+export type Message = { id: string; direction: 'IN' | 'OUT'; sender: 'CUSTOMER' | 'BOT' | 'CS' | 'SYSTEM'; senderAccount: string | null; kind: 'TEXT' | 'TEMPLATE' | 'UNSUPPORTED' | 'INTERACTIVE'; body: string | null; status: string; errorCode: string | null; createdAt: Date };
 export type Thread = {
   id: string;
   state: Row['state'];
@@ -259,6 +259,7 @@ const REFUSED: Record<Refusal, ErrorCode> = {
   OFF: 'OFF',
   NO_CONVERSATION: 'NOT_FOUND',
   NOT_HELD: 'NOT_YOURS',
+  INVALID: 'BAD_INPUT',
   CAP: 'CAP',
   PAUSED: 'PAUSED',
   WINDOW_CLOSED: 'WINDOW_CLOSED',
@@ -271,7 +272,7 @@ const REFUSED: Record<Refusal, ErrorCode> = {
  * A CS line, only for the person who holds the chat. Free text goes through AI-10's queueOutbound (window,
  * caps, STOP are decided there, in SQL); `requestId` is made by the page, so a double click sends once.
  */
-async function send(d: Ready, who: Who, id: string, requestId: string, out: { kind: 'TEXT'; text: string } | { kind: 'TEMPLATE'; template: WaTemplateName }): Promise<Res> {
+async function send(d: Ready, who: Who, id: string, requestId: string, out: { kind: 'TEXT'; text: string } | { kind: 'TEMPLATE'; template: keyof typeof WA2_TEMPLATES }): Promise<Res> {
   if (!who.reply) return fail('NOT_ALLOWED');
   if (!REQUEST_ID.test(requestId)) return fail('BAD_INPUT');
   const now = nowOf(d);
@@ -312,7 +313,7 @@ export const replyTemplate = async (d: WaDeps, who: Who, id: string, requestId: 
 // ---- settings -----------------------------------------------------------------------------------
 
 export type Settings = {
-  caps: { category: Category; monthlyMessages: number; rateIdr: number | null; monthlyCostIdr: number | null; paused: boolean; used: number; costIdr: number }[];
+  caps: { category: 'SERVICE' | 'UTILITY'; monthlyMessages: number; rateIdr: number | null; monthlyCostIdr: number | null; paused: boolean; used: number; costIdr: number }[];
   templates: { name: string; status: string; category: string }[];
   problems: { id: string; category: string | null; errorCode: string | null; status: string; at: Date }[];
   history: { id: string; at: Date; actor: string; action: string; conversationId: string | null }[];
@@ -323,9 +324,9 @@ export async function loadSettings(d: WaDeps, who: Who): Promise<Settings | null
   const month = monthKey(nowOf(d));
   return scope(d, async (tx) => {
     const [caps, counters, templates, problems, history] = await Promise.all([
-      tx.waCap.findMany(),
-      tx.waCostCounter.findMany({ where: { monthKey: month } }),
-      tx.waTemplate.findMany({ select: { name: true, status: true, category: true } }),
+      tx.waCap.findMany({ where: { line: 'CS' } }),
+      tx.waCostCounter.findMany({ where: { line: 'CS', monthKey: month } }),
+      tx.waTemplate.findMany({ where: { line: 'CS' }, select: { name: true, status: true, category: true } }),
       tx.waMessage.findMany({ where: { direction: 'OUT', status: { in: ['FAILED', 'CANCELLED'] } }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, category: true, errorCode: true, status: true, createdAt: true } }),
       tx.waAudit.findMany({ orderBy: { at: 'desc' }, take: 20, select: { id: true, at: true, actor: true, action: true, conversationId: true } }),
     ]);
@@ -367,7 +368,7 @@ export async function setCap(d: WaDeps, who: Who, category: string, messages: st
   if (monthlyMessages === null || rateIdr === 'BAD' || monthlyCostIdr === 'BAD') return fail('BAD_INPUT');
   return scope(d, async (tx) => {
     const data = { monthlyMessages, rateIdr, monthlyCostIdr, updatedBy: who.id, updatedAt: nowOf(d) };
-    await tx.waCap.upsert({ where: { category }, create: { category, ...data }, update: data });
+    await tx.waCap.upsert({ where: { line_category: { line: 'CS', category } }, create: { line: 'CS', category, ...data }, update: data });
     await audit(tx, d, who, 'CAP_EDIT', null, { category, monthlyMessages, rateSet: rateIdr !== null, costSet: monthlyCostIdr !== null });
     return { ok: true, done: 'CAP_SAVED' } as const;
   });
@@ -378,7 +379,7 @@ export async function setPaused(d: WaDeps, who: Who, paused: boolean): Promise<R
   if (!ready(d)) return fail('NOT_READY');
   if (!paused && !who.manage) return fail('NOT_ALLOWED');
   return scope(d, async (tx) => {
-    await tx.waCap.updateMany({ data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
+    await tx.waCap.updateMany({ where: { line: 'CS' }, data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
     await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', null);
     return { ok: true, done: paused ? 'PAUSED' : 'RESUMED' } as const;
   });
@@ -390,14 +391,14 @@ export const TEMPLATE_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 
 export async function markTemplate(d: WaDeps, who: Who, name: string, status: string): Promise<Res> {
   if (!ready(d)) return fail('NOT_READY');
   if (!who.manage) return fail('NOT_ALLOWED');
-  const known = (Object.keys(WA2_TEMPLATES) as WaTemplateName[]).find((n) => n === name);
+  const known = (Object.keys(WA2_TEMPLATES) as (keyof typeof WA2_TEMPLATES)[]).find((n) => n === name);
   const next = TEMPLATE_STATUSES.find((s) => s === status);
   if (!known || !next) return fail('BAD_INPUT');
   const tpl = WA2_TEMPLATES[known];
   return scope(d, async (tx) => {
     await tx.waTemplate.upsert({
-      where: { name_language: { name: known, language: tpl.language } },
-      create: { name: known, language: tpl.language, category: tpl.category, bodyParams: tpl.bodyParams, status: next },
+      where: { line_name_language: { line: 'CS', name: known, language: tpl.language } },
+      create: { line: 'CS', name: known, language: tpl.language, category: tpl.category, bodyParams: tpl.bodyParams, status: next },
       update: { status: next, statusReason: null, updatedAt: nowOf(d) },
     });
     await audit(tx, d, who, 'CAP_EDIT', null, { template: known, status: next });

@@ -176,7 +176,7 @@ describeDb('the CS inbox on real Postgres', () => {
   it('sets caps, audits the edit, and the pause stops every send until a manager resumes', async () => {
     expect(await setCap(deps(), rina, 'SERVICE', '10', '', '')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect(await setCap(deps(), boss, 'SERVICE', '10', '', '')).toEqual({ ok: true, done: 'CAP_SAVED' });
-    expect((await db.superuser.waCap.findUniqueOrThrow({ where: { category: 'SERVICE' } })).monthlyMessages).toBe(10);
+    expect((await db.superuser.waCap.findUniqueOrThrow({ where: { line_category: { line: 'CS', category: 'SERVICE' } } })).monthlyMessages).toBe(10);
     const c = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani' });
     expect(await setPaused(deps(), ani, true)).toEqual({ ok: true, done: 'PAUSED' });
     expect(await replyText(deps(), ani, c.id, 'Halo', randomUUID())).toEqual({ ok: false, error: 'PAUSED' });
