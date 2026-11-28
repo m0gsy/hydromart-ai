@@ -75,8 +75,10 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
     const conv = await tx.waConversation.findUnique({ where: { id: out.conversationId }, select: { id: true, legalEntityId: true, contact: { select: { phone: true } } } });
     if (!conv) return refuse('NO_CONVERSATION');
     if (out.holder) {
-      // FOR SHARE: a release or take-over UPDATE of this chat waits until this transaction ends, so a reply cannot outlive the claim.
-      const held = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "wa_conversations" WHERE "id" = ${conv.id}::uuid AND "state" = 'WITH_CS' AND "assigned_to" = ${out.holder}::uuid FOR SHARE`;
+      // FOR NO KEY UPDATE (the strength of the lastMessageAt UPDATE below): a release or take-over UPDATE of this chat waits until this
+      // transaction ends, so a reply cannot outlive the claim; and two sends of one chat queue here instead of deadlocking (two FOR SHARE
+      // holders that both upgrade for that UPDATE while one waits on the other's request_id insert = 40P01).
+      const held = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "wa_conversations" WHERE "id" = ${conv.id}::uuid AND "state" = 'WITH_CS' AND "assigned_to" = ${out.holder}::uuid FOR NO KEY UPDATE`;
       if (!held[0]) return refuse('NOT_HELD');
     }
     const cap = await tx.waCap.findUnique({ where: { line_category: { line, category } } });
