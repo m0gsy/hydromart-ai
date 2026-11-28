@@ -51,7 +51,7 @@ const row = (over = {}) => ({
 });
 const listing = (rows = [row()]) => ({ rows, next: null, waiting: rows.length, oldest: 20, answeredToday: 3, banner: null });
 const thread = (over = {}) => ({
-  id: CHAT, state: 'WITH_CS', phone: PHONE, profileName: 'Budi Santoso', assignedTo: ME, assignedName: 'Ani', handoffAt: NOW, windowUntil: new Date(Date.now() + 5 * 3_600_000),
+  id: CHAT, state: 'WITH_CS', phone: PHONE, profileName: 'Budi Santoso', assignedTo: ME, assignedName: 'Ani', handoffAt: NOW, windowUntil: new Date(Date.now() + 4.5 * 3_600_000),
   closedAt: null, waitMinutes: null,
   messages: [{ id: 'm1', direction: 'IN', sender: 'CUSTOMER', senderAccount: null, kind: 'TEXT', body: 'Halo, galon saya belum datang', status: 'RECEIVED', errorCode: null, createdAt: NOW }],
   ...over,
