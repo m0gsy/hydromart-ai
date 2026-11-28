@@ -1197,3 +1197,310 @@ model CompetitorWeekly {
 
   @@map("competitor_weekly")
 }
+
+// AI-10 (WhatsApp number 2): the tables of the customer bot and the CS inbox. Nothing reads or writes
+// them yet (the schema ships one release before its reader). Three things Prisma cannot say live in
+// the migrations only: partial unique indexes, FORCE row level security per legal entity, and the
+// append-only grants.
+
+enum WaConversationState {
+  BOT
+  WAITING_CS
+  WITH_CS
+  CLOSED
+}
+
+enum WaCloseReason {
+  RESOLVED
+  CUSTOMER_GONE
+  DUPLICATE
+}
+
+enum WaDirection {
+  IN
+  OUT
+}
+
+enum WaSender {
+  CUSTOMER
+  BOT
+  CS
+  SYSTEM
+}
+
+enum WaMessageKind {
+  TEXT
+  TEMPLATE
+  UNSUPPORTED
+}
+
+enum WaMessageStatus {
+  RECEIVED
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  CANCELLED
+}
+
+/// What a message we send costs under. MARKETING is deliberately not here: number 2 sends none.
+enum WaCategory {
+  SERVICE
+  UTILITY
+}
+
+enum WaTemplateCategory {
+  UTILITY
+  MARKETING
+}
+
+enum WaTemplateStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  PAUSED
+}
+
+enum WaAuditAction {
+  OPEN
+  REPLY
+  TEMPLATE
+  CLAIM
+  RELEASE
+  ASSIGN
+  CLOSE
+  REOPEN
+  REVEAL_PHONE
+  CAP_EDIT
+  PAUSE
+  RESUME
+}
+
+enum WaOptPurpose {
+  UTILITY
+  MARKETING
+}
+
+enum WaOptSource {
+  KEYWORD
+  STAFF
+  HD_SYNC
+}
+
+enum WaSlaLevel {
+  REMIND
+  ESCALATE
+}
+
+/// A person who wrote to number 2. `phone` is digits `62...` without a plus. Personal data.
+model WaContact {
+  id            String    @id @default(uuid()) @db.Uuid
+  legalEntityId String    @map("legal_entity_id") @db.Uuid
+  phone         String
+  /// The name the customer set in WhatsApp, trimmed to 60 characters.
+  profileName   String?   @map("profile_name") @db.VarChar(60)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastInboundAt DateTime? @map("last_inbound_at") @db.Timestamptz(3)
+
+  conversations WaConversation[]
+
+  @@unique([id, legalEntityId])
+  @@unique([legalEntityId, phone])
+  @@index([legalEntityId, lastInboundAt])
+  @@map("wa_contacts")
+}
+
+/// One open conversation per contact (partial unique index in the migration).
+model WaConversation {
+  id              String              @id @default(uuid()) @db.Uuid
+  legalEntityId   String              @map("legal_entity_id") @db.Uuid
+  contactId       String              @map("contact_id") @db.Uuid
+  state           WaConversationState @default(BOT)
+  /// The hydromart-digital account that holds it, and its display name when it was claimed.
+  assignedTo      String?             @map("assigned_to") @db.Uuid
+  assignedName    String?             @map("assigned_name") @db.VarChar(80)
+  openedAt        DateTime            @default(now()) @map("opened_at") @db.Timestamptz(3)
+  handoffAt       DateTime?           @map("handoff_at") @db.Timestamptz(3)
+  firstResponseAt DateTime?           @map("first_response_at") @db.Timestamptz(3)
+  closedAt        DateTime?           @map("closed_at") @db.Timestamptz(3)
+  closedBy        String?             @map("closed_by") @db.Uuid
+  closeReason     WaCloseReason?      @map("close_reason")
+  lastMessageAt   DateTime            @default(now()) @map("last_message_at") @db.Timestamptz(3)
+  /// Customer messages since CS last opened it.
+  unread          Int                 @default(0)
+  /// Last customer message + 24 h: the single source of the free-form window rule.
+  windowUntil     DateTime            @map("window_until") @db.Timestamptz(3)
+
+  contact  WaContact      @relation(fields: [contactId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  messages WaMessage[]
+  session  WaMenuSession?
+  slaMarks WaSlaMark[]
+
+  @@unique([id, legalEntityId])
+  @@index([legalEntityId, state, lastMessageAt])
+  @@index([assignedTo, state])
+  @@map("wa_conversations")
+}
+
+model WaMessage {
+  id             String          @id @default(uuid()) @db.Uuid
+  legalEntityId  String          @map("legal_entity_id") @db.Uuid
+  conversationId String          @map("conversation_id") @db.Uuid
+  direction      WaDirection
+  sender         WaSender
+  senderAccount  String?         @map("sender_account") @db.Uuid
+  kind           WaMessageKind
+  /// The text, or `[template:<name>]`. NULL for an unsupported kind and once purged (90 days after close).
+  body           String?
+  /// Unique when set (partial unique index in the migration).
+  metaMessageId  String?         @map("meta_message_id")
+  status         WaMessageStatus
+  /// NULL for an inbound message.
+  category       WaCategory?
+  errorCode      String?         @map("error_code")
+  attempts       Int             @default(0)
+  /// Lease of the sender, like hd_events.
+  claimedAt      DateTime?       @map("claimed_at") @db.Timestamptz(3)
+  /// Inbound only: the bot or the CS inbox has taken it.
+  processedAt    DateTime?       @map("processed_at") @db.Timestamptz(3)
+  /// WIB month `YYYY-MM` the message was counted in.
+  monthKey       String          @map("month_key") @db.Char(7)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  sentAt         DateTime?       @map("sent_at") @db.Timestamptz(3)
+  deliveredAt    DateTime?       @map("delivered_at") @db.Timestamptz(3)
+  readAt         DateTime?       @map("read_at") @db.Timestamptz(3)
+
+  conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([status, createdAt])
+  @@map("wa_messages")
+}
+
+/// Pure dedupe of Meta's deliveries (`wamid`, `wamid:status`, `tpl:...`); no body, not entity scoped, 30 days.
+model WaInboundEvent {
+  eventKey   String   @id @map("event_key")
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+  kind       String
+
+  @@index([receivedAt])
+  @@map("wa_inbound_events")
+}
+
+/// Where a conversation is in the fixed menu; idle over 30 minutes means ROOT again (computed on read).
+model WaMenuSession {
+  conversationId String   @id @map("conversation_id") @db.Uuid
+  legalEntityId  String   @map("legal_entity_id") @db.Uuid
+  node           String
+  /// Unrecognised answers in a row.
+  strikes        Int      @default(0)
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@unique([conversationId, legalEntityId])
+  @@map("wa_menu_sessions")
+}
+
+/// Who did what in the CS inbox. Ids and counts only, never message text. Append-only; 24 months.
+model WaAudit {
+  id             String        @id @default(uuid()) @db.Uuid
+  legalEntityId  String        @map("legal_entity_id") @db.Uuid
+  at             DateTime      @default(now()) @db.Timestamptz(3)
+  actor          String        @db.Uuid
+  action         WaAuditAction
+  conversationId String?       @map("conversation_id") @db.Uuid
+  detail         Json          @default("{}")
+
+  @@index([legalEntityId, at])
+  @@map("wa_audit")
+}
+
+/// The STOP/MULAI ledger of this side: newest row per (phone, purpose) wins, no row = never asked.
+/// Append-only, except that `pushed_at` is set once HD has confirmed the row.
+model WaOptout {
+  id            String       @id @default(uuid()) @db.Uuid
+  legalEntityId String       @map("legal_entity_id") @db.Uuid
+  /// Orders same-second STOP and MULAI.
+  seq           BigInt       @unique @default(autoincrement())
+  phone         String
+  purpose       WaOptPurpose
+  granted       Boolean
+  source        WaOptSource
+  /// The wamid, or the HD item id. Unique with `source` when set (partial unique index).
+  sourceRef     String?      @map("source_ref")
+  recordedAt    DateTime     @default(now()) @map("recorded_at") @db.Timestamptz(3)
+  /// NULL = HD has not confirmed it; HD_SYNC rows are born pushed.
+  pushedAt      DateTime?    @map("pushed_at") @db.Timestamptz(3)
+
+  @@index([phone, purpose, seq(sort: Desc)])
+  @@map("wa_optouts")
+}
+
+/// The pull cursor and health of the peer lists (peer `HD_OPTOUTS`).
+model WaSyncState {
+  peer        String    @id
+  afterSeq    BigInt    @default(0) @map("after_seq")
+  lastOkAt    DateTime? @map("last_ok_at") @db.Timestamptz(3)
+  lastErrorAt DateTime? @map("last_error_at") @db.Timestamptz(3)
+  /// A status or an error name, never a body.
+  lastError   String?   @map("last_error")
+
+  @@map("wa_sync_state")
+}
+
+/// What may be sent in a month, per category. No row = nothing may be sent (fail closed).
+model WaCap {
+  category        WaCategory @id
+  monthlyMessages Int        @map("monthly_messages")
+  /// Never guessed: NULL until HQ types Meta's rate.
+  rateIdr         Decimal?   @map("rate_idr") @db.Decimal(12, 2)
+  monthlyCostIdr  Decimal?   @map("monthly_cost_idr") @db.Decimal(14, 2)
+  paused          Boolean    @default(false)
+  updatedBy       String     @map("updated_by") @db.Uuid
+  updatedAt       DateTime   @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("wa_caps")
+}
+
+model WaCostCounter {
+  monthKey  String     @map("month_key") @db.Char(7)
+  category  WaCategory
+  messages  Int        @default(0)
+  costIdr   Decimal    @default(0) @map("cost_idr") @db.Decimal(14, 2)
+  warnedAt  DateTime?  @map("warned_at") @db.Timestamptz(3)
+  stoppedAt DateTime?  @map("stopped_at") @db.Timestamptz(3)
+
+  @@id([monthKey, category])
+  @@map("wa_cost_counters")
+}
+
+/// Meta's approval state per template; the names and parameter order are code (src/lib/wa/templates.ts).
+model WaTemplate {
+  id           String             @id @default(uuid()) @db.Uuid
+  name         String
+  language     String
+  category     WaTemplateCategory
+  bodyParams   Int                @map("body_params")
+  status       WaTemplateStatus   @default(DRAFT)
+  statusReason String?            @map("status_reason")
+  updatedAt    DateTime           @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([name, language])
+  @@map("wa_templates")
+}
+
+/// A CS conversation that waited past a limit, once per level.
+model WaSlaMark {
+  conversationId String     @map("conversation_id") @db.Uuid
+  level          WaSlaLevel
+  legalEntityId  String     @map("legal_entity_id") @db.Uuid
+  markedAt       DateTime   @default(now()) @map("marked_at") @db.Timestamptz(3)
+
+  conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@id([conversationId, level])
+  @@map("wa_sla_marks")
+}
