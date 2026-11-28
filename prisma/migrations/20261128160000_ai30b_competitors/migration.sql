@@ -69,6 +69,8 @@ ALTER TABLE "competitors" ADD CONSTRAINT "competitors_shape" CHECK (
   AND "note" !~ '[0-9]{7}' AND "note" !~ '@' AND "note" !~* 'http');
 ALTER TABLE "competitor_sightings" ADD CONSTRAINT "competitor_sightings_shape" CHECK (
   "seen_on" ~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+  -- a real calendar day (the shape alone lets 2026-02-30 through); to_char keeps it DateStyle-proof
+  AND to_char("seen_on"::date, 'YYYY-MM-DD') = "seen_on"
   AND ("price_idr" IS NULL OR "price_idr" BETWEEN 1 AND 1000000)
   AND ("source_url" IS NULL OR ("source_url" ~ '^https://[^[:space:]@]+$' AND length("source_url") <= 300
     AND "source_url" !~ '[0-9]{7}' AND "source_url" !~* '(wa\.me|whatsapp|t\.me|telegram|mailto)'))
