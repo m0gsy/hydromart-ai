@@ -23,6 +23,10 @@ const LIVE_CACHE = 'public, max-age=300, stale-while-revalidate=86400';
 /** The answer when the site is OFF: as if the path did not exist. */
 const off = (): Response => new Response('Not Found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
 
+/** If-None-Match: `*`, or any listed tag, weak (W/) or not (weak comparison, as for GET). */
+const matches = (header: string | null, etag: string): boolean =>
+  header !== null && header.split(',').some((t) => t.trim() === '*' || t.trim().replace(/^W\//, '') === etag);
+
 function send(req: Request, mode: On, o: { status: number; type: string; body: string; cacheable: boolean }): Response {
   const etag = `"${createHash('sha256').update(o.body).digest('hex').slice(0, 32)}"`;
   const headers: Record<string, string> = {
@@ -35,7 +39,7 @@ function send(req: Request, mode: On, o: { status: number; type: string; body: s
     ...(o.cacheable ? { ETag: etag } : {}),
     ...(siteIndexable() ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }),
   };
-  if (o.cacheable && req.headers.get('if-none-match')?.split(',').some((t) => t.trim() === etag)) return new Response(null, { status: 304, headers });
+  if (o.cacheable && matches(req.headers.get('if-none-match'), etag)) return new Response(null, { status: 304, headers });
   return new Response(o.body, { status: o.status, headers });
 }
 
@@ -75,7 +79,7 @@ export async function pageResponse(req: Request, slug: string): Promise<Response
     const page = await loadPage(mode, slug);
     if (!page) return notice(req, mode, 404, 'Segera hadir', 'Halaman ini belum tersedia. Silakan kembali lagi nanti.');
     const refs = blockRefs(page.blocks);
-    const ctx = context(mode, page, await loadClaims(refs.claimIds, refs.figureKeys));
+    const ctx = context(mode, page, await loadClaims(mode, refs.claimIds, refs.figureKeys));
     return send(req, mode, { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: true });
   } catch {
     return notice(req, mode, 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');

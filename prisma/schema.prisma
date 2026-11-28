@@ -1520,7 +1520,6 @@ enum SiteVersionStatus {
 model SitePage {
   id    String @id @default(uuid()) @db.Uuid
   slug  String @unique
-  title String
 
   versions SitePageVersion[]
 
@@ -1532,6 +1531,7 @@ model SitePageVersion {
   id              String            @id @default(uuid()) @db.Uuid
   pageId          String            @map("page_id") @db.Uuid
   number          Int
+  title           String
   status          SiteVersionStatus @default(DRAFT)
   metaTitle       String            @map("meta_title")
   metaDescription String            @map("meta_description")

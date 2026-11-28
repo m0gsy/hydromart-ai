@@ -97,7 +97,7 @@ describe('the document', () => {
     expect(renderPage(ctx([{ type: 'CTA', kind: 'WA' }]), '/')).toContain('href="https://wa.me/628123456789"');
     expect(renderPage(ctx([{ type: 'CTA', kind: 'WA' }], { waNumber: null }), '/')).not.toContain('wa.me');
     expect(footer({ privacyUrl: null, contactEmail: null })).toBe('<footer class="kaki"><div><p>Hydromart adalah merek Indowater.</p></div></footer>');
-    expect(footer({ privacyUrl: null, contactEmail: 'bukan email' })).not.toContain('mailto');
+    for (const bad of ['bukan email', 'a@b.id?cc=x@y.id', 'a@b.id#x', 'a%40b@c.id', 'a&b@c.id', 'a@b.id c']) expect(footer({ privacyUrl: null, contactEmail: bad }), bad).not.toContain('mailto');
   });
 
   it('holds the style tokens: no image, no web font, no inline style attribute, a mobile target size', () => {

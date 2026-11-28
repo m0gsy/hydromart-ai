@@ -21,7 +21,9 @@
         "html-has-lang": ["error", { "minScore": 1 }],
         "link-text": ["error", { "minScore": 1 }],
         "crawlable-anchors": ["error", { "minScore": 1 }],
-        "viewport": ["error", { "minScore": 1 }]
+        "viewport": ["error", { "minScore": 1 }],
+        "canonical": ["error", { "minScore": 1 }],
+        "http-status-code": ["error", { "minScore": 1 }]
       }
     }
   }

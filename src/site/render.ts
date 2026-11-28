@@ -113,7 +113,8 @@ export const header = (mode: SiteMode, slug: string): string =>
     .map((p) => `<a href="${esc(hrefTo(mode, p.path))}"${p.slug === slug ? ' aria-current="page"' : ''}>${esc(p.nav)}</a>`)
     .join('')}</nav></header>`;
 
-const EMAIL = /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/;
+// A plain address: no space, query, fragment or percent escape that could change what mailto: opens.
+const EMAIL = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 export const footer = (ctx: Pick<RenderCtx, 'privacyUrl' | 'contactEmail'>): string =>
   `<footer class="kaki"><div><p>${BRAND} adalah merek Indowater.</p>${ctx.privacyUrl ? `<p><a href="${esc(ctx.privacyUrl)}">Kebijakan privasi</a></p>` : ''}${
     ctx.contactEmail && EMAIL.test(ctx.contactEmail) ? `<p>Kontak: <a href="mailto:${esc(ctx.contactEmail)}">${esc(ctx.contactEmail)}</a></p>` : ''

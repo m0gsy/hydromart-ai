@@ -11,7 +11,6 @@ CREATE TYPE "SiteVersionStatus" AS ENUM ('DRAFT', 'PENDING', 'APPROVED', 'REJECT
 CREATE TABLE "site_pages" (
     "id" UUID NOT NULL,
     "slug" TEXT NOT NULL,
-    "title" TEXT NOT NULL,
 
     CONSTRAINT "site_pages_pkey" PRIMARY KEY ("id")
 );
@@ -21,6 +20,7 @@ CREATE TABLE "site_page_versions" (
     "id" UUID NOT NULL,
     "page_id" UUID NOT NULL,
     "number" INTEGER NOT NULL,
+    "title" TEXT NOT NULL,
     "status" "SiteVersionStatus" NOT NULL DEFAULT 'DRAFT',
     "meta_title" TEXT NOT NULL,
     "meta_description" TEXT NOT NULL,
@@ -75,13 +75,13 @@ ALTER TABLE "site_version_claims" ADD CONSTRAINT "site_version_claims_claim_id_f
 -- The shapes the code checks, held by the database as well. The banned wording is the claims' own list
 -- (claims_banned_wording), read over the page's words.
 ALTER TABLE "site_pages" ADD CONSTRAINT "site_pages_shape" CHECK (
-  "slug" ~ '^[a-z]{3,20}$' AND length("title") BETWEEN 1 AND 120);
+  "slug" ~ '^[a-z]{3,20}$');
 ALTER TABLE "site_page_versions" ADD CONSTRAINT "site_page_versions_shape" CHECK (
-  "number" >= 1 AND length("meta_title") BETWEEN 1 AND 60 AND length("meta_description") BETWEEN 1 AND 160
+  "number" >= 1 AND length("title") BETWEEN 1 AND 120 AND length("meta_title") BETWEEN 1 AND 60 AND length("meta_description") BETWEEN 1 AND 160
   AND jsonb_typeof("blocks") = 'array' AND octet_length("blocks"::text) <= 20480
   AND ("reject_note" IS NULL OR length("reject_note") <= 300) AND ("retired_note" IS NULL OR length("retired_note") <= 300));
 ALTER TABLE "site_page_versions" ADD CONSTRAINT "site_page_versions_banned_wording" CHECK (
-  ("meta_title" || ' ' || "meta_description" || ' ' || "blocks"::text) !~* ('\m(' || replace('pasti untung|untung pasti|dijamin|bebas risiko|tanpa risiko|penghasilan pasti|balik modal pasti|kaya raya|passive income|testimoni|kesaksian|kata pelanggan|kata mitra', ' ', '[[:space:]\u00a0]+') || '|inves' || 't(or|asi))'));
+  ("title" || ' ' || "meta_title" || ' ' || "meta_description" || ' ' || "blocks"::text) !~* ('\m(' || replace('pasti untung|untung pasti|dijamin|bebas risiko|tanpa risiko|penghasilan pasti|balik modal pasti|kaya raya|passive income|testimoni|kesaksian|kata pelanggan|kata mitra', ' ', '[[:space:]\u00a0]+') || '|inves' || 't(or|asi))'));
 ALTER TABLE "site_page_versions" ADD CONSTRAINT "site_page_versions_status_consistent" CHECK (
   CASE "status"
     WHEN 'DRAFT' THEN "decided_by" IS NULL AND "decided_at" IS NULL AND "submitted_at" IS NULL AND "live_from" IS NULL AND "retired_at" IS NULL
@@ -117,13 +117,21 @@ BEGIN
   END IF;
   IF OLD."status" IN ('PENDING', 'APPROVED', 'LIVE', 'RETIRED') AND (
        NEW."page_id" IS DISTINCT FROM OLD."page_id" OR NEW."number" IS DISTINCT FROM OLD."number"
-    OR NEW."meta_title" IS DISTINCT FROM OLD."meta_title" OR NEW."meta_description" IS DISTINCT FROM OLD."meta_description"
+    OR NEW."title" IS DISTINCT FROM OLD."title" OR NEW."meta_title" IS DISTINCT FROM OLD."meta_title" OR NEW."meta_description" IS DISTINCT FROM OLD."meta_description"
     OR NEW."blocks" IS DISTINCT FROM OLD."blocks") THEN
     RAISE EXCEPTION 'a submitted site version keeps its words';
   END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER "site_version_transition" BEFORE UPDATE ON "site_page_versions" FOR EACH ROW EXECUTE FUNCTION "site_version_transition"();
+
+-- Only a DRAFT or REJECTED version may be deleted: a submitted, approved, live or retired one is the record.
+CREATE FUNCTION "site_version_deletable"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF OLD."status" NOT IN ('DRAFT', 'REJECTED') THEN RAISE EXCEPTION 'a % site version is never deleted', OLD."status"; END IF;
+  RETURN OLD;
+END $$;
+CREATE TRIGGER "site_version_deletable" BEFORE DELETE ON "site_page_versions" FOR EACH ROW EXECUTE FUNCTION "site_version_deletable"();
 
 -- The database's own hold on "a page carries only claims the registry approved": a version enters PENDING,
 -- APPROVED or LIVE only if every claim it cites is APPROVED and valid on that WIB day, and LIVE also only if
@@ -133,6 +141,16 @@ CREATE FUNCTION "site_cites_valid"() RETURNS trigger LANGUAGE plpgsql SET search
 DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); bad integer;
 BEGIN
   IF NEW."status" NOT IN ('PENDING', 'APPROVED', 'LIVE') OR NEW."status" IS NOT DISTINCT FROM OLD."status" THEN RETURN NEW; END IF;
+  -- Every CLAIM and FIGURE block must have its citation row (a FIGURE through the claim holding its key), or the
+  -- checks below would pass over a claim the page shows.
+  IF NEW."status" IN ('PENDING', 'LIVE') THEN
+    SELECT count(*) INTO bad FROM (
+      SELECT (jsonb_path_query(NEW."blocks", '$[*] ? (@.type == "CLAIM").claimId') #>> '{}') AS ref, 'C' AS kind
+      UNION ALL SELECT (jsonb_path_query(NEW."blocks", '$[*] ? (@.type == "FIGURE").figureKey') #>> '{}'), 'F') r
+      WHERE NOT EXISTS (SELECT 1 FROM "site_version_claims" vc JOIN "claims" c ON c."id" = vc."claim_id"
+        WHERE vc."version_id" = NEW."id" AND ((r.kind = 'C' AND c."id"::text = r.ref) OR (r.kind = 'F' AND c."figure_key" = r.ref)));
+    IF bad > 0 THEN RAISE EXCEPTION 'a site version shows a claim or figure it does not cite'; END IF;
+  END IF;
   SELECT count(*) INTO bad FROM "site_version_claims" vc JOIN "claims" c ON c."id" = vc."claim_id"
     WHERE vc."version_id" = NEW."id" AND (c."status" <> 'APPROVED' OR c."valid_from" > today OR (c."valid_to" IS NOT NULL AND c."valid_to" < today));
   IF bad > 0 THEN RAISE EXCEPTION 'a site version cites a claim that is not approved and valid today'; END IF;
@@ -158,35 +176,32 @@ END $$;
 CREATE TRIGGER "site_version_claims_editable" BEFORE INSERT OR DELETE ON "site_version_claims" FOR EACH ROW EXECUTE FUNCTION "site_version_claims_editable"();
 
 -- The six fixed pages, each with a first DRAFT version of skeleton copy. Every number comes only through a
--- CLAIM or FIGURE block (Marketing fills those in the CMS): the skeleton holds no digit. The author is a fixed
+-- CLAIM or FIGURE block: the skeleton holds no digit. The two FIGURE keys on "peluang" are placeholders: the
+-- approval step of the CMS (PR-S2) must resolve every key to a real approved claim before the page can go live. The author is a fixed
 -- system id, so a person can approve it.
-INSERT INTO "site_pages" ("id", "slug", "title") VALUES
-  (gen_random_uuid(), 'beranda', 'Kemitraan depot air minum isi ulang, dijalankan dengan sistem.'),
-  (gen_random_uuid(), 'tentang', 'Tentang Indowater'),
-  (gen_random_uuid(), 'peluang', 'Peluang dan paket kemitraan'),
-  (gen_random_uuid(), 'faq', 'Pertanyaan yang sering diajukan'),
-  (gen_random_uuid(), 'konsultasi', 'Konsultasi kemitraan'),
-  (gen_random_uuid(), 'kelola', 'Tentang Kelola');
+INSERT INTO "site_pages" ("id", "slug") VALUES
+  (gen_random_uuid(), 'beranda'), (gen_random_uuid(), 'tentang'), (gen_random_uuid(), 'peluang'),
+  (gen_random_uuid(), 'faq'), (gen_random_uuid(), 'konsultasi'), (gen_random_uuid(), 'kelola');
 
-INSERT INTO "site_page_versions" ("id", "page_id", "number", "meta_title", "meta_description", "blocks", "created_by")
-SELECT gen_random_uuid(), p."id", 1, v."meta_title", v."meta_description", v."blocks"::jsonb, '00000000-0000-4000-8000-000000000015'
+INSERT INTO "site_page_versions" ("id", "page_id", "number", "title", "meta_title", "meta_description", "blocks", "created_by")
+SELECT gen_random_uuid(), p."id", 1, v."title", v."meta_title", v."meta_description", v."blocks"::jsonb, '00000000-0000-4000-8000-000000000015'
 FROM "site_pages" p JOIN (VALUES
-  ('beranda', 'Hydromart: kemitraan depot air minum isi ulang',
+  ('beranda', 'Kemitraan depot air minum isi ulang, dijalankan dengan sistem.', 'Hydromart: kemitraan depot air minum isi ulang',
    'Hydromart membantu calon mitra membuka dan menjalankan depot air minum isi ulang dengan pedoman, aplikasi, dan pendampingan dari Indowater.',
    '[{"type":"PARAGRAPH","text":"Hydromart membantu calon mitra membuka dan menjalankan depot dengan pedoman, aplikasi, dan pendampingan dari Indowater."},{"type":"CTA","kind":"PELUANG"},{"type":"CTA","kind":"KONSULTASI"},{"type":"HEADING","level":2,"text":"Bagaimana prosesnya"},{"type":"STEPS","items":["Konsultasi","Penjelasan prospektus","Kunjungan lokasi","Keputusan Anda"]}]'),
-  ('tentang', 'Tentang Indowater | Hydromart',
+  ('tentang', 'Tentang Indowater', 'Tentang Indowater | Hydromart',
    'Indowater adalah perusahaan di balik merek Hydromart. Kenali perusahaan dan cara menghubungi tim kemitraan.',
-   '[{"type":"PARAGRAPH","text":"Indowater adalah perusahaan di balik merek Hydromart. Tim Marketing melengkapi halaman ini dengan fakta dari dokumen dan pengukuran yang sudah disetujui."},{"type":"PARAGRAPH","text":"Untuk pertanyaan tentang kemitraan, hubungi tim kami lewat halaman konsultasi."},{"type":"CTA","kind":"KONSULTASI"}]'),
-  ('peluang', 'Peluang dan paket kemitraan Hydromart',
+   '[{"type":"PARAGRAPH","text":"Indowater adalah perusahaan di balik merek Hydromart."},{"type":"PARAGRAPH","text":"Untuk pertanyaan tentang kemitraan, hubungi tim kami lewat halaman konsultasi."},{"type":"CTA","kind":"KONSULTASI"}]'),
+  ('peluang', 'Peluang dan paket kemitraan', 'Peluang dan paket kemitraan Hydromart',
    'Paket kemitraan depot Hydromart untuk calon mitra, dengan angka yang mengikuti prospektus yang berlaku.',
-   '[{"type":"PARAGRAPH","text":"Berikut paket kemitraan Hydromart untuk calon mitra. Setiap angka di halaman ini diambil dari prospektus yang berlaku."},{"type":"HEADING","level":2,"text":"Paket kemitraan"},{"type":"FIGURE","figureKey":"paket.owner.modal"},{"type":"FIGURE","figureKey":"paket.owner.bep"},{"type":"CTA","kind":"KONSULTASI"}]'),
-  ('faq', 'Pertanyaan umum calon mitra | Hydromart',
+   '[{"type":"PARAGRAPH","text":"Berikut paket kemitraan Hydromart untuk calon mitra. Setiap angka mengikuti prospektus yang berlaku."},{"type":"HEADING","level":2,"text":"Paket kemitraan"},{"type":"FIGURE","figureKey":"paket.owner.modal"},{"type":"FIGURE","figureKey":"paket.owner.bep"},{"type":"CTA","kind":"KONSULTASI"}]'),
+  ('faq', 'Pertanyaan yang sering diajukan', 'Pertanyaan umum calon mitra | Hydromart',
    'Jawaban atas pertanyaan yang sering diajukan calon mitra tentang kemitraan depot Hydromart.',
    '[{"type":"FAQ","items":[{"q":"Bagaimana cara memulai?","a":"Isi formulir konsultasi. Tim kami akan menghubungi Anda untuk menjelaskan prospektus dan langkah berikutnya."},{"q":"Apakah hasil tiap depot sama?","a":"Tidak. Hasil tiap depot berbeda, bergantung pada lokasi dan cara depot dikelola."},{"q":"Apakah ada pendampingan?","a":"Ya. Indowater mendampingi calon mitra sejak konsultasi sampai depot berjalan."}]},{"type":"CTA","kind":"KONSULTASI"}]'),
-  ('konsultasi', 'Konsultasi kemitraan | Hydromart',
+  ('konsultasi', 'Konsultasi kemitraan', 'Konsultasi kemitraan | Hydromart',
    'Konsultasi gratis untuk calon mitra depot air minum isi ulang Hydromart.',
    '[{"type":"HEADING","level":2,"text":"Formulir belum dibuka."},{"type":"PARAGRAPH","text":"Pendaftaran calon mitra Hydromart belum dibuka. Silakan kembali lagi nanti."},{"type":"CTA","kind":"WA"}]'),
-  ('kelola', 'Tentang Kelola | Hydromart',
+  ('kelola', 'Tentang Kelola', 'Tentang Kelola | Hydromart',
    'Kenali PT Hydromart Kelola Profesional: peran Kelola dalam Hydromart dan kontak untuk kemitraan dan rekrutmen.',
-   '[{"type":"PARAGRAPH","text":"Halaman ini memperkenalkan PT Hydromart Kelola Profesional, disebut Kelola: siapa Kelola, perannya dalam Hydromart, dan kontak untuk kemitraan dan rekrutmen. Tim Marketing mengisi teks lengkapnya."},{"type":"CTA","kind":"KONSULTASI"}]')
-) AS v("slug", "meta_title", "meta_description", "blocks") ON v."slug" = p."slug";
+   '[{"type":"PARAGRAPH","text":"PT Hydromart Kelola Profesional, disebut Kelola, adalah bagian dari Hydromart. Hubungi kami untuk kemitraan dan rekrutmen."},{"type":"CTA","kind":"KONSULTASI"}]')
+) AS v("slug", "title", "meta_title", "meta_description", "blocks") ON v."slug" = p."slug";

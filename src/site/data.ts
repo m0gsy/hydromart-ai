@@ -26,7 +26,7 @@ export async function loadPage(mode: Exclude<SiteMode, 'off'>, slug: string): Pr
     mode === 'live'
       ? await prisma.$queryRaw<PageRow[]>`SELECT slug, title, meta_title, meta_description, blocks FROM site_live_pages WHERE slug = ${slug}`
       : await prisma.$queryRaw<PageRow[]>`
-          SELECT p.slug, p.title, v.meta_title, v.meta_description, v.blocks
+          SELECT p.slug, v.title, v.meta_title, v.meta_description, v.blocks
           FROM site_pages p JOIN site_page_versions v ON v.page_id = p.id
           WHERE p.slug = ${slug} AND v.status <> 'RETIRED' ORDER BY v.number DESC LIMIT 1`;
   const row = rows[0];
@@ -35,9 +35,17 @@ export async function loadPage(mode: Exclude<SiteMode, 'off'>, slug: string): Pr
 }
 
 /** The registry claims a page cites, by id or figure key, with their legal state today. */
-export async function loadClaims(ids: string[], figureKeys: string[]): Promise<SiteClaim[]> {
+export async function loadClaims(mode: Exclude<SiteMode, 'off'>, ids: string[], figureKeys: string[]): Promise<SiteClaim[]> {
   if (ids.length === 0 && figureKeys.length === 0) return [];
-  const rows = await prisma.$queryRaw<ClaimRow[]>`
+  // Live reads the view (only what a LIVE version cites); the preview shows drafts, so it reads the claims themselves.
+  const rows =
+    mode === 'preview'
+      ? await prisma.$queryRaw<ClaimRow[]>`
+    SELECT c.id::text AS id, c.text, c.category::text AS category, c.figure_key, c.valid_from, c.valid_to,
+           claim_legal_state(c.id, to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD')) AS legal_state, pv.label AS prospectus_label, pv.issued_on AS prospectus_issued_on
+    FROM claims c LEFT JOIN prospectus_versions pv ON pv.id = c.prospectus_version_id
+    WHERE c.status = 'APPROVED' AND (c.id::text = ANY(${ids}::text[]) OR c.figure_key = ANY(${figureKeys}::text[]))`
+      : await prisma.$queryRaw<ClaimRow[]>`
     SELECT id::text AS id, text, category, figure_key, valid_from, valid_to, legal_state, prospectus_label, prospectus_issued_on
     FROM site_live_claims WHERE id::text = ANY(${ids}::text[]) OR figure_key = ANY(${figureKeys}::text[])`;
   return rows.map((r) => ({

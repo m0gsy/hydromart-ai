@@ -35,7 +35,7 @@ describeDb('AI-15: the public site on real Postgres', () => {
   });
 
   const version = (over: Record<string, unknown> = {}) =>
-    app.sitePageVersion.create({ data: { pageId, number: ++n, metaTitle: 'Judul', metaDescription: 'Deskripsi.', blocks: BLOCKS, createdBy: WRITER, ...over } as never });
+    app.sitePageVersion.create({ data: { pageId, number: ++n, title: 'Judul', metaTitle: 'Judul', metaDescription: 'Deskripsi.', blocks: BLOCKS, createdBy: WRITER, ...over } as never });
   const setStatus = (id: string, data: Record<string, unknown>) => app.sitePageVersion.update({ where: { id }, data: data as never });
   const submit = (id: string, by = EDITOR) => setStatus(id, { status: 'PENDING', submittedAt: new Date(), submittedBy: by });
   const approve = (id: string, by = BOSS) => setStatus(id, { status: 'APPROVED', decidedBy: by, decidedAt: new Date() });
@@ -56,8 +56,8 @@ describeDb('AI-15: the public site on real Postgres', () => {
     const pages = await app.sitePage.findMany({ include: { versions: true }, orderBy: { slug: 'asc' } });
     expect(pages.map((p) => p.slug)).toEqual(['beranda', 'faq', 'kelola', 'konsultasi', 'peluang', 'tentang']);
     for (const p of pages) expect(p.versions.map((v) => [v.number, v.status]), p.slug).toEqual([[1, 'DRAFT']]);
-    await expect(app.sitePage.create({ data: { slug: 'Beranda', title: 'x' } })).rejects.toThrow(); // slug shape
-    await expect(app.sitePage.create({ data: { slug: 'beranda', title: 'x' } })).rejects.toThrow(); // unique
+    await expect(app.sitePage.create({ data: { slug: 'Beranda' } })).rejects.toThrow(); // slug shape
+    await expect(app.sitePage.create({ data: { slug: 'beranda' } })).rejects.toThrow(); // unique
   });
 
   it('refuses a version inserted in any state but DRAFT, and holds the shape of its words', async () => {
@@ -72,6 +72,7 @@ describeDb('AI-15: the public site on real Postgres', () => {
     for (const text of ['Pasti untung sejak bulan pertama.', 'Dijamin balik modal.', 'Ini testimoni pelanggan.', 'Pasti' + String.fromCharCode(160, 160) + 'untung ya.', 'Cari ' + ['inves', 'tor'].join('') + ' baru.']) {
       await expect(version({ blocks: [{ type: 'PARAGRAPH', text }] }), text).rejects.toThrow();
       await expect(version({ metaDescription: text }), text).rejects.toThrow();
+      await expect(version({ title: text.slice(0, 100) }), text).rejects.toThrow();
     }
     await version({ blocks: [{ type: 'PARAGRAPH', text: 'Calon mitra bertanya.' }] });
   });
@@ -112,8 +113,38 @@ describeDb('AI-15: the public site on real Postgres', () => {
     await submit(v.id);
     await expect(setStatus(v.id, { blocks: [{ type: 'PARAGRAPH', text: 'Lain.' }] })).rejects.toThrow();
     await expect(setStatus(v.id, { metaTitle: 'Lain' })).rejects.toThrow();
+    await expect(setStatus(v.id, { title: 'Judul lain' })).rejects.toThrow();
     await expect(cite(v.id, (await claim()).id)).rejects.toThrow();
     await expect(app.siteVersionClaim.delete({ where: { versionId_claimId: { versionId: v.id, claimId: c.id } } })).rejects.toThrow();
+  });
+
+  it('lets a version enter PENDING or LIVE only when every CLAIM and FIGURE block has its citation row', async () => {
+    const c = await claim();
+    const fig = await claim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
+    const blocks = [{ type: 'CLAIM', claimId: c.id }, { type: 'FIGURE', figureKey: 'paket.owner.modal' }];
+    const none = await version({ blocks });
+    await expect(submit(none.id)).rejects.toThrow(/does not cite/);
+    await cite(none.id, c.id);
+    await expect(submit(none.id)).rejects.toThrow(/does not cite/); // the figure is still missing
+    await cite(none.id, fig.id);
+    await submit(none.id); // with both rows it is allowed
+    // A block that names a claim other than the cited one is refused too.
+    const other = await version({ blocks: [{ type: 'CLAIM', claimId: (await claim()).id }] });
+    await cite(other.id, c.id);
+    await expect(submit(other.id)).rejects.toThrow(/does not cite/);
+  });
+
+  it('deletes only a DRAFT or REJECTED version', async () => {
+    const draft = await version();
+    await app.sitePageVersion.delete({ where: { id: draft.id } });
+    const pending = await version();
+    await submit(pending.id);
+    await expect(app.sitePageVersion.delete({ where: { id: pending.id } })).rejects.toThrow(/never deleted/);
+    await approve(pending.id);
+    await expect(app.sitePageVersion.delete({ where: { id: pending.id } })).rejects.toThrow(/never deleted/);
+    await publish(pending.id);
+    await expect(app.sitePageVersion.delete({ where: { id: pending.id } })).rejects.toThrow(/never deleted/);
+    await expect(app.$executeRawUnsafe(`DELETE FROM site_page_versions WHERE id = '${pending.id}'`)).rejects.toThrow(/never deleted/);
   });
 
   it('lets a version go PENDING only with claims that are approved and valid today', async () => {
@@ -165,19 +196,26 @@ describeDb('AI-15: the public site on real Postgres', () => {
     await setStatus(v.id, back);
   });
 
-  it('shows the site only the LIVE version and the approved claims of today, with no person id', async () => {
-    const live = await approved();
+  it('shows the site only the LIVE version and the claims a LIVE version cites, today, not turned down by a review, with no person id', async () => {
+    const ok = await claim();
+    const reviewed = await claim({ text: 'Klaim yang ditinjau.' });
+    const live = await approved([ok.id, reviewed.id]);
     await publish(live.id);
     await version({ blocks: [{ type: 'PARAGRAPH', text: 'Draf.' }] });
-    const pages = await app.$queryRaw<{ slug: string; blocks: unknown }[]>`SELECT slug, blocks FROM site_live_pages`;
-    expect(pages).toEqual([{ slug: 'beranda', blocks: BLOCKS }]);
+    const pages = await app.$queryRaw<{ slug: string; title: string; blocks: unknown }[]>`SELECT slug, title, blocks FROM site_live_pages`;
+    expect(pages).toEqual([{ slug: 'beranda', title: 'Judul', blocks: BLOCKS }]);
 
-    const ok = await claim();
     await app.claim.create({ data: { id: randomUUID(), text: 'Draf klaim.', category: 'PRODUK', sourceKind: 'DOKUMEN', sourceRef: 'SOP', validFrom: '2026-01-01', createdBy: WRITER } });
-    const gone = await claim({ text: 'Klaim lama.' });
-    await db.superuser.$executeRawUnsafe(`UPDATE claims SET valid_to = '2026-01-02' WHERE id = '${gone.id}'`);
-    const rows = await app.$queryRaw<{ id: string; legal_state: string }[]>`SELECT id::text AS id, legal_state FROM site_live_claims`;
-    expect(rows).toEqual([{ id: ok.id, legal_state: 'NONE' }]);
+    await claim({ text: 'Disetujui tetapi tidak dikutip.' });
+    const rows = async () => (await app.$queryRaw<{ id: string; legal_state: string }[]>`SELECT id::text AS id, legal_state FROM site_live_claims ORDER BY text`).map((r) => r.id).sort();
+    expect(await rows()).toEqual([ok.id, reviewed.id].sort());
+    // A review that does not clear it takes it off the site; no review at all leaves it.
+    const review = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: 'Opini 14/2026', reviewedOn: '2026-12-03', scopeNote: 'Ulang', recordedBy: BOSS } });
+    await app.legalReviewItem.create({ data: { reviewId: review.id, claimId: reviewed.id, outcome: 'CLEARED_WITH_CHANGES' } });
+    expect(await rows()).toEqual([ok.id]);
+    // Ended claims go too.
+    await db.superuser.$executeRawUnsafe(`UPDATE claims SET valid_to = '2026-01-02' WHERE id = '${ok.id}'`);
+    expect(await rows()).toEqual([]);
 
     for (const view of ['site_live_pages', 'site_live_claims']) {
       const cols = await app.$queryRaw<{ column_name: string }[]>`SELECT column_name FROM information_schema.columns WHERE table_name = ${view}`;

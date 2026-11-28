@@ -91,6 +91,9 @@ describe('live', () => {
     const again = await home(req('/situs', { 'If-None-Match': etag }));
     expect(again.status).toBe(304);
     expect(await again.text()).toBe('');
+    expect((await home(req('/situs', { 'If-None-Match': `W/${etag}` }))).status).toBe(304);
+    expect((await home(req('/situs', { 'If-None-Match': `"x", ${etag}` }))).status).toBe(304);
+    expect((await home(req('/situs', { 'If-None-Match': '*' }))).status).toBe(304);
     expect(await (await home(req('/situs', { 'If-None-Match': '"other"' }))).text()).toContain('Isi halaman.');
   });
 

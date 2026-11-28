@@ -8,7 +8,7 @@ import { PAGES } from './pages';
 // The six pages the migration seeds, read from the SQL itself: the skeleton must be valid blocks, hold no digit
 // and no forbidden wording (every number reaches a page through a CLAIM or FIGURE block).
 const SQL = readFileSync(join(process.cwd(), 'prisma/migrations/20261129120000_ai15b_site/migration.sql'), 'utf8');
-const rows = [...SQL.matchAll(/\('(\w+)', '([^']+)',\n\s+'([^']+)',\n\s+'(\[.*\])'\)/g)].map((m) => ({ slug: m[1]!, metaTitle: m[2]!, metaDescription: m[3]!, blocks: JSON.parse(m[4]!) as unknown }));
+const rows = [...SQL.matchAll(/\('(\w+)', '([^']+)', '([^']+)',\n\s+'([^']+)',\n\s+'(\[.*\])'\)/g)].map((m) => ({ slug: m[1]!, title: m[2]!, metaTitle: m[3]!, metaDescription: m[4]!, blocks: JSON.parse(m[5]!) as unknown }));
 
 describe('the seeded pages', () => {
   it('are the six fixed pages, each with valid blocks', () => {
@@ -20,11 +20,9 @@ describe('the seeded pages', () => {
   });
 
   it('hold no number and no forbidden wording in any typed word, title or meta', () => {
-    const titles = [...SQL.matchAll(/gen_random_uuid\(\), '(\w+)', '([^']+)'\)/g)].map((m) => m[2]!);
-    expect(titles).toHaveLength(6);
     for (const r of rows) {
       const parsed = parseBlocks(r.blocks);
-      const words = [...(parsed.ok ? typedTexts(parsed.blocks) : []), r.metaTitle, r.metaDescription, ...titles];
+      const words = [...(parsed.ok ? typedTexts(parsed.blocks) : []), r.title, r.metaTitle, r.metaDescription];
       expect(words.filter((w) => /\p{N}/u.test(w)), r.slug).toEqual([]);
       expect(wordsProblem(words, []), r.slug).toBeNull();
       expect(r.metaTitle.length).toBeLessThanOrEqual(60);
