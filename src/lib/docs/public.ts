@@ -56,7 +56,7 @@ export async function openQuote(db: PrismaClient, token: unknown, at: Date, coun
     const live = await liveClaims(tx, { day: wibDate(at), legal: 'CLEARED', ids: q.claimIds });
     if (live.length < new Set(q.claimIds).size) {
       await tx.quote.update({ where: { id: q.id }, data: { status: 'WITHDRAWN', withdrawnAt: at, withdrawReason: 'CLAIM_WITHDRAWN' } });
-      await history(tx, q, 'QUOTE', null, { from: q.status, to: 'WITHDRAWN', note: `${q.id.slice(0, SHORT)} CLAIM_WITHDRAWN` }, at);
+      await history(tx, { id: q.prospectId, legalEntityId: q.legalEntityId }, 'QUOTE', null, { from: q.status, to: 'WITHDRAWN', note: `${q.id.slice(0, SHORT)} CLAIM_WITHDRAWN` }, at);
       return { kind: 'WITHDRAWN', justNow: true };
     }
     if (!count) return { kind: 'OK', quote: q };
@@ -85,7 +85,7 @@ export async function acceptQuote(db: PrismaClient, token: unknown, nameRaw: unk
       return lock ? 'LOCKED' : 'WRONG';
     }
     await tx.quote.update({ where: { id: q.id }, data: { status: 'ACCEPTED', acceptedAt: at, acceptedName: name } });
-    await history(tx, q, 'QUOTE', null, { from: 'SENT', to: 'ACCEPTED', note: `${q.id.slice(0, SHORT)} ${q.snapshotSha256.slice(0, 12)}` }, at);
+    await history(tx, { id: q.prospectId, legalEntityId: q.legalEntityId }, 'QUOTE', null, { from: 'SENT', to: 'ACCEPTED', note: `${q.id.slice(0, SHORT)} ${q.snapshotSha256.slice(0, 12)}` }, at);
     return 'OK';
   });
   return r ?? 'GONE';

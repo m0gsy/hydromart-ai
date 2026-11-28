@@ -78,7 +78,7 @@ describe('acceptQuote', () => {
     const f = fake(quote());
     expect(await acceptQuote(f.db, token(), '  Budi   Santoso ', '7890', AT, ENV)).toBe('OK');
     expect(f.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'ACCEPTED', acceptedAt: AT, acceptedName: 'Budi Santoso' } }));
-    expect(f.create).toHaveBeenCalledTimes(1);
+    expect(f.create).toHaveBeenCalledWith({ data: expect.objectContaining({ prospectId: '00000000-0000-4000-8000-000000000002', legalEntityId: '00000000-0000-4000-8000-000000000003' }) });
   });
   it('is idempotent once accepted', async () => {
     const f = fake(quote({ status: 'ACCEPTED', acceptedAt: AT }));
