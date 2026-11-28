@@ -1,0 +1,44 @@
+/**
+ * Every Indonesian text number 2 sends, as a constant, so the owner can read the exact words
+ * (copy.test.ts snapshots them). No emoji, no price, no promise.
+ */
+export const ROOT_MENU =
+  'Halo, ini layanan WhatsApp Hydromart. Balas dengan angka:\n1. Cek status pesanan\n2. Jam buka dan lokasi depot\n3. Bicara dengan tim CS\n4. Berhenti menerima pesan (STOP)\nKetik MENU kapan saja untuk kembali ke sini.';
+
+export const COPY = {
+  rootMenu: ROOT_MENU,
+  notUnderstood: `Maaf, aku belum paham. Balas angka 1 sampai 4, ya.\n${ROOT_MENU}`,
+  secondStrike: 'Atau ketik 3 untuk bicara dengan CS.',
+  orderHeader: 'Pesanan di nomor ini:',
+  orderTail: 'Ketik MENU untuk kembali.',
+  orderEmpty: 'Kami tidak menemukan pesanan di nomor ini. Kalau kamu memesan dengan nomor lain, balas 3 untuk bicara dengan CS.',
+  orderError: 'Status pesanan belum bisa dicek sekarang. Coba lagi beberapa menit lagi atau balas 3 untuk CS.',
+  depotAsk: 'Tulis nama kota atau kecamatanmu.',
+  depotHoursUnknown: 'Jam buka: lihat di aplikasi Hydromart',
+  handoffInHours: 'Kami hubungkan ke tim CS. Mohon tunggu, kami balas secepatnya. Kamu bisa langsung tulis pertanyaanmu di sini.',
+  handoffOutsideHours: 'Pesanmu sudah kami terima. Tim kami membalas di jam kerja.',
+  handoffAlready: 'Kamu sudah dalam antrean CS.',
+  stopped: 'Kamu tidak akan menerima pesan promo atau pemberitahuan dari Hydromart lagi. Kalau butuh bantuan, kamu tetap bisa menulis di sini.',
+  resumed: 'Oke, kamu akan menerima pemberitahuan Hydromart lagi.',
+  unsupported: 'Kami baru bisa membaca pesan teks. Ketik MENU atau pilih 3 untuk CS.',
+  tooMany: 'Terlalu banyak pesan. Balas 3 untuk bicara dengan CS.',
+  csClosed: 'Percakapan ini kami tutup. Tulis lagi kapan saja kalau butuh bantuan.',
+} as const;
+
+/** Where a depot search found nothing: the cities that exist. */
+export const depotNone = (cities: readonly string[]): string => `Belum ada depot dengan nama itu. Kota yang kami layani: ${cities.join(', ')}.`;
+
+/** Six fixed replies for CS to fill the box with. Never edited at runtime, never composed from a name or number. */
+export const CANNED = [
+  'Terima kasih sudah menghubungi Hydromart. Boleh kami tahu nomor pesananmu?',
+  'Kami cek dulu ya, mohon tunggu sebentar.',
+  'Mohon maaf atas ketidaknyamanannya. Kami bantu tindak lanjuti.',
+  'Pesananmu sedang kami proses.',
+  'Untuk perubahan jadwal atau alamat, silakan lewat aplikasi Hydromart atau kasir depot.',
+  'Ada lagi yang bisa kami bantu?',
+] as const;
+
+export const capWarning = (category: string, pct: number, used: number, cap: number): string =>
+  `WhatsApp nomor 2: ${category} sudah ${pct}% dari batas bulan ini (${used}/${cap}).`;
+export const capReached = (category: string): string =>
+  `WhatsApp nomor 2: batas ${category} bulan ini tercapai. Pengiriman berhenti; pesan masuk tetap tersimpan.`;

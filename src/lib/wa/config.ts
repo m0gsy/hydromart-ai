@@ -1,0 +1,81 @@
+/**
+ * AI-10: the settings of WhatsApp number 2 (names only in the repo; the values are set on the box).
+ * `WA2_ENABLED` blank or false is the hard off. Enabled but missing or malformed keys is "not ready":
+ * the public routes stay 404, the CS settings screen lists `missing` (names, never values), sends are skipped.
+ *
+ * WA2_ACCESS_TOKEN, WA2_APP_SECRET, WA2_APP_SECRET_NEXT (rotation, optional), WA2_VERIFY_TOKEN,
+ * WA2_PHONE_NUMBER_ID, WA2_WABA_ID, WA2_GRAPH_VERSION, WA2_GRAPH_URL (optional, https unless not production),
+ * WA2_LEGAL_ENTITY_ID, WA2_PUBLIC_E164 (copy only, optional), WA2_PEER_MAX_AGE_SECONDS (default 180).
+ */
+export type WaConfig = {
+  accessToken: string;
+  appSecrets: string[];
+  verifyToken: string;
+  phoneNumberId: string;
+  wabaId: string;
+  graphVersion: string;
+  graphUrl: string;
+  legalEntityId: string;
+  publicE164: string | null;
+  peerMaxAgeSeconds: number;
+};
+export type WaConfigResult = { ready: false; enabled: boolean; missing: string[] } | ({ ready: true } & WaConfig);
+
+type Env = Record<string, string | undefined>;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SECRET = /^[!-~]{32,200}$/;
+const TOKEN = /^[A-Za-z0-9_-]{20,1024}$/; // Meta's tokens are longer than our own secrets
+const DIGITS = /^[0-9]{5,30}$/;
+const VERSION = /^v[0-9]+\.[0-9]+$/;
+const GRAPH = 'https://graph.facebook.com';
+
+export function waConfig(env: Env = process.env): WaConfigResult {
+  const get = (name: string) => env[`WA2_${name}`]?.trim() ?? '';
+  const enabled = ['true', '1'].includes(get('ENABLED').toLowerCase());
+  if (!enabled) return { ready: false, enabled: false, missing: [] };
+
+  const missing: string[] = [];
+  const need = (name: string, ok: (v: string) => boolean): string => {
+    const v = get(name);
+    if (!ok(v)) missing.push(`WA2_${name}`);
+    return v;
+  };
+  const accessToken = need('ACCESS_TOKEN', (v) => TOKEN.test(v));
+  const appSecret = need('APP_SECRET', (v) => SECRET.test(v));
+  const verifyToken = need('VERIFY_TOKEN', (v) => SECRET.test(v));
+  const phoneNumberId = need('PHONE_NUMBER_ID', (v) => DIGITS.test(v));
+  const wabaId = need('WABA_ID', (v) => DIGITS.test(v));
+  const graphVersion = need('GRAPH_VERSION', (v) => VERSION.test(v));
+  const legalEntityId = need('LEGAL_ENTITY_ID', (v) => UUID.test(v));
+  const next = get('APP_SECRET_NEXT');
+  if (next !== '' && !SECRET.test(next)) missing.push('WA2_APP_SECRET_NEXT');
+
+  let graphUrl = GRAPH;
+  const url = get('GRAPH_URL');
+  if (url !== '') {
+    let origin: URL | null = null;
+    try {
+      origin = new URL(url);
+    } catch {
+      // not a URL: reported below
+    }
+    if (origin && (origin.protocol === 'https:' || (origin.protocol === 'http:' && env.NODE_ENV !== 'production'))) graphUrl = origin.origin;
+    else missing.push('WA2_GRAPH_URL');
+  }
+
+  if (missing.length > 0) return { ready: false, enabled: true, missing };
+  const age = Number(get('PEER_MAX_AGE_SECONDS'));
+  return {
+    ready: true,
+    accessToken,
+    appSecrets: next === '' ? [appSecret] : [appSecret, next],
+    verifyToken,
+    phoneNumberId,
+    wabaId,
+    graphVersion,
+    graphUrl,
+    legalEntityId: legalEntityId.toLowerCase(),
+    publicE164: get('PUBLIC_E164') || null,
+    peerMaxAgeSeconds: Number.isInteger(age) && age > 0 ? age : 180,
+  };
+}
