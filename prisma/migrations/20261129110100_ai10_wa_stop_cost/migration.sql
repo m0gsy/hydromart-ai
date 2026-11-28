@@ -129,5 +129,8 @@ BEGIN
   LOOP
     EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public.%I FROM %I', 'wa_optouts', r.grantee);
     EXECUTE format('GRANT UPDATE ("pushed_at") ON public.%I TO %I', 'wa_optouts', r.grantee);
+    -- `seq` is the first sequence in this schema: the default privileges cover tables only, so
+    -- the roles that may insert ledger rows also need the sequence (nextval) or every insert fails.
+    EXECUTE format('GRANT USAGE, SELECT ON SEQUENCE public.%I TO %I', 'wa_optouts_seq_seq', r.grantee);
   END LOOP;
 END $wa$;
