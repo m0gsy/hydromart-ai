@@ -1367,6 +1367,7 @@ model WaMessage {
   body           String?
   /// Unique when set (partial unique index in the migration).
   metaMessageId  String?         @map("meta_message_id")
+  requestId      String?         @map("request_id") @db.VarChar(64)
   status         WaMessageStatus
   /// NULL for an inbound message.
   category       WaCategory?

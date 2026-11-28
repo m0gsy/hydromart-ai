@@ -120,6 +120,21 @@ check(
   'a 503 on a lead notice was retried with the same eventId and then went through',
 );
 
+// AI-11: a chat handed to CS and its overdue mark (CI writes their hd_events rows): n8n sends the kind, the eventId and the
+// conversation id and nothing else, and each is retried after the first 503.
+const CS_EVENT = process.env.CS_EVENT_ID;
+const CS_OVERDUE_EVENT = process.env.CS_OVERDUE_EVENT_ID;
+if (!CS_EVENT || !CS_OVERDUE_EVENT) throw new Error('CS_EVENT_ID or CS_OVERDUE_EVENT_ID is not set');
+const chats = await waitFor('the CS notices', (c) => [CS_EVENT, CS_OVERDUE_EVENT].every((id) => c.csNotices.some((n) => n.body.eventId === id)), 180_000);
+const handoff = chats.csNotices.find((n) => n.body.eventId === CS_EVENT);
+const late = chats.csNotices.find((n) => n.body.eventId === CS_OVERDUE_EVENT);
+check(handoff.body.kind === 'NEW' && handoff.workflow === 'hd-ai-cs-handoff', 'a handed-over chat went out as kind NEW with its workflow named');
+check(late.body.kind === 'ESCALATE' && late.workflow === 'hd-ai-cs-overdue', 'an overdue chat went out as its level, with its workflow named');
+check(
+  JSON.stringify(chats.csAttempts.filter((a) => a.eventId === CS_EVENT).map((a) => a.status)) === '[503,200]',
+  'a 503 on a CS notice was retried with the same eventId and then went through',
+);
+
 // AI-10: the WhatsApp order lookup. The AI web calls n8n's webhook in the request and uses the answer: an
 // empty list stays an empty 200, an order comes through whole, and a 503 from hydromart-digital makes the
 // workflow fail (a 5xx), never an empty list (the bot must not say "no orders" then).

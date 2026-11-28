@@ -28,7 +28,7 @@ export type WaDeps = {
   alarm?: (text: string) => Promise<unknown>;
 };
 export type Refusal = 'OFF' | 'NO_CONVERSATION' | 'CAP' | 'PAUSED' | 'WINDOW_CLOSED' | 'STOPPED' | 'PEER_STOP_UNKNOWN' | 'TEMPLATE_NOT_APPROVED' | 'INVALID';
-export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null } & (
+export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null; /** CS only: the page's own id of one send, unique per conversation (a double click inserts once). */ requestId?: string } & (
   | { kind: 'TEXT'; text: string }
   | { kind: 'INTERACTIVE'; interactive: InteractiveSpec }
   | { kind: 'TEMPLATE'; template: WaTemplateName; params?: string[] }
@@ -84,8 +84,8 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
       // An interactive message keeps its spec as JSON in `body` (fixed prompt text and ids, no personal data).
       const body = out.kind === 'TEXT' ? out.text : JSON.stringify(out.interactive);
       const rows = await tx.$queryRaw<{ id: string }[]>`
-        INSERT INTO "wa_messages" ("id", "legal_entity_id", "conversation_id", "direction", "sender", "sender_account", "kind", "body", "status", "category", "month_key")
-        SELECT gen_random_uuid(), c."legal_entity_id", c."id", 'OUT'::"WaDirection", ${out.sender}::"WaSender", ${out.senderAccount ?? null}::uuid, ${out.kind}::"WaMessageKind", ${body}, 'QUEUED'::"WaMessageStatus", 'SERVICE'::"WaCategory", ${month}
+        INSERT INTO "wa_messages" ("id", "legal_entity_id", "conversation_id", "direction", "sender", "sender_account", "kind", "body", "status", "category", "month_key", "request_id")
+        SELECT gen_random_uuid(), c."legal_entity_id", c."id", 'OUT'::"WaDirection", ${out.sender}::"WaSender", ${out.senderAccount ?? null}::uuid, ${out.kind}::"WaMessageKind", ${body}, 'QUEUED'::"WaMessageStatus", 'SERVICE'::"WaCategory", ${month}, ${out.requestId ?? null}
         FROM "wa_conversations" c
         WHERE c."id" = ${conv.id}::uuid AND c."window_until" > now()
         RETURNING "id"`;
@@ -100,7 +100,7 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
       if (blocked) return refuse(blocked);
       messageId = (
         await tx.waMessage.create({
-          data: { legalEntityId: conv.legalEntityId, conversationId: conv.id, direction: 'OUT', sender: out.sender, senderAccount: out.senderAccount ?? null, kind: 'TEMPLATE', body: `[template:${out.template}]`, status: 'QUEUED', category, monthKey: month, ...(out.params?.length ? { params: out.params } : {}) },
+          data: { legalEntityId: conv.legalEntityId, conversationId: conv.id, direction: 'OUT', sender: out.sender, senderAccount: out.senderAccount ?? null, kind: 'TEMPLATE', body: `[template:${out.template}]`, status: 'QUEUED', category, monthKey: month, requestId: out.requestId ?? null, ...(out.params?.length ? { params: out.params } : {}) },
           select: { id: true },
         })
       ).id;
