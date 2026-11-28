@@ -27,7 +27,7 @@ export const DOC_CSP = `default-src 'none'; style-src ${CSS_HASH}; img-src data:
 
 const FOOTER = 'Dokumen ini adalah penawaran, bukan perjanjian dan bukan permintaan pembayaran. Angka berasal dari prospektus {label} dan asumsi HQ yang diberi label. Tidak ada jaminan hasil usaha.';
 
-const doc = (title: string, body: string): string =>
+export const doc = (title: string, body: string): string =>
   `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,">` +
   `<title>${esc(title)}</title><meta name="robots" content="noindex,nofollow"><style>${DOC_CSS}</style></head>` +
   `<body><header class="kepala"><span class="merek">Hydromart</span></header><main>${body}</main></body></html>`;

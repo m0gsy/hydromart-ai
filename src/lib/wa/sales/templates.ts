@@ -40,4 +40,11 @@ export const WA3_TEMPLATES = {
     bodyParams: 2,
     text: 'Pengingat: ngobrol dengan Sales Hydromart {{1}} pukul {{2}} WIB. Balas BATAL jika tidak bisa hadir.',
   },
+  // AI-25b: registered here, sent by AI-25c (the reminders) and by hand from the invoice. {{1}} number, {{2}} amount, {{3}} due date, {{4}} the link.
+  sales_invoice: {
+    language: 'id',
+    category: 'UTILITY',
+    bodyParams: 4,
+    text: 'Halo, ini Hydromart. Invoice {{1}} sebesar Rp{{2}} jatuh tempo {{3}}. Buka: {{4}} . Balas STOP untuk berhenti.',
+  },
 } as const;

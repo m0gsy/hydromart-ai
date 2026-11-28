@@ -53,6 +53,7 @@ export type CrmError =
   | 'SAME_PERSON'
   | 'NO_ACTIVE_CONSENT'
   | 'PROSPECT_SIGNED'
+  | 'HAS_INVOICE'
   | 'HANDOVER_STATE'
   | 'LEGACY_UNAVAILABLE'
   | 'DRAFT_NOT_READY'
@@ -86,7 +87,7 @@ export async function lockProspect(tx: Prisma.TransactionClient, id: string) {
 }
 
 type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
-type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION' | 'QUOTE';
+type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION' | 'QUOTE' | 'INVOICE';
 
 export const history = (
   tx: Prisma.TransactionClient,
@@ -506,6 +507,8 @@ export async function requestPurge(ctx: Ctx, prospectId: string): Promise<Ok | F
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
     if (p.stage === 'WON' || p.stage === 'ONBOARDING') return fail('PROSPECT_SIGNED');
+    // An invoice is a financial record kept 10 years (AI-25b): the prospect it names stays, the database refuses the delete.
+    if ((await tx.invoice.count({ where: { prospectId: p.id } })) > 0) return fail('HAS_INVOICE');
     await tx.prospect.delete({ where: { id: p.id } });
     console.warn('crm: purge on request', JSON.stringify({ prospectId: p.id, legalEntityId: p.legalEntityId, byAccountId: ctx.actor }));
     return { ok: true };
