@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { GET as file } from '@/app/situs/skrip/[file]/route';
 
-import { csp } from './respond';
+import { aiOrigin, csp } from './respond';
 import { SCRIPT, SCRIPT_FILE } from './script';
 
 const get = (name: string) => file(new Request(`http://x.test/situs/skrip/${name}`), { params: Promise.resolve({ file: name }) });
@@ -38,5 +38,23 @@ describe('the site CSP', () => {
     expect(csp('')).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/);
     expect(csp('https://ai.hydromart-digital.com')).toContain("connect-src 'self' https://ai.hydromart-digital.com;");
     expect(csp('')).not.toContain('unsafe');
+  });
+});
+
+describe('SITE_AI_ORIGIN', () => {
+  it('reaches connect-src only as https, or http for localhost; anything else is blank and never throws', () => {
+    const ai = (v: string) => aiOrigin({ SITE_AI_ORIGIN: v });
+    expect(ai('https://ai.hydromart-digital.com/x')).toBe('https://ai.hydromart-digital.com');
+    expect(ai('http://localhost:3000')).toBe('http://localhost:3000');
+    expect(ai('http://127.0.0.1:3000')).toBe('http://127.0.0.1:3000');
+    for (const bad of ['http://ai.example', 'ftp://x', 'javascript:alert(1)', 'not a url', '', "https://a.example; script-src *"]) {
+      expect(ai(bad), bad).not.toMatch(/;|^http:\/\/ai/);
+    }
+    expect(ai('http://ai.example')).toBe('');
+    expect(aiOrigin({})).toBe('');
+  });
+
+  it('never shows server text: the script does not read message or error texts', () => {
+    expect(SCRIPT).not.toMatch(/\.message|textContent=er\[|textContent=m\|\|/);
   });
 });

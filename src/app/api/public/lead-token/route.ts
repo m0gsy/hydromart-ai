@@ -13,7 +13,7 @@ const PER_HOUR = 60;
 const limits = new Limits();
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>
-  Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } });
+  Response.json(body, { status, headers: { 'cache-control': 'no-store', vary: 'Origin', ...headers } });
 
 export async function GET(request: Request) {
   const config = leadFormConfig();

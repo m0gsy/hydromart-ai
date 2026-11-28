@@ -18,7 +18,7 @@ if(r.status==503){g('konsul-tutup').hidden=false;return}
 if(!r.ok)throw 0;
 return r.json().then(function(j){tk=j.token;f.hidden=false})
 }).catch(function(){say('Formulir belum bisa dimuat. Muat ulang halaman ini.')});
-var M={LIMIT:'Terlalu banyak percobaan. Coba lagi nanti.',TOKEN:'Muat ulang halaman ini, lalu coba lagi.',ORIGIN:'Formulir tidak bisa dikirim dari halaman ini.'};
+var M={LIMIT:'Terlalu banyak percobaan. Coba lagi nanti.',TOKEN:'Muat ulang halaman ini, lalu coba lagi.',EXPIRED:'Formulir sudah kedaluwarsa. Muat ulang halaman ini.',TOO_FAST:'Isi formulir dengan tenang, lalu kirim lagi.',BUSY:'Formulir sedang ramai. Coba lagi besok.',ORIGIN:'Formulir tidak bisa dikirim dari halaman ini.'},F={consent:'Centang persetujuan untuk melanjutkan.'};
 f.addEventListener('submit',function(e){
 e.preventDefault();
 var b={formToken:tk,consentVersion:f.dataset.v,kantor_url:f.elements.kantor_url.value,consent:f.elements.consent.checked,src:new URLSearchParams(location.search).get('src')||''},x=f.elements.kirim;
@@ -28,8 +28,8 @@ fetch(A+'/api/public/leads',{method:'POST',headers:{'content-type':'application/
 return r.json().catch(function(){return{}}).then(function(j){
 if(r.ok){f.hidden=true;say('Terima kasih. Sales Hydromart akan menghubungi Anda.');hit('FORM_SENT');return}
 var first=null,er=j.errors||{};
-N.forEach(function(n){var m=er[n]||(n=='consent'?er.consentVersion:''),p=g('e-'+n);p.textContent=m||'';p.hidden=!m;f.elements[n].setAttribute('aria-invalid',m?'true':'false');if(m&&!first)first=f.elements[n]});
-if(first){say('Periksa isian yang ditandai.');first.focus()}else say(j.message||M[j.code]||'Formulir belum terkirim. Coba lagi sebentar.')
+N.forEach(function(n){var m=er[n]||(n=='consent'?er.consentVersion:''),p=g('e-'+n);p.textContent=m?F[n]||'Periksa isian ini.':'';p.hidden=!m;f.elements[n].setAttribute('aria-invalid',m?'true':'false');if(m&&!first)first=f.elements[n]});
+if(first){say('Periksa isian yang ditandai.');first.focus()}else say(M[j.code]||'Formulir belum terkirim. Coba lagi sebentar.')
 })}).catch(function(){say('Formulir belum terkirim. Coba lagi sebentar.')}).then(function(){x.disabled=false})
 })
 })()`;

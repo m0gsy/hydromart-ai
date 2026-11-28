@@ -20,7 +20,8 @@ const HTML = 'text/html; charset=utf-8';
 export function aiOrigin(env: Record<string, string | undefined> = process.env): string {
   try {
     const u = new URL(env.SITE_AI_ORIGIN ?? '');
-    return u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : '';
+    // https only; http just for a local AI web. Anything else is blank (this origin), never an error.
+    return u.protocol === 'https:' || (u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1')) ? u.origin : '';
   } catch {
     return '';
   }
