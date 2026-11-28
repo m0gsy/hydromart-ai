@@ -1,7 +1,7 @@
 // AI-30: the words of the claim screens. A result travels in the query string as one of these codes.
 import type { ClaimProblem } from './rules';
 
-export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED' | 'STALE' | 'BAD_VERSION' | 'LABEL_TAKEN' | 'BAD_REVIEW';
+export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED' | 'STALE' | 'BAD_VERSION' | 'LABEL_TAKEN' | 'BAD_REVIEW' | 'EXPIRED' | 'VERSION_BUSY';
 export type ClaimDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'WITHDRAWN' | 'END_DAY' | 'REVIEWED' | 'REPLACED' | 'VERSION_ADDED';
 
 export const CLAIM_ERROR: Record<ClaimError, string> = {
@@ -16,6 +16,8 @@ export const CLAIM_ERROR: Record<ClaimError, string> = {
   BAD_VERSION: 'Versi prospektus: nama 1 sampai 40 karakter, hash SHA-256 64 karakter heksadesimal, hari terbit nyata (YYYY-MM-DD), catatan paling banyak 300 karakter.',
   LABEL_TAKEN: 'Nama versi prospektus itu sudah terdaftar.',
   BAD_REVIEW: 'Tinjauan hukum: nama peninjau, rujukan dokumen, hari tinjauan (bukan hari depan), lingkup, dan setidaknya satu klaim yang sudah disetujui.',
+  EXPIRED: 'Klaim ini sudah berakhir. Klaim yang berakhir hanya kembali lewat klaim pengganti yang disetujui orang lain.',
+  VERSION_BUSY: 'Versi prospektus lain baru saja didaftarkan. Muat ulang halaman, lalu coba lagi.',
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
   NO_CLAIM: 'Klaim tidak ditemukan.',
   WRONG_STATE: 'Klaim ini tidak dalam keadaan yang memungkinkan langkah itu.',
@@ -50,8 +52,16 @@ export const SOURCE_LABEL: Record<string, string> = {
   PENGUKURAN: 'Pengukuran',
   ASUMSI_HQ: 'Asumsi HQ',
 };
-export const STATUS_LABEL: Record<string, string> = { DRAFT: 'Draf', APPROVED: 'Disetujui', WITHDRAWN: 'Ditarik', END_DAY: 'Hari akhir diubah', REPLACED: 'Diganti', LEGAL: 'Tinjauan hukum' };
-export const EVENT_LABEL: Record<string, string> = { CREATED: 'Dibuat', SUBMITTED: 'Diajukan', APPROVED: 'Disetujui', WITHDRAWN: 'Ditarik' };
+export const STATUS_LABEL: Record<string, string> = { DRAFT: 'Draf', APPROVED: 'Disetujui', WITHDRAWN: 'Ditarik' };
+export const EVENT_LABEL: Record<string, string> = {
+  CREATED: 'Dibuat',
+  SUBMITTED: 'Diajukan',
+  APPROVED: 'Disetujui',
+  WITHDRAWN: 'Ditarik',
+  END_DAY: 'Hari akhir diubah',
+  REPLACED: 'Diganti',
+  LEGAL: 'Tinjauan hukum',
+};
 export const LEGAL_LABEL: Record<string, string> = {
   NONE: 'Belum ditinjau hukum',
   CLEARED: 'Lolos tinjauan hukum',

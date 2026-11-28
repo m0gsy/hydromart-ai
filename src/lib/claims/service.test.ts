@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
-import { CLAIM_DONE, CLAIM_ERROR } from './labels';
+import { CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, STATUS_LABEL } from './labels';
 import { claimProblem, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
 import { approveClaim, createClaim, recordLegalReview, registerProspectusVersion, setEndDay, submitClaim, updateClaim, withdrawClaim, type ReviewInput } from './service';
 
@@ -291,6 +291,9 @@ describe('replacing, end days, versions and legal reviews', () => {
     expect(await setEndDay(db, BOSS, direksi, ID(5), '2026-12-20', NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
     expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-12-01', NOW)).toEqual({ ok: false, error: 'BAD_DAYS' });
     expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-02-30', NOW)).toEqual({ ok: false, error: 'BAD_DAYS' });
+    rows.get(ID(4))!.validTo = '2026-12-01'; // already over: it comes back only through a replacement
+    expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-12-20', NOW)).toEqual({ ok: false, error: 'EXPIRED' });
+    rows.get(ID(4))!.validTo = null;
     expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-12-20', NOW)).toMatchObject({ ok: true, done: 'END_DAY' });
     expect(rows.get(ID(4))).toMatchObject({ validTo: '2026-12-20' });
     expect(events).toEqual([expect.objectContaining({ kind: 'END_DAY', note: 'tanpa batas -> 2026-12-20' })]);
@@ -309,6 +312,21 @@ describe('replacing, end days, versions and legal reviews', () => {
     const first = [...versions.values()][0]!;
     expect(await registerProspectusVersion(db, BOSS, direksi, { ...input, label: '2026-12', issuedOn: '2026-12-01' })).toMatchObject({ ok: true });
     expect(first.supersededOn).toBe('2026-12-01');
+  });
+
+  it('words the new events for the history table, and keeps them out of the status filter', () => {
+    for (const k of ['END_DAY', 'REPLACED', 'LEGAL']) {
+      expect(EVENT_LABEL[k]).toBeTruthy();
+      expect(STATUS_LABEL[k]).toBeUndefined();
+    }
+  });
+
+  it('answers a coded error, not a crash, when two prospectus versions are registered at once', async () => {
+    const racing = { $transaction: async () => { throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }); } } as never;
+    const input = { label: '2026-12', sha256: SHA, issuedOn: '2026-12-01', note: '' };
+    expect(await registerProspectusVersion(racing, BOSS, direksi, input)).toEqual({ ok: false, error: 'VERSION_BUSY' });
+    const broken = { $transaction: async () => { throw new Error('connection lost'); } } as never;
+    await expect(registerProspectusVersion(broken, BOSS, direksi, input)).rejects.toThrow('connection lost');
   });
 
   const review = (over: Partial<ReviewInput> = {}): ReviewInput => ({

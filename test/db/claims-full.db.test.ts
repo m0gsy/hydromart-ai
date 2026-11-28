@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
+import { setEndDay, withdrawClaim } from '@/lib/claims/service';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-15 PR-A1 on real Postgres, as the app's role: official figures (one approved claim per key per day),
@@ -82,15 +83,26 @@ describeDb('AI-15: the full claims registry on real Postgres', () => {
     await expect(app.claim.update({ where: { id: c.id }, data: { replacesId: c.id } })).rejects.toThrow(); // not itself
   });
 
-  it('refuses a new official money claim with no version, while a legacy row that has none stays', async () => {
-    const legacy = randomUUID();
-    await db.superuser.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('ALTER TABLE claims DROP CONSTRAINT claims_official_money');
-      await tx.$executeRawUnsafe(`INSERT INTO claims (id, text, category, source_kind, source_ref, status, valid_from, created_by) VALUES ('${legacy}', 'Modal lama Rp90 juta.', 'KEUANGAN', 'PROSPEKTUS', 'Prospektus lama', 'DRAFT', '2026-10-01', '${WRITER}')`);
-      await tx.$executeRawUnsafe('ALTER TABLE claims ADD CONSTRAINT claims_official_money CHECK (NOT (category = \'KEUANGAN\' AND source_kind = \'PROSPEKTUS\') OR prospectus_version_id IS NOT NULL) NOT VALID');
-    });
+  it('refuses a new official money draft with no version, while a legacy approved row that has none can still be withdrawn or given an end day', async () => {
+    const legacy = async (validTo: string | null = null) => {
+      const id = randomUUID();
+      await db.superuser.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica'); // the way an AI-30 row got there: no new-row guard
+        await tx.$executeRawUnsafe(
+          `INSERT INTO claims (id, text, category, source_kind, source_ref, status, valid_from, valid_to, created_by, approved_by, approved_at) VALUES ('${id}', 'Modal lama Rp90 juta.', 'KEUANGAN', 'PROSPEKTUS', 'Prospektus lama', 'APPROVED', '2026-10-01', ${validTo ? `'${validTo}'` : 'NULL'}, '${WRITER}', '${BOSS}', now())`,
+        );
+      });
+      return id;
+    };
     await expect(app.claim.create({ data: { id: randomUUID(), text: 'Modal baru Rp100 juta.', category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', sourceRef: 'P', validFrom: '2026-12-01', createdBy: WRITER } })).rejects.toThrow();
-    expect(await app.claim.count({ where: { id: legacy } })).toBe(1);
+    const direksi = { read: true, manage: true, stop: true, role: 'DIREKTUR' };
+    const who = { sub: randomUUID(), role: 'DIREKTUR' };
+    const toWithdraw = await legacy();
+    expect(await withdrawClaim(app, who, direksi, toWithdraw, 'Diganti')).toMatchObject({ ok: true, done: 'WITHDRAWN' });
+    const toEnd = await legacy();
+    const tomorrow = new Date(Date.now() + 86_400_000 + 7 * 3_600_000).toISOString().slice(0, 10);
+    expect(await setEndDay(app, who, direksi, toEnd, tomorrow)).toMatchObject({ ok: true, done: 'END_DAY' });
+    expect((await app.claim.findUnique({ where: { id: toEnd } }))?.validTo).toBe(tomorrow);
   });
 
   it('allows one approved claim per figure key on any day: overlap refused, adjacent ranges and other keys allowed', async () => {
@@ -176,7 +188,7 @@ describeDb('AI-15: the full claims registry on real Postgres', () => {
     expect(await state(c.id, '2026-12-05')).toBe('CLEARED');
   });
 
-  it('can be rolled back by the script in the migration header, and an old claim still works afterwards', async () => {
+  it('runs the rollback script of the migration header cleanly, in its order (itself rolled back)', async () => {
     const rollback = [
       'DROP TABLE legal_review_items, legal_reviews',
       'DROP FUNCTION claim_legal_state(uuid, text)',

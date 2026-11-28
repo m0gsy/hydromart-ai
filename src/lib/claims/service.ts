@@ -159,6 +159,7 @@ export async function setEndDay(db: PrismaClient, who: Who, access: TeamAccess, 
     const claim = await tx.claim.findUnique({ where: { id }, select: { status: true, validFrom: true, validTo: true } });
     if (!claim) return fail('NO_CLAIM');
     if (claim.status !== 'APPROVED') return fail('WRONG_STATE');
+    if (claim.validTo !== null && claim.validTo < wibDate(now)) return fail('EXPIRED');
     if (!isDay(day) || day < wibDate(now) || day < claim.validFrom) return fail('BAD_DAYS');
     await tx.claim.update({ where: { id }, data: { validTo: day } });
     await tx.claimEvent.create({ data: { claimId: id, kind: 'END_DAY', by: who.sub, note: `${claim.validTo ?? 'tanpa batas'} -> ${day}` } });
@@ -173,16 +174,22 @@ export async function registerProspectusVersion(db: PrismaClient, who: Who, acce
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
   const v = { label: input.label.trim(), sha256: input.sha256.trim().toLowerCase(), issuedOn: input.issuedOn, note: input.note.trim() };
   if (v.label.length < 1 || v.label.length > 40 || !/^[0-9a-f]{64}$/.test(v.sha256) || !isDay(v.issuedOn) || v.note.length > 300) return fail('BAD_VERSION');
-  return db.$transaction(async (tx) => {
-    if (await tx.prospectusVersion.findUnique({ where: { label: v.label }, select: { id: true } })) return fail('LABEL_TAKEN');
-    const current = await tx.prospectusVersion.findFirst({ where: { supersededOn: null }, select: { id: true, issuedOn: true } });
-    if (current) {
-      if (v.issuedOn < current.issuedOn) return fail('BAD_DAYS');
-      await tx.prospectusVersion.update({ where: { id: current.id }, data: { supersededOn: v.issuedOn } });
-    }
-    const row = await tx.prospectusVersion.create({ data: { ...v, createdBy: who.sub } });
-    return { ok: true, done: 'VERSION_ADDED', id: row.id } as const;
-  });
+  try {
+    return await db.$transaction(async (tx) => {
+      if (await tx.prospectusVersion.findUnique({ where: { label: v.label }, select: { id: true } })) return fail('LABEL_TAKEN');
+      const current = await tx.prospectusVersion.findFirst({ where: { supersededOn: null }, select: { id: true, issuedOn: true } });
+      if (current) {
+        if (v.issuedOn < current.issuedOn) return fail('BAD_DAYS');
+        await tx.prospectusVersion.update({ where: { id: current.id }, data: { supersededOn: v.issuedOn } });
+      }
+      const row = await tx.prospectusVersion.create({ data: { ...v, createdBy: who.sub } });
+      return { ok: true, done: 'VERSION_ADDED', id: row.id } as const;
+    });
+  } catch (e) {
+    // Two registrations at once: the one-current index refuses the second.
+    if ((e as { code?: string }).code === 'P2002') return fail('VERSION_BUSY');
+    throw e;
+  }
 }
 
 export type ReviewInput = {

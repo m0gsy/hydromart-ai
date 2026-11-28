@@ -59,8 +59,9 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_figure_shape" CHECK (
     AND "source_kind" IN ('PROSPEKTUS', 'ASUMSI_HQ') AND "category" IN ('KEUANGAN', 'KEMITRAAN', 'HARGA')
     AND ("source_kind" = 'ASUMSI_HQ' OR "prospectus_version_id" IS NOT NULL)));
 ALTER TABLE "claims" ADD CONSTRAINT "claims_prospectus_source" CHECK ("prospectus_version_id" IS NULL OR "source_kind" = 'PROSPEKTUS');
--- A new official money claim names its prospectus version; a legacy row that has none is left alone (NOT VALID, never VALIDATEd).
-ALTER TABLE "claims" ADD CONSTRAINT "claims_official_money" CHECK (NOT ("category" = 'KEUANGAN' AND "source_kind" = 'PROSPEKTUS') OR "prospectus_version_id" IS NOT NULL) NOT VALID;
+-- A new official money DRAFT names its prospectus version. The check binds drafts only, so a legacy approved row that has none can still be
+-- withdrawn, given an end day or replaced (a NOT VALID check is enforced on every later UPDATE of the row). NOT VALID, never VALIDATEd.
+ALTER TABLE "claims" ADD CONSTRAINT "claims_official_money" CHECK (NOT ("category" = 'KEUANGAN' AND "source_kind" = 'PROSPEKTUS') OR "prospectus_version_id" IS NOT NULL OR "status" <> 'DRAFT') NOT VALID;
 
 -- An approved claim also keeps its figure key, version and replacement link.
 CREATE OR REPLACE FUNCTION "claim_locked"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
