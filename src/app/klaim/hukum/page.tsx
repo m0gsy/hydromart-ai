@@ -44,10 +44,12 @@ export default async function HukumPage({ searchParams }: { searchParams?: Promi
         await prisma.claim.findMany({
           where: { status: 'APPROVED', OR: [{ category: { in: ['KEUANGAN', 'KEMITRAAN'] } }, { figureKey: { not: null } }] },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-          take: 200,
+          take: 1000,
           select: { id: true, text: true, legalItems: { select: { outcome: true, review: { select: { reviewedOn: true, recordedAt: true, validUntil: true } } } } },
         })
-      ).filter((c) => legalOf(c, today) !== 'CLEARED')
+      )
+        .filter((c) => legalOf(c, today) !== 'CLEARED')
+        .slice(0, 200)
     : [];
   return (
     <TimFrame section="Klaim">
@@ -127,11 +129,11 @@ export default async function HukumPage({ searchParams }: { searchParams?: Promi
               <fieldset className="flex flex-col gap-3 rounded-hm border border-rule p-3">
                 <legend className="type-label px-1 text-ink">Hasil per klaim (kosongkan yang tidak ditinjau)</legend>
                 {candidates.map((c) => (
-                  <div key={c.id} className="flex flex-col gap-2 border-b border-rule pb-3">
-                    <p>{c.text}</p>
+                  <fieldset key={c.id} className="flex flex-col gap-2 border-b border-rule pb-3">
+                    <legend className="type-label text-ink">{c.text.length > 80 ? `${c.text.slice(0, 80)}...` : c.text}</legend>
                     <Pick label="Hasil" name={`hasil-${c.id}`} options={OUTCOME_LABEL} empty="Tidak ditinjau" />
                     <Field label="Catatan (opsional)" name={`catatan-${c.id}`} maxLength={300} />
-                  </div>
+                  </fieldset>
                 ))}
               </fieldset>
               <Submit>Catat tinjauan</Submit>

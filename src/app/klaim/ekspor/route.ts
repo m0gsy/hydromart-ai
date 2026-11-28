@@ -15,8 +15,8 @@ export async function GET(req: Request): Promise<Response> {
   const p = new URL(req.url).searchParams;
   const status = p.get('status') ?? undefined;
   const day = wibDate(Date.now());
-  const rows = await exportRows(prisma, { status: status && Object.hasOwn(STATUS_LABEL, status) ? status : undefined, open: p.get('hukum') === 'belum', day });
+  const { rows, truncated } = await exportRows(prisma, { status: status && Object.hasOwn(STATUS_LABEL, status) ? status : undefined, open: p.get('hukum') === 'belum', day });
   return new Response(toCsv(rows), {
-    headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="klaim-${day}.csv"`, 'cache-control': 'no-store' },
+    headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="klaim-${day}.csv"`, 'cache-control': 'no-store', ...(truncated ? { 'x-truncated': 'true' } : {}) },
   });
 }

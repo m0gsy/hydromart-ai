@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 
 import { Note } from '@/components/data-state';
-import { exportRows } from '@/lib/claims/export';
+import { EXPORT_CAP, exportRows } from '@/lib/claims/export';
 import { prisma } from '@/lib/db';
 import { longDate, wibDate } from '@/lib/read/format';
 
@@ -16,7 +16,7 @@ export default async function HukumCetakPage() {
   const stop = gate(access);
   if (stop || access.kind !== 'ok') return <main className="px-4 py-4">{stop}</main>;
   const today = wibDate(Date.now());
-  const rows = await exportRows(prisma, { open: true, day: today });
+  const { rows, truncated } = await exportRows(prisma, { open: true, day: today });
   return (
     <main className="mx-auto max-w-4xl px-4 py-4 print:max-w-none print:px-0">
       <p className="type-caption text-label print:hidden">Tekan Ctrl+P lalu pilih Simpan sebagai PDF.</p>
@@ -24,6 +24,11 @@ export default async function HukumCetakPage() {
       <p className="mt-2">
         Klaim Hydromart yang disetujui dan belum lolos tinjauan hukum, per {longDate(today)}: {rows.length} klaim.
       </p>
+      {truncated ? (
+        <p role="status" className="mt-2 font-semibold">
+          Daftar dipotong pada {EXPORT_CAP} klaim pertama; masih ada klaim lain yang belum lolos.
+        </p>
+      ) : null}
       {rows.length === 0 ? (
         <div className="mt-4">
           <Note title="Tidak ada klaim yang menunggu tinjauan">Semua klaim yang disetujui sudah lolos.</Note>

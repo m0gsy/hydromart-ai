@@ -5,6 +5,7 @@ import { CATEGORY_LABEL, LEGAL_LABEL, SOURCE_LABEL, STATUS_LABEL } from './label
 import { legalOf } from './read';
 
 export const EXPORT_CAP = 2000;
+const BATCH = 500;
 
 /** One CSV cell: a leading = + - @ (or tab/CR) is neutralised so a spreadsheet never runs it as a formula. */
 export function csvCell(v: string | number | null): string {
@@ -18,40 +19,50 @@ export type ExportRow = {
   validFrom: string; validTo: string; status: string; legal: string; legalCode: string; usedIn: number; replacedBy: string;
 };
 
-/** Claims of one status (default approved); `open` keeps those not cleared by a legal review on `day`. */
-export async function exportRows(db: Pick<PrismaClient, 'claim'>, o: { status?: string; open: boolean; day: string }): Promise<ExportRow[]> {
-  const rows = await db.claim.findMany({
-    where: { status: (o.status ?? 'APPROVED') as never },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    take: EXPORT_CAP,
-    select: {
-      id: true, category: true, text: true, sourceKind: true, sourceRef: true, sourceSha256: true, validFrom: true, validTo: true, status: true, figureKey: true,
-      prospectusVersion: { select: { label: true } },
-      replacedBy: { where: { status: 'APPROVED' }, select: { id: true } },
-      _count: { select: { content: true } },
-      legalItems: { select: { outcome: true, review: { select: { reviewedOn: true, recordedAt: true, validUntil: true } } } },
-    },
-  });
-  return rows
-    .map((c) => ({ c, state: legalOf(c, o.day) }))
-    .filter(({ state }) => !o.open || state !== 'CLEARED')
-    .map(({ c, state }) => ({
-      id: c.id,
-      category: CATEGORY_LABEL[c.category] ?? c.category,
-      text: c.text,
-      sourceKind: SOURCE_LABEL[c.sourceKind] ?? c.sourceKind,
-      sourceRef: c.sourceRef,
-      sourceSha256: c.sourceSha256 ?? '',
-      prospectus: c.prospectusVersion?.label ?? '',
-      figureKey: c.figureKey ?? '',
-      validFrom: c.validFrom,
-      validTo: c.validTo ?? '',
-      status: STATUS_LABEL[c.status] ?? c.status,
-      legal: LEGAL_LABEL[state] ?? state,
-      legalCode: state,
-      usedIn: c._count.content,
-      replacedBy: c.replacedBy.map((r) => r.id).join(' '),
-    }));
+/**
+ * Claims of one status (default approved); `open` keeps those not cleared by a legal review on `day`. The legal state is computed,
+ * so the filter runs per batch and the cap counts kept rows; `truncated` says more existed than the cap.
+ */
+export async function exportRows(db: Pick<PrismaClient, 'claim'>, o: { status?: string; open: boolean; day: string }): Promise<{ rows: ExportRow[]; truncated: boolean }> {
+  const kept: ExportRow[] = [];
+  for (let skip = 0; kept.length <= EXPORT_CAP; skip += BATCH) {
+    const batch = await db.claim.findMany({
+      where: { status: (o.status ?? 'APPROVED') as never },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      skip,
+      take: BATCH,
+      select: {
+        id: true, category: true, text: true, sourceKind: true, sourceRef: true, sourceSha256: true, validFrom: true, validTo: true, status: true, figureKey: true,
+        prospectusVersion: { select: { label: true } },
+        replacedBy: { where: { status: 'APPROVED' }, select: { id: true } },
+        _count: { select: { content: true } },
+        legalItems: { select: { outcome: true, review: { select: { reviewedOn: true, recordedAt: true, validUntil: true } } } },
+      },
+    });
+    for (const c of batch) {
+      const state = legalOf(c, o.day);
+      if (o.open && state === 'CLEARED') continue;
+      kept.push({
+        id: c.id,
+        category: CATEGORY_LABEL[c.category] ?? c.category,
+        text: c.text,
+        sourceKind: SOURCE_LABEL[c.sourceKind] ?? c.sourceKind,
+        sourceRef: c.sourceRef,
+        sourceSha256: c.sourceSha256 ?? '',
+        prospectus: c.prospectusVersion?.label ?? '',
+        figureKey: c.figureKey ?? '',
+        validFrom: c.validFrom,
+        validTo: c.validTo ?? '',
+        status: STATUS_LABEL[c.status] ?? c.status,
+        legal: LEGAL_LABEL[state] ?? state,
+        legalCode: state,
+        usedIn: c._count.content,
+        replacedBy: c.replacedBy.map((r) => r.id).join(' '),
+      });
+    }
+    if (batch.length < BATCH) break;
+  }
+  return { rows: kept.slice(0, EXPORT_CAP), truncated: kept.length > EXPORT_CAP };
 }
 
 const HEAD = ['id', 'kategori', 'teks', 'sumber_jenis', 'sumber_ref', 'sumber_sha256', 'versi_prospektus', 'kunci_angka', 'berlaku_dari', 'berlaku_sampai', 'status', 'status_hukum', 'dipakai_di_jumlah', 'diganti_oleh'];

@@ -26,7 +26,7 @@ describe('csvCell', () => {
 
 describe('exportRows and toCsv', () => {
   it('has a BOM, the fixed header, escaped cells, and no person ids', async () => {
-    const csv = toCsv(await exportRows(db([row()]), { open: false, day: '2026-12-02' }));
+    const csv = toCsv((await exportRows(db([row()]), { open: false, day: '2026-12-02' })).rows);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv.slice(1).split('\r\n')[0]).toBe('id,kategori,teks,sumber_jenis,sumber_ref,sumber_sha256,versi_prospektus,kunci_angka,berlaku_dari,berlaku_sampai,status,status_hukum,dipakai_di_jumlah,diganti_oleh');
     expect(csv).toContain(`"'=Modal paket, ""owner"""`);
@@ -36,8 +36,8 @@ describe('exportRows and toCsv', () => {
 
   it('keeps only claims not cleared when asked for the open ones', async () => {
     const rows = [row(), row({ id: 'c9', legalItems: cleared })];
-    expect((await exportRows(db(rows), { open: true, day: '2026-12-02' })).map((r) => r.id)).toEqual(['c1']);
-    expect((await exportRows(db(rows), { open: false, day: '2026-12-02' })).map((r) => r.id)).toEqual(['c1', 'c9']);
+    expect((await exportRows(db(rows), { open: true, day: '2026-12-02' })).rows.map((r) => r.id)).toEqual(['c1']);
+    expect((await exportRows(db(rows), { open: false, day: '2026-12-02' })).rows.map((r) => r.id)).toEqual(['c1', 'c9']);
   });
 });
 
@@ -48,5 +48,18 @@ describe('expiringClaims', () => {
   it('applies 14 days to ordinary claims and 30 to legal-required ones, and counts live citations', async () => {
     const out = await expiringClaims(db([c('a', 'PRODUK', '2026-12-16'), c('b', 'PRODUK', '2026-12-17'), c('k', 'KEUANGAN', '2026-12-31'), c('z', 'KEUANGAN', '2027-01-02'), c('n', 'PRODUK', null)]), '2026-12-02');
     expect(out.map((e) => [e.id, e.left, e.cited])).toEqual([['a', 14, 2], ['k', 29, 2]]);
+  });
+});
+
+describe('the cap', () => {
+  it('counts kept rows, not read rows, and says when more existed', async () => {
+    const all = [...Array.from({ length: 2600 }, (_, i) => row({ id: `x${i}`, legalItems: i < 1000 ? cleared : NONE }))];
+    const paged = { claim: { findMany: async ({ skip, take }: { skip: number; take: number }) => all.slice(skip, skip + take) } } as never;
+    const open = await exportRows(paged, { open: true, day: '2026-12-02' });
+    expect(open.rows).toHaveLength(1600);
+    expect(open.truncated).toBe(false);
+    const every = await exportRows(paged, { open: false, day: '2026-12-02' });
+    expect(every.rows).toHaveLength(2000);
+    expect(every.truncated).toBe(true);
   });
 });
