@@ -990,15 +990,23 @@ model Claim {
   withdrawnBy    String?         @map("withdrawn_by") @db.Uuid
   withdrawnAt    DateTime?       @map("withdrawn_at") @db.Timestamptz(3)
   withdrawReason String?         @map("withdraw_reason")
+  /// AI-15: the registered prospectus version an official figure follows, the figure it is, the claim it replaces.
+  prospectusVersionId String? @map("prospectus_version_id") @db.Uuid
+  figureKey           String? @map("figure_key")
+  replacesId          String? @map("replaces_id") @db.Uuid
 
   events  ClaimEvent[]
   content ContentClaim[]
+  prospectusVersion ProspectusVersion? @relation(fields: [prospectusVersionId], references: [id])
+  replaces          Claim?             @relation("Replacement", fields: [replacesId], references: [id])
+  replacedBy        Claim[]            @relation("Replacement")
+  legalItems        LegalReviewItem[]
 
   @@index([status, category])
   @@map("claims")
 }
 
-/// Append only (a trigger holds it): CREATED, SUBMITTED, APPROVED, WITHDRAWN.
+/// Append only (a trigger holds it): CREATED, SUBMITTED, APPROVED, WITHDRAWN, END_DAY, REPLACED, LEGAL.
 model ClaimEvent {
   id      String   @id @default(uuid()) @db.Uuid
   claimId String   @map("claim_id") @db.Uuid
@@ -1011,6 +1019,64 @@ model ClaimEvent {
 
   @@index([claimId, at])
   @@map("claim_events")
+}
+
+/// AI-15: a registered prospectus version (label + sha256 of the PDF); at most one is current. Brand data.
+model ProspectusVersion {
+  id           String   @id @default(uuid()) @db.Uuid
+  label        String   @unique
+  sha256       String   @db.Char(64)
+  issuedOn     String   @map("issued_on") @db.Char(10)
+  supersededOn String?  @map("superseded_on") @db.Char(10)
+  note         String   @default("")
+  createdBy    String   @map("created_by") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  claims     Claim[]
+  legalItems LegalReviewItem[]
+
+  @@map("prospectus_versions")
+}
+
+enum LegalOutcome {
+  CLEARED
+  CLEARED_WITH_CHANGES
+  NOT_CLEARED
+}
+
+/// AI-15: an outside legal opinion recorded by a manager. Append only (a trigger holds it); a correction is a new row.
+model LegalReview {
+  id           String   @id @default(uuid()) @db.Uuid
+  reviewerName String   @map("reviewer_name")
+  reviewerOrg  String   @default("") @map("reviewer_org")
+  docRef       String   @map("doc_ref")
+  docSha256    String?  @map("doc_sha256") @db.Char(64)
+  reviewedOn   String   @map("reviewed_on") @db.Char(10)
+  validUntil   String?  @map("valid_until") @db.Char(10)
+  scopeNote    String   @map("scope_note")
+  recordedBy   String   @map("recorded_by") @db.Uuid
+  recordedAt   DateTime @default(now()) @map("recorded_at") @db.Timestamptz(3)
+
+  items LegalReviewItem[]
+
+  @@map("legal_reviews")
+}
+
+model LegalReviewItem {
+  id                  String       @id @default(uuid()) @db.Uuid
+  reviewId            String       @map("review_id") @db.Uuid
+  claimId             String?      @map("claim_id") @db.Uuid
+  prospectusVersionId String?      @map("prospectus_version_id") @db.Uuid
+  outcome             LegalOutcome
+  note                String       @default("")
+
+  review          LegalReview        @relation(fields: [reviewId], references: [id])
+  claim           Claim?             @relation(fields: [claimId], references: [id])
+  prospectusVersion ProspectusVersion? @relation(fields: [prospectusVersionId], references: [id])
+
+  @@unique([reviewId, claimId])
+  @@index([claimId])
+  @@map("legal_review_items")
 }
 
 /// AI-30: one post of the content calendar. Posting is a human act; TAYANG only records it.
