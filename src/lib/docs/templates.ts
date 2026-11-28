@@ -52,7 +52,7 @@ export async function startTemplate(db: PrismaClient, who: Who, access: TeamAcce
       const number = nextNumber(all.map((t) => t.number));
       const from = all[0];
       const row = await tx.quoteTemplate.create({
-        data: { kind, number, title: from?.title ?? `${KIND_TEXT[kind]}, templat ${number}`, blocks: (from?.blocks ?? []) as never, createdBy: who.sub, lastEditedBy: who.sub },
+        data: { kind, number, title: from?.title ?? KIND_TEXT[kind]!, blocks: (from?.blocks ?? []) as never, createdBy: who.sub, lastEditedBy: who.sub },
       });
       return { ok: true, done: 'CREATED', id: row.id } as const;
     });

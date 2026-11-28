@@ -91,7 +91,7 @@ describeDb('AI-24a: quote templates and quotes on real Postgres', () => {
     // The writer cannot approve their own template.
     const second = await startTemplate(app, WRITER, marketing, 'QUOTE');
     if (!second.ok) throw new Error(second.error);
-    expect(await saveTemplate(app, WRITER, marketing, second.id, { title: 'Penawaran paket 2', blocks: [{ type: 'CLAIM', claimId: c.id }] })).toMatchObject({ ok: true });
+    expect(await saveTemplate(app, WRITER, marketing, second.id, { title: 'Penawaran paket baru', blocks: [{ type: 'CLAIM', claimId: c.id }] })).toMatchObject({ ok: true });
     await submitTemplate(app, WRITER, marketing, second.id);
     expect(await decideTemplate(app, { sub: WRITER.sub, role: 'DIREKTUR' }, direksi, second.id, 'APPROVED', '', await approveToken(second.id))).toEqual({ ok: false, error: 'SAME_PERSON' });
     expect(await decideTemplate(app, BOSS, direksi, second.id, 'APPROVED', '', 'stale')).toEqual({ ok: false, error: 'STALE' });
