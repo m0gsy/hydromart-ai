@@ -78,6 +78,8 @@ describeDb('SA-4 Meta Lead Ads on real Postgres', () => {
     await processLead({ db: db.app, cfg: cfg(A), now: () => T0, fetchImpl: graph('081200000002') }, '9003');
     await processLead({ db: db.app, cfg: cfg(A), now: () => T0, fetchImpl: graph('081200000002') }, '9004');
     expect((await db.superuser.metaLead.findUnique({ where: { leadgenId: '9003' } }))).toMatchObject({ state: 'REJECTED', rejectReason: 'FORM_NOT_ALLOWED', prospectId: null });
+    // The prospect row takes the database clock as created_at; the sweep is measured from T0, so pin it there.
+    expect(await db.superuser.prospect.updateMany({ where: { source: 'LEAD_ADS' }, data: { createdAt: T0 } })).toEqual({ count: 1 });
     const swept = await sweepLeads(db.app, new Date(T0.getTime() + 125 * 60_000));
     expect(swept.reminded).toBe(1);
   });
