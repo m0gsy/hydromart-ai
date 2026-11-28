@@ -24,6 +24,8 @@ vi.mock('@/lib/agents/registry', () => ({ keyReady }));
 const db = vi.hoisted(() => ({
   claim: { findMany: vi.fn(), findUnique: vi.fn() },
   contentItem: { findMany: vi.fn(), findUnique: vi.fn() },
+  contentClaim: { findMany: vi.fn() },
+  prospectusVersion: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 const loadInbox = vi.hoisted(() => vi.fn());
@@ -32,6 +34,7 @@ vi.mock('@/lib/approvals/inbox', () => ({ loadInbox }));
 import InboxPage from '../inbox/page';
 import KlaimPage from './page';
 import KlaimBaruPage from './baru/page';
+import ProspektusPage from './prospektus/page';
 import KlaimDetailPage from './[id]/page';
 import KontenPage from '../konten/page';
 import KontenBaruPage from '../konten/baru/page';
@@ -62,9 +65,16 @@ const claim = (over: Record<string, unknown> = {}) => ({
   createdBy: OTHER,
   createdAt: new Date('2026-12-01T00:00:00Z'),
   withdrawReason: null,
+  figureKey: null,
+  prospectusVersionId: null,
+  replacesId: null,
+  prospectusVersion: null,
+  replacedBy: [],
   events: [{ id: 'e1', kind: 'CREATED', by: OTHER, at: new Date('2026-12-01T00:00:00Z'), note: null }],
   ...over,
 });
+const VID = '55555555-5555-4555-8555-555555555555';
+const VERSION = { id: VID, label: '2026-11', sha256: 'a'.repeat(64), issuedOn: '2026-11-01', supersededOn: null, note: 'Cetakan pertama' };
 const post = (over: Record<string, unknown> = {}) => ({
   id: PID,
   scheduledOn: '2026-12-10',
@@ -99,6 +109,8 @@ beforeEach(() => {
   db.claim.findUnique.mockResolvedValue(claim());
   db.contentItem.findMany.mockResolvedValue([post()]);
   db.contentItem.findUnique.mockResolvedValue(post());
+  db.contentClaim.findMany.mockResolvedValue([]);
+  db.prospectusVersion.findMany.mockResolvedValue([VERSION]);
 });
 
 describe('/klaim', () => {
@@ -181,10 +193,110 @@ describe('/klaim/baru and /klaim/[id]', () => {
     expect(await show(KlaimDetailPage({ params: params(CID), searchParams: q() }))).not.toContain('Tarik klaim');
   });
 
+  it('shows where an approved claim is used, live items first, with a link to each', async () => {
+    db.claim.findUnique.mockResolvedValue(claim({ status: 'APPROVED' }));
+    db.contentClaim.findMany.mockResolvedValue([
+      { content: { id: PID, title: 'Jam buka depot', status: 'DRAFT', scheduledOn: '2026-12-10' } },
+      { content: { id: OTHER, title: 'Kabar Desember', status: 'TAYANG', scheduledOn: '2026-12-01' } },
+    ]);
+    const text = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(text).toContain('Dipakai di');
+    expect(text.indexOf('Kabar Desember')).toBeLessThan(text.indexOf('Jam buka depot'));
+    expect(text).toContain('TAYANG (aktif)');
+    expect(document.querySelector(`a[href="/konten/${PID}"]`)).not.toBeNull();
+    db.contentClaim.findMany.mockResolvedValue([]);
+    expect(await show(KlaimDetailPage({ params: params(CID), searchParams: q() }))).toContain('Belum ada naskah yang mengutip klaim ini.');
+  });
+
+  it('offers a replacement to whoever may write claims, the end day form and withdrawal only to a manager, and none on a draft', async () => {
+    db.claim.findUnique.mockResolvedValue(claim({ status: 'APPROVED' }));
+    const marketing = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(marketing).toContain('Buat klaim pengganti');
+    expect(document.querySelector(`a[href="/klaim/baru?pengganti=${CID}"]`)).not.toBeNull();
+    expect(marketing).not.toContain('Ubah hari akhir');
+    access.mockResolvedValue(DIREKSI);
+    const direksi = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(direksi).toContain('Ubah hari akhir');
+    expect(document.querySelector('input[name="hariAkhir"]')).not.toBeNull();
+    access.mockResolvedValue(FINANCE);
+    const finance = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(finance).not.toContain('Buat klaim pengganti');
+    expect(finance).not.toContain('Ubah hari akhir');
+    access.mockResolvedValue(MARKETING);
+    db.claim.findUnique.mockResolvedValue(claim());
+    const draft = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(draft).not.toContain('Buat klaim pengganti');
+    expect(draft).not.toContain('Ubah hari akhir');
+  });
+
+  it('shows the figure, its prospectus version and the replacement links of a claim', async () => {
+    db.claim.findUnique.mockResolvedValue(
+      claim({ status: 'APPROVED', category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', figureKey: 'paket.owner.modal', prospectusVersion: { label: '2026-11' }, replacesId: OTHER, replacedBy: [{ id: PID, status: 'APPROVED' }] }),
+    );
+    const text = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(text).toContain('paket.owner.modal');
+    expect(text).toContain('2026-11');
+    expect(text).toContain('Menggantikan');
+    expect(text).toContain('Diganti oleh');
+    expect(document.querySelector(`a[href="/klaim/${PID}"]`)).not.toBeNull();
+  });
+
+  it('opens the figure fieldset of a draft with a key, listing the registered versions', async () => {
+    db.claim.findUnique.mockResolvedValue(claim({ createdBy: ME, figureKey: 'paket.owner.modal' }));
+    expect(await show(KlaimDetailPage({ params: params(CID), searchParams: q() }))).toContain('Angka resmi (opsional)');
+    expect(document.querySelector('details')?.hasAttribute('open')).toBe(true);
+    expect(document.querySelector('select[name="versiProspektus"]')?.textContent).toContain('2026-11');
+    expect(document.querySelector('input[name="kunciAngka"]')?.getAttribute('value')).toBe('paket.owner.modal');
+  });
+
+  it('prefills the replacement form from an approved claim and keeps the link to it, and ignores one that is not approved', async () => {
+    db.claim.findUnique.mockResolvedValue(claim({ status: 'APPROVED' }));
+    const text = await show(KlaimBaruPage({ searchParams: q({ pengganti: CID }) }));
+    expect(text).toContain('Klaim pengganti');
+    expect(text).toContain('Menggantikan: Depot buka setiap hari pukul 07.00.');
+    expect(document.querySelector('input[name="penggantiId"]')?.getAttribute('value')).toBe(CID);
+    expect((document.querySelector('textarea[name="teks"]') as HTMLTextAreaElement).defaultValue).toContain('Depot buka');
+    expect(document.querySelector('input[name="berlakuDari"]')?.getAttribute('value')).toBeNull();
+    db.claim.findUnique.mockResolvedValue(claim({ status: 'WITHDRAWN' }));
+    await show(KlaimBaruPage({ searchParams: q({ pengganti: CID }) }));
+    expect(document.querySelector('input[name="penggantiId"]')).toBeNull();
+    db.claim.findUnique.mockClear();
+    await show(KlaimBaruPage({ searchParams: q({ pengganti: 'x' }) }));
+    expect(db.claim.findUnique).not.toHaveBeenCalled();
+  });
+
   it('is not found for an id that is not an id, or a claim that is not there', async () => {
     await expect(KlaimDetailPage({ params: params('x'), searchParams: q() })).rejects.toThrow('NOT_FOUND');
     db.claim.findUnique.mockResolvedValue(null);
     await expect(KlaimDetailPage({ params: params(CID), searchParams: q() })).rejects.toThrow('NOT_FOUND');
+  });
+});
+
+describe('/klaim/prospektus', () => {
+  it('lists the versions with the current one marked, and gives only a manager the register form', async () => {
+    const text = await show(ProspektusPage({ searchParams: q() }));
+    expect(text).toContain('Versi prospektus');
+    expect(text).toContain('2026-11');
+    expect(text).toContain('Berlaku');
+    expect(text).toContain('a'.repeat(64));
+    expect(text).not.toContain('Daftarkan versi baru');
+    access.mockResolvedValue(DIREKSI);
+    expect(await show(ProspektusPage({ searchParams: q() }))).toContain('Daftarkan versi baru');
+    expect(document.querySelector('input[name="hash"]')).not.toBeNull();
+    expect(await axe.run(document.body, AXE).then((r) => r.violations.map((v) => v.id))).toEqual([]);
+  });
+
+  it('says there is none, shows a superseded version with its end, and is gated like the registry', async () => {
+    db.prospectusVersion.findMany.mockResolvedValue([]);
+    expect(await show(ProspektusPage({ searchParams: q() }))).toContain('Belum ada versi prospektus');
+    db.prospectusVersion.findMany.mockResolvedValue([{ ...VERSION, supersededOn: '2026-12-01' }]);
+    const text = await show(ProspektusPage({ searchParams: q({ ok: 'VERSION_ADDED' }) }));
+    expect(text).toContain('Diganti');
+    expect(text).toContain('Versi prospektus didaftarkan.');
+    access.mockResolvedValue({ kind: 'none' });
+    db.prospectusVersion.findMany.mockClear();
+    expect(await show(ProspektusPage({ searchParams: q() }))).toContain('Anda belum punya akses ke Tim AI.');
+    expect(db.prospectusVersion.findMany).not.toHaveBeenCalled();
   });
 });
 

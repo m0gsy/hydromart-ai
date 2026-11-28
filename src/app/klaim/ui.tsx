@@ -26,10 +26,20 @@ const CHIP: Record<string, ChipKind> = { DRAFT: 'empty', PENDING: 'attention', A
 export const StatusChip = ({ status, text }: { status: string; text: string }) => <Chip kind={CHIP[status] ?? 'plain'}>{text}</Chip>;
 
 
-type ClaimValues = { text?: string; category?: string; sourceKind?: string; sourceRef?: string; sourceSha256?: string | null; validFrom?: string; validTo?: string | null };
+type ClaimValues = {
+  text?: string;
+  category?: string;
+  sourceKind?: string;
+  sourceRef?: string;
+  sourceSha256?: string | null;
+  validFrom?: string;
+  validTo?: string | null;
+  figureKey?: string | null;
+  prospectusVersionId?: string | null;
+};
 
 /** The fields of a claim, empty for a new one and filled for a draft being edited. */
-export function ClaimFields({ v = {} }: { v?: ClaimValues }) {
+export function ClaimFields({ v = {}, versions = {} }: { v?: ClaimValues; /** Registered prospectus versions: id to label. */ versions?: Record<string, string> }) {
   return (
     <>
       <Area label="Teks klaim (4 sampai 280 karakter)" name="teks" required maxLength={280} defaultValue={v.text} />
@@ -39,6 +49,14 @@ export function ClaimFields({ v = {} }: { v?: ClaimValues }) {
       <Field label="Hash dokumen (opsional)" name="hash" maxLength={64} defaultValue={v.sourceSha256 ?? undefined} hint="SHA-256 berkas sumber, 64 karakter heksadesimal, bila ada berkasnya." />
       <Field label="Berlaku dari" name="berlakuDari" type="date" required defaultValue={v.validFrom} />
       <Field label="Berlaku sampai (opsional)" name="berlakuSampai" type="date" defaultValue={v.validTo ?? undefined} />
+      <details open={!!v.figureKey} className="rounded-hm border border-rule p-3">
+        <summary className="type-label cursor-pointer text-ink">Angka resmi (opsional)</summary>
+        <div className="mt-3 flex flex-col gap-3">
+          <p className="text-text-2">Hanya untuk kategori Keuangan, Kemitraan atau Harga. Satu angka resmi hanya punya satu klaim yang berlaku pada satu hari.</p>
+          <Field label="Kunci angka" name="kunciAngka" maxLength={61} defaultValue={v.figureKey ?? undefined} hint="Huruf kecil, angka, titik dan garis bawah, contoh: paket.owner.modal" />
+          <Pick label="Versi prospektus" name="versiProspektus" options={versions} defaultValue={v.prospectusVersionId ?? undefined} empty="Tidak ada" />
+        </div>
+      </details>
     </>
   );
 }
