@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { canApprove } from '@/components/approval';
+
 import { escalateOverdue, loadInbox } from './inbox';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -7,7 +9,10 @@ const DEPOT = ID(9);
 const NOW = new Date('2026-12-01T00:00:00Z');
 const OLD = new Date('2026-11-20T00:00:00Z');
 
-function fakeDb(over: { targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+type ClaimRow = { id: string; text: string; submittedAt: Date };
+type PostRow = { id: string; channel: string; scheduledOn: string; title: string; body: string; topic: string; submittedAt: Date; createdAt: Date; claims: { claim: { id: string; text: string; status: string; validFrom: string; validTo: string | null } }[] };
+
+function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -24,6 +29,8 @@ function fakeDb(over: { targets?: { id: string; agentId: string; weekStart: stri
     },
     weeklyTarget: { findMany: vi.fn(async () => over.targets ?? [{ id: ID(3), agentId: 'kepala-tim', weekStart: '2026-11-30', proposedAt: NOW }]) },
     financeFlag: { findMany: vi.fn(async () => [{ id: ID(4), rule: 'LARGE_SHORTFALL', period: '2026-11-20..2026-11-26', depotId: DEPOT, createdAt: OLD }]) },
+    claim: { findMany: vi.fn(async () => over.claims ?? []) },
+    contentItem: { findMany: vi.fn(async () => over.posts ?? []) },
     approvalEscalation: { findMany: vi.fn(async () => over.escalations ?? []), createMany },
     depotHoldState: { findUnique: vi.fn(async () => (over.hold ? { status: over.hold } : null)) },
   };
@@ -87,6 +94,64 @@ describe('a target with a malformed weekStart', () => {
     const data = (createMany.mock.calls[0]![0] as { data: { itemId: string }[] }).data;
     expect(data.some((d) => d.itemId === ID(5))).toBe(false);
     warn.mockRestore();
+  });
+});
+
+const CLAIM_TEXT = 'Depot buka setiap hari pukul 07.00.';
+const post = (status: string, over: Partial<PostRow> = {}): PostRow => ({
+  id: ID(7),
+  channel: 'INSTAGRAM',
+  scheduledOn: '2026-12-10',
+  title: 'Jam buka',
+  body: 'Buka pukul 07.00.',
+  topic: 'LAYANAN_DEPOT',
+  submittedAt: new Date('2026-12-01T03:00:00Z'),
+  createdAt: new Date('2026-12-01T01:00:00Z'),
+  claims: [{ claim: { id: ID(8), text: CLAIM_TEXT, status, validFrom: '2026-12-01', validTo: null } }],
+  ...over,
+});
+
+describe('claims and posts in the inbox (AI-30)', () => {
+  const claim: ClaimRow = { id: ID(6), text: CLAIM_TEXT, submittedAt: new Date('2026-12-01T03:00:00Z') };
+
+  it('lists a submitted claim and a pending post for a manager, with their screens and automatic checks', async () => {
+    const items = await loadInbox(fakeDb({ claims: [claim], posts: [post('APPROVED')] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'));
+    const by = Object.fromEntries(items.filter((i) => i.kind === 'CLAIM' || i.kind === 'CONTENT').map((i) => [i.kind, i]));
+    expect(by.CLAIM).toMatchObject({ href: '/klaim/' + ID(6), overdue: false });
+    expect(by.CLAIM!.checks.map((c) => c.result)).toEqual(['pass', 'manual']);
+    expect(by.CONTENT).toMatchObject({ href: '/konten/' + ID(7), overdue: false });
+    expect(by.CONTENT!.checks.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'manual']);
+  });
+
+  it('shows neither to someone who may not decide them', async () => {
+    const items = await loadInbox(fakeDb({ claims: [claim], posts: [post('APPROVED')] }).db, me('MARKETING', false), NOW);
+    expect(items).toEqual([]);
+  });
+
+  it('fails the citation check of a post when a claim it cites was withdrawn, so the approval is blocked', async () => {
+    const items = await loadInbox(fakeDb({ posts: [post('WITHDRAWN')] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'));
+    const c = items.find((i) => i.kind === 'CONTENT')!.checks;
+    expect(c[0]).toMatchObject({ result: 'fail', automatic: true, text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang' });
+    expect(canApprove(c, new Set([3]))).toBe(false);
+  });
+
+  it('fails the wording and number checks on their own, and a claim with forbidden wording', async () => {
+    const bad = await loadInbox(fakeDb({ claims: [{ ...claim, text: 'Pasti untung bagi calon mitra.' }], posts: [post('APPROVED', { body: 'Pasti untung 99 persen.' })] }).db, me('DIREKTUR', true), NOW);
+    expect(bad.find((i) => i.kind === 'CLAIM')!.checks[0]!.result).toBe('fail');
+    expect(bad.find((i) => i.kind === 'CONTENT')!.checks.map((c) => c.result)).toEqual(['pass', 'fail', 'fail', 'manual']);
+  });
+
+  it('is overdue 3 days after a claim and 2 days after a post were submitted, and escalated once each to DIREKTUR', async () => {
+    const f = fakeDb({ claims: [claim], posts: [post('APPROVED')] });
+    const before = await loadInbox(f.db, me('DIREKTUR', true), new Date('2026-12-03T02:00:00Z'));
+    expect(before.find((i) => i.kind === 'CLAIM')!.overdue).toBe(false);
+    expect(before.find((i) => i.kind === 'CONTENT')!.overdue).toBe(false);
+    const after = await loadInbox(f.db, me('DIREKTUR', true), new Date('2026-12-04T04:00:00Z'));
+    expect(after.filter((i) => i.kind === 'CLAIM' || i.kind === 'CONTENT').every((i) => i.overdue)).toBe(true);
+    await escalateOverdue(f.db, new Date('2026-12-04T04:00:00Z'));
+    const data = f.createMany.mock.calls.at(-1)![0] as { data: { kind: string; escalatedTo: string }[]; skipDuplicates: boolean };
+    expect(data.skipDuplicates).toBe(true);
+    expect(data.data.filter((d) => d.kind === 'CLAIM' || d.kind === 'CONTENT').map((d) => d.kind + '>' + d.escalatedTo).sort()).toEqual(['CLAIM>DIREKTUR', 'CONTENT>DIREKTUR']);
   });
 });
 

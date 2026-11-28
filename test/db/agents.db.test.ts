@@ -47,10 +47,10 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
   });
 
-  it('seeds the twelve agents of the Plan, two built, and the caps of D14', async () => {
+  it('seeds the twelve agents of the Plan, three built, and the caps of D14', async () => {
     const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
     expect(agents).toHaveLength(12);
-    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan']);
+    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'konten']);
     expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual([375_000n * RP, 375_000n * RP, 375_000n * RP, 375_000n * RP]);
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
   });
@@ -120,7 +120,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       expect(await app.hdEvent.findMany()).toMatchObject([{ data: { kind: 'STOPPED_ALL' } }]);
       // Direksi is Kepala Tim's boss, so the stop there is a boss lock; Keuangan's boss is FINANCE.
       const built = (await loadTeam(app, NOW, {})).rows.filter((r) => r.chip !== 'BELUM_DIBANGUN');
-      expect(Object.fromEntries(built.map((r) => [r.id, r.chip]))).toEqual({ 'kepala-tim': 'DIKUNCI_ATASAN', keuangan: 'DIHENTIKAN' });
+      expect(Object.fromEntries(built.map((r) => [r.id, r.chip]))).toEqual({ 'kepala-tim': 'DIKUNCI_ATASAN', keuangan: 'DIHENTIKAN', konten: 'DIHENTIKAN' });
     });
   });
 
@@ -155,7 +155,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     });
 
     it('proposes the targets of a Monday once, and one click by a manager approves one', async () => {
-      expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 2 });
+      expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 3 });
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 0 });
       const t = (await app.weeklyTarget.findMany())[0]!;
       expect(await approveTarget(app, who, HQ, t.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });

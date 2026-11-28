@@ -3,9 +3,10 @@
 import type { RuleCheck } from '@/components/approval';
 import type { TeamAccess } from '@/lib/agents/rules';
 import type { HoldVerdict } from '@/lib/depot/hold';
+import { addDays } from '@/lib/read/format';
 
-export type ApprovalKind = 'PLAYBOOK' | 'TARGET' | 'FLAG';
-export const KINDS: readonly ApprovalKind[] = ['PLAYBOOK', 'TARGET', 'FLAG'];
+export type ApprovalKind = 'PLAYBOOK' | 'TARGET' | 'FLAG' | 'CLAIM' | 'CONTENT';
+export const KINDS: readonly ApprovalKind[] = ['PLAYBOOK', 'TARGET', 'FLAG', 'CLAIM', 'CONTENT'];
 
 const DAY_MS = 86_400_000;
 
@@ -15,17 +16,28 @@ export const DUE = {
   playbookDays: 3,
   /** A finance flag is due this many days after it was raised. */
   flagDays: 2,
+  /** A submitted claim is due this many days after it was submitted (AI-30). */
+  claimDays: 3,
+  /** A submitted post is due this many days after submission, or by noon WIB the day before it should go live, whichever is earlier. */
+  contentDays: 2,
   /** A weekly target is due on Monday of its week at this hour, WIB. */
   targetHourWib: 12,
 } as const;
 
 /** The role an overdue item is escalated to. */
-export const ESCALATE_TO: Record<ApprovalKind, string> = { PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR' };
+export const ESCALATE_TO: Record<ApprovalKind, string> = { PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR' };
 
-/** `at` is the proposal/raise time; for a target it is its weekStart (a WIB Monday, YYYY-MM-DD). */
-export function dueAt(kind: ApprovalKind, at: Date | string): Date {
+/**
+ * `at` is the proposal/raise time; for a target it is its weekStart (a WIB Monday, YYYY-MM-DD). A post
+ * (CONTENT) also needs `scheduledOn`, the WIB day it should go live.
+ */
+export function dueAt(kind: ApprovalKind, at: Date | string, scheduledOn?: string): Date {
   if (kind === 'TARGET') return new Date(`${at as string}T${String(DUE.targetHourWib).padStart(2, '0')}:00:00+07:00`);
-  return new Date(new Date(at).getTime() + (kind === 'PLAYBOOK' ? DUE.playbookDays : DUE.flagDays) * DAY_MS);
+  const days = { PLAYBOOK: DUE.playbookDays, FLAG: DUE.flagDays, CLAIM: DUE.claimDays, CONTENT: DUE.contentDays }[kind];
+  const due = new Date(new Date(at).getTime() + days * DAY_MS);
+  if (kind !== 'CONTENT' || scheduledOn === undefined) return due;
+  const dayBefore = new Date(`${addDays(scheduledOn, -1)}T${String(DUE.targetHourWib).padStart(2, '0')}:00:00+07:00`);
+  return dayBefore.getTime() < due.getTime() ? dayBefore : due;
 }
 
 export const isOverdue = (due: Date, now: Date): boolean => now.getTime() > due.getTime();
@@ -43,14 +55,17 @@ const MANUAL: Record<ApprovalKind, string> = {
   PLAYBOOK: 'Isi playbook sudah dibaca dan sesuai aturan',
   TARGET: 'Angka usulan target masuk akal',
   FLAG: 'Angka di balik tanda sudah dilihat di layar hydromart',
+  CLAIM: 'Sumber klaim sudah dibuka dan isinya cocok',
+  CONTENT: 'Naskah sudah dibaca dan sesuai aturan',
 };
 
 /**
- * The rule checks of an item. The only automatic one is the depot's quality hold (AI-12a), for an item
- * tied to a depot: held fails, silence (unknown) is manual, never a pass. Every kind keeps a manual check.
+ * The rule checks of an item. Automatic ones: the depot's quality hold (AI-12a), for an item tied to a
+ * depot (held fails, silence (unknown) is manual, never a pass), and `auto`, the checks the inbox
+ * computed for a claim or a post (AI-30). Every kind keeps a manual check.
  */
-export function checksFor(kind: ApprovalKind, hold: HoldVerdict | null): RuleCheck[] {
-  const checks: RuleCheck[] = [{ result: 'manual', text: MANUAL[kind] }];
+export function checksFor(kind: ApprovalKind, hold: HoldVerdict | null, auto: readonly RuleCheck[] = []): RuleCheck[] {
+  const checks: RuleCheck[] = [...auto, { result: 'manual', text: MANUAL[kind] }];
   if (hold === null) return checks;
   const text = 'Depot tidak sedang quality hold';
   checks.unshift(

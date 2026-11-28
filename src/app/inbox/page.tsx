@@ -11,7 +11,7 @@ import { InboxItem, type InboxRow } from './item';
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Inbox' };
 
-const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan' } as const;
+const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten' } as const;
 const when = (d: Date) => `${dayMonth(wibDate(d))}, ${wibClock(d)}`;
 
 /** AI-12b: everything waiting for the signed-in person's decision, with its due time and checks. */
@@ -40,7 +40,7 @@ export default async function InboxPage() {
   return (
     <TimFrame section="Inbox" now={now.getTime()}>
       <h1 className="type-display mt-4">Inbox</h1>
-      <p className="mt-2 text-text-2">Yang menunggu keputusan Anda, yang paling cepat jatuh tempo di atas. Keputusannya dibuat di layar Tim AI.</p>
+      <p className="mt-2 text-text-2">Yang menunggu keputusan Anda, yang paling cepat jatuh tempo di atas. Keputusannya dibuat di layar Tim AI, Klaim, atau Konten.</p>
       {rows.length === 0 ? (
         <div className="mt-4">
           <Note title="Tidak ada yang menunggu keputusan Anda">Persetujuan baru muncul di sini begitu diajukan.</Note>

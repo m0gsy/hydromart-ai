@@ -1,0 +1,172 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+
+import { Link } from '@/components/ui';
+import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, FORMAT_TEXT, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
+import { checksPass, contentChecks, contentVersion } from '@/lib/content/rules';
+import { prisma } from '@/lib/db';
+import { longDate, wibClock, wibDate } from '@/lib/read/format';
+
+import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
+import { Notice, StatusChip } from '../../klaim/ui';
+import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
+import { approveContentAction, rejectContentAction, submitContentAction, tayangContentAction, updateContentAction } from '../actions';
+import { ContentFields } from '../ui';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Naskah' };
+
+const H2 = 'type-h2 mt-8 border-t border-ink pt-4';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** AI-30: one post: its words, cited claims, checks, status and history. A post is only ever published by hand on the channel. */
+export default async function KontenDetailPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  const { id } = await params;
+  const q = (await searchParams) ?? {};
+  const { session, access } = await openTeam(`/konten/${UUID.test(id) ? id : ''}`);
+  const stop = gate(access);
+  if (stop || access.kind !== 'ok') {
+    return (
+      <TimFrame section="Konten">
+        <div className="mt-4">{stop}</div>
+      </TimFrame>
+    );
+  }
+  if (!UUID.test(id)) notFound();
+  const item = await prisma.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } } } });
+  if (!item) notFound();
+  const cited = item.claims.map(({ claim: c }) => c);
+  const checks = contentChecks(item, cited);
+  const editable = mayWriteClaim(access) && (item.status === 'DRAFT' || item.status === 'REJECTED');
+  const today = wibDate(Date.now());
+  const pickable = editable
+    ? await prisma.claim.findMany({
+        where: { OR: [{ id: { in: cited.map((c) => c.id) } }, { status: 'APPROVED', OR: [{ validTo: null }, { validTo: { gte: today } }] }] },
+        orderBy: { createdAt: 'desc' },
+        take: 200,
+      })
+    : [];
+  const own = item.createdBy === session.sub;
+  return (
+    <TimFrame section="Konten">
+      <h1 className="type-display mt-4">{item.title}</h1>
+      <div className="mt-2">
+        <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />
+      </div>
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={CONTENT_ERROR} done={CONTENT_DONE} />
+      <p className="mt-4 text-text-2">
+        Tayang {longDate(item.scheduledOn)} · {CHANNEL_TEXT[item.channel]} · {FORMAT_TEXT[item.format]} · {TOPIC_TEXT[item.topic]} · {AUTHOR_TEXT[item.author]}
+        {item.model ? ` (${item.model})` : ''}
+      </p>
+      {item.status === 'REJECTED' && item.rejectNote ? <p className="mt-2">Ditolak: {item.rejectNote}</p> : null}
+
+      {editable ? (
+        <>
+          <h2 className={H2}>Ubah naskah</h2>
+          <Act action={updateContentAction} hidden={{ id }}>
+            <ContentFields
+              v={{ scheduledOn: item.scheduledOn, channel: item.channel, format: item.format, topic: item.topic, title: item.title, body: item.body, visualBrief: item.visualBrief }}
+              claims={pickable}
+              cited={cited.map((c) => c.id)}
+            />
+            <Submit tone="secondary">Simpan</Submit>
+          </Act>
+        </>
+      ) : (
+        <>
+          <h2 className={H2}>Isi naskah</h2>
+          <p className="mt-2 max-w-3xl whitespace-pre-wrap">{item.body}</p>
+          <h2 className={H2}>Brief visual</h2>
+          <p className="mt-2 max-w-3xl">{item.visualBrief || 'Tidak ada.'}</p>
+          <h2 className={H2}>Klaim yang dikutip</h2>
+          {cited.length === 0 ? <p className="mt-2">Tidak ada.</p> : null}
+          <ul className="mt-2 list-disc pl-6">
+            {cited.map((c) => (
+              <li key={c.id}>
+                <Link variant="action" href={`/klaim/${c.id}`}>
+                  {c.text}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <h2 className={H2}>Pemeriksaan otomatis</h2>
+      <ul className="mt-2 list-disc pl-6">
+        <li>{checks.claims ? 'Lolos' : 'Belum lolos'}: semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang</li>
+        <li>{checks.wording ? 'Lolos' : 'Belum lolos'}: tidak ada kata terlarang</li>
+        <li>{checks.numbers ? 'Lolos' : 'Belum lolos'}: semua angka berasal dari klaim yang dikutip</li>
+      </ul>
+
+      <h2 className={H2}>Langkah</h2>
+      {(item.status === 'DRAFT' || item.status === 'REJECTED') && mayWriteClaim(access) ? (
+        <Act action={submitContentAction} hidden={{ id }}>
+          <p className="text-text-2">Ajukan setelah Anda membaca naskahnya. Pemeriksaan di atas harus lolos.</p>
+          <Submit>Ajukan</Submit>
+        </Act>
+      ) : null}
+      {item.status === 'PENDING' && mayDecideClaim(access) ? (
+        own ? (
+          <p>Anda penulis naskah ini, jadi orang lain yang menyetujuinya.</p>
+        ) : (
+          <>
+            {checksPass(checks) ? (
+              <Act action={approveContentAction} hidden={{ id, v: contentVersion(item, cited) }}>
+                <Submit>Setujui</Submit>
+              </Act>
+            ) : (
+              <p>Naskah belum bisa disetujui: ada pemeriksaan otomatis yang belum lolos.</p>
+            )}
+            <Act action={rejectContentAction} hidden={{ id }}>
+              <Area label="Catatan penolakan" name="catatan" required maxLength={300} />
+              <Submit tone="secondary">Tolak</Submit>
+            </Act>
+          </>
+        )
+      ) : null}
+      {item.status === 'PENDING' && !mayDecideClaim(access) ? <p>Menunggu persetujuan pemegang hak aiTeamManage.</p> : null}
+      {item.status === 'APPROVED' && mayWriteClaim(access) ? (
+        <Act action={tayangContentAction} hidden={{ id }}>
+          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.</p>
+          <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={item.scheduledOn} />
+          <Field label="Tautan postingan (opsional, https)" name="tautan" maxLength={300} />
+          <Submit>Tandai sudah tayang</Submit>
+        </Act>
+      ) : null}
+      {item.status === 'TAYANG' ? (
+        <p>
+          Sudah tayang {item.tayangOn ? longDate(item.tayangOn) : ''}.{' '}
+          {item.tayangUrl ? (
+            <Link variant="action" href={item.tayangUrl}>
+              Lihat postingan
+            </Link>
+          ) : null}
+        </p>
+      ) : null}
+
+      <h2 className={H2}>Riwayat</h2>
+      <ul className="mt-2 list-disc pl-6">
+        <li>
+          Dibuat {longDate(wibDate(item.createdAt))} {wibClock(item.createdAt)} oleh {item.createdBy ? (own ? 'Anda' : shortId(item.createdBy)) : AUTHOR_TEXT[item.author]}
+        </li>
+        {item.submittedAt ? (
+          <li>
+            Diajukan {longDate(wibDate(item.submittedAt))} {wibClock(item.submittedAt)}
+          </li>
+        ) : null}
+        {item.decidedAt && item.decidedBy ? (
+          <li>
+            {item.status === 'REJECTED' ? 'Ditolak' : 'Disetujui'} {longDate(wibDate(item.decidedAt))} {wibClock(item.decidedAt)} oleh {item.decidedBy === session.sub ? 'Anda' : shortId(item.decidedBy)}
+          </li>
+        ) : null}
+      </ul>
+      <div className="mt-6">
+        <Link variant="action" href="/konten">
+          Kembali ke kalender
+        </Link>
+      </div>
+    </TimFrame>
+  );
+}

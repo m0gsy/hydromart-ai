@@ -152,11 +152,11 @@ export function Field({ label, name, type = 'text', required = false, defaultVal
   );
 }
 
-export function Area({ label, name, required = false, maxLength = 2000 }: { label: string; name: string; required?: boolean; maxLength?: number }) {
+export function Area({ label, name, required = false, maxLength = 2000, defaultValue }: { label: string; name: string; required?: boolean; maxLength?: number; defaultValue?: string }) {
   return (
     <label className="flex flex-col gap-1">
       <span className="type-label text-ink">{label}</span>
-      <textarea name={name} required={required} maxLength={maxLength} rows={3} className={`${FIELD} py-3`} />
+      <textarea name={name} required={required} maxLength={maxLength} defaultValue={defaultValue} rows={3} className={`${FIELD} py-3`} />
     </label>
   );
 }

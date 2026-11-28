@@ -1,0 +1,44 @@
+'use server';
+
+// AI-30: the writes of the content calendar; each hands the decision to src/lib/content/service.ts.
+// Nothing here publishes: "Tandai sudah tayang" only records a post made by hand on the channel.
+import { decideContent, createContent, markTayang, submitContent, updateContent, type ContentInput } from '@/lib/content/service';
+import { prisma } from '@/lib/db';
+
+import { act, ID, text } from '../klaim/act';
+
+const input = (form: FormData): ContentInput => ({
+  scheduledOn: text(form, 'tanggal'),
+  channel: text(form, 'kanal'),
+  format: text(form, 'format'),
+  topic: text(form, 'topik'),
+  title: text(form, 'judul'),
+  body: text(form, 'isi'),
+  visualBrief: text(form, 'brief'),
+  claimIds: form.getAll('klaim').filter((v): v is string => typeof v === 'string'),
+});
+const pathOf = (id: string) => (ID.test(id) ? `/konten/${id}` : '/konten');
+
+export async function createContentAction(form: FormData) {
+  await act('/konten/baru', '/konten', true, (who, a) => createContent(prisma, who, a, input(form)));
+}
+export async function updateContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (who, a) => updateContent(prisma, who, a, id, input(form)));
+}
+export async function submitContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (who, a) => submitContent(prisma, who, a, id));
+}
+export async function approveContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'APPROVED', '', text(form, 'v')));
+}
+export async function rejectContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'REJECTED', text(form, 'catatan'), ''));
+}
+export async function tayangContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (_who, a) => markTayang(prisma, a, id, text(form, 'hari'), text(form, 'tautan')));
+}

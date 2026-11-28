@@ -71,7 +71,13 @@ export function InboxItem({ row }: { row: InboxRow }) {
             <span aria-disabled="true" className="inline-flex min-h-11 items-center text-text-2">
               Buka dan putuskan (selesaikan pemeriksaan dulu)
             </span>
-            {row.checks.some((c) => c.result === 'fail') ? <p className="type-caption text-label">Depot sedang quality hold. Putuskan setelah hold selesai.</p> : null}
+            {row.checks.some((c) => c.result === 'fail') ? (
+              <p className="type-caption text-label">
+                {row.checks.some((c) => c.result === 'fail' && c.text.startsWith('Depot'))
+                  ? 'Depot sedang quality hold. Putuskan setelah hold selesai.'
+                  : 'Ada pemeriksaan otomatis yang belum lolos, jadi tidak bisa disetujui. Tolak atau perbaiki lewat halaman Klaim atau Konten.'}
+              </p>
+            ) : null}
           </>
         )}
       </div>

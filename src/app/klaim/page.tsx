@@ -1,0 +1,94 @@
+import type { Metadata } from 'next';
+
+import { DenseTable } from '@/components/cards';
+import { Chip, EmptyNote } from '@/components/data-state';
+import { Link } from '@/components/ui';
+import { CATEGORY_LABEL, CLAIM_DONE, CLAIM_ERROR, SOURCE_LABEL, STATUS_LABEL } from '@/lib/claims/labels';
+import { mayWriteClaim } from '@/lib/claims/rules';
+import { validOn } from '@/lib/content/rules';
+import { prisma } from '@/lib/db';
+import { longDate, wibDate } from '@/lib/read/format';
+
+import { one, Pick } from '../calon-mitra/ui';
+import { gate, openTeam, TimFrame } from '../tim-ai/ui';
+import { Notice, StatusChip } from './ui';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Registri klaim' };
+
+/** AI-30: every claim the brand may say, with its source and validity. Read by aiTeamRead; Marketing writes. */
+export default async function KlaimPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  const q = (await searchParams) ?? {};
+  const { access } = await openTeam('/klaim');
+  const stop = gate(access);
+  if (stop || access.kind !== 'ok') {
+    return (
+      <TimFrame section="Klaim">
+        <div className="mt-4">{stop}</div>
+      </TimFrame>
+    );
+  }
+  const status = Object.hasOwn(STATUS_LABEL, one(q.status) ?? '') ? one(q.status) : undefined;
+  const category = Object.hasOwn(CATEGORY_LABEL, one(q.kategori) ?? '') ? one(q.kategori) : undefined;
+  const claims = await prisma.claim.findMany({
+    where: { ...(status ? { status: status as never } : {}), ...(category ? { category: category as never } : {}) },
+    orderBy: { createdAt: 'desc' },
+    take: 200,
+  });
+  const today = wibDate(Date.now());
+  return (
+    <TimFrame section="Klaim">
+      <h1 className="type-display mt-4">Registri klaim</h1>
+      <p className="mt-2 text-text-2">Setiap klaim yang dipakai di konten harus punya sumber. Hanya klaim yang disetujui dan masih berlaku yang boleh dikutip naskah.</p>
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={CLAIM_ERROR} done={CLAIM_DONE} />
+      <form method="get" className="mt-4 flex flex-wrap items-end gap-4">
+        <Pick label="Status" name="status" options={STATUS_LABEL} defaultValue={status} empty="Semua" />
+        <Pick label="Kategori" name="kategori" options={CATEGORY_LABEL} defaultValue={category} empty="Semua" />
+        <button type="submit" className="inline-flex min-h-11 items-center rounded-hm border border-ink px-5 font-semibold">
+          Terapkan
+        </button>
+      </form>
+      {mayWriteClaim(access) ? (
+        <div className="mt-4">
+          <Link variant="action" arrow href="/klaim/baru">
+            Klaim baru
+          </Link>
+        </div>
+      ) : null}
+      <div className="mt-4">
+        {claims.length === 0 ? (
+          <EmptyNote title="Belum ada klaim">Tanpa klaim yang disetujui, agen Konten tidak menyusun naskah apa pun.</EmptyNote>
+        ) : (
+          <DenseTable
+            columns={[
+              { key: 'text', label: 'Klaim' },
+              { key: 'category', label: 'Kategori' },
+              { key: 'source', label: 'Sumber' },
+              { key: 'status', label: 'Status' },
+              { key: 'valid', label: 'Berlaku' },
+            ]}
+            rows={claims.map((c) => ({
+              id: c.id,
+              cells: {
+                text: (
+                  <Link variant="action" href={`/klaim/${c.id}`}>
+                    {c.text}
+                  </Link>
+                ),
+                category: CATEGORY_LABEL[c.category] ?? c.category,
+                source: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}`,
+                status: (
+                  <span className="flex flex-wrap gap-2">
+                    <StatusChip status={c.status} text={STATUS_LABEL[c.status] ?? c.status} />
+                    {validOn(c, today) ? <Chip kind="complete">Berlaku hari ini</Chip> : null}
+                  </span>
+                ),
+                valid: `${longDate(c.validFrom)}${c.validTo ? ` sampai ${longDate(c.validTo)}` : ', tanpa batas akhir'}`,
+              },
+            }))}
+          />
+        )}
+      </div>
+    </TimFrame>
+  );
+}
