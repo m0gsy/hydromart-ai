@@ -200,7 +200,7 @@ describe('templateOf', () => {
     expect(templateOf('SALES', 'toString')).toBeNull();
   });
   it('keeps every body free of digits that are not a parameter, and of promises', () => {
-    for (const name of ['sales_ringan', 'sales_proposal', 'sales_reengage', 'sales_jadwal_konfirmasi', 'sales_jadwal_pengingat']) {
+    for (const name of ['sales_ringan', 'sales_proposal', 'sales_reengage', 'sales_penawaran', 'sales_jadwal_konfirmasi', 'sales_jadwal_pengingat']) {
       const t = templateOf('SALES', name)!;
       expect(t.text.replace(/\{\{\d\}\}/g, '')).not.toMatch(/\d|pasti untung/i);
       expect([...t.text.matchAll(/\{\{\d\}\}/g)]).toHaveLength(t.bodyParams);

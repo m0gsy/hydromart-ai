@@ -12,12 +12,13 @@ import { linkUrl } from '@/lib/docs/link';
 import { listQuotes } from '@/lib/docs/quotes';
 import { defaultValidDays, DOC_KINDS, NOTE_MAX, type SnapshotItem } from '@/lib/docs/rules';
 import { getDocSettings } from '@/lib/docs/settings';
-import { isUuid, longDate, wibClock, wibDate } from '@/lib/read/format';
+import { isUuid, longDate, weekdayName, wibClock, wibDate } from '@/lib/read/format';
+import { quoteWaOff } from '@/lib/wa/sales/docs';
 
 import { Preview } from '../../../dokumen/preview';
 import { Notice } from '../../../klaim/ui';
 import { Act, Area, blocked, CrmFrame, one, openCrm, Pick, Submit } from '../../ui';
-import { createQuoteAction, sendQuoteAction, withdrawQuoteAction } from './actions';
+import { createQuoteAction, sendQuoteAction, sendQuoteWaAction, withdrawQuoteAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Penawaran' };
@@ -44,6 +45,12 @@ function LinkBox({ quote }: { quote: { id: string; linkVersion: number; openCoun
       <p className="mt-1 text-text-2">{quote.openCount > 0 && quote.firstOpenedAt && quote.lastOpenedAt ? `Dibuka ${quote.openCount} kali, pertama ${stamp(quote.firstOpenedAt)}, terakhir ${stamp(quote.lastOpenedAt)}.` : 'Belum dibuka.'}</p>
     </div>
   );
+}
+
+/** "Kirim lagi mulai Senin 08.00 WIB" from the ISO moment the action sent back; the generic reason when it is missing. */
+function waitText(iso: string | undefined): string {
+  const at = iso ? new Date(iso) : null;
+  return at && !Number.isNaN(at.getTime()) ? `${DOC_ERROR.WA_WAIT} Kirim lagi mulai ${weekdayName(wibDate(at))} ${longDate(wibDate(at))} ${wibClock(at)} WIB.` : DOC_ERROR.WA_WAIT;
 }
 
 /** AI-24a: the quotes and proposals of one calon mitra. AI-24b adds the public link and the receipt counters. */
@@ -90,6 +97,7 @@ export default async function PenawaranPage({ params, searchParams }: { params: 
   const errors = {
     ...DOC_ERROR,
     CLAIM_ENDS_SOON: day && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day) ? `Angka berakhir pada ${longDate(day)}, pilih masa berlaku yang lebih pendek.` : DOC_ERROR.CLAIM_ENDS_SOON,
+    WA_WAIT: waitText(day),
     LABEL_MISMATCH: `Angka mengikuti prospektus ${one(q.a) ?? '?'}, yang diserahkan ${one(q.b) ?? '?'}.`,
   };
   const items = shown ? (shown.snapshot as unknown as SnapshotItem[]) : [];
@@ -139,6 +147,18 @@ export default async function PenawaranPage({ params, searchParams }: { params: 
           {shown.status === 'WITHDRAWN' && shown.withdrawReason ? <p className="mt-1">{`Ditarik: ${shown.withdrawReason}`}</p> : null}
           {shown.status === 'ACCEPTED' && shown.acceptedAt && shown.acceptedName ? <p className="mt-1">{`Diterima ${longDate(wibDate(shown.acceptedAt))} oleh ${shown.acceptedName}.`}</p> : null}
           {shown.status === 'SENT' || shown.status === 'ACCEPTED' ? <LinkBox quote={shown} /> : null}
+          {shown.status === 'SENT' ? (
+            quoteWaOff() ? (
+              <p className="mt-3 text-text-2">{`Kirim lewat WhatsApp tidak tersedia: ${DOC_ERROR.WA_OFF}`}</p>
+            ) : (
+              <Act action={sendQuoteWaAction} hidden={{ id, q: shown.id }}>
+                <p className="text-text-2">{`Tautan dikirim ke nomor utama calon mitra lewat nomor 3, hanya bila ia sudah menekan "Boleh", di jam kirim dan di bawah batas pesan. ${shown.sentVia === 'WHATSAPP' ? 'Sudah pernah dikirim lewat WhatsApp.' : ''}`}</p>
+                <div>
+                  <Submit tone="secondary">Kirim lewat WhatsApp</Submit>
+                </div>
+              </Act>
+            )
+          ) : null}
           <Preview items={items} label={shown.prospectusVersionLabel} />
           {shown.status === 'DRAFT' ? (
             <Act action={sendQuoteAction} hidden={{ id, q: shown.id }}>

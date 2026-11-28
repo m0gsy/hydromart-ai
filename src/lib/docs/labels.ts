@@ -26,8 +26,14 @@ export type DocError =
   | 'LABEL_MISMATCH'
   | 'CLAIM_ENDS_SOON'
   | 'NO_SIMULATION'
-  | 'BAD_SETTINGS';
-export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS';
+  | 'BAD_SETTINGS'
+  | 'WA_OFF'
+  | 'WA_NO_CHAT'
+  | 'WA_NO_OPTIN'
+  | 'WA_STOP'
+  | 'WA_WAIT'
+  | 'WA_REFUSED';
+export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS' | 'WA_SENT';
 
 export const DOC_ERROR: Record<DocError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -57,6 +63,12 @@ export const DOC_ERROR: Record<DocError, string> = {
   CLAIM_ENDS_SOON: 'Ada angka yang berakhir terlalu dekat dengan masa berlaku. Pilih masa berlaku yang lebih pendek.',
   NO_SIMULATION: 'Simulasi yang dipilih tidak ditemukan untuk calon mitra ini.',
   BAD_SETTINGS: 'Masa berlaku penawaran 7 sampai 30 hari, jatuh tempo invoice 3 sampai 30 hari, PPN 0 sampai 20 persen.',
+  WA_OFF: 'Pengiriman lewat WhatsApp belum dibuka, atau tautan publik belum siap.',
+  WA_NO_CHAT: 'Calon mitra belum pernah menulis ke nomor 3 atau nomornya belum diizinkan, jadi belum ada percakapan untuk dikirimi.',
+  WA_NO_OPTIN: 'Calon mitra belum menekan "Boleh" untuk pesan pemasaran, atau persetujuan data belum ada. Salin tautannya dan kirim sendiri.',
+  WA_STOP: 'Calon mitra sudah berhenti (STOP), ditarik persetujuannya, atau tahapnya sudah ditutup. Tidak ada pesan yang dikirim.',
+  WA_WAIT: 'Belum boleh dikirim sekarang (jam kirim 08.00 sampai 20.00 WIB, Senin sampai Sabtu, atau batas pesan per kontak).',
+  WA_REFUSED: 'Pesan ditolak: kuota nomor 3 habis, templat belum disetujui Meta, atau pengiriman dijeda.',
 };
 
 export const DOC_DONE: Record<DocDone, string> = {
@@ -68,6 +80,7 @@ export const DOC_DONE: Record<DocDone, string> = {
   RETIRED: 'Templat dipensiunkan.',
   DRAFTED: 'Draf penawaran dibuat dari angka hari ini. Periksa pratinjau, lalu kirim.',
   SENT: 'Penawaran ditandai terkirim. Isinya dibekukan.',
+  WA_SENT: 'Tautan penawaran dikirim lewat WhatsApp nomor 3.',
   WITHDRAWN: 'Penawaran ditarik.',
   SETTINGS: 'Setelan dokumen disimpan.',
 };
