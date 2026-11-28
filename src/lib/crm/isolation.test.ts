@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 // door, llm-guard included). Like provider-isolation.test.ts, every string literal of a file is
 // looked at, whatever statement it sits in, so a path alias, a ../ path or a file extension does
 // not slip by.
-const DIRS = ['src/lib/crm', 'src/app/calon-mitra', 'src/lib/leads', 'src/app/daftar-mitra', 'src/app/api/public', 'src/lib/wa', 'src/app/api/ingress/wa'];
+const DIRS = ['src/lib/crm', 'src/app/calon-mitra', 'src/lib/leads', 'src/app/daftar-mitra', 'src/app/api/public', 'src/lib/wa', 'src/app/api/ingress/wa', 'src/app/api/ingress/wa3'];
 const literals = (text: string) => [...text.matchAll(/(["'`])([^"'`\n]{1,200})\1/g)].map((m) => m[2]!);
 
 /** What a literal names, as a path from the repo root without its extension. */
