@@ -22,6 +22,8 @@ describeDb('AI-15: the public site on real Postgres', () => {
   beforeAll(async () => {
     db = await freshDatabase();
     app = db.app;
+    // The one-unfinished-version-per-page index (S2) is tested in site-cms.db.test.ts; these tests open many versions of one page at once.
+    await db.owner.$executeRawUnsafe('DROP INDEX IF EXISTS site_page_versions_one_open');
     pageId = (await app.sitePage.findUniqueOrThrow({ where: { slug: 'beranda' } })).id;
   }, 180_000);
   afterAll(async () => db?.drop());

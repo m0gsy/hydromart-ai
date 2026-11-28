@@ -106,3 +106,28 @@ export async function sitemapResponse(req: Request): Promise<Response> {
     return notice(req, mode, 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
   }
 }
+
+/**
+ * A version of a page, any status, as the public would see it (PR-S2). The caller (the CMS route) has already checked the
+ * staff session: nothing here knows who asks. Never cached, never indexed, framed only by the staff app itself.
+ */
+export async function previewResponse(req: Request, page: PageData | null): Promise<Response> {
+  const meta = page ? pageBySlug(page.slug) : undefined;
+  let res: Response;
+  try {
+    if (!page || !meta) {
+      res = notice(req, 'preview', 200, 'Draf belum lengkap', 'Isi halaman belum valid, jadi belum bisa ditampilkan. Lengkapi dan simpan dulu.');
+    } else {
+      const refs = blockRefs(page.blocks);
+      const ctx = context('preview', page, await loadClaims('preview', refs.claimIds, refs.figureKeys));
+      res = send(req, 'preview', { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: false });
+    }
+  } catch {
+    res = notice(req, 'preview', 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
+  }
+  const headers = new Headers(res.headers);
+  headers.set('Content-Security-Policy', CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
+  headers.set('X-Frame-Options', 'SAMEORIGIN');
+  headers.set('X-Robots-Tag', 'noindex, nofollow');
+  return new Response(res.body, { status: res.status, headers });
+}

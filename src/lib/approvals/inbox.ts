@@ -7,7 +7,10 @@ import { RULE } from '@/lib/agents/labels';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { claimTextClean } from '@/lib/claims/rules';
 import { contentChecks } from '@/lib/content/rules';
+import { siteChecks } from '@/lib/site/rules';
+import { parseBlocks } from '@/site/blocks';
 import { isDepotOnHold } from '@/lib/depot/hold';
+import { wibDate } from '@/lib/read/format';
 
 import { checksFor, dueAt, ESCALATE_TO, isOverdue, KINDS, mayDecide, type ApprovalKind } from './rules';
 
@@ -85,6 +88,30 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
           { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true },
           { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
           { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+        ],
+      });
+    }
+  }
+  if (kinds.includes('SITUS')) {
+    const day = wibDate(new Date());
+    for (const p of await db.sitePageVersion.findMany({ where: { status: 'PENDING' }, include: { page: true, claims: { include: { claim: true } } } })) {
+      const cited = p.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo, figureKey: c.figureKey }));
+      const parsed = parseBlocks(p.blocks);
+      const r = siteChecks({ ...p, blocks: parsed.ok ? parsed.blocks : [] }, cited, day);
+      const at = p.submittedAt ?? p.createdAt;
+      out.push({
+        kind: 'SITUS',
+        id: p.id,
+        title: `Halaman situs ${p.page.slug}, versi ${p.number}: ${p.title}`,
+        createdAt: at,
+        dueAt: dueAt('SITUS', at),
+        href: `/kelola-situs/${p.page.slug}`,
+        depotId: null,
+        auto: [
+          { result: parsed.ok && r.claims ? 'pass' : 'fail', text: 'Semua klaim dan angka resmi yang dikutip disetujui dan berlaku hari ini', automatic: true },
+          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
+          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+          { result: 'manual', text: 'Klaim wajib tinjauan hukum sudah lolos (bila belum, versi ini baru bisa ditayangkan setelah lolos)' },
         ],
       });
     }

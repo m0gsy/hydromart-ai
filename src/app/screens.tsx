@@ -24,6 +24,7 @@ export const NAV: NavItem[] = [
   { label: 'Wilayah', href: '/wilayah' },
   { label: 'Klaim', href: '/klaim' },
   { label: 'Konten', href: '/konten' },
+  { label: 'Kelola situs', href: '/kelola-situs' },
   { label: 'Pesaing', href: '/pesaing' },
 ];
 
