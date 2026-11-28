@@ -26,6 +26,7 @@ const db = vi.hoisted(() => ({
   contentItem: { findMany: vi.fn(), findUnique: vi.fn() },
   contentClaim: { findMany: vi.fn() },
   prospectusVersion: { findMany: vi.fn() },
+  legalReview: { findMany: vi.fn() },
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 const loadInbox = vi.hoisted(() => vi.fn());
@@ -35,6 +36,8 @@ import InboxPage from '../inbox/page';
 import KlaimPage from './page';
 import KlaimBaruPage from './baru/page';
 import ProspektusPage from './prospektus/page';
+import HukumPage from './hukum/page';
+import HukumCetakPage from './hukum/cetak/page';
 import KlaimDetailPage from './[id]/page';
 import KontenPage from '../konten/page';
 import KontenBaruPage from '../konten/baru/page';
@@ -70,6 +73,9 @@ const claim = (over: Record<string, unknown> = {}) => ({
   replacesId: null,
   prospectusVersion: null,
   replacedBy: [],
+  legalItems: [],
+  content: [],
+  _count: { content: 0 },
   events: [{ id: 'e1', kind: 'CREATED', by: OTHER, at: new Date('2026-12-01T00:00:00Z'), note: null }],
   ...over,
 });
@@ -111,6 +117,7 @@ beforeEach(() => {
   db.contentItem.findUnique.mockResolvedValue(post());
   db.contentClaim.findMany.mockResolvedValue([]);
   db.prospectusVersion.findMany.mockResolvedValue([VERSION]);
+  db.legalReview.findMany.mockResolvedValue([]);
 });
 
 describe('/klaim', () => {
@@ -144,7 +151,7 @@ describe('/klaim', () => {
   it('says there is none instead of a table when there are no claims, and ignores a filter it does not know', async () => {
     db.claim.findMany.mockResolvedValue([]);
     expect(await show(KlaimPage({ searchParams: q({ status: 'HACK', kategori: 'X' }) }))).toContain('Belum ada klaim');
-    expect(db.claim.findMany.mock.calls[0]![0].where).toEqual({});
+    expect(db.claim.findMany.mock.calls[1]![0].where).toEqual({});
   });
 
   it('shows the result code of an action as its fixed text only', async () => {
@@ -408,5 +415,70 @@ describe('/inbox with claims and posts', () => {
     expect(text).toContain('Belum lolos:');
     expect(text).toContain('Dieskalasi ke DIREKTUR');
     expect(text).toContain('Ada pemeriksaan otomatis yang belum lolos');
+  });
+});
+
+const REVIEW = { reviewedOn: '2026-12-01', recordedAt: new Date('2026-12-01T00:00:00Z'), validUntil: null, reviewerName: 'Sari Wulandari', reviewerOrg: 'Kantor Hukum Satu', recordedBy: OTHER };
+const money = (over: Record<string, unknown> = {}) => claim({ status: 'APPROVED', category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', ...over });
+
+describe('legal chips, expiry banner and reminders', () => {
+  it('shows "Belum ditinjau hukum" on a legal-required claim, "Lolos" once cleared', async () => {
+    db.claim.findMany.mockResolvedValue([money(), money({ id: PID, text: 'Dukungan setiap hari.', legalItems: [{ outcome: 'CLEARED', review: REVIEW }] }), claim({ id: VID, status: 'APPROVED', text: 'Plain produk.' })]);
+    const text = await show(KlaimPage({ searchParams: q() }));
+    expect(text).toContain('Belum ditinjau hukum');
+    expect(text).toContain('Lolos tinjauan hukum');
+  });
+
+  it('counts "lolos dengan perubahan" as not cleared on the detail page and lists the review', async () => {
+    db.claim.findUnique.mockResolvedValue(money({ legalItems: [{ id: 'i1', outcome: 'CLEARED_WITH_CHANGES', note: 'ubah kata', review: REVIEW }] }));
+    const text = await show(KlaimDetailPage({ params: params(CID), searchParams: q() }));
+    expect(text).toContain('Lolos dengan perubahan (buat klaim pengganti)');
+    expect(text).toContain('Sari Wulandari, Kantor Hukum Satu');
+    expect(text).not.toContain('Lolos tinjauan hukum');
+  });
+
+  it('warns on /klaim when a claim ends inside its window', async () => {
+    db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-20', content: [{ content: { status: 'TAYANG' } }] })]);
+    const text = await show(KlaimPage({ searchParams: q() }));
+    expect(text).toContain('1 klaim akan berakhir dalam 14 hari');
+  });
+
+  it('lists "Pengingat" in /inbox for Marketing only when a live post cites the claim', async () => {
+    loadInbox.mockResolvedValue([]);
+    db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-12', content: [{ content: { status: 'TAYANG' } }, { content: { status: 'APPROVED' } }] })]);
+    const text = await show(InboxPage());
+    expect(text).toContain('Pengingat');
+    expect(text).toContain('Klaim berakhir Sabtu, 12 Desember 2026 dan dikutip 2 naskah. Ganti atau perpanjang sebelum hari itu.');
+    db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-12', content: [{ content: { status: 'DRAFT' } }] })]);
+    expect(await show(InboxPage())).not.toContain('Pengingat');
+    access.mockResolvedValue(FINANCE);
+    db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-12', content: [{ content: { status: 'TAYANG' } }] })]);
+    expect(await show(InboxPage())).not.toContain('Pengingat');
+  });
+});
+
+describe('/klaim/hukum', () => {
+  const review = { id: 'r1', reviewerName: 'Sari Wulandari', reviewerOrg: 'Kantor Hukum Satu', docRef: 'Pendapat hukum 12/2026', docSha256: 'b'.repeat(64), reviewedOn: '2026-12-01', validUntil: '2027-06-01', scopeNote: 'Klaim keuangan', items: [{ id: 'i1', outcome: 'CLEARED_WITH_CHANGES', note: 'ubah kata', claim: { id: CID, text: 'Modal paket owner.' } }] };
+
+  it('lists the reviews to everyone who reads, and shows the record form only to a manager', async () => {
+    db.legalReview.findMany.mockResolvedValue([review]);
+    db.claim.findMany.mockResolvedValue([money()]);
+    const read = await show(HukumPage({ searchParams: q() }));
+    expect(read).toContain('Sari Wulandari, Kantor Hukum Satu');
+    expect(read).toContain('Lolos dengan perubahan (belum dihitung lolos): Modal paket owner. (ubah kata)');
+    expect(read).not.toContain('Catat tinjauan hukum');
+    access.mockResolvedValue(DIREKSI);
+    const manage = await show(HukumPage({ searchParams: q() }));
+    expect(manage).toContain('Catat tinjauan hukum');
+    expect(document.querySelector(`select[name="hasil-${CID}"]`)).not.toBeNull();
+    expect(await axe.run(document.body, AXE).then((r) => r.violations.map((v) => v.id))).toEqual([]);
+  });
+
+  it('prints the claims not yet cleared', async () => {
+    db.claim.findMany.mockResolvedValue([money()]);
+    const text = await show(HukumCetakPage());
+    expect(text).toContain('Klaim untuk ditinjau hukum');
+    expect(text).toContain('Depot buka setiap hari pukul 07.00.');
+    expect(text).toContain('Belum ditinjau hukum');
   });
 });

@@ -1,6 +1,6 @@
 // AI-30: the pieces the claim and content screens share. Server components; nothing is read in the browser.
 import { Chip, type ChipKind } from '@/components/data-state';
-import { CATEGORY_LABEL, SOURCE_LABEL } from '@/lib/claims/labels';
+import { CATEGORY_LABEL, LEGAL_LABEL, SOURCE_LABEL } from '@/lib/claims/labels';
 
 import { Area, Field, Pick } from '../calon-mitra/ui';
 
@@ -60,3 +60,6 @@ export function ClaimFields({ v = {}, versions = {} }: { v?: ClaimValues; /** Re
     </>
   );
 }
+
+const LEGAL_CHIP: Record<string, ChipKind> = { NONE: 'empty', CLEARED: 'complete', CHANGES: 'attention', NOT_CLEARED: 'hold', EXPIRED: 'attention' };
+export const LegalChip = ({ state }: { state: string }) => <Chip kind={LEGAL_CHIP[state] ?? 'plain'}>{LEGAL_LABEL[state] ?? state}</Chip>;
