@@ -6,10 +6,12 @@ import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { picCandidates } from '@/lib/crm/pics';
 import { prisma } from '@/lib/db';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { dayMonth, wibClock, wibDate } from '@/lib/read/format';
 import { waConfig } from '@/lib/wa/config';
 import { openThread, revealPhone, type Message } from '@/lib/wa/cs';
 import { CLOSE_LABEL, CLOSE_REASONS, firstWord, maskPhone, REOPEN_DAYS, REPLY_MAX, showPhone } from '@/lib/wa/cs-rules';
+import { bookingLink, bookingOn, clockOf, dateOf, liveBooking } from '@/lib/wa/sales/booking';
 import { approvedTemplates, chatFacts } from '@/lib/wa/sales/inbox';
 import { SLA_KIND, SLA_TEXT, slaLevel } from '@/lib/wa/sales/inbox-rules';
 import { windowLeft } from '@/lib/wa/window';
@@ -57,6 +59,9 @@ export default async function SalesThreadPage({ params, searchParams }: { params
   if (!thread) notFound();
   const [facts, people, templates] = await Promise.all([chatFacts(deps, id), picCandidates(session.token), approvedTemplates(deps)]);
   const now = new Date();
+  // SA-6: the booking chip, and the signed link Sales may send to someone who has no chat to be offered slots in (booking on only).
+  const booking = bookingOn() && facts?.prospectId ? await withLegalEntities(prisma, [cfg.legalEntityId], (tx) => liveBooking(tx, facts.prospectId!)) : null;
+  const link = bookingOn() && facts?.prospectId && !booking ? bookingLink(facts.prospectId) : null;
   const left = windowLeft(thread.windowUntil, now);
   const revealed = one(q.nomor) === '1' ? await revealPhone(deps, who, id) : null;
   const mine = thread.state === 'WITH_CS' && thread.assignedTo === session.sub;
@@ -83,6 +88,7 @@ export default async function SalesThreadPage({ params, searchParams }: { params
         <Chip kind={left ? 'complete' : 'hold'}>{left ? `Jendela terbuka, sisa ${left}` : 'Jendela 24 jam tutup: kirim template'}</Chip>
         {facts?.stopped ? <Chip kind="hold">STOP</Chip> : null}
         {facts?.automationPaused ? <Chip kind="note">Otomatisasi dijeda</Chip> : null}
+        {booking ? <Chip kind="complete">{`Jadwal ${dateOf(booking.slot.startsAt)}, ${clockOf(booking.slot.startsAt)} WIB`}</Chip> : null}
         {facts?.runs.map((r) => (
           <Chip key={r.id} kind="note">
             {r.label}
@@ -101,6 +107,11 @@ export default async function SalesThreadPage({ params, searchParams }: { params
         ) : null}
       </div>
       <WaResult e={one(q.e)} ok={one(q.ok)} takenBy={thread.assignedName} />
+      {link ? (
+        <p className="type-caption mt-2 break-all text-label">
+          Tautan jadwal untuk calon mitra ini (7 hari, kirim sendiri): <code>{link}</code>
+        </p>
+      ) : null}
 
       <section className="mt-6 border-t border-ink pt-4" aria-label="Percakapan">
         <h2 className="type-h2">Pesan</h2>
