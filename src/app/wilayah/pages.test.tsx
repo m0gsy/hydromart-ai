@@ -108,6 +108,9 @@ describe('Wilayah', () => {
     expect(t).toContain('belum ada data');
     expect(t).toContain('data BPS belum diisi');
     expect(t).toContain('Potensi per depot');
+    // AI-30: the screen is the Riset Pasar opportunity map, named and linked, nothing new computed.
+    expect(t).toContain('Kolom Celah B2C dan Omzet celah menunjukkan wilayah dengan permintaan tinggi tetapi belum terlayani; ini peta peluang Riset Pasar.');
+    expect(document.querySelector('a[href="/pesaing"]')).not.toBeNull();
     expect(t).toContain('Jumlah dihitung dari angka yang belum dibulatkan');
     expect(t).toContain('tanpa nama dan tanpa alamat');
     expect(document.querySelector('a[href^="/wilayah/unduh?"]')?.getAttribute('href')).toContain('bulan=2026-10');

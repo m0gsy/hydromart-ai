@@ -72,6 +72,19 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
       </div>
       <p className="mt-2 text-text-2">Atasan: {row.bossRole}{row.lock ? `. Dihentikan oleh peran ${row.lock.lockedByRole}.` : ''}</p>
       <Result e={one(q.e)} ok={one(q.ok)} />
+      {id === 'riset-pasar' ? (
+        <p className="mt-4 flex flex-wrap gap-6">
+          <Link variant="action" arrow href="/pesaing">
+            Pantauan pesaing
+          </Link>
+          <Link variant="action" arrow href="/wilayah">
+            Peta peluang wilayah
+          </Link>
+          <Link variant="action" arrow href="/wilayah?depot=luar">
+            Wilayah di luar area depot
+          </Link>
+        </p>
+      ) : null}
       {id === 'konten' ? (
         <p className="mt-4 flex flex-wrap gap-6">
           <Link variant="action" arrow href="/konten">

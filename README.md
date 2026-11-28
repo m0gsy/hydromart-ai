@@ -145,6 +145,25 @@ hand on the channel, and no social API or key exists.
 - Nothing under `src/lib/claims`, `src/lib/content`, `src/app/klaim` or `src/app/konten` may import
   `src/lib/crm`, and the only LLM door is `askLlm` (isolation test).
 
+## Pantauan pesaing (AI-30)
+
+`/pesaing` is the competitor register and the weekly summary of the Riset Pasar agent. Brand data, so no
+legal-entity isolation: read needs `aiTeamRead`; Marketing or `aiTeamManage` writes; deleting a sighting
+needs `aiTeamManage`. Public data only: staff type what they saw in a public place or on a public page
+(name, kind, kecamatan code, price, the https link of the page), and the open-data counts of depot-water
+businesses come from the market datasets already held. No scraper, no Google Places, no site of anyone
+else is read; a phone number, email or link in a note is refused (app and CHECK).
+
+- The agent (`src/lib/competitors/summary.ts`) runs on n8n `ai-competitor-weekly`, Monday 07.30 WIB
+  (`POST /api/internal/n8n/ai-competitor-weekly`): kecamatan with the largest rise and fall between the
+  two newest datasets, new competitors and sightings of last week, prices of the last 30 days per
+  product (a group of fewer than 3 sightings is withheld), the gap to the refill price in the
+  assumptions, then deletes sightings older than 24 months. One row per Monday in `competitor_weekly`.
+- With a key (`LLM_ROUTES` purpose `agent:riset-pasar`) the model adds at most three sentences, figures
+  as number slots only and never a competitor's name; any slip leaves the template alone.
+- `/wilayah` is the opportunity map (Celah B2C, Omzet celah, depot "luar area"); AI-30 only labels and
+  links it. No hydromart path is called.
+
 ## Events and n8n (AI-5)
 
 hydromart-digital's events come here first and reach n8n only through this app (Plan Eksekusi
