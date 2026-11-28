@@ -128,6 +128,9 @@ function shell(o: Shell): string {
   const ld = o.origin ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'Organization', name: BRAND, url: o.origin })}</script>` : '';
   return (
     `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    // ponytail: an empty data: icon, so the browser never asks for /favicon.ico (a 404 there is a console
+    // error that costs the Lighthouse best-practices score); a real icon arrives with the design pick (S4).
+    `<link rel="icon" href="data:,">` +
     `<title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}">` +
     `<meta name="robots" content="${o.indexable ? 'index,follow' : 'noindex,nofollow'}">` +
     (url ? `<link rel="canonical" href="${esc(url)}"><meta property="og:url" content="${esc(url)}">` : '') +
