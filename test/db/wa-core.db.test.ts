@@ -16,7 +16,7 @@ const contact = (phone: string, legalEntityId = A) => withLegalEntities(db.app, 
 const conversation = (contactId: string, over = {}) =>
   withLegalEntities(db.app, [A], (tx) => tx.waConversation.create({ data: { legalEntityId: A, contactId, windowUntil: new Date(Date.now() + DAY), ...over } }));
 const setCap = (monthlyMessages: number, over = {}) =>
-  db.superuser.waCap.upsert({ where: { category: 'UTILITY' }, create: { category: 'UTILITY', monthlyMessages, updatedBy: ADMIN, ...over }, update: { monthlyMessages, ...over } });
+  db.superuser.waCap.upsert({ where: { line_category: { line: 'CS', category: 'UTILITY' } }, create: { category: 'UTILITY', monthlyMessages, updatedBy: ADMIN, ...over }, update: { monthlyMessages, ...over } });
 const reserve = () => db.app.$transaction((tx) => reserveCap(tx, MONTH, 'UTILITY'));
 
 describeDb('the AI-10 WhatsApp number 2 schema on real Postgres', () => {

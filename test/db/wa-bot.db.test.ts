@@ -34,7 +34,7 @@ const meta = () => vi.fn(async () => new Response(JSON.stringify({ messages: [{ 
 const deps = (fetchImpl: typeof fetch = meta()) => ({ db: db.app, cfg, n8n: null, fetchImpl });
 const caps = async (service: number, utility = 50) => {
   for (const [category, monthlyMessages] of [['SERVICE', service], ['UTILITY', utility]] as const) {
-    await db.superuser.waCap.upsert({ where: { category }, create: { category, monthlyMessages, updatedBy: ADMIN }, update: { monthlyMessages, paused: false } });
+    await db.superuser.waCap.upsert({ where: { line_category: { line: 'CS', category } }, create: { category, monthlyMessages, updatedBy: ADMIN }, update: { monthlyMessages, paused: false } });
   }
 };
 const fresh = () => db.superuser.waSyncState.upsert({ where: { peer: 'HD_OPTOUTS' }, create: { peer: 'HD_OPTOUTS', lastOkAt: new Date() }, update: { lastOkAt: new Date() } });
