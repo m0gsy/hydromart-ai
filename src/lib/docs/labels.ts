@@ -80,7 +80,7 @@ export const DOC_DONE: Record<DocDone, string> = {
   RETIRED: 'Templat dipensiunkan.',
   DRAFTED: 'Draf penawaran dibuat dari angka hari ini. Periksa pratinjau, lalu kirim.',
   SENT: 'Penawaran ditandai terkirim. Isinya dibekukan.',
-  WA_SENT: 'Tautan penawaran dikirim lewat WhatsApp nomor 3.',
+  WA_SENT: 'Tautan penawaran diantrekan ke WhatsApp nomor 3 dan dikirim begitu jam kirim dan batas pesan mengizinkan.',
   WITHDRAWN: 'Penawaran ditarik.',
   SETTINGS: 'Setelan dokumen disimpan.',
 };

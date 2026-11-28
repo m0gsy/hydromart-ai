@@ -5,7 +5,7 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { claimMark, capRefusal, crossed, monthKey, releaseCap, reserveCap, warnAt, type Category } from './cap';
 import { lineOf, type WaConfigResult, type WaLine } from './config';
 import { capReached, capWarning } from './copy';
-import { isSequence, recheck } from './sales/gate';
+import { isSequence, recheck, recheckOther } from './sales/gate';
 import { interactiveError, paramsError, sendToMeta, type InteractiveSpec, type MetaOutcome } from './meta';
 import { newestByPurpose, templateRefusal } from './optouts';
 import { templateOf, type WaTemplateName } from './templates';
@@ -176,7 +176,7 @@ export async function deliver(deps: WaDeps, messageId: string): Promise<Delivery
     if (!conv) return null;
     const blocked = claimed.kind === 'TEMPLATE' ? await templateBlock(tx, line, conv.contact.phone, now, cfg.peerMaxAgeSeconds) : null;
     // SA-5: an automated message is judged again right before it leaves (a pause, a stop or a kill switch since the queueing).
-    const halt = blocked ? { cancel: blocked } : claimed.sequence && isSequence(claimed.sequence) ? await recheck(tx, claimed.id, claimed.sequence, now) : null;
+    const halt = blocked ? { cancel: blocked } : claimed.sequence ? (isSequence(claimed.sequence) ? await recheck(tx, claimed.id, claimed.sequence, now) : await recheckOther(tx, claimed.id, now)) : null;
     return { phone: conv.contact.phone, windowUntil: conv.windowUntil, blocked: halt && 'cancel' in halt ? halt.cancel : null, defer: halt && 'defer' in halt ? halt.defer : null };
   });
   if (!ctx) {

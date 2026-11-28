@@ -152,7 +152,7 @@ export default async function PenawaranPage({ params, searchParams }: { params: 
               <p className="mt-3 text-text-2">{`Kirim lewat WhatsApp tidak tersedia: ${DOC_ERROR.WA_OFF}`}</p>
             ) : (
               <Act action={sendQuoteWaAction} hidden={{ id, q: shown.id }}>
-                <p className="text-text-2">{`Tautan dikirim ke nomor utama calon mitra lewat nomor 3, hanya bila ia sudah menekan "Boleh", di jam kirim dan di bawah batas pesan. ${shown.sentVia === 'WHATSAPP' ? 'Sudah pernah dikirim lewat WhatsApp.' : ''}`}</p>
+                <p className="text-text-2">{`Tautan dikirim ke nomor utama calon mitra lewat nomor 3, hanya bila ia sudah menekan "Boleh", di jam kirim dan di bawah batas pesan. ${shown.sentVia === 'WHATSAPP' ? 'Sudah pernah diantrekan lewat WhatsApp (terkirim bila jam kirim dan persetujuan masih berlaku).' : ''}`}</p>
                 <div>
                   <Submit tone="secondary">Kirim lewat WhatsApp</Submit>
                 </div>

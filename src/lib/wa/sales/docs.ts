@@ -88,7 +88,7 @@ export async function sendQuoteWa(deps: WaDeps, ctx: Ctx, quoteId: string, env: 
     const queued = await queueOutbound({ ...deps, now: () => at }, { conversationId: chat.id, sender: 'CS', senderAccount: ctx.actor, sequence: QUOTE_SEQUENCE, ...out }, tx);
     if (!queued.ok) return no(queued.refusal === 'STOPPED' || queued.refusal === 'PEER_STOP_UNKNOWN' ? 'WA_STOP' : 'WA_REFUSED');
     await tx.quote.update({ where: { id: quoteId }, data: { sentVia: 'WHATSAPP' } });
-    await history(tx, p, 'QUOTE', ctx.actor, { note: `${quoteId.slice(0, 8)} WA ${q.snapshotSha256.slice(0, 12)}` }, at);
+    await history(tx, p, 'QUOTE', ctx.actor, { note: `${quoteId.slice(0, 8)} WA diantrekan ${q.snapshotSha256.slice(0, 12)}` }, at);
     toDeliver = queued.messageId;
     return { ok: true, via: out.kind, messageId: queued.messageId };
   });

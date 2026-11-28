@@ -67,7 +67,7 @@ describe('sendQuoteWa', () => {
     expect(out.params[1]).toBe('Kamis, 10 Desember 2026');
     expect(outer).toBe(tx);
     expect(tx.quote.update).toHaveBeenCalledWith({ where: { id: Q }, data: { sentVia: 'WHATSAPP' } });
-    expect(crm.history).toHaveBeenCalledWith(tx, expect.anything(), 'QUOTE', ME, { note: `${Q.slice(0, 8)} WA ${'a'.repeat(12)}` }, noon);
+    expect(crm.history).toHaveBeenCalledWith(tx, expect.anything(), 'QUOTE', ME, { note: `${Q.slice(0, 8)} WA diantrekan ${'a'.repeat(12)}` }, noon);
     expect(send.deliver).toHaveBeenCalledWith(expect.anything(), 'm1');
   });
   it('sends plain text with the link inside the 24 hour window, and needs no Boleh there', async () => {
