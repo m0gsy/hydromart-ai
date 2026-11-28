@@ -16,11 +16,11 @@ export const COPY = {
   depotAsk: 'Tulis nama kota atau kecamatanmu.',
   depotHoursUnknown: 'Jam buka: lihat di aplikasi Hydromart',
   handoffInHours: 'Kami hubungkan ke tim CS. Mohon tunggu, kami balas secepatnya. Kamu bisa langsung tulis pertanyaanmu di sini.',
-  handoffOutsideHours: 'Tim CS kami membalas Senin sampai Sabtu pukul 08.00-17.00 WIB. Pesanmu sudah kami terima dan akan dibalas di jam kerja berikutnya.',
+  handoffOutsideHours: 'Pesanmu sudah kami terima. Tim kami membalas di jam kerja.',
   handoffAlready: 'Kamu sudah dalam antrean CS.',
   stopped: 'Kamu tidak akan menerima pesan promo atau pemberitahuan dari Hydromart lagi. Kalau butuh bantuan, kamu tetap bisa menulis di sini.',
   resumed: 'Oke, kamu akan menerima pemberitahuan Hydromart lagi.',
-  unsupported: 'Saya baru bisa membaca pesan teks. Ketik MENU atau pilih 3 untuk CS.',
+  unsupported: 'Kami baru bisa membaca pesan teks. Ketik MENU atau pilih 3 untuk CS.',
   tooMany: 'Terlalu banyak pesan. Balas 3 untuk bicara dengan CS.',
   csClosed: 'Percakapan ini kami tutup. Tulis lagi kapan saja kalau butuh bantuan.',
 } as const;
@@ -33,7 +33,7 @@ export const CANNED = [
   'Terima kasih sudah menghubungi Hydromart. Boleh kami tahu nomor pesananmu?',
   'Kami cek dulu ya, mohon tunggu sebentar.',
   'Mohon maaf atas ketidaknyamanannya. Kami bantu tindak lanjuti.',
-  'Pesananmu sedang kami proses dan akan diantar sesuai jadwal.',
+  'Pesananmu sedang kami proses.',
   'Untuk perubahan jadwal atau alamat, silakan lewat aplikasi Hydromart atau kasir depot.',
   'Ada lagi yang bisa kami bantu?',
 ] as const;

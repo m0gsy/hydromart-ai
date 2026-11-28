@@ -13,7 +13,7 @@ export type OrderView = {
   scheduledFor: string | null;
 };
 
-/** HD's order statuses in words. A test lists HD's enum so a new value is noticed; an unknown one prints "Diproses". */
+/** HD's order statuses in words. replies.test.ts pins these keys (a reminder to compare with HD's enum by hand); an unknown status prints "Diproses". */
 export const STATUS_WORDS: Record<string, string> = {
   CREATED: 'Menunggu depot',
   ACCEPTED: 'Diterima depot',

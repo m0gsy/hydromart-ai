@@ -230,6 +230,15 @@ describeDb('the AI-10 WhatsApp number 2 schema on real Postgres', () => {
       expect(left).toEqual(['6281200000021', '6281200000021', '6281200000022']);
     });
 
+    it('can be executed by the app role only, not by PUBLIC or a role without grants', async () => {
+      await db.superuser.$executeRawUnsafe(`DO $t$ BEGIN CREATE ROLE ai_test_nogrant NOLOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END $t$`);
+      const can = async (role: string) =>
+        (await db.superuser.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_function_privilege('${role}', 'wa_purge_expired(uuid)', 'EXECUTE') AS ok`))[0]!.ok;
+      expect(await can('ai_test_app')).toBe(true);
+      expect(await can('public')).toBe(false);
+      expect(await can('ai_test_nogrant')).toBe(false);
+    });
+
     it('touches only the entity it is given', async () => {
       const k = await db.superuser.waContact.create({ data: { legalEntityId: B, phone: '6281200000030', profileName: 'Siti', lastInboundAt: ago(500), createdAt: ago(500) } });
       await purge(A);
