@@ -1345,6 +1345,7 @@ model WaConversation {
   contact  WaContact      @relation(fields: [contactId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
   messages WaMessage[]
   session  WaMenuSession?
+  salesState WaSalesState?
   slaMarks WaSlaMark[]
 
   @@unique([id, legalEntityId])
@@ -1415,6 +1416,36 @@ model WaMenuSession {
 
   @@unique([conversationId, legalEntityId])
   @@map("wa_menu_sessions")
+}
+
+/// SA-2: where a calon mitra is in number 3's fixed qualification flow. Holds the answers until the prospect
+/// exists, then only the pointer (`prospectId`); an abandoned one is deleted after 30 days. Personal data.
+model WaSalesState {
+  conversationId     String             @id @map("conversation_id") @db.Uuid
+  legalEntityId      String             @map("legal_entity_id") @db.Uuid
+  /// NEW GREET NAME CITY CAPITAL LOCATION START MARKETING DONE HANDOFF (src/lib/wa/sales/flow.ts).
+  step               String             @default("NEW")
+  /// Wrong answers in a row.
+  strikes            Int                @default(0)
+  name               String?            @db.VarChar(120)
+  city               String?            @db.VarChar(80)
+  capitalRange       CapitalRange?      @map("capital_range")
+  locationOwnership  LocationOwnership? @map("location_ownership")
+  startPlan          StartPlan?         @map("start_plan")
+  /// The Lanjut tap: consent to store the answers and be answered by Sales.
+  consentDataAt      DateTime?          @map("consent_data_at") @db.Timestamptz(3)
+  /// The Boleh tap: consent to marketing messages (the ledger row is the one that counts).
+  consentMarketingAt DateTime?          @map("consent_marketing_at") @db.Timestamptz(3)
+  prospectId         String?            @map("prospect_id") @db.Uuid
+  automationPaused   Boolean            @default(false) @map("automation_paused")
+  /// The wamid the last step was applied for: a message re-run after a crash is not applied twice.
+  lastRef            String?            @map("last_ref")
+  updatedAt          DateTime           @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@unique([conversationId, legalEntityId])
+  @@map("wa_sales_state")
 }
 
 /// Who did what in the CS inbox. Ids and counts only, never message text. Append-only; 24 months.
