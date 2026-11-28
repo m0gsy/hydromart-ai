@@ -3,7 +3,7 @@ import type { N8nConfig } from '@/lib/events/config';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { monthKey, releaseCap, type Category } from './cap';
-import type { WaConfig } from './config';
+import { lineOf, type WaConfig } from './config';
 import { COPY } from './copy';
 import { depotReply } from './depots';
 import { fetchDepots, type HdDeps } from './hd';
@@ -105,14 +105,14 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
       });
       // Meta refused it after accepting it: the reservation goes back.
       if (next === 'FAILED' && m.category) {
-        await releaseCap(tx, m.monthKey, m.category as Category);
+        await releaseCap(tx, m.monthKey, m.category as Category, lineOf(cfg));
         released = true;
       }
     }
     // Not billable: the reservation goes back once (its own dedupe key, the first status that says so), never a second time for a message already given back.
     if (s.billable === false && m.category && !released && m.status !== 'FAILED') {
       const once = await tx.waInboundEvent.createMany({ data: [{ eventKey: `${s.wamid}:unbilled`, kind: 'status' }], skipDuplicates: true });
-      if (once.count === 1) await releaseCap(tx, m.monthKey, m.category as Category);
+      if (once.count === 1) await releaseCap(tx, m.monthKey, m.category as Category, lineOf(cfg));
     }
   });
 }

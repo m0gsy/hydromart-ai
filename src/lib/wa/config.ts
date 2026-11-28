@@ -6,8 +6,16 @@
  * WA2_ACCESS_TOKEN, WA2_APP_SECRET, WA2_APP_SECRET_NEXT (rotation, optional), WA2_VERIFY_TOKEN,
  * WA2_PHONE_NUMBER_ID, WA2_WABA_ID, WA2_GRAPH_VERSION, WA2_GRAPH_URL (optional, https unless not production),
  * WA2_LEGAL_ENTITY_ID, WA2_PUBLIC_E164 (copy only, optional), WA2_PEER_MAX_AGE_SECONDS (default 180).
+ *
+ * SA-1: the same reader serves a second line. `waConfig(env, 'SALES')` (number 3) reads the same
+ * names under `WA3_`; all blank is off. The SALES line also refuses to be ready while its entity
+ * equals number 2's (`WA2_LEGAL_ENTITY_ID`) or differs from the lead form's (`LEAD_FORM_LEGAL_ENTITY_ID`,
+ * when that is set): row-level security per entity is what keeps the two lines' rows apart.
  */
+export type WaLine = 'CS' | 'SALES';
 export type WaConfig = {
+  /** Set only on the SALES line; absent means CS (number 2), so number 2's config is unchanged. */
+  line?: 'SALES';
   accessToken: string;
   appSecrets: string[];
   verifyToken: string;
@@ -29,15 +37,19 @@ const DIGITS = /^[0-9]{5,30}$/;
 const VERSION = /^v[0-9]+\.[0-9]+$/;
 const GRAPH = 'https://graph.facebook.com';
 
-export function waConfig(env: Env = process.env): WaConfigResult {
-  const get = (name: string) => env[`WA2_${name}`]?.trim() ?? '';
+/** The line a config belongs to; CS unless it says SALES. */
+export const lineOf = (cfg: { line?: 'SALES' }): WaLine => cfg.line ?? 'CS';
+
+export function waConfig(env: Env = process.env, line: WaLine = 'CS'): WaConfigResult {
+  const prefix = line === 'SALES' ? 'WA3_' : 'WA2_';
+  const get = (name: string) => env[`${prefix}${name}`]?.trim() ?? '';
   const enabled = ['true', '1'].includes(get('ENABLED').toLowerCase());
   if (!enabled) return { ready: false, enabled: false, missing: [] };
 
   const missing: string[] = [];
   const need = (name: string, ok: (v: string) => boolean): string => {
     const v = get(name);
-    if (!ok(v)) missing.push(`WA2_${name}`);
+    if (!ok(v)) missing.push(`${prefix}${name}`);
     return v;
   };
   const accessToken = need('ACCESS_TOKEN', (v) => TOKEN.test(v));
@@ -48,7 +60,13 @@ export function waConfig(env: Env = process.env): WaConfigResult {
   const graphVersion = need('GRAPH_VERSION', (v) => VERSION.test(v));
   const legalEntityId = need('LEGAL_ENTITY_ID', (v) => UUID.test(v));
   const next = get('APP_SECRET_NEXT');
-  if (next !== '' && !SECRET.test(next)) missing.push('WA2_APP_SECRET_NEXT');
+  if (next !== '' && !SECRET.test(next)) missing.push(`${prefix}APP_SECRET_NEXT`);
+
+  if (line === 'SALES' && UUID.test(legalEntityId)) {
+    const other = env.WA2_LEGAL_ENTITY_ID?.trim().toLowerCase();
+    const form = env.LEAD_FORM_LEGAL_ENTITY_ID?.trim().toLowerCase();
+    if (legalEntityId.toLowerCase() === other || (form && legalEntityId.toLowerCase() !== form)) missing.push(`${prefix}LEGAL_ENTITY_ID`);
+  }
 
   let graphUrl = GRAPH;
   const url = get('GRAPH_URL');
@@ -60,13 +78,14 @@ export function waConfig(env: Env = process.env): WaConfigResult {
       // not a URL: reported below
     }
     if (origin && (origin.protocol === 'https:' || (origin.protocol === 'http:' && env.NODE_ENV !== 'production'))) graphUrl = origin.origin;
-    else missing.push('WA2_GRAPH_URL');
+    else missing.push(`${prefix}GRAPH_URL`);
   }
 
   if (missing.length > 0) return { ready: false, enabled: true, missing };
   const age = Number(get('PEER_MAX_AGE_SECONDS'));
   return {
     ready: true,
+    ...(line === 'SALES' ? { line } : {}),
     accessToken,
     appSecrets: next === '' ? [appSecret] : [appSecret, next],
     verifyToken,

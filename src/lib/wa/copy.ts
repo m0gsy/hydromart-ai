@@ -39,7 +39,7 @@ export const CANNED = [
   'Ada lagi yang bisa kami bantu?',
 ] as const;
 
-export const capWarning = (category: string, pct: number, used: number, cap: number): string =>
-  `WhatsApp nomor 2: ${category} sudah ${pct}% dari batas bulan ini (${used}/${cap}).`;
-export const capReached = (category: string): string =>
-  `WhatsApp nomor 2: batas ${category} bulan ini tercapai. Pengiriman berhenti; pesan masuk tetap tersimpan.`;
+export const capWarning = (category: string, pct: number, used: number, cap: number, number = 2): string =>
+  `WhatsApp nomor ${number}: ${category} sudah ${pct}% dari batas bulan ini (${used}/${cap}).`;
+export const capReached = (category: string, number = 2): string =>
+  `WhatsApp nomor ${number}: batas ${category} bulan ini tercapai. Pengiriman berhenti; pesan masuk tetap tersimpan.`;

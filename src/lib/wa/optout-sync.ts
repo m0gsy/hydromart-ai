@@ -3,7 +3,7 @@ import { sendAlarm } from '@/lib/alarm';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { releaseCap, type Category } from './cap';
-import type { WaConfig } from './config';
+import type { WaConfig, WaLine } from './config';
 import { pullOptOuts, pushOptOuts, type HdDeps, type PushItem } from './hd';
 import { PURPOSES, type Purpose } from './keywords';
 import { mergePull, newestByPurpose, pullAfter } from './optouts';
@@ -57,12 +57,12 @@ async function write(tx: Tx, entity: string, phone: string, purposes: readonly P
 }
 
 /** STOP: both purposes revoked, every queued template to the phone cancelled and its cap given back, in one transaction. */
-export async function recordStop(tx: Tx, entity: string, phone: string, ref: string, now: Date): Promise<void> {
+export async function recordStop(tx: Tx, entity: string, phone: string, ref: string, now: Date, line: WaLine = 'CS'): Promise<void> {
   await write(tx, entity, phone, PURPOSES, false, ref, now);
   const queued = await tx.waMessage.findMany({ where: { direction: 'OUT', kind: 'TEMPLATE', status: 'QUEUED', conversation: { contact: { phone } } }, select: { id: true, monthKey: true, category: true } });
   for (const m of queued) {
     const done = await tx.waMessage.updateMany({ where: { id: m.id, status: 'QUEUED' }, data: { status: 'CANCELLED', errorCode: 'STOPPED' } });
-    if (done.count === 1 && m.category) await releaseCap(tx, m.monthKey, m.category as Category);
+    if (done.count === 1 && m.category) await releaseCap(tx, m.monthKey, m.category as Category, line);
   }
 }
 
