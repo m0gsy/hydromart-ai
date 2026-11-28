@@ -1,0 +1,325 @@
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
+import { assignPic, takeFromQueue, type Ctx } from '@/lib/crm/service';
+import { oneLine } from '@/lib/events/contract';
+import { isQueue } from '@/lib/leads/queue';
+import { workingMinutesBetween } from '@/lib/leads/sla';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
+import type { WaConfigResult } from '../config';
+import { claim, replyTemplate, type Res, type Who } from '../cs';
+import type { ErrorCode } from '../cs-rules';
+import { ledgerOf } from '../optout-sync';
+import { newestByPurpose } from '../optouts';
+import type { WaDeps } from '../send';
+import { templateOf, type WaTemplateName } from '../templates';
+import { SALES_ESCALATE_MINUTES, SALES_REMIND_MINUTES, slaLevel, type SalesTab, type SlaLevel } from './inbox-rules';
+
+/**
+ * SA-3: what the Sales inbox (/calon-mitra/wa) reads and writes on number 3. The conversation actions
+ * (claim, release, close, reopen, reply, reveal, settings) are AI-11's cs.ts, which takes the line from the
+ * config it is given; this file adds what only Sales has: the prospect behind a chat, the SLA chips, Ambil
+ * that also takes the prospect from the queue, Alihkan through assignPic, and the per-chat automation pause.
+ * Everything runs inside the one legal entity of number 3 (RLS). No list or count selects a message body
+ * except the "Saya" preview; nothing here logs a number or a text.
+ */
+type Ready = WaDeps & { cfg: Extract<WaDeps['cfg'], { ready: true }> };
+type Tx = Prisma.TransactionClient;
+const OPEN_STATES = ['WAITING_CS', 'WITH_CS'] as const;
+const PAGE = 25;
+const BATCH = 500;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const fail = (error: ErrorCode): { ok: false; error: ErrorCode } => ({ ok: false, error });
+const ready = (d: WaDeps): d is Ready => d.cfg.ready;
+const nowOf = (d: WaDeps) => d.now?.() ?? new Date();
+const scope = <T>(d: Ready, work: (tx: Tx) => Promise<T>) => withLegalEntities(d.db, [d.cfg.legalEntityId], work);
+const audit = (tx: Tx, d: Ready, who: Who, action: Prisma.WaAuditCreateInput['action'], conversationId: string | null, detail: Prisma.InputJsonObject = {}) =>
+  tx.waAudit.create({ data: { legalEntityId: d.cfg.legalEntityId, actor: who.id, action, conversationId, detail } });
+
+/** The prospect behind a chat: the pointer SA-2 keeps, else the prospect that owns the number (a form lead who wrote first). */
+export async function prospectOfChat(tx: Tx, conversationId: string, phone: string): Promise<string | null> {
+  const s = await tx.waSalesState.findUnique({ where: { conversationId }, select: { prospectId: true } });
+  if (s?.prospectId) return s.prospectId;
+  return (await tx.prospectPhone.findFirst({ where: { e164: `+${phone}` }, select: { prospectId: true } }))?.prospectId ?? null;
+}
+
+// ---- the list -----------------------------------------------------------------------------------
+
+export type SalesRow = {
+  id: string;
+  phone: string;
+  profileName: string | null;
+  prospectId: string | null;
+  prospectName: string | null;
+  state: 'BOT' | 'WAITING_CS' | 'WITH_CS' | 'CLOSED';
+  waitMinutes: number | null;
+  level: SlaLevel | null;
+  windowUntil: Date;
+  unread: number;
+  assignedName: string | null;
+  assignedTo: string | null;
+  lastMessageAt: Date;
+  /// STOP: the person revoked a purpose, so no template leaves.
+  stopped: boolean;
+  /// Nobody from Sales has answered yet.
+  unaccompanied: boolean;
+  automationPaused: boolean;
+  /** Only on the "Saya" tab. */
+  preview: string | null;
+};
+export type SalesListing = { rows: SalesRow[]; next: string | null; waiting: number; oldest: number | null };
+
+export async function listSales(d: WaDeps, who: Pick<Who, 'id'>, tab: SalesTab, after: Date | null): Promise<SalesListing | null> {
+  if (!ready(d)) return null;
+  const now = nowOf(d);
+  return scope(d, async (tx) => {
+    const where: Prisma.WaConversationWhereInput =
+      tab === 'antrean' ? { state: 'WAITING_CS', assignedTo: null } : tab === 'saya' ? { state: { in: [...OPEN_STATES] }, assignedTo: who.id } : { state: { in: [...OPEN_STATES] } };
+    const key = tab === 'antrean' ? 'handoffAt' : 'lastMessageAt';
+    const asc = tab === 'antrean';
+    const found = await tx.waConversation.findMany({
+      where: after ? { AND: [where, { [key]: asc ? { gt: after } : { lt: after } }] } : where,
+      orderBy: { [key]: asc ? 'asc' : 'desc' },
+      take: PAGE + 1,
+      select: {
+        id: true, state: true, handoffAt: true, unread: true, assignedName: true, assignedTo: true, lastMessageAt: true, windowUntil: true, firstResponseAt: true,
+        contact: { select: { phone: true, profileName: true } },
+        salesState: { select: { prospectId: true, automationPaused: true } },
+        ...(tab === 'saya' ? { messages: { orderBy: { createdAt: 'desc' as const }, take: 1, select: { body: true } } } : {}),
+      },
+    });
+    const page = found.slice(0, PAGE);
+    const last = page.at(-1);
+    const prospectIds = [...new Set(page.flatMap((c) => (c.salesState?.prospectId ? [c.salesState.prospectId] : [])))];
+    const [names, ledger, waiting, oldest] = await Promise.all([
+      prospectIds.length ? tx.prospect.findMany({ where: { id: { in: prospectIds } }, select: { id: true, fullName: true } }) : Promise.resolve([]),
+      page.length ? tx.waOptout.findMany({ where: { phone: { in: page.map((c) => c.contact.phone) } }, select: { phone: true, seq: true, purpose: true, granted: true } }) : Promise.resolve([]),
+      tx.waConversation.count({ where: { state: 'WAITING_CS' } }),
+      tx.waConversation.findFirst({ where: { state: 'WAITING_CS', handoffAt: { not: null } }, orderBy: { handoffAt: 'asc' }, select: { handoffAt: true } }),
+    ]);
+    const nameOf = new Map(names.map((p) => [p.id, p.fullName]));
+    const stopped = (phone: string) => {
+      const n = newestByPurpose(ledger.filter((r) => r.phone === phone).map((r) => ({ seq: Number(r.seq), purpose: r.purpose, granted: r.granted })));
+      return n.UTILITY === false || n.MARKETING === false;
+    };
+    return {
+      rows: page.map((c) => {
+        const waitMinutes = c.state === 'WAITING_CS' && c.handoffAt ? workingMinutesBetween(c.handoffAt, now) : null;
+        const prospectId = c.salesState?.prospectId ?? null;
+        return {
+          id: c.id,
+          phone: c.contact.phone,
+          profileName: c.contact.profileName,
+          prospectId,
+          prospectName: prospectId ? (nameOf.get(prospectId) ?? null) : null,
+          state: c.state,
+          waitMinutes,
+          level: waitMinutes === null ? null : slaLevel(waitMinutes),
+          windowUntil: c.windowUntil,
+          unread: c.unread,
+          assignedName: c.assignedName,
+          assignedTo: c.assignedTo,
+          lastMessageAt: c.lastMessageAt,
+          stopped: stopped(c.contact.phone),
+          unaccompanied: c.firstResponseAt === null,
+          automationPaused: c.salesState?.automationPaused ?? false,
+          preview: 'messages' in c ? ((c.messages as { body: string | null }[])[0]?.body ?? null) : null,
+        };
+      }),
+      next: found.length > PAGE && last ? (last[key] as Date).toISOString() : null,
+      waiting,
+      oldest: oldest?.handoffAt ? workingMinutesBetween(oldest.handoffAt, now) : null,
+    };
+  });
+}
+
+/** What a person with the aggregate level may see: counts, no name, no number, no text. */
+export async function salesCounts(d: WaDeps): Promise<{ waiting: number; withSales: number; late: number } | null> {
+  if (!ready(d)) return null;
+  const now = nowOf(d);
+  return scope(d, async (tx) => {
+    const [waiting, withSales, handoffs] = await Promise.all([
+      tx.waConversation.count({ where: { state: 'WAITING_CS' } }),
+      tx.waConversation.count({ where: { state: 'WITH_CS' } }),
+      tx.waConversation.findMany({ where: { state: 'WAITING_CS', handoffAt: { not: null } }, select: { handoffAt: true }, orderBy: { handoffAt: 'asc' }, take: BATCH }),
+    ]);
+    return { waiting, withSales, late: handoffs.filter((h) => workingMinutesBetween(h.handoffAt as Date, now) >= SALES_REMIND_MINUTES).length };
+  });
+}
+
+// ---- the prospect <-> chat link -----------------------------------------------------------------
+
+/** The newest chat of a prospect (by the SA-2 pointer, else by its phone numbers), for the chat panel on the prospect page. */
+export async function chatOfProspect(d: WaDeps, prospectId: string): Promise<string | null> {
+  if (!ready(d) || !UUID.test(prospectId)) return null;
+  return scope(d, async (tx) => {
+    const byState = await tx.waSalesState.findFirst({ where: { prospectId }, orderBy: { conversation: { lastMessageAt: 'desc' } }, select: { conversationId: true } });
+    if (byState) return byState.conversationId;
+    const phones = (await tx.prospectPhone.findMany({ where: { prospectId }, select: { e164: true } })).map((p) => p.e164.replace(/^\+/, ''));
+    if (phones.length === 0) return null;
+    return (await tx.waConversation.findFirst({ where: { contact: { phone: { in: phones } } }, orderBy: { lastMessageAt: 'desc' }, select: { id: true } }))?.id ?? null;
+  });
+}
+
+export type ChatFacts = { prospectId: string | null; prospectName: string | null; automationPaused: boolean; stopped: boolean; marketingOk: boolean };
+
+/** What the thread page shows next to the messages: the prospect, the automation pause, STOP and the marketing opt-in. */
+export async function chatFacts(d: WaDeps, id: string): Promise<ChatFacts | null> {
+  if (!ready(d)) return null;
+  return scope(d, async (tx) => {
+    const c = await tx.waConversation.findUnique({ where: { id }, select: { contact: { select: { phone: true } }, salesState: { select: { automationPaused: true } } } });
+    if (!c) return null;
+    const prospectId = await prospectOfChat(tx, id, c.contact.phone);
+    const [p, ledger] = await Promise.all([prospectId ? tx.prospect.findUnique({ where: { id: prospectId }, select: { fullName: true } }) : null, ledgerOf(tx, c.contact.phone)]);
+    return { prospectId: p ? prospectId : null, prospectName: p?.fullName ?? null, automationPaused: c.salesState?.automationPaused ?? false, stopped: ledger.UTILITY === false || ledger.MARKETING === false, marketingOk: ledger.MARKETING === true };
+  });
+}
+
+// ---- the actions only Sales has ---------------------------------------------------------------------
+
+/** Ambil: the chat and, in the same action, its prospect leaves the shared queue (the chat is claimed first, so of two people one wins both). */
+export async function takeChat(d: WaDeps, ctx: Ctx, who: Who, id: string): Promise<Res> {
+  const taken = await claim(d, who, id, 'CLAIM');
+  if (!taken.ok || !ready(d)) return taken;
+  try {
+    const prospectId = await scope(d, async (tx) => {
+      const c = await tx.waConversation.findUnique({ where: { id }, select: { contact: { select: { phone: true } } } });
+      return c ? prospectOfChat(tx, id, c.contact.phone) : null;
+    });
+    if (prospectId) {
+      const t = await takeFromQueue(ctx, prospectId);
+      // ALREADY_TAKEN: the prospect already has a PIC (a repeat chat goes to its PIC): nothing to take.
+      if (!t.ok && t.error !== 'ALREADY_TAKEN') return fail('FAILED');
+    }
+  } catch (error) {
+    // ponytail: the chat stays claimed and the prospect in the queue; Ambil again retries the prospect.
+    console.error('wa sales: taking the prospect failed', (error as Error)?.name);
+    return fail('FAILED');
+  }
+  return taken;
+}
+
+/** Alihkan ke PIC lain: the prospect's PIC changes through assignPic (history row included) and the chat follows it. Only the holder, or anyone while nobody holds it. */
+export async function passChat(d: WaDeps, ctx: Ctx, who: Who, id: string, pic: string, picName: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.reply) return fail('NOT_ALLOWED');
+  if (!UUID.test(pic) || isQueue(pic)) return fail('BAD_INPUT');
+  const name = picName.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const chat = await scope(d, async (tx) => {
+    const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true, contact: { select: { phone: true } } } });
+    return c ? { ...c, prospectId: await prospectOfChat(tx, id, c.contact.phone) } : null;
+  });
+  if (!chat) return fail('NOT_FOUND');
+  if (!(OPEN_STATES as readonly string[]).includes(chat.state)) return fail('BAD_STATE');
+  if (chat.assignedTo !== null && chat.assignedTo !== who.id && !who.manage) return fail('NOT_YOURS');
+  if (!chat.prospectId) return fail('NO_PROSPECT');
+  const moved = await assignPic(ctx, chat.prospectId, pic.toLowerCase());
+  if (!moved.ok) return fail(moved.error === 'NOT_FOUND' ? 'NOT_FOUND' : 'FAILED');
+  return scope(d, async (tx) => {
+    const { count } = await tx.waConversation.updateMany({
+      where: { id, state: { in: [...OPEN_STATES] }, ...(who.manage ? {} : { OR: [{ assignedTo: null }, { assignedTo: who.id }] }) },
+      data: { assignedTo: pic.toLowerCase(), assignedName: name || null },
+    });
+    if (count === 0) return fail('BAD_STATE');
+    await audit(tx, d, who, 'ASSIGN', id, { mode: 'PASS', to: pic.toLowerCase() });
+    return { ok: true, done: 'PASSED' } as const;
+  });
+}
+
+/** Jeda otomatisasi: one flag on the chat's sales state. Sequences (SA-5) read it before every send. */
+export async function setAutomation(d: WaDeps, who: Who, id: string, paused: boolean): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.reply) return fail('NOT_ALLOWED');
+  const now = nowOf(d);
+  return scope(d, async (tx) => {
+    const c = await tx.waConversation.findUnique({ where: { id }, select: { id: true } });
+    if (!c) return fail('NOT_FOUND');
+    // ponytail: SA-5 hooks in here: pausing also sets paused_until on the chat's ACTIVE wa_sequence_runs (and a Sales reply pauses them 72 h).
+    await tx.waSalesState.upsert({ where: { conversationId: id }, create: { conversationId: id, legalEntityId: d.cfg.legalEntityId, automationPaused: paused }, update: { automationPaused: paused, updatedAt: now } });
+    await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', id, { automation: true });
+    return { ok: true, done: paused ? 'AUTOMATION_PAUSED' : 'AUTOMATION_RESUMED' } as const;
+  });
+}
+
+export type ApprovedTemplate = { name: WaTemplateName; text: string; category: 'UTILITY' | 'MARKETING' };
+
+/** The SALES templates Meta approved that a person may send by hand: no parameter, and the category Meta approved is the one we declared. */
+export async function approvedTemplates(d: WaDeps): Promise<ApprovedTemplate[]> {
+  if (!ready(d)) return [];
+  const rows = await scope(d, (tx) => tx.waTemplate.findMany({ where: { line: 'SALES', status: 'APPROVED' }, select: { name: true, category: true } }));
+  const out: ApprovedTemplate[] = [];
+  for (const r of rows) {
+    const def = templateOf('SALES', r.name);
+    if (def && def.bodyParams === 0 && def.category === r.category) out.push({ name: r.name as WaTemplateName, text: def.text, category: def.category });
+  }
+  return out;
+}
+
+/**
+ * A template outside the window. A MARKETING one needs the person's own "Boleh" (the ledger's newest MARKETING row
+ * granted): the STOP check in the send only refuses a revoke, and a person who never opted in must not get marketing.
+ */
+export async function sendTemplate(d: WaDeps, who: Who, id: string, requestId: string, name: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  const def = templateOf('SALES', name);
+  if (!def || def.bodyParams !== 0) return fail('BAD_INPUT');
+  if (def.category === 'MARKETING') {
+    const ok = await scope(d, async (tx) => {
+      const c = await tx.waConversation.findUnique({ where: { id }, select: { contact: { select: { phone: true } } } });
+      return c ? (await ledgerOf(tx, c.contact.phone)).MARKETING === true : null;
+    });
+    if (ok === null) return fail('NOT_FOUND');
+    if (!ok) return fail('NO_OPTIN');
+  }
+  return replyTemplate(d, who, id, requestId, name as WaTemplateName);
+}
+
+// ---- the SLA ------------------------------------------------------------------------------------
+
+export type SalesSweep = { reminded: number; escalated: number };
+
+/**
+ * A chat that waited for Sales past 30 (REMIND) or 120 (ESCALATE) working minutes is marked once per level in
+ * wa_sla_marks. Only a chat with a prospect raises `ai.lead_overdue` (the event and workflows of AI-14, whose
+ * eventId names the prospect and the level, so the lead sweep and this one never notify twice for one level);
+ * before a prospect exists the chat is in nobody's queue and nothing is overdue. Idempotent.
+ */
+export async function sweepSalesChats(db: PrismaClient, cfg: WaConfigResult, now: Date): Promise<SalesSweep> {
+  const out: SalesSweep = { reminded: 0, escalated: 0 };
+  if (!cfg.ready) return out;
+  await withLegalEntities(db, [cfg.legalEntityId], async (tx) => {
+    const waiting = await tx.waConversation.findMany({
+      where: { state: 'WAITING_CS', handoffAt: { not: null, lte: now } },
+      select: { id: true, handoffAt: true, slaMarks: { select: { level: true } }, contact: { select: { phone: true } } },
+      orderBy: { handoffAt: 'asc' },
+      take: BATCH,
+    });
+    for (const chat of waiting) {
+      const waited = workingMinutesBetween(chat.handoffAt as Date, now);
+      const marked = new Set(chat.slaMarks.map((m) => m.level));
+      for (const [level, limit] of [['REMIND', SALES_REMIND_MINUTES], ['ESCALATE', SALES_ESCALATE_MINUTES]] as const) {
+        if (waited < limit || marked.has(level)) continue;
+        const { count } = await tx.waSlaMark.createMany({ data: [{ conversationId: chat.id, legalEntityId: cfg.legalEntityId, level }], skipDuplicates: true });
+        if (count === 0) continue;
+        if (level === 'REMIND') out.reminded += 1;
+        else out.escalated += 1;
+        const prospectId = await prospectOfChat(tx, chat.id, chat.contact.phone);
+        const p = prospectId ? await tx.prospect.findUnique({ where: { id: prospectId }, select: { city: true, province: true, picAccountId: true } }) : null;
+        if (!prospectId || !p) continue;
+        await tx.hdEvent.createMany({
+          data: [
+            {
+              eventId: `ai-lead-overdue:${prospectId}:${level}`,
+              event: 'ai.lead_overdue',
+              deliveryId: crypto.randomUUID(),
+              occurredAt: now,
+              data: { prospectId, legalEntityId: cfg.legalEntityId, level, city: oneLine(p.city), province: oneLine(p.province ?? ''), ...(isQueue(p.picAccountId) ? {} : { picAccountId: p.picAccountId }) },
+              state: 'PENDING',
+            },
+          ],
+          skipDuplicates: true,
+        });
+      }
+    }
+  });
+  return out;
+}
