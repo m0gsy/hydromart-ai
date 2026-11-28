@@ -38,6 +38,20 @@ export const SALES_COPY = {
   nudge: 'Kamu belum selesai mengisi data. Balas pesan ini untuk melanjutkan, atau ketik MENU untuk mengulang. Balas STOP untuk berhenti.',
   followUp: 'Halo, ini Hydromart. Kalau kamu masih tertarik dengan kemitraan waralaba, balas pesan ini dan tim Sales akan membantu. Balas STOP untuk berhenti.',
   proposal: 'Halo, ini Hydromart. Prospektus kemitraan sudah kamu terima. Ada bagian yang ingin ditanyakan? Balas pesan ini, tim Sales siap membantu. Balas STOP untuk berhenti.',
+  // SA-6: booking a talk with Sales ({tanggal} and {jam} are filled by `fillWhen`).
+  bookOffer: 'Pilih jadwal ngobrol dengan Sales:',
+  bookOfferButton: 'Pilih jadwal',
+  bookMore: 'Lihat lainnya',
+  bookScheduleButton: 'Jadwalkan',
+  bookSchedulePrompt: 'Mau ngobrol langsung dengan Sales? Pilih Jadwalkan, atau ketik JADWAL kapan saja.',
+  bookTaken: 'Jadwal itu baru saja diambil, pilih yang lain.',
+  bookNoSlots: 'Belum ada jadwal kosong. Sales akan menghubungimu untuk menentukan waktu.',
+  bookConfirmed: 'Jadwal ngobrol dengan Sales sudah dikonfirmasi: {tanggal} pukul {jam} WIB. Balas BATAL jika perlu membatalkan.',
+  bookAlready: 'Kamu sudah punya jadwal ngobrol dengan Sales: {tanggal} pukul {jam} WIB. Balas BATAL untuk membatalkannya dulu.',
+  bookCancelled: 'Jadwal dibatalkan. Ketik JADWAL untuk memilih lagi.',
+  bookNone: 'Kamu belum punya jadwal ngobrol dengan Sales. Ketik JADWAL untuk memilih.',
+  bookLink: 'Lihat semua jadwal di sini (berlaku 7 hari): {tautan}',
+  bookReminder: 'Pengingat: ngobrol dengan Sales Hydromart {tanggal} pukul {jam} WIB. Balas BATAL jika tidak bisa hadir.',
 } as const;
 
 /**
@@ -55,3 +69,6 @@ export const CAPITAL_ROWS: Record<Exclude<CapitalRange, 'UNKNOWN'>, string> = {
 export const LOCATION_BUTTONS: Record<Exclude<LocationOwnership, 'UNKNOWN'>, string> = { OWNED: OWNERSHIP.OWNED, RENTED: OWNERSHIP.RENTED, NONE: OWNERSHIP.NONE };
 /** The START_PLAN labels as list rows (all fit 24 characters). */
 export const START_ROWS: Record<StartPlan, string> = START_PLAN;
+
+/** Puts a date label and a clock label into a booking text (the `{tanggal}` and `{jam}` of SALES_COPY). */
+export const fillWhen = (text: string, tanggal: string, jam: string): string => text.replace('{tanggal}', tanggal).replace('{jam}', jam);

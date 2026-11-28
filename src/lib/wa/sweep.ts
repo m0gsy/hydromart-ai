@@ -7,6 +7,7 @@ import { waConfig, type WaLine } from './config';
 import { pullPeer, pushDue } from './optout-sync';
 import { finishDue, purgeAbandoned } from './sales/inbound';
 import { sweepSalesChats } from './sales/inbox';
+import { bookingOn, purgeSlots, runReminders } from './sales/booking';
 import { runSequences } from './sales/sequences';
 import { sendDue } from './send';
 
@@ -47,11 +48,14 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     if (line === 'SALES') await job('chat SLA', () => sweepSalesChats(db, cfg, at()));
     // SA-5: the automatic sequences (a no-op unless SALES_SEQUENCES_ENABLED); before the send queue so what they queue goes out this tick.
     if (line === 'SALES') await job('sequences', () => runSequences({ db, cfg, now: at }));
+    // SA-6: the booking reminders (a no-op unless SALES_BOOKING_ENABLED and its secret are set).
+    if (line === 'SALES') await job('booking reminders', () => runReminders({ db, cfg, now: at }));
     await job('send queue', () => sendDue({ db, cfg, now: at }));
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();
       await job('retention purge', () => db.$queryRaw`SELECT wa_purge_expired(${cfg.legalEntityId}::uuid)`);
       if (line === 'SALES') await job('abandoned answers', () => purgeAbandoned({ db, cfg, n8n: null }));
+      if (line === 'SALES' && bookingOn()) await job('old slots', () => purgeSlots(db, cfg.legalEntityId));
     }
   };
 }

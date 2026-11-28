@@ -7,6 +7,7 @@ import { mulaiPurposes, parseKeyword } from '../keywords';
 import { ledgerOf, recordResume, recordStop } from '../optout-sync';
 import { deliver, queueOutbound, type Outbound } from '../send';
 import type { BotDeps, Claimed } from '../inbound';
+import { bookingIntent, bookingOn, bookingTurn, scheduleOffer } from './booking';
 import { SALES_CONSENT_SOURCE, SALES_CONSENT_VERSION, SALES_COPY as C } from './copy';
 import { stopRuns } from './sequences';
 import { salesStep, type Answers, type Out, type SalesAction, type SalesState, type Step } from './flow';
@@ -92,7 +93,13 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
   }
 
   if (!stepped) {
-    if (conv.state !== 'BOT') {
+    // SA-6: JADWAL / BATAL and the slot buttons, also in a chat Sales holds (when booking is on and the person has a prospect).
+    const intent = !over && claimed.kind !== 'UNSUPPORTED' && bookingOn() ? bookingIntent(typed, replyId) : null;
+    const booked = intent ? await bookingTurn(deps, conv, intent, now) : null;
+    if (booked) {
+      outs = booked;
+      stepped = true;
+    } else if (conv.state !== 'BOT') {
       // Sales holds the chat (or waits for it): the bot says nothing.
     } else if (claimed.kind === 'UNSUPPORTED') {
       if ((await botLines(C.unsupported)) === 0) outs = [text(C.unsupported)];
@@ -107,6 +114,8 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
   // The limit covers every bot line; STOP and MULAI always wrote their ledger rows above. Only the single "too many" line may pass it.
   if (over && !(outs.length === 1 && outs[0]!.kind === 'TEXT' && outs[0]!.text === C.tooMany)) outs = [];
 
+  // SA-6: once the data is handed over, the person may book a talk right away.
+  if (acted.type === 'FINISH' && bookingOn() && !over) outs = [...outs, scheduleOffer()];
   if (acted.type === 'HANDOFF') await handoff(deps, conv.id, now);
   // A lead that finished (this message, or one a crash left unfinished) becomes a prospect before the reply goes.
   if (acted.type !== 'HANDOFF' && !stepped && conv.state === 'BOT') await finishProspect(deps, conv.id, now);
