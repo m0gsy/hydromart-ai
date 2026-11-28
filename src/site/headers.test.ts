@@ -11,7 +11,7 @@ describe('next.config headers', () => {
     const rules = (await nextConfig.headers!()).filter((r) => r.headers.some((h) => h.key === 'X-Frame-Options' && h.value === 'DENY'));
     expect(rules).toHaveLength(1);
     const re = pathToRegexp(rules[0]!.source);
-    for (const path of ['/situs', '/situs/', '/situs/x', '/situs/sitemap.xml', '/situs/robots.txt']) expect(re.test(path), path).toBe(false);
-    for (const path of ['/', '/inbox', '/situsx', '/situs-foo', '/klaim', '/klaim/situs', '/a/situs']) expect(re.test(path), path).toBe(true);
+    for (const path of ['/situs', '/situs/', '/situs/x', '/situs/sitemap.xml', '/situs/robots.txt', '/dok/p/x.y']) expect(re.test(path), path).toBe(false);
+    for (const path of ['/', '/inbox', '/situsx', '/situs-foo', '/klaim', '/klaim/situs', '/a/situs', '/dokumen', '/dokx', '/a/dok']) expect(re.test(path), path).toBe(true);
   });
 });

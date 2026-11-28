@@ -13,10 +13,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // Not the public site (/situs): its handlers set their own full header set, and a rule here would replace
+        // Not the public site (/situs) nor the public document pages (/dok, AI-24b): their handlers set their own full header set, and a rule here would replace
         // their same-name headers (the site CSP) with this one. Anchored: /situsx and /situs-foo keep the rule.
         // Nor the staff preview of a site page, which the CMS editor frames from its own origin (AI-15 S2).
-        source: '/:path((?!situs(?:/|$)|kelola-situs/[a-z]+/pratinjau$).*)',
+        source: '/:path((?!situs(?:/|$)|dok(?:/|$)|kelola-situs/[a-z]+/pratinjau$).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
