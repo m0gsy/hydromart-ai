@@ -364,7 +364,7 @@ describe('receive', () => {
 
   it('sets a template approval only on a row HQ made, and only once per update', async () => {
     await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);
-    expect(tx.waTemplate.updateMany).toHaveBeenCalledWith({ where: { name: 'cs_lanjutan', language: 'id' }, data: expect.objectContaining({ status: 'APPROVED' }) });
+    expect(tx.waTemplate.updateMany).toHaveBeenCalledWith({ where: { line: 'CS', name: 'cs_lanjutan', language: 'id' }, data: expect.objectContaining({ status: 'APPROVED' }) });
     tx.waTemplate.updateMany.mockClear();
     tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
     await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);

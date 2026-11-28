@@ -3,7 +3,7 @@ import type { N8nConfig } from '@/lib/events/config';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { monthKey, releaseCap, type Category } from './cap';
-import { lineOf, type WaConfig } from './config';
+import { lineOf, type WaConfig, type WaLine } from './config';
 import { COPY } from './copy';
 import { depotReply } from './depots';
 import { fetchDepots, type HdDeps } from './hd';
@@ -40,7 +40,7 @@ export async function receive(db: PrismaClient, cfg: WaConfig, parsed: ParsedWeb
     if (id) ids.push(id);
   }
   for (const s of parsed.statuses) await storeStatus(db, cfg, s, now);
-  for (const t of parsed.templates) await storeTemplate(db, t);
+  for (const t of parsed.templates) await storeTemplate(db, lineOf(cfg), t);
   return ids;
 }
 
@@ -117,12 +117,12 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
   });
 }
 
-async function storeTemplate(db: PrismaClient, t: InTemplate): Promise<void> {
+async function storeTemplate(db: PrismaClient, line: WaLine, t: InTemplate): Promise<void> {
   await db.$transaction(async (tx) => {
     const fresh = await tx.waInboundEvent.createMany({ data: [{ eventKey: t.key, kind: 'template' }], skipDuplicates: true });
     if (fresh.count === 0) return;
     // Only the approval state of a template this code knows (HQ made the row): never creates one.
-    await tx.waTemplate.updateMany({ where: { name: t.name, language: t.language }, data: { status: t.status, statusReason: t.reason, updatedAt: new Date() } });
+    await tx.waTemplate.updateMany({ where: { line, name: t.name, language: t.language }, data: { status: t.status, statusReason: t.reason, updatedAt: new Date() } });
   });
 }
 
