@@ -267,6 +267,9 @@ enum HistoryKind {
   ASSESSMENT
   DETAILS
   SIMULATION
+  QUOTE
+  INVOICE
+  UPSELL
 }
 
 enum HandoverStatus {
@@ -344,6 +347,7 @@ model Prospect {
   notes     ProspectNote[]
   checklist ProspectChecklist[]
   simulations ProspectSimulation[]
+  quotes    Quote[]
   slaMarks  LeadSlaMark[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
@@ -1002,6 +1006,7 @@ model Claim {
   replacedBy        Claim[]            @relation("Replacement")
   legalItems        LegalReviewItem[]
   siteVersions      SiteVersionClaim[]
+  quoteTemplates    QuoteTemplateClaim[]
 
   @@index([status, category])
   @@map("claims")
@@ -1657,4 +1662,121 @@ model MetaLead {
   updatedAt     DateTime      @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   @@map("meta_leads")
+}
+
+// AI-24a: quote and proposal documents. Enum values live in 20261201100000_doc_enums.
+enum DocKind {
+  QUOTE
+  PROPOSAL
+  UPSELL
+}
+
+enum QuoteStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  EXPIRED
+  WITHDRAWN
+}
+
+enum TemplateStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  RETIRED
+}
+
+/// Per legal entity (row level security): the numbers of the documents. quoteValidDays 7..30; the rest is read by AI-25.
+model DocSettings {
+  legalEntityId  String   @id @map("legal_entity_id") @db.Uuid
+  quoteValidDays Int      @default(14) @map("quote_valid_days")
+  invoiceDueDays Int      @default(14) @map("invoice_due_days")
+  ppnBp          Int      @default(0) @map("ppn_bp")
+  isPkp          Boolean  @default(false) @map("is_pkp")
+  npwp           String?
+  legalAddress   String?  @map("legal_address")
+  updatedBy      String   @map("updated_by") @db.Uuid
+  updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@map("doc_settings")
+}
+
+/// A sentence bank: brand data, no entity. Blocks are the AI-15 subset (no FAQ, no CTA); a number is only a CLAIM or FIGURE block.
+model QuoteTemplate {
+  id           String         @id @default(uuid()) @db.Uuid
+  kind         DocKind
+  number       Int
+  status       TemplateStatus @default(DRAFT)
+  title        String
+  blocks       Json
+  createdBy    String         @map("created_by") @db.Uuid
+  lastEditedBy String?        @map("last_edited_by") @db.Uuid
+  submittedBy  String?        @map("submitted_by") @db.Uuid
+  submittedAt  DateTime?      @map("submitted_at") @db.Timestamptz(3)
+  rejectNote   String?        @map("reject_note")
+  approvedBy   String?        @map("approved_by") @db.Uuid
+  approvedAt   DateTime?      @map("approved_at") @db.Timestamptz(3)
+  retiredAt    DateTime?      @map("retired_at") @db.Timestamptz(3)
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  claims QuoteTemplateClaim[]
+  quotes Quote[]
+
+  @@unique([kind, number])
+  @@map("quote_templates")
+}
+
+model QuoteTemplateClaim {
+  templateId String @map("template_id") @db.Uuid
+  claimId    String @map("claim_id") @db.Uuid
+
+  template QuoteTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  claim    Claim         @relation(fields: [claimId], references: [id])
+
+  @@id([templateId, claimId])
+  @@map("quote_template_claims")
+}
+
+/// One document for one calon mitra. The snapshot is frozen at send (text, claim ids, prospectus label, hash).
+model Quote {
+  id                     String      @id @default(uuid()) @db.Uuid
+  prospectId             String      @map("prospect_id") @db.Uuid
+  legalEntityId          String      @map("legal_entity_id") @db.Uuid
+  kind                   DocKind
+  status                 QuoteStatus @default(DRAFT)
+  templateId             String      @map("template_id") @db.Uuid
+  templateNumber         Int         @map("template_number")
+  prospectusVersionLabel String      @map("prospectus_version_label")
+  /// No foreign keys on the two ids below: the purge cascade must not be blocked by a record of what was shown.
+  handoverId             String      @map("handover_id") @db.Uuid
+  simulationId           String?     @map("simulation_id") @db.Uuid
+  note                   String?
+  snapshot               Json
+  claimIds               String[]    @map("claim_ids") @db.Uuid
+  snapshotSha256         String      @map("snapshot_sha256") @db.Char(64)
+  /// WIB days, YYYY-MM-DD.
+  earliestSignOn         String      @map("earliest_sign_on") @db.Char(10)
+  validUntil             String      @map("valid_until") @db.Char(10)
+  linkVersion            Int         @default(1) @map("link_version")
+  sentAt                 DateTime?   @map("sent_at") @db.Timestamptz(3)
+  sentBy                 String?     @map("sent_by") @db.Uuid
+  sentVia                String?     @map("sent_via")
+  firstOpenedAt          DateTime?   @map("first_opened_at") @db.Timestamptz(3)
+  lastOpenedAt           DateTime?   @map("last_opened_at") @db.Timestamptz(3)
+  openCount              Int         @default(0) @map("open_count")
+  acceptedAt             DateTime?   @map("accepted_at") @db.Timestamptz(3)
+  acceptedName           String?     @map("accepted_name")
+  wrongTries             Int         @default(0) @map("wrong_tries")
+  lockedAt               DateTime?   @map("locked_at") @db.Timestamptz(3)
+  withdrawnAt            DateTime?   @map("withdrawn_at") @db.Timestamptz(3)
+  withdrawnBy            String?     @map("withdrawn_by") @db.Uuid
+  withdrawReason         String?     @map("withdraw_reason")
+  createdBy              String      @map("created_by") @db.Uuid
+  createdAt              DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  prospect Prospect      @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  template QuoteTemplate @relation(fields: [templateId], references: [id])
+
+  @@index([prospectId, createdAt])
+  @@map("quotes")
 }
