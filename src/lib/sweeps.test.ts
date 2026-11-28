@@ -10,6 +10,10 @@ vi.mock('@/lib/alarm', () => ({ sendAlarm }));
 const purgeExpired = vi.fn(async () => 0);
 vi.mock('@/lib/crm/purge', () => ({ purgeExpired }));
 
+const expireQuotes = vi.fn(async () => 0);
+const purgeQuotes = vi.fn(async () => 0);
+vi.mock('@/lib/docs/public', () => ({ expireQuotes, purgeQuotes }));
+
 const { sweeper } = await import('./sweeps');
 
 const db = {} as PrismaClient;
@@ -58,6 +62,23 @@ describe('sweeper', () => {
     expect(text).toContain('retention purge failed');
     expect(text).toContain('PrismaClientKnownRequestError');
     expect(text).not.toContain('permission denied');
+  });
+
+  it('alarms when the quote expiry fails and still runs the purges of the tick', async () => {
+    vi.stubEnv('QUOTES_ENABLED', 'true');
+    expireQuotes.mockRejectedValueOnce(Object.assign(new Error('boom'), { name: 'PrismaClientKnownRequestError' }));
+    await sweeper(db, n8n)();
+    vi.unstubAllEnvs();
+    expect(sendAlarm).toHaveBeenCalledTimes(1);
+    expect((sendAlarm.mock.calls[0] as unknown as [string])[0]).toContain('quote expiry sweep failed');
+    expect(purgeQuotes).toHaveBeenCalledTimes(1);
+    expect(purgeExpired).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing for quotes while both switches are blank', async () => {
+    await sweeper(db, n8n)();
+    expect(expireQuotes).not.toHaveBeenCalled();
+    expect(purgeQuotes).not.toHaveBeenCalled();
   });
 
   it('leaves events waiting while n8n is not configured, and still does the rest', async () => {

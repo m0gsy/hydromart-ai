@@ -17,6 +17,7 @@ export const html = (status: number, body: string): Response => new Response(bod
 /** The one answer for every link that is off, unknown, expired, revoked or locked. */
 export const gone = (): Response => html(404, gonePage());
 
+// The limits assume the proxy appends X-Forwarded-For (clientIp reads its last hop); the per-quote 5-try lock is in the database row, so it holds whatever the address.
 // Page opens: 120 an hour per address, so a guessed token cannot be tried at speed.
 // ponytail: in memory, one process, like the lead form; a shared table if the AI web ever runs two replicas.
 const opens = new Limits();

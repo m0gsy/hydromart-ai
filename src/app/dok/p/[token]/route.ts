@@ -21,6 +21,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
   if (!docsConfig().links) return gone();
   if (tooManyOpens(req.headers)) return new Response('Too Many Requests', { status: 429, headers: { 'Retry-After': '3600', 'Cache-Control': 'no-store' } });
   const { token } = await ctx.params;
+  // ?s= is the receipt form's redirect back: it shows a message and skips the open count (see openQuote).
   const flash = new URL(req.url).searchParams.get('s');
   try {
     const r = await openQuote(prisma, token, new Date(), flash === null);

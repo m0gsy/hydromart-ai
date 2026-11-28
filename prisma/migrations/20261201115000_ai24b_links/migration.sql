@@ -35,18 +35,18 @@ CREATE FUNCTION "quote_entity"("qid" uuid) RETURNS uuid
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   e uuid;
-  found uuid := NULL;
+  hit uuid := NULL;
   previous text := coalesce(current_setting('app.legal_entity_ids', true), '');
 BEGIN
   FOR e IN SELECT "legal_entity_id" FROM "crm_legal_entities" LOOP
     PERFORM set_config('app.legal_entity_ids', e::text, true);
     IF EXISTS (SELECT 1 FROM "quotes" WHERE "id" = "qid") THEN
-      found := e;
+      hit := e;
       EXIT;
     END IF;
   END LOOP;
   PERFORM set_config('app.legal_entity_ids', previous, true);
-  RETURN found;
+  RETURN hit;
 END $$;
 
 -- Retention (spec 2.8): a quote and its receipt are kept 24 months after valid_until. Like crm_purge_expired, one entity at a

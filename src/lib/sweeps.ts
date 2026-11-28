@@ -54,7 +54,13 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
       const docs = docsConfig();
       if ((docs.quotes || docs.links) && now() - expireAt >= EXPIRE_EVERY_MS) {
         expireAt = now();
-        await expireQuotes(db, new Date(now()));
+        // Its own try: a failure alarms and never skips the purges below.
+        try {
+          await expireQuotes(db, new Date(now()));
+        } catch (error) {
+          console.error('sweep: the quote expiry failed', error);
+          await sendAlarm(`the quote expiry sweep failed (${(error as Error)?.name ?? 'error'}); sent quotes are not being marked expired`);
+        }
       }
       if (now() - purgeAt >= PURGE_EVERY_MS) {
         purgeAt = now();

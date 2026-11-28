@@ -20,6 +20,8 @@ const DAY_MS = 86_400_000;
 
 type Env = Record<string, string | undefined>;
 
+// quote_entity runs before the HMAC check because link_version (what the signature binds) lives in the row. Ids are random UUIDs and
+// every failure, here and below, is the same null, so the 404 does not tell a missing quote from a bad signature.
 /** Runs `work` on the quote the token names, or returns null: not configured, malformed, unknown, revoked or locked are all the same. */
 async function withQuote<T>(db: PrismaClient, token: unknown, env: Env, work: (tx: Parameters<Parameters<typeof withLegalEntities>[2]>[0], q: Quote) => Promise<T>): Promise<T | null> {
   if (!docsConfig(env).links) return null;
@@ -45,6 +47,7 @@ function readable(q: Quote, at: Date): boolean {
 
 export type OpenResult = { kind: 'GONE' } | { kind: 'WITHDRAWN'; justNow: boolean } | { kind: 'OK'; quote: Quote };
 
+// `count` is false for the redirect back from the receipt form (?s=...), so a submit is not counted as another open.
 /** The human page: re-checks every cited claim on every open; `count` is false for a redirect back from the form. */
 export async function openQuote(db: PrismaClient, token: unknown, at: Date, count = true, env: Env = process.env): Promise<OpenResult> {
   const r = await withQuote<OpenResult>(db, token, env, async (tx, q) => {
@@ -66,6 +69,7 @@ export async function openQuote(db: PrismaClient, token: unknown, at: Date, coun
 export type AcceptResult = 'GONE' | 'INVALID' | 'WRONG' | 'LOCKED' | 'OK';
 const NAME = /^[^\u0000-\u001f<>]{2,120}$/;
 
+// Accepting twice is the same as once: an ACCEPTED quote answers OK and changes nothing (the DB also freezes the receipt).
 /** The receipt: the typed name and the last four digits of a number on file. Accepting twice is the same as once. */
 export async function acceptQuote(db: PrismaClient, token: unknown, nameRaw: unknown, last4: unknown, at: Date, env: Env = process.env): Promise<AcceptResult> {
   const r = await withQuote<AcceptResult>(db, token, env, async (tx, q) => {
