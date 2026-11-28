@@ -29,7 +29,8 @@ export const Op = ({ op, label, aria, primary = false }: { op: string; label: st
 export const unresolvedFigures = (blocks: readonly Block[], claims: readonly LiveClaim[]): string[] =>
   [...new Set(blocks.flatMap((b) => (b.type === 'FIGURE' && !claims.some((c) => c.figureKey === b.figureKey) ? [b.figureKey || '(kosong)'] : [])))];
 
-export function Editor({ blocks, claims }: { blocks: readonly Block[]; claims: readonly LiveClaim[] }) {
+/** `types` limits the block types of "Tambah blok" (the quote templates have no FAQ and no button). */
+export function Editor({ blocks, claims, types }: { blocks: readonly Block[]; claims: readonly LiveClaim[]; types?: Record<string, string> }) {
   const claimOptions = (current: string): Record<string, string> => ({
     ...(current && !claims.some((c) => c.id === current) ? { [current]: 'Klaim ini tidak lagi disetujui atau berlaku' } : {}),
     ...Object.fromEntries(claims.map((c) => [c.id, clip(c.text)])),
@@ -81,7 +82,7 @@ export function Editor({ blocks, claims }: { blocks: readonly Block[]; claims: r
         );
       })}
       <div className="flex flex-wrap items-end gap-3">
-        <Pick label="Tambah blok" name="tambah" options={BLOCK_TEXT} defaultValue="PARAGRAPH" />
+        <Pick label="Tambah blok" name="tambah" options={types ?? BLOCK_TEXT} defaultValue="PARAGRAPH" />
         <Op op="add" label="Tambah" />
       </div>
     </>

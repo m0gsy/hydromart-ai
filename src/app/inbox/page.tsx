@@ -14,7 +14,7 @@ import { InboxItem, type InboxRow } from './item';
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Inbox' };
 
-const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs' } as const;
+const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen' } as const;
 const when = (d: Date) => `${dayMonth(wibDate(d))}, ${wibClock(d)}`;
 
 /** AI-12b: everything waiting for the signed-in person's decision, with its due time and checks. */

@@ -321,6 +321,10 @@ LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run 
 | `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
 | `LLM_TIMEOUTS` | `purpose=seconds`, comma separated, `*` for the rest; 120 seconds when blank. |
 
+## Penawaran dan proposal (AI-24a)
+
+Staff side only, OFF: `QUOTES_ENABLED` blank makes `/dokumen/*` and the prospect's `Penawaran` tab 404 and every action refuse. A **template** (`/dokumen/templat`) is a sentence bank: HEADING, PARAGRAPH, LIST, STEPS, CLAIM and FIGURE blocks, so a number is only ever a claim of the registry (the AI-15 checks are reused). Marketing or a manager writes and submits it; a different `aiTeamManage` person approves it (the inbox shows it as `Templat dokumen`); one APPROVED template per kind, and approving retires the previous one. A **quote** (`/calon-mitra/<id>/penawaran`, QUALIFIED or later, ACTIVE handover required) is made from that template with today's claims; `Kirim` resolves again inside its transaction and freezes the words, the claim ids, the prospectus label, `earliest_sign_on` (handover + 14 days), the validity (7, 14 or 30 days) and a sha256, and writes a `QUOTE` history row (id and hash prefix, never text). Sending is a state change only: the public link (`/dok/p/<token>`, `DOC_LINKS_MODE`, `DOC_LINK_SECRET`) is AI-24b and WhatsApp AI-24c. `/dokumen/setelan` holds `doc_settings` per legal entity (SUPER_ADMIN or Finance edit). Tables `doc_settings` and `quotes` are FORCE RLS per legal entity; no code here may import `src/lib/llm` (`isolation.test.ts`).
+
 ## Asisten (AI-21)
 
 Three role assistants, `/asisten/supervisor`, `/asisten/keuangan` and `/asisten/sdm`, open to the roles in `src/lib/assistants/registry.ts`. They are not agents (no boss, no playbook, not in the agent list or the team cap) and they only read and answer: they never write to hydromart, move money or judge a person, and they answer from aggregates.
