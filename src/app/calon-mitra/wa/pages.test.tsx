@@ -48,7 +48,7 @@ async function show(node: Promise<React.ReactNode>) {
   return document.body.textContent ?? '';
 }
 const row = (over = {}) => ({
-  id: CHAT, phone: PHONE, profileName: 'Budi Santoso', prospectId: PROSPECT, prospectName: 'Budi Santoso', state: 'WAITING_CS', waitMinutes: 45, level: 'YELLOW', windowUntil: new Date(Date.now() + 3 * 3_600_000),
+  id: CHAT, phone: PHONE, profileName: 'Budi Santoso', prospectId: PROSPECT, prospectName: 'Budi Santoso', state: 'WAITING_CS', waitMinutes: 45, level: 'YELLOW', windowUntil: new Date(Date.now() + 2.5 * 3_600_000),
   unread: 2, assignedName: null, assignedTo: null, lastMessageAt: NOW, stopped: false, unaccompanied: true, automationPaused: false, preview: 'Saya mau tanya soal paket waralaba', ...over,
 });
 const listing = (rows = [row()]) => ({ rows, next: null, waiting: rows.length, oldest: 45 });
