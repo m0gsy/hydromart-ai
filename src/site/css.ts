@@ -29,6 +29,15 @@ p,ul,ol,dl{margin:0 0 1rem}
 .tombol:hover{background:#08356A;border-color:#08356A;color:#FFFFFF}
 .tombol.kedua{background:#FFFFFF;color:#0B4F9C}
 .tombol.kedua:hover{background:#E8F0FA;color:#08356A}
+.isian{margin:0 0 1rem}
+.isian label{display:block;font-weight:700;margin-bottom:.25rem}
+.isian input:not([type=checkbox]),.isian select{width:100%;min-height:44px;padding:.5rem .75rem;font:inherit;color:#16181D;background:#FFFFFF;border:2px solid #4B5260}
+.isian [aria-invalid=true]{border-color:#A94A0C}
+.isian label.cek{display:flex;gap:.75rem;font-weight:400}
+.isian input[type=checkbox]{flex:none;width:24px;height:24px;margin:.25rem 0 0}
+.galat{color:#A94A0C;margin:.25rem 0 0;font-size:.875rem}
+.sembunyi{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+[hidden]{display:none!important}
 .langkah{padding-left:1.5rem}
 .langkah li{margin-bottom:.5rem}
 details{border-top:1px solid #C9CDD4;padding:.5rem 0}

@@ -11,12 +11,25 @@ import { siteIndexable, siteMode, siteUrl, type SiteMode } from './mode';
 import { PAGES, pageBySlug } from './pages';
 import { messagePage, renderPage, type PageData, type RenderCtx } from './render';
 import { robotsTxt, sitemapXml } from './seo';
+import { SCRIPT, SCRIPT_FILE } from './script';
 
 type On = Exclude<SiteMode, 'off'>;
 const HTML = 'text/html; charset=utf-8';
 
-// Hashes, not unsafe-inline: the one inline style is the CSS in css.ts. No script is allowed on a page yet.
-const CSP = `default-src 'none'; style-src ${CSS_HASH}; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+/** The AI web the script talks to: SITE_AI_ORIGIN, blank = this page's own origin (the staging preview). */
+export function aiOrigin(env: Record<string, string | undefined> = process.env): string {
+  try {
+    const u = new URL(env.SITE_AI_ORIGIN ?? '');
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : '';
+  } catch {
+    return '';
+  }
+}
+
+// Hashes, not unsafe-inline: the one inline style is the CSS in css.ts. The one script is a file of this origin
+// (script.ts), so script-src is 'self'; it may call this origin and the AI web, and nothing else.
+export const csp = (ai: string = aiOrigin()): string =>
+  `default-src 'none'; style-src ${CSS_HASH}; script-src 'self'; img-src 'self' data:; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
 // The live site's pages change rarely and are cheap to render: five minutes fresh, a day stale while revalidating.
 const LIVE_CACHE = 'public, max-age=300, stale-while-revalidate=86400';
 
@@ -31,7 +44,7 @@ function send(req: Request, mode: On, o: { status: number; type: string; body: s
   const etag = `"${createHash('sha256').update(o.body).digest('hex').slice(0, 32)}"`;
   const headers: Record<string, string> = {
     'Content-Type': o.type,
-    'Content-Security-Policy': CSP,
+    'Content-Security-Policy': csp(),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -43,7 +56,7 @@ function send(req: Request, mode: On, o: { status: number; type: string; body: s
   return new Response(o.body, { status: o.status, headers });
 }
 
-function context(mode: On, page: PageData, claims: RenderCtx['claims']): RenderCtx {
+function context(mode: On, page: PageData, claims: RenderCtx['claims'], script = true): RenderCtx {
   const wa = process.env.LEAD_FORM_WA_NUMBER?.trim() ?? '';
   let privacyUrl: string | null = null;
   try {
@@ -62,6 +75,8 @@ function context(mode: On, page: PageData, claims: RenderCtx['claims']): RenderC
     waNumber: /^[0-9]{8,15}$/.test(wa) ? wa : null,
     privacyUrl,
     contactEmail: process.env.SITE_CONTACT_EMAIL?.trim() || null,
+    script,
+    aiOrigin: aiOrigin(),
   };
 }
 
@@ -119,15 +134,23 @@ export async function previewResponse(req: Request, page: PageData | null): Prom
       res = notice(req, 'preview', 200, 'Draf belum lengkap', 'Isi halaman belum valid, jadi belum bisa ditampilkan. Lengkapi dan simpan dulu.');
     } else {
       const refs = blockRefs(page.blocks);
-      const ctx = context('preview', page, await loadClaims('preview', refs.claimIds, refs.figureKeys));
+      const ctx = context('preview', page, await loadClaims('preview', refs.claimIds, refs.figureKeys), false);
       res = send(req, 'preview', { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: false });
     }
   } catch {
     res = notice(req, 'preview', 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
   }
   const headers = new Headers(res.headers);
-  headers.set('Content-Security-Policy', CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
+  headers.set('Content-Security-Policy', csp().replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
   headers.set('X-Frame-Options', 'SAMEORIGIN');
   headers.set('X-Robots-Tag', 'noindex, nofollow');
   return new Response(res.body, { status: res.status, headers });
+}
+
+/** The site script by its content-hash name: a year in the cache, because a changed script has a new name. */
+export function scriptResponse(file: string): Response {
+  if (siteMode() === 'off' || file !== SCRIPT_FILE) return off();
+  return new Response(SCRIPT, {
+    headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' },
+  });
 }

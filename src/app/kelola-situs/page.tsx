@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 
-import { Chip, Note } from '@/components/data-state';
+import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { prisma } from '@/lib/db';
@@ -62,7 +62,11 @@ export default async function KelolaSitusPage({ searchParams }: { searchParams?:
           </li>
         ))}
       </ul>
-      <Note title="Statistik kunjungan">Angka kunjungan, klik WhatsApp dan formulir terkirim menyusul bersama halaman Konsultasi.</Note>
+      <p className="mt-4">
+        <Link variant="action" href="/kelola-situs/statistik">
+          Statistik kunjungan 30 hari
+        </Link>
+      </p>
     </TimFrame>
   );
 }

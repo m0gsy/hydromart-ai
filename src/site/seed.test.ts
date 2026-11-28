@@ -40,7 +40,8 @@ describe('the seeded pages', () => {
 // The site role has no session and no staff data: the site code imports only the database client, the pure
 // content and claim rules, and its own files (plus Next's own and Node's).
 describe('isolation of the site code', () => {
-  const ALLOWED = ['@/lib/db', '@/lib/content/rules', '@/lib/claims/rules', '@/lib/read/format', '@/site/respond'];
+  // S3 adds the form's pure pieces: the consent wording, the option labels (plain tables), the body reader and the per-address counters.
+  const ALLOWED = ['@/lib/db', '@/lib/content/rules', '@/lib/claims/rules', '@/lib/read/format', '@/site/respond', '@/site/hit', '@/lib/leads/consent-text', '@/lib/crm/labels', '@/lib/http-body', '@/lib/leads/limits'];
   const files = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true, recursive: true })
       .filter((e) => e.isFile() && /\.(ts|tsx)$/.test(e.name) && !/\.test\./.test(e.name))

@@ -23,12 +23,14 @@ const db = vi.hoisted(() => ({
   sitePage: { findMany: vi.fn() },
   sitePageVersion: { findMany: vi.fn(), findFirst: vi.fn() },
   claim: { findMany: vi.fn() },
+  siteDailyHit: { groupBy: vi.fn() },
   $queryRaw: vi.fn(async () => []),
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 
 import KelolaSitusPage from './page';
 import KelolaSitusSlugPage from './[slug]/page';
+import StatistikSitusPage from './statistik/page';
 import { GET as preview } from './[slug]/pratinjau/route';
 
 const AXE = { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } };
@@ -221,5 +223,31 @@ describe('/kelola-situs/[slug]/pratinjau', () => {
     expect((await get('peluang', 'x')).status).toBe(404);
     db.sitePageVersion.findFirst.mockResolvedValue(null);
     expect((await get()).status).toBe(404);
+  });
+});
+
+describe('/kelola-situs/statistik', () => {
+  it('shows 30 days of counts per page with totals and the no-cookie note, from the aggregates only', async () => {
+    db.siteDailyHit.groupBy.mockResolvedValue([
+      { path: '/', kind: 'VIEW', _sum: { hits: 40 } },
+      { path: '/konsultasi', kind: 'VIEW', _sum: { hits: 12 } },
+      { path: '/konsultasi', kind: 'WA_CLICK', _sum: { hits: 3 } },
+      { path: '/konsultasi', kind: 'FORM_SENT', _sum: { hits: 2 } },
+    ]);
+    const text = await show(StatistikSitusPage());
+    expect(text).toContain('30 hari terakhir');
+    expect(text).toContain('Tanpa cookie, tanpa pengunjung unik');
+    for (const nav of ['Beranda', 'Konsultasi', 'Tentang Kelola']) expect(text).toContain(nav);
+    expect(text).toContain('Jumlah5232'); // views 52, WhatsApp 3, forms 2
+    const call = db.siteDailyHit.groupBy.mock.calls[0]![0] as { by: string[]; where: { day: { gte: string } } };
+    expect(call.by).toEqual(['path', 'kind']);
+    expect(call.where.day.gte).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    await noAxeViolations();
+  });
+
+  it('shows a person without access the gate and reads nothing', async () => {
+    access.mockResolvedValue({ kind: 'none' });
+    expect(await show(StatistikSitusPage())).toContain('Anda belum punya akses ke Tim AI.');
+    expect(db.siteDailyHit.groupBy).not.toHaveBeenCalled();
   });
 });

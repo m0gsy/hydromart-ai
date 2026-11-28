@@ -84,7 +84,9 @@ describe('repo rules', () => {
 
   it('holds the public site to plain HTML: no script file, outside address, cookie, tracker, markup injection, style attribute or promise', () => {
     const site = 'src/site/render.ts';
-    expect(rules(site, '<script src="/a.js"></script>')).toEqual(['site-script']);
+    expect(rules(site, '<script src="https://x.test/a.js"></script>')).toEqual(['site-script', 'site-origin']);
+    expect(rules(site, '<script src="//x.test/a.js"></script>')).toEqual(['site-script']);
+    expect(rules(site, '<script src="/a.js"></script>')).toEqual([]);
     expect(rules(site, '<a href="https://contoh.test">x</a>')).toEqual(['site-origin']);
     expect(rules(site, 'document.cookie = 1')).toEqual(['site-storage']);
     expect(rules(site, 'window.localStorage')).toEqual(['site-storage']);
