@@ -1,6 +1,6 @@
 // AI-15 (PR-S3): the one script of the public site, hand-written, no framework, served as a file with a content hash
 // (src/app/situs/skrip). It counts the page view and the WhatsApp clicks (first-party, no cookie, no storage) and, on the
-// Konsultasi page only, runs the form: ask the AI web for a token (503 CLOSED = show the closed copy, send nothing),
+// Konsultasi page only, runs the form: ask the AI web for a token (code CLOSED = show the closed copy, send nothing),
 // post the JSON to the lead route, show the per-field refusals. Plain DOM only: text goes in through textContent.
 import { createHash } from 'node:crypto';
 
@@ -14,9 +14,8 @@ if(!f)return;
 var st=g('konsul-status'),tk='',N=['fullName','phone','city','province','capitalRange','locationOwnership','startPlan','consent'];
 function say(t){st.textContent=t;st.hidden=!t;if(t)st.focus()}
 fetch(A+'/api/public/lead-token',{cache:'no-store'}).then(function(r){
-if(r.status==503){g('konsul-tutup').hidden=false;return}
 if(!r.ok)throw 0;
-return r.json().then(function(j){tk=j.token;f.hidden=false})
+return r.json().then(function(j){if(j.code=='CLOSED'){g('konsul-tutup').hidden=false;return}tk=j.token;f.hidden=false})
 }).catch(function(){say('Formulir belum bisa dimuat. Muat ulang halaman ini.')});
 var M={LIMIT:'Terlalu banyak percobaan. Coba lagi nanti.',TOKEN:'Muat ulang halaman ini, lalu coba lagi.',EXPIRED:'Formulir sudah kedaluwarsa. Muat ulang halaman ini.',TOO_FAST:'Isi formulir dengan tenang, lalu kirim lagi.',BUSY:'Formulir sedang ramai. Coba lagi besok.',ORIGIN:'Formulir tidak bisa dikirim dari halaman ini.'},F={consent:'Centang persetujuan untuk melanjutkan.'};
 f.addEventListener('submit',function(e){

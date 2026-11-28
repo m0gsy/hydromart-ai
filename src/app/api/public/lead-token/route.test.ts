@@ -26,10 +26,10 @@ describe('GET /api/public/lead-token', () => {
     expect(checkToken(SECRET, token, Date.now() + MIN_FILL_MS + 1000)).toBe('OK');
   });
 
-  it('answers 503 CLOSED and issues nothing while the form is not configured', async () => {
+  it('answers 200 CLOSED and issues nothing while the form is not configured', async () => {
     vi.stubEnv('LEAD_FORM_SECRET', '');
     const res = await get({ origin: 'https://hydromart.id' });
-    expect(res.status).toBe(503);
+    expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ code: 'CLOSED' });
     expect(res.headers.get('cache-control')).toBe('no-store');
   });

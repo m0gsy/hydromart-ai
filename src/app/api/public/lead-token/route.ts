@@ -7,7 +7,8 @@ export const dynamic = 'force-dynamic';
 /**
  * AI-15: the signed form token for the public site's Konsultasi page. The site holds no secret, so its script asks
  * here (README, "Formulir publik"); the token is the AI-14 one, so the leads route checks it unchanged (3 s minimum
- * fill time from this moment). Closed (blank LEAD_FORM_*) answers 503 CLOSED and issues nothing.
+ * fill time from this moment). Closed (blank LEAD_FORM_*) answers 200 {code: CLOSED} and issues nothing: a 503 would
+ * log a console error on every visit of the public Konsultasi page while the form is closed.
  */
 const PER_HOUR = 60;
 const limits = new Limits();
@@ -17,7 +18,7 @@ const reply = (status: number, body: unknown, headers: Record<string, string> = 
 
 export async function GET(request: Request) {
   const config = leadFormConfig();
-  if (!config) return reply(503, { code: 'CLOSED' });
+  if (!config) return reply(200, { code: 'CLOSED' });
   const origin = request.headers.get('origin');
   const own = (() => {
     try {
