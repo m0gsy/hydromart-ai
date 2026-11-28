@@ -64,7 +64,14 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
 
   if (keyword === 'STOP') {
     // STOP wins everything: both purposes revoked and queued templates cancelled in one transaction, then the phone's consent withdrawn.
-    await scope((tx) => recordStop(tx, entity, phone, ref, now, 'SALES'));
+    // A chat with no prospect yet also forgets what it held (answers, both consents), in the same transaction: a STOP mid-flow must leave no name behind.
+    await scope(async (tx) => {
+      await recordStop(tx, entity, phone, ref, now, 'SALES');
+      await tx.waSalesState.updateMany({
+        where: { conversationId: conv.id, prospectId: null },
+        data: { step: 'NEW', strikes: 0, name: null, city: null, capitalRange: null, locationOwnership: null, startPlan: null, consentDataAt: null, consentMarketingAt: null, lastRef: null, updatedAt: now },
+      });
+    });
     await withdrawProspectConsent(deps, phone, now);
     outs = [text(C.stopped)];
     stepped = true;
@@ -72,7 +79,7 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
     // Only a number that stopped can resume; otherwise MULAI is just text for the flow below.
     // MARKETING comes back only for a person who once said Boleh: typing MULAI after STOP must not create an opt-in they never gave.
     const resumed = await scope(async (tx) => {
-      const askedYes = (await tx.waOptout.count({ where: { phone, purpose: 'MARKETING', granted: true } })) > 0;
+      const askedYes = (await tx.waOptout.count({ where: { phone, purpose: 'MARKETING', granted: true, source: 'BUTTON' } })) > 0;
       return recordResume(tx, entity, phone, ref, now, mulaiPurposes(await ledgerOf(tx, phone)).filter((p) => p !== 'MARKETING' || askedYes), 'SALES');
     });
     if (resumed) {
@@ -143,6 +150,9 @@ async function advance(deps: BotDeps, conv: Conv, input: { text: string | null; 
     if (marketing) {
       const phone = conv.contact.phone;
       await tx.waOptout.createMany({
+        // source BUTTON is only ever this Boleh tap (STOP and MULAI write KEYWORD): MULAI's askedYes matches on it.
+        // SA-5: for a repeat phone (a prospect that already existed) this ledger row is the only record of Boleh,
+        // prospect_phones is never edited. Sequences must gate on the ledger, not on prospect_phones.consent.
         data: [{ legalEntityId: entity, phone, purpose: 'MARKETING', granted: true, source: 'BUTTON', sourceRef: `${ref}:MARKETING`, recordedAt: now, pushedAt: now }],
         skipDuplicates: true,
       });
@@ -175,6 +185,9 @@ export async function finishProspect(deps: BotDeps, conversationId: string, now:
   const scope = scopeOf(deps);
   const row = await scope((tx) => tx.waSalesState.findUnique({ where: { conversationId }, include: { conversation: { select: { contact: { select: { phone: true } } } } } }));
   if (!row || row.step !== 'DONE' || row.prospectId || !row.consentDataAt || !row.name || !row.city) return null;
+  // A STOP after the flow ended (before the sweep got here) wins: no prospect, no phone consent.
+  const ledger = await scope((tx) => ledgerOf(tx, row.conversation.contact.phone));
+  if (ledger.UTILITY === false || ledger.MARKETING === false) return null;
   const marketing = row.consentMarketingAt !== null;
   const via: IntakeVia = {
     source: 'WA_NUMBER_3',
@@ -221,20 +234,28 @@ export async function finishDue(deps: BotDeps, limit = 20): Promise<number> {
   const { cfg } = deps;
   if (!cfg.ready) return 0;
   const now = deps.now?.() ?? new Date();
+  // Claiming bumps updated_at, so a row whose intake keeps failing is tried once a minute and never holds up the ones behind it.
   const ids = await scopeOf(deps)((tx) =>
     tx.$queryRaw<{ conversation_id: string }[]>`
-      SELECT "conversation_id" FROM "wa_sales_state"
-      WHERE "step" = 'DONE' AND "prospect_id" IS NULL AND "consent_data_at" IS NOT NULL AND "updated_at" < now() - interval '60 seconds'
-      ORDER BY "updated_at" LIMIT ${limit}`,
+      UPDATE "wa_sales_state" SET "updated_at" = now()
+      WHERE "conversation_id" IN (
+        SELECT "conversation_id" FROM "wa_sales_state"
+        WHERE "step" = 'DONE' AND "prospect_id" IS NULL AND "consent_data_at" IS NOT NULL AND "updated_at" < now() - interval '60 seconds'
+        ORDER BY "updated_at" LIMIT ${limit})
+      RETURNING "conversation_id"`,
   );
   for (const { conversation_id } of ids) await finishProspect(deps, conversation_id, now).catch((error: unknown) => console.error('wa sales: finish failed', (error as Error)?.name));
   return ids.length;
 }
 
-/** The sweep: an answer set nobody finished in 30 days is deleted (it held a name and a city with no prospect behind it). Returns how many. */
+/** The sweep: an answer set with no prospect after 30 days is deleted (it held a name and a city with nothing behind it). Returns how many. */
 export async function purgeAbandoned(deps: BotDeps): Promise<number> {
   if (!deps.cfg.ready) return 0;
-  return scopeOf(deps)((tx) =>
-    tx.$executeRaw`DELETE FROM "wa_sales_state" WHERE "prospect_id" IS NULL AND "step" <> 'DONE' AND "updated_at" < now() - interval '30 days'`,
-  );
+  // A DONE one that never became a prospect (the intake kept failing) hands the chat to Sales as it is, like the HANDOFF path, then goes too.
+  return scopeOf(deps)(async (tx) => {
+    await tx.$executeRaw`
+      UPDATE "wa_conversations" SET "state" = 'WAITING_CS', "handoff_at" = now()
+      WHERE "state" = 'BOT' AND "id" IN (SELECT "conversation_id" FROM "wa_sales_state" WHERE "prospect_id" IS NULL AND "step" = 'DONE' AND "updated_at" < now() - interval '30 days')`;
+    return tx.$executeRaw`DELETE FROM "wa_sales_state" WHERE "prospect_id" IS NULL AND "updated_at" < now() - interval '30 days'`;
+  });
 }

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 
 const tx = {
-  waSalesState: { upsert: vi.fn(), findUniqueOrThrow: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+  waSalesState: { upsert: vi.fn(), findUniqueOrThrow: vi.fn(), findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
   waOptout: { createMany: vi.fn(), count: vi.fn() },
   prospectPhone: { findFirst: vi.fn() },
   prospect: { findUnique: vi.fn() },
@@ -153,6 +153,13 @@ describe('processSales: STOP and MULAI', () => {
     expect(sent().map((m) => m.text)).toEqual([C.stopped]);
     expect(tx.waSalesState.upsert).not.toHaveBeenCalled();
   });
+  it('forgets a chat with no prospect yet (answers and both consents) in the same transaction as the ledger rows', async () => {
+    await processSales(deps(), claimed('stop'), conv(), now);
+    expect(tx.waSalesState.updateMany).toHaveBeenCalledWith({
+      where: { conversationId: CONV, prospectId: null },
+      data: expect.objectContaining({ step: 'NEW', name: null, city: null, consentDataAt: null, consentMarketingAt: null, lastRef: null }),
+    });
+  });
   it('withdraws the consent of the prospect that holds the phone, once, under the system actor', async () => {
     tx.prospectPhone.findFirst.mockResolvedValue({ id: 'phone-1' });
     await processSales(deps(), claimed('stop'), conv('WAITING_CS'), now);
@@ -171,6 +178,7 @@ describe('processSales: STOP and MULAI', () => {
     recordResume.mockResolvedValue(true);
     tx.waOptout.count.mockResolvedValue(1); // once said Boleh
     await processSales(deps(), claimed('mulai'), conv(), now);
+    expect(tx.waOptout.count).toHaveBeenCalledWith({ where: { phone: '6281234567890', purpose: 'MARKETING', granted: true, source: 'BUTTON' } });
     expect(recordResume).toHaveBeenCalledWith(tx, ENTITY, '6281234567890', 'wamid.IN', now, ['UTILITY', 'MARKETING'], 'SALES');
     expect(sent().map((m) => m.text)).toEqual([C.resumed]);
     // never said Boleh (Tidak usah, or never asked): MULAI brings back the service purpose only, no marketing opt-in out of thin air
@@ -266,13 +274,22 @@ describe('finishProspect, finishDue and purgeAbandoned', () => {
     expect(await finishDue(deps())).toBe(1);
     expect(createIntake).toHaveBeenCalledOnce();
     expect(await finishDue({ db, cfg: waConfig({}, 'SALES'), n8n: null })).toBe(0);
+    expect((tx.$queryRaw.mock.calls[0]![0] as string[]).join('?')).toContain('SET "updated_at" = now()'); // claimed with a backoff
+  });
+  it.each([[{ MARKETING: false }], [{ UTILITY: false }]])('makes no prospect when the newest ledger row is a STOP %j (STOP between DONE and the sweep)', async (ledger) => {
+    tx.waSalesState.findUnique.mockResolvedValue({ ...row({ step: 'DONE', consentDataAt: now, name: 'Budi', city: 'Bekasi' }), conversation: { contact: { phone: '6281234567890' } } });
+    ledgerOf.mockResolvedValue(ledger);
+    expect(await finishProspect(deps(), CONV, now)).toBeNull();
+    expect(createIntake).not.toHaveBeenCalled();
   });
   it('deletes an unfinished answer set after 30 days, never a DONE one', async () => {
     tx.$executeRaw.mockResolvedValue(2);
     expect(await purgeAbandoned(deps())).toBe(2);
-    const sql = (tx.$executeRaw.mock.calls[0]![0] as string[]).join('?');
-    expect(sql).toContain(`"step" <> 'DONE'`);
+    const sql = (tx.$executeRaw.mock.calls[1]![0] as string[]).join('?');
     expect(sql).toContain("interval '30 days'");
     expect(sql).toContain('"prospect_id" IS NULL');
+    expect(sql).not.toContain("<> 'DONE'"); // a DONE one without a prospect goes too, after its chat is handed to Sales
+    const handoff = (tx.$executeRaw.mock.calls[0]![0] as string[]).join('?');
+    expect(handoff).toContain(`"state" = 'WAITING_CS'`);
   });
 });

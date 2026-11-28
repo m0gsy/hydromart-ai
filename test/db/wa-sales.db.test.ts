@@ -5,7 +5,7 @@ import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
 import { processInbound, receive } from '@/lib/wa/inbound';
-import { finishProspect, purgeAbandoned, SALES_SYSTEM_ACTOR } from '@/lib/wa/sales/inbound';
+import { finishDue, finishProspect, purgeAbandoned, SALES_SYSTEM_ACTOR } from '@/lib/wa/sales/inbound';
 import { deliver, queueOutbound } from '@/lib/wa/send';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -177,7 +177,56 @@ describeDb('SA-2: number 3, the Sales line, on real Postgres', () => {
     expect(await withLegalEntities(db.app, [B], (tx) => tx.waSalesState.count())).toBe(0);
     expect(await db.app.waSalesState.count().catch(() => 0)).toBe(0); // outside withLegalEntities: FORCE RLS returns nothing
     const { id } = await conversation();
+    // number 2's entity, and no scope at all, see none of number 3's chats, messages, contacts or ledger rows
+    for (const scope of [(w: Parameters<typeof withLegalEntities<number[]>>[2]) => withLegalEntities(db.app, [B], w), null] as const) {
+      const counts = scope
+        ? await scope(async (tx) => [await tx.waConversation.count(), await tx.waMessage.count(), await tx.waContact.count(), await tx.waOptout.count()])
+        : [await db.app.waConversation.count(), await db.app.waMessage.count(), await db.app.waContact.count(), await db.app.waOptout.count()];
+      expect(counts).toEqual([0, 0, 0, 0]);
+    }
     await expect(withLegalEntities(db.app, [B], (tx) => tx.waSalesState.create({ data: { conversationId: id, legalEntityId: A } }))).rejects.toThrow();
+  });
+
+  it('STOP mid-flow forgets the answers and both consents; MULAI then restarts from the greeting', async () => {
+    await hear('halo');
+    await hear({ tap: 'opt:go' });
+    await hear('Budi Santoso');
+    await hear('STOP');
+    expect((await conversation()).salesState).toMatchObject({ step: 'NEW', name: null, city: null, consentDataAt: null, lastRef: null });
+    await hear('MULAI');
+    const before = await scoped((tx) => tx.waMessage.count({ where: { direction: 'OUT' } }));
+    await hear('halo lagi');
+    const out = await scoped((tx) => tx.waMessage.findMany({ where: { direction: 'OUT' }, orderBy: { createdAt: 'desc' }, take: 1 }));
+    expect(await scoped((tx) => tx.waMessage.count({ where: { direction: 'OUT' } }))).toBe(before + 1);
+    expect(JSON.parse(out[0]!.body!)).toMatchObject({ type: 'buttons', buttons: [{ id: 'opt:go' }, { id: 'opt:no' }] });
+    expect(await prospects()).toHaveLength(0);
+  });
+
+  it('STOP between DONE and the sweep: the hand-over makes no prospect', async () => {
+    await hear('halo');
+    await hear({ tap: 'opt:go' });
+    await hear('Budi Santoso');
+    await hear('Bekasi');
+    const conv = await conversation();
+    await db.superuser.waSalesState.update({ where: { conversationId: conv.id }, data: { step: 'DONE', updatedAt: new Date(Date.now() - 600_000) } });
+    await db.superuser.waOptout.createMany({
+      data: (['UTILITY', 'MARKETING'] as const).map((purpose) => ({ legalEntityId: A, phone: PHONE, purpose, granted: false, source: 'KEYWORD' as const, sourceRef: `late:${purpose}` })),
+    });
+    expect(await finishDue(deps())).toBe(1);
+    expect(await prospects()).toHaveLength(0);
+    expect(await events()).toHaveLength(0);
+  });
+
+  it('a row whose intake keeps failing is claimed with a backoff, so it does not block the queue', async () => {
+    await hear('halo');
+    await hear({ tap: 'opt:go' });
+    await hear('Budi Santoso');
+    await hear('Bekasi');
+    const conv = await conversation();
+    await db.superuser.waSalesState.update({ where: { conversationId: conv.id }, data: { step: 'DONE', updatedAt: new Date(Date.now() - 600_000) } });
+    expect(await finishDue(deps())).toBe(1);
+    // finished now, so nothing left; a stuck one would have its updated_at moved forward by the claim
+    expect(await finishDue(deps())).toBe(0);
   });
 
   it('applies a message once when the sweep re-runs it, and loses no step when two messages arrive at once', async () => {
@@ -204,9 +253,10 @@ describeDb('SA-2: number 3, the Sales line, on real Postgres', () => {
     await db.superuser.$executeRawUnsafe(`UPDATE wa_sales_state SET updated_at = now() - interval '31 days' WHERE conversation_id = '${conv.id}'`);
     expect(await purgeAbandoned(deps())).toBe(1);
     expect((await conversation()).salesState).toBeNull();
-    // a DONE one without a prospect is the sweep's to finish, never to delete
+    // a DONE one without a prospect goes after 30 days too, its chat handed to Sales as it is
     await db.superuser.waSalesState.create({ data: { conversationId: conv.id, legalEntityId: A, step: 'DONE', updatedAt: new Date('2020-01-01T00:00:00Z') } });
-    expect(await purgeAbandoned(deps())).toBe(0);
+    expect(await purgeAbandoned(deps())).toBe(1);
+    expect((await conversation()).state).toBe('WAITING_CS');
   });
 
   it('delivers a queued interactive message once (the lease), and its row keeps the spec as JSON', async () => {
