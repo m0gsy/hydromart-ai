@@ -1,0 +1,373 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PrismaClient } from '@/generated/prisma/client';
+
+const tx = {
+  waInboundEvent: { createMany: vi.fn() },
+  waContact: { upsert: vi.fn() },
+  waConversation: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
+  waMessage: { create: vi.fn(), update: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+  waMenuSession: { findUnique: vi.fn(), upsert: vi.fn() },
+  waTemplate: { updateMany: vi.fn() },
+  $queryRaw: vi.fn(),
+  $executeRaw: vi.fn(),
+};
+const db = { $transaction: (work: (t: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
+vi.mock('@/lib/legal-entity-scope', () => ({ withLegalEntities: (_db: unknown, _ids: unknown, work: (t: unknown) => unknown) => work(tx) }));
+const { queueOutbound, deliver, recordStop, recordResume, ledgerOf, pushDue, lookupOrders, fetchDepots } = vi.hoisted(() => ({
+  queueOutbound: vi.fn(),
+  deliver: vi.fn(),
+  recordStop: vi.fn(),
+  recordResume: vi.fn(),
+  ledgerOf: vi.fn(),
+  pushDue: vi.fn(),
+  lookupOrders: vi.fn(),
+  fetchDepots: vi.fn(),
+}));
+vi.mock('./send', () => ({ queueOutbound, deliver }));
+vi.mock('./optout-sync', () => ({ recordStop, recordResume, ledgerOf, pushDue }));
+vi.mock('./orders-client', () => ({ lookupOrders }));
+vi.mock('./hd', () => ({ fetchDepots }));
+
+import { waConfig } from './config';
+import { COPY } from './copy';
+import { processBacklog, processInbound, receive } from './inbound';
+
+const cfgR = waConfig({
+  WA2_ENABLED: 'true',
+  WA2_ACCESS_TOKEN: 'A'.repeat(40),
+  WA2_APP_SECRET: 's'.repeat(40),
+  WA2_VERIFY_TOKEN: 'v'.repeat(40),
+  WA2_PHONE_NUMBER_ID: '555666777',
+  WA2_WABA_ID: '100200300',
+  WA2_GRAPH_VERSION: 'v21.0',
+  WA2_LEGAL_ENTITY_ID: '33333333-4444-4555-8666-777777777777',
+});
+if (!cfgR.ready) throw new Error('test config');
+const cfg = cfgR;
+// Tuesday 2026-12-01 10:00 WIB: inside CS hours.
+const now = new Date('2026-12-01T03:00:00Z');
+const MSG = '00000000-0000-4000-8000-0000000000a1';
+const CONV = '00000000-0000-4000-8000-0000000000c1';
+const CONTACT = '00000000-0000-4000-8000-0000000000d1';
+const deps = (over: Record<string, unknown> = {}) => ({ db, cfg, now: () => now, n8n: { origin: 'http://n8n:5678', token: 't'.repeat(40) }, ...over });
+const claimed = (body: string | null, kind: 'TEXT' | 'UNSUPPORTED' = 'TEXT') => [{ id: MSG, conversation_id: CONV, kind, body, meta_message_id: 'wamid.IN' }];
+const sentText = () => (queueOutbound.mock.calls[0]?.[1] as { text?: string } | undefined)?.text ?? null;
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  tx.$queryRaw.mockResolvedValue(claimed('halo'));
+  tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'BOT', contactId: CONTACT, contact: { phone: '6281234567890' } });
+  tx.waMessage.count.mockResolvedValue(0);
+  tx.waMenuSession.findUnique.mockResolvedValue(null);
+  tx.waConversation.updateMany.mockResolvedValue({ count: 1 });
+  queueOutbound.mockResolvedValue({ ok: true, messageId: 'out-1' });
+  deliver.mockResolvedValue('SENT');
+  pushDue.mockResolvedValue(0);
+  ledgerOf.mockResolvedValue({});
+  fetchDepots.mockResolvedValue([]);
+});
+
+describe('processInbound', () => {
+  it('does nothing while off', async () => {
+    expect(await processInbound({ db, cfg: waConfig({}), n8n: null }, MSG)).toBe('SKIPPED');
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    expect(queueOutbound).not.toHaveBeenCalled();
+  });
+  it('skips a message another worker holds or that was answered', async () => {
+    tx.$queryRaw.mockResolvedValue([]);
+    expect(await processInbound(deps(), MSG)).toBe('SKIPPED');
+    expect(queueOutbound).not.toHaveBeenCalled();
+  });
+  it('greets a first message with the root menu, marks it answered and sends the reply', async () => {
+    expect(await processInbound(deps(), MSG)).toBe('DONE');
+    expect(sentText()).toBe(COPY.rootMenu);
+    expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
+    expect(tx.waMenuSession.upsert).toHaveBeenCalled();
+    expect(deliver).toHaveBeenCalledWith(expect.anything(), 'out-1');
+    expect(pushDue).not.toHaveBeenCalled();
+  });
+  it('queues the reply BEFORE it marks the message answered (a crash then double-answers nothing)', async () => {
+    const order: string[] = [];
+    queueOutbound.mockImplementation(async () => (order.push('queue'), { ok: true, messageId: 'out-1' }));
+    tx.waMessage.update.mockImplementation(async () => order.push('processed'));
+    await processInbound(deps(), MSG);
+    expect(order).toEqual(['queue', 'processed']);
+  });
+
+  describe('STOP and MULAI win over everything', () => {
+    it.each([['STOP'], [' stop. '], ['Berhenti'], ['UNSUB']])('records %j in the ledger, confirms, and pushes at once', async (word) => {
+      tx.$queryRaw.mockResolvedValue(claimed(word));
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalledWith(tx, cfg.legalEntityId, '6281234567890', 'wamid.IN', now);
+      expect(sentText()).toBe(COPY.stopped);
+      expect(pushDue).toHaveBeenCalledOnce();
+    });
+    it('still stops a customer who is with CS, and CS keeps the conversation', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('stop'));
+      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WITH_CS', contactId: CONTACT, contact: { phone: '6281234567890' } });
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalled();
+      expect(tx.waConversation.updateMany).not.toHaveBeenCalled();
+    });
+    it('stops from menu 4 too', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
+      tx.waMenuSession.findUnique.mockResolvedValue({ node: 'ROOT', strikes: 0, updatedAt: new Date(now.getTime() - 60_000) });
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalledOnce();
+      expect(sentText()).toBe(COPY.stopped);
+      expect(pushDue).toHaveBeenCalledOnce();
+    });
+    it('resumes only what was revoked', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('MULAI'));
+      ledgerOf.mockResolvedValue({ UTILITY: false, MARKETING: false });
+      recordResume.mockResolvedValue(true);
+      await processInbound(deps(), MSG);
+      expect(recordResume).toHaveBeenCalledWith(tx, cfg.legalEntityId, '6281234567890', 'wamid.IN', now, ['UTILITY', 'MARKETING']);
+      expect(sentText()).toBe(COPY.resumed);
+    });
+    it('treats MULAI from a number that never stopped as an ordinary message (no consent by typing)', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('MULAI'));
+      recordResume.mockResolvedValue(false);
+      await processInbound(deps(), MSG);
+      expect(recordResume).toHaveBeenCalledWith(tx, cfg.legalEntityId, '6281234567890', 'wamid.IN', now, []);
+      expect(sentText()).toBe(COPY.rootMenu);
+      expect(pushDue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('past 20 bot lines an hour', () => {
+    const overLimit = () => tx.waMessage.count.mockImplementation(async (a: { where: { body?: unknown } }) => (a.where.body === COPY.tooMany ? 1 : 25));
+    it.each([['stop'], ['STOP'], ['berhenti']])('still writes the STOP (%s) every time and stays silent', async (word) => {
+      overLimit();
+      tx.$queryRaw.mockResolvedValue(claimed(word));
+      await processInbound(deps(), MSG);
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalledTimes(2);
+      expect(queueOutbound).not.toHaveBeenCalled();
+      expect(pushDue).toHaveBeenCalledTimes(2);
+    });
+    it('alternating STOP and MULAI keeps writing the ledger and never answers', async () => {
+      overLimit();
+      ledgerOf.mockResolvedValue({ UTILITY: false, MARKETING: false });
+      recordResume.mockResolvedValue(true);
+      for (const word of ['STOP', 'MULAI', 'STOP', 'MULAI']) {
+        tx.$queryRaw.mockResolvedValue(claimed(word));
+        await processInbound(deps(), MSG);
+      }
+      expect(recordStop).toHaveBeenCalledTimes(2);
+      expect(recordResume).toHaveBeenCalledTimes(2);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+    it('menu 4 still stops, other menu input gets one "too many" line only when it was not said yet, and CS-held conversations stay silent', async () => {
+      overLimit();
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalledOnce();
+      expect(queueOutbound).not.toHaveBeenCalled();
+      tx.$queryRaw.mockResolvedValue(claimed('3'));
+      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WAITING_CS', contactId: CONTACT, contact: { phone: '6281234567890' } });
+      await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a conversation CS holds', () => {
+    it.each([['WAITING_CS'], ['WITH_CS']])('gets no bot line in %s, except that asking for CS again says they are in the queue', async (state) => {
+      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state, contactId: CONTACT, contact: { phone: '6281234567890' } });
+      await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+      expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
+      tx.$queryRaw.mockResolvedValue(claimed('3'));
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(COPY.handoffAlready);
+    });
+  });
+
+  describe('the bot', () => {
+    const session = { node: 'ROOT', strikes: 0, updatedAt: new Date(now.getTime() - 60_000) };
+    it('answers a kind it cannot read once an hour, and then stays quiet', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed(null, 'UNSUPPORTED'));
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(COPY.unsupported);
+      queueOutbound.mockClear();
+      tx.waMessage.count.mockResolvedValue(1);
+      await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+    it('says "too many messages" once after 20 bot replies in an hour, then nothing', async () => {
+      tx.waMessage.count.mockResolvedValueOnce(20).mockResolvedValueOnce(0);
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(COPY.tooMany);
+      queueOutbound.mockClear();
+      tx.waMessage.count.mockResolvedValueOnce(21).mockResolvedValueOnce(1);
+      await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+    it('menu 1 looks up the sender\'s own number and shows the orders; an error never says "no orders"', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('1'));
+      tx.waMenuSession.findUnique.mockResolvedValue(session);
+      lookupOrders.mockResolvedValue({ kind: 'ok', orders: [] });
+      await processInbound(deps(), MSG);
+      expect(lookupOrders).toHaveBeenCalledWith(expect.anything(), '6281234567890', undefined);
+      expect(sentText()).toBe(COPY.orderEmpty);
+      queueOutbound.mockClear();
+      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'BOT', contactId: '00000000-0000-4000-8000-0000000000d2', contact: { phone: '6281234567891' } });
+      lookupOrders.mockResolvedValue({ kind: 'error' });
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(COPY.orderError);
+    });
+    it('allows 3 order lookups per contact per hour, counted in the database; the fourth gets the error line and never asks HD', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('1'));
+      tx.waMenuSession.findUnique.mockResolvedValue(session);
+      tx.waMessage.count.mockImplementation(async (a: { where: { OR?: unknown } }) => (a.where.OR ? 3 : 0));
+      await processInbound(deps(), MSG);
+      expect(lookupOrders).not.toHaveBeenCalled();
+      expect(sentText()).toBe(COPY.orderError);
+      queueOutbound.mockClear();
+      tx.waMessage.count.mockImplementation(async (a: { where: { OR?: unknown } }) => (a.where.OR ? 2 : 0));
+      lookupOrders.mockResolvedValue({ kind: 'ok', orders: [] });
+      await processInbound(deps(), MSG);
+      expect(lookupOrders).toHaveBeenCalledOnce();
+    });
+    it('menu 2 then a city answers from HD\'s depot list, or says it cannot read it', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('Bekasi'));
+      tx.waMenuSession.findUnique.mockResolvedValue({ ...session, node: 'DEPOT_CITY' });
+      fetchDepots.mockResolvedValue([{ name: 'Depot Pekayon', address: 'Jl. Raya 1', city: 'Bekasi', held: false, hours: '08:00-17:00', holiday: null }]);
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe('Depot Pekayon\nJl. Raya 1\nBuka hari ini: 08:00-17:00');
+      queueOutbound.mockClear();
+      fetchDepots.mockResolvedValue(null);
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(COPY.depotError);
+    });
+    it('menu 3 hands over to CS in hours and outside them, and says so once', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('3'));
+      tx.waMenuSession.findUnique.mockResolvedValue(session);
+      await processInbound(deps(), MSG);
+      expect(tx.waConversation.updateMany).toHaveBeenCalledWith({ where: { id: CONV, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: now } });
+      expect(sentText()).toBe(COPY.handoffInHours);
+      queueOutbound.mockClear();
+      const sunday = new Date('2026-12-06T03:00:00Z');
+      await processInbound(deps({ now: () => sunday }), MSG);
+      expect(sentText()).toBe(COPY.handoffOutsideHours);
+      queueOutbound.mockClear();
+      tx.waConversation.updateMany.mockResolvedValue({ count: 0 });
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(COPY.handoffAlready);
+    });
+    it('a reply the sender refuses (cap, pause, window) still counts the message as answered', async () => {
+      queueOutbound.mockResolvedValue({ ok: false, refusal: 'CAP' });
+      await processInbound(deps(), MSG);
+      expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
+      expect(deliver).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('processBacklog', () => {
+  it('does nothing while off and otherwise works every unanswered row', async () => {
+    expect(await processBacklog({ db, cfg: waConfig({}), n8n: null })).toBe(0);
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+    tx.$queryRaw.mockResolvedValueOnce([{ id: MSG }, { id: CONV }]).mockResolvedValue([]);
+    expect(await processBacklog(deps())).toBe(2);
+  });
+});
+
+describe('receive', () => {
+  const message: { wamid: string; from: string; profileName: string | null; at: Date | null; text: string | null } = { wamid: 'wamid.N', from: '6281234567890', profileName: 'Budi', at: new Date('2026-12-01T02:59:00Z'), text: 'halo' };
+  const parsed = (m: Partial<Omit<typeof message, 'text'>> & { text?: string | null } = {}) => ({ messages: [{ ...message, ...m }], statuses: [], templates: [] });
+  beforeEach(() => {
+    tx.waInboundEvent.createMany.mockResolvedValue({ count: 1 });
+    tx.waContact.upsert.mockResolvedValue({ id: CONTACT });
+    tx.waConversation.findFirst.mockResolvedValue(null);
+    tx.waConversation.create.mockResolvedValue({ id: CONV });
+    tx.waConversation.update.mockResolvedValue({ id: CONV });
+    tx.waMessage.create.mockResolvedValue({ id: MSG });
+  });
+  it('stores a new message in a new conversation with the 24 h window from the message time', async () => {
+    expect(await receive(db, cfg, parsed(), now)).toEqual([MSG]);
+    expect(tx.waConversation.create.mock.calls[0]![0].data.windowUntil).toEqual(new Date('2026-12-02T02:59:00Z'));
+    expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ direction: 'IN', sender: 'CUSTOMER', kind: 'TEXT', body: 'halo', metaMessageId: 'wamid.N', status: 'RECEIVED', monthKey: '2026-12' });
+  });
+  it('adds to the open conversation and only moves the window forward', async () => {
+    tx.waConversation.findFirst.mockResolvedValue({ id: CONV, windowUntil: new Date('2026-12-05T00:00:00Z') });
+    await receive(db, cfg, parsed(), now);
+    expect(tx.waConversation.update.mock.calls[0]![0].data).toMatchObject({ windowUntil: new Date('2026-12-05T00:00:00Z'), unread: { increment: 1 } });
+    expect(tx.waConversation.create).not.toHaveBeenCalled();
+  });
+  it('stores a kind it cannot read with no body', async () => {
+    await receive(db, cfg, parsed({ text: null }), now);
+    expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ kind: 'UNSUPPORTED', body: null });
+  });
+  it('skips a repeat of a wamid it already has (the dedupe row), writing nothing', async () => {
+    tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
+    expect(await receive(db, cfg, parsed(), now)).toEqual([]);
+    expect(tx.waContact.upsert).not.toHaveBeenCalled();
+    expect(tx.waMessage.create).not.toHaveBeenCalled();
+  });
+  it('leaves a number that is not an Indonesian mobile alone', async () => {
+    expect(await receive(db, cfg, parsed({ from: '14155550100' }), now)).toEqual([]);
+    expect(tx.waContact.upsert).not.toHaveBeenCalled();
+  });
+  it('lets a storage error through (the route answers 500, the dedupe row rolls back with the transaction)', async () => {
+    tx.waMessage.create.mockRejectedValue(new Error('db'));
+    await expect(receive(db, cfg, parsed(), now)).rejects.toThrow('db');
+  });
+
+  describe('statuses', () => {
+    const status = (s: Record<string, unknown>) => ({ messages: [], templates: [], statuses: [{ wamid: 'wamid.OUT', status: 'delivered', at: new Date('2026-12-01T03:00:05Z'), billable: null, errorCode: null, ...s }] });
+    beforeEach(() => tx.waMessage.findFirst.mockResolvedValue({ id: MSG, status: 'SENT', monthKey: '2026-12', category: 'SERVICE' }));
+    it('moves a message forward and stamps the time', async () => {
+      await receive(db, cfg, status({}) as never, now);
+      expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { status: 'DELIVERED', deliveredAt: new Date('2026-12-01T03:00:05Z') } });
+    });
+    it('ignores a status that goes backwards and one for an unknown message', async () => {
+      tx.waMessage.findFirst.mockResolvedValue({ id: MSG, status: 'READ', monthKey: '2026-12', category: 'SERVICE' });
+      await receive(db, cfg, status({}) as never, now);
+      tx.waMessage.findFirst.mockResolvedValue(null);
+      await receive(db, cfg, status({ at: new Date(now.getTime() - 20 * 60_000) }) as never, now);
+      expect(tx.waMessage.update).not.toHaveBeenCalled();
+    });
+    it('marks a failure with its code and gives the cap back', async () => {
+      await receive(db, cfg, status({ status: 'failed', errorCode: '131026' }) as never, now);
+      expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { status: 'FAILED', errorCode: '131026' } });
+      expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    });
+    it('gives the cap back once for a message Meta does not bill (a replay of the same status is the dedupe row\'s)', async () => {
+      tx.waInboundEvent.createMany.mockResolvedValue({ count: 1 });
+      await receive(db, cfg, status({ billable: false }) as never, now);
+      expect(tx.$executeRaw).toHaveBeenCalledOnce();
+      tx.$executeRaw.mockClear();
+      tx.waInboundEvent.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+      await receive(db, cfg, status({ billable: false, status: 'read' }) as never, now);
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+    it('rolls back (throws, so Meta retries) a fresh status that beats the send bookkeeping, but consumes an old one for a message that is not ours', async () => {
+      tx.waMessage.findFirst.mockResolvedValue(null);
+      await expect(receive(db, cfg, status({ at: new Date(now.getTime() - 1000) }) as never, now)).rejects.toThrow('STATUS_BEFORE_SEND');
+      await expect(receive(db, cfg, status({ at: new Date(now.getTime() - 11 * 60_000) }) as never, now)).resolves.toEqual([]);
+    });
+    it('never gives the cap back twice for a failed message that is also not billable', async () => {
+      await receive(db, cfg, status({ status: 'failed', errorCode: '131026', billable: false }) as never, now);
+      expect(tx.$executeRaw).toHaveBeenCalledOnce();
+      tx.$executeRaw.mockClear();
+      tx.waMessage.findFirst.mockResolvedValue({ id: MSG, status: 'FAILED', monthKey: '2026-12', category: 'SERVICE' });
+      await receive(db, cfg, status({ status: 'sent', billable: false }) as never, now);
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+    it('skips a status it has seen', async () => {
+      tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
+      await receive(db, cfg, status({}) as never, now);
+      expect(tx.waMessage.findFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  it('sets a template approval only on a row HQ made, and only once per update', async () => {
+    await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);
+    expect(tx.waTemplate.updateMany).toHaveBeenCalledWith({ where: { name: 'cs_lanjutan', language: 'id' }, data: expect.objectContaining({ status: 'APPROVED' }) });
+    tx.waTemplate.updateMany.mockClear();
+    tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
+    await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);
+    expect(tx.waTemplate.updateMany).not.toHaveBeenCalled();
+  });
+});

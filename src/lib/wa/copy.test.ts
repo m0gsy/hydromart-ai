@@ -27,7 +27,7 @@ describe('no marketing from number 2', () => {
   it.each(sources)('%s never names the MARKETING message category outside the STOP ledger and the template guard', (file) => {
     const text = readFileSync(join(dir, file), 'utf8');
     const uses = text.split('\n').filter((l) => /MARKETING/.test(l) && !/^\s*(\/\/|\*|\/\*)/.test(l));
-    // allowed: the ledger purpose (keywords, optouts), the template guard text in templates.ts
-    expect(file === 'keywords.ts' || file === 'optouts.ts' ? [] : uses).toEqual([]);
+    // allowed: the ledger purpose (keywords, optouts, and the code that syncs that ledger with HD: optout-sync, hd)
+    expect(['keywords.ts', 'optouts.ts', 'optout-sync.ts', 'hd.ts'].includes(file) ? [] : uses).toEqual([]);
   });
 });

@@ -13,6 +13,7 @@ exports[`the copy the owner reads > is exactly this (a change here is a change t
   "COPY": {
     "csClosed": "Percakapan ini kami tutup. Tulis lagi kapan saja kalau butuh bantuan.",
     "depotAsk": "Tulis nama kota atau kecamatanmu.",
+    "depotError": "Daftar depot belum bisa dibuka sekarang. Coba lagi beberapa menit lagi atau balas 3 untuk CS.",
     "depotHoursUnknown": "Jam buka: lihat di aplikasi Hydromart",
     "handoffAlready": "Kamu sudah dalam antrean CS.",
     "handoffInHours": "Kami hubungkan ke tim CS. Mohon tunggu, kami balas secepatnya. Kamu bisa langsung tulis pertanyaanmu di sini.",

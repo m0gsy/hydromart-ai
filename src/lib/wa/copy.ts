@@ -14,6 +14,7 @@ export const COPY = {
   orderEmpty: 'Kami tidak menemukan pesanan di nomor ini. Kalau kamu memesan dengan nomor lain, balas 3 untuk bicara dengan CS.',
   orderError: 'Status pesanan belum bisa dicek sekarang. Coba lagi beberapa menit lagi atau balas 3 untuk CS.',
   depotAsk: 'Tulis nama kota atau kecamatanmu.',
+  depotError: 'Daftar depot belum bisa dibuka sekarang. Coba lagi beberapa menit lagi atau balas 3 untuk CS.',
   depotHoursUnknown: 'Jam buka: lihat di aplikasi Hydromart',
   handoffInHours: 'Kami hubungkan ke tim CS. Mohon tunggu, kami balas secepatnya. Kamu bisa langsung tulis pertanyaanmu di sini.',
   handoffOutsideHours: 'Pesanmu sudah kami terima. Tim kami membalas di jam kerja.',
