@@ -158,6 +158,24 @@ const READERS: Record<string, Reader> = {
     if (typeof payload !== 'string' && typeof picAccountId === 'string' && UUID4.test(picAccountId) && !isQueue(picAccountId)) payload.picAccountId = picAccountId.toLowerCase();
     return payload;
   },
+  // Raised by this app itself (src/lib/wa/handoff.ts, AI-11): a WhatsApp customer was handed to CS. Ids only, never a number or a text.
+  // The eventId is the one hydromart-digital's ai-cs-notice takes: ai-cs:<conversationId>, with :<n> for the n-th handoff of a reopened chat.
+  'ai.cs_handoff': (data, eventId) => {
+    const { conversationId, legalEntityId } = data;
+    if (!isUuid(conversationId)) return 'conversationId is not a UUID';
+    if (!isUuid(legalEntityId)) return 'legalEntityId is not a UUID';
+    if (!new RegExp(`^ai-cs:${conversationId}(:[0-9]{1,6})?$`).test(eventId)) return 'eventId does not name the conversation';
+    return { conversationId, legalEntityId };
+  },
+  // Raised by this app itself (src/lib/wa/sla.ts): a chat waited past 15 (REMIND) or 60 (ESCALATE) working minutes for CS.
+  'ai.cs_overdue': (data, eventId) => {
+    const { conversationId, legalEntityId, level } = data;
+    if (!isUuid(conversationId)) return 'conversationId is not a UUID';
+    if (!isUuid(legalEntityId)) return 'legalEntityId is not a UUID';
+    if (level !== 'REMIND' && level !== 'ESCALATE') return 'level is not REMIND or ESCALATE';
+    if (!new RegExp(`^ai-cs-overdue:${conversationId}:${level}(:[0-9]{1,6})?$`).test(eventId)) return 'eventId does not name the conversation and its level';
+    return { conversationId, legalEntityId, level };
+  },
   // Raised by this app itself (src/lib/agents/notice.ts): an agent was stopped, hit its cap or
   // raised a flag. Ids and a kind only; hydromart-digital writes the words.
   'ai.agent_notice': (data, eventId) => {
@@ -279,7 +297,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * Events this app raises itself (src/lib/access-request/request.ts). They are never taken from
  * hydromart-digital's signed deliveries, which would skip the limits the AI web puts on them.
  */
-const INTERNAL_ONLY: readonly string[] = ['ai.access_requested', 'ai.agent_notice', 'ai.lead_submitted', 'ai.lead_overdue'];
+const INTERNAL_ONLY: readonly string[] = ['ai.access_requested', 'ai.agent_notice', 'ai.lead_submitted', 'ai.lead_overdue', 'ai.cs_handoff', 'ai.cs_overdue'];
 
 /** Reads a verified body. `from`: the signed ingress, or this app's own outbox (never throws either way). */
 export function parseDelivery(rawBody: string, from: 'ingress' | 'internal' = 'ingress'): ParsedDelivery {

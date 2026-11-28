@@ -27,8 +27,8 @@ export type WaDeps = {
   fetchImpl?: typeof fetch;
   alarm?: (text: string) => Promise<unknown>;
 };
-export type Refusal = 'OFF' | 'NO_CONVERSATION' | 'CAP' | 'PAUSED' | 'WINDOW_CLOSED' | 'STOPPED' | 'PEER_STOP_UNKNOWN' | 'TEMPLATE_NOT_APPROVED' | 'INVALID';
-export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null } & (
+export type Refusal = 'OFF' | 'NO_CONVERSATION' | 'CAP' | 'PAUSED' | 'WINDOW_CLOSED' | 'NOT_HELD' | 'STOPPED' | 'PEER_STOP_UNKNOWN' | 'TEMPLATE_NOT_APPROVED' | 'INVALID';
+export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null; /** CS only: the page's own id of one send, unique per conversation (a double click inserts once). */ requestId?: string; /** CS only: the account that must hold the chat (WITH_CS, assigned to it) in this very transaction, or nothing is queued. */ holder?: string } & (
   | { kind: 'TEXT'; text: string }
   | { kind: 'INTERACTIVE'; interactive: InteractiveSpec }
   | { kind: 'TEMPLATE'; template: WaTemplateName; params?: string[] }
@@ -74,6 +74,13 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
     const refuse = (refusal: Refusal) => ({ queued: { ok: false, refusal } as Queued, marks: null });
     const conv = await tx.waConversation.findUnique({ where: { id: out.conversationId }, select: { id: true, legalEntityId: true, contact: { select: { phone: true } } } });
     if (!conv) return refuse('NO_CONVERSATION');
+    if (out.holder) {
+      // FOR NO KEY UPDATE (the strength of the lastMessageAt UPDATE below): a release or take-over UPDATE of this chat waits until this
+      // transaction ends, so a reply cannot outlive the claim; and two sends of one chat queue here instead of deadlocking (two FOR SHARE
+      // holders that both upgrade for that UPDATE while one waits on the other's request_id insert = 40P01).
+      const held = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "wa_conversations" WHERE "id" = ${conv.id}::uuid AND "state" = 'WITH_CS' AND "assigned_to" = ${out.holder}::uuid FOR NO KEY UPDATE`;
+      if (!held[0]) return refuse('NOT_HELD');
+    }
     const cap = await tx.waCap.findUnique({ where: { line_category: { line, category } } });
     const capped = capRefusal(cap);
     if (capped || !cap) return refuse(capped ?? 'CAP');
@@ -84,8 +91,8 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
       // An interactive message keeps its spec as JSON in `body` (fixed prompt text and ids, no personal data).
       const body = out.kind === 'TEXT' ? out.text : JSON.stringify(out.interactive);
       const rows = await tx.$queryRaw<{ id: string }[]>`
-        INSERT INTO "wa_messages" ("id", "legal_entity_id", "conversation_id", "direction", "sender", "sender_account", "kind", "body", "status", "category", "month_key")
-        SELECT gen_random_uuid(), c."legal_entity_id", c."id", 'OUT'::"WaDirection", ${out.sender}::"WaSender", ${out.senderAccount ?? null}::uuid, ${out.kind}::"WaMessageKind", ${body}, 'QUEUED'::"WaMessageStatus", 'SERVICE'::"WaCategory", ${month}
+        INSERT INTO "wa_messages" ("id", "legal_entity_id", "conversation_id", "direction", "sender", "sender_account", "kind", "body", "status", "category", "month_key", "request_id")
+        SELECT gen_random_uuid(), c."legal_entity_id", c."id", 'OUT'::"WaDirection", ${out.sender}::"WaSender", ${out.senderAccount ?? null}::uuid, ${out.kind}::"WaMessageKind", ${body}, 'QUEUED'::"WaMessageStatus", 'SERVICE'::"WaCategory", ${month}, ${out.requestId ?? null}
         FROM "wa_conversations" c
         WHERE c."id" = ${conv.id}::uuid AND c."window_until" > now()
         RETURNING "id"`;
@@ -100,7 +107,7 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
       if (blocked) return refuse(blocked);
       messageId = (
         await tx.waMessage.create({
-          data: { legalEntityId: conv.legalEntityId, conversationId: conv.id, direction: 'OUT', sender: out.sender, senderAccount: out.senderAccount ?? null, kind: 'TEMPLATE', body: `[template:${out.template}]`, status: 'QUEUED', category, monthKey: month, ...(out.params?.length ? { params: out.params } : {}) },
+          data: { legalEntityId: conv.legalEntityId, conversationId: conv.id, direction: 'OUT', sender: out.sender, senderAccount: out.senderAccount ?? null, kind: 'TEMPLATE', body: `[template:${out.template}]`, status: 'QUEUED', category, monthKey: month, requestId: out.requestId ?? null, ...(out.params?.length ? { params: out.params } : {}) },
           select: { id: true },
         })
       ).id;

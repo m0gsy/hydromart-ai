@@ -30,7 +30,7 @@ describe('parseDelivery', () => {
       },
       payload: { applicationId: APP, city: 'Bekasi', province: 'Jawa Barat' },
     });
-    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested', 'ai.lead_submitted', 'ai.lead_overdue', 'ai.agent_notice', 'depot.quality_hold_changed']); // the three HD-17 events have no workflow
+    expect(KNOWN_EVENTS).toEqual(['franchise.application_submitted', 'ai.access_requested', 'ai.lead_submitted', 'ai.lead_overdue', 'ai.cs_handoff', 'ai.cs_overdue', 'ai.agent_notice', 'depot.quality_hold_changed']); // the three HD-17 events have no workflow
   });
 
   it('cleans city and province as the notification route does, and cuts them to 100 characters', () => {

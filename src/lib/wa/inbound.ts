@@ -6,6 +6,7 @@ import { monthKey, releaseCap, type Category } from './cap';
 import { lineOf, type WaConfig, type WaLine } from './config';
 import { COPY } from './copy';
 import { depotReply } from './depots';
+import { raiseHandoff } from './handoff';
 import { fetchDepots, type HdDeps } from './hd';
 import { mulaiPurposes, parseKeyword } from './keywords';
 import { menu, START, type MenuNode, type MenuState } from './menu';
@@ -268,9 +269,13 @@ async function botStep(
       return depots ? depotReply(depots, step.action.query) : COPY.depotError;
     }
     case 'HANDOFF': {
-      // ponytail: PR-3 adds the ai.cs_handoff event to hd_events here (with its reader and the staff notice workflow); until then CS only sees the state.
-      const moved = await scope((tx) => tx.waConversation.updateMany({ where: { id: s.conversationId, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: s.now } }));
-      if (moved.count === 0) return COPY.handoffAlready;
+      // The state change and the event that tells CS go in one transaction (AI-11): a crash cannot leave a waiting chat nobody was told about.
+      const moved = await scope(async (tx) => {
+        const { count } = await tx.waConversation.updateMany({ where: { id: s.conversationId, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: s.now } });
+        if (count > 0) await raiseHandoff(tx, s.conversationId, cfg.legalEntityId, s.now);
+        return count;
+      });
+      if (moved === 0) return COPY.handoffAlready;
       return inCsHours(s.now) ? COPY.handoffInHours : COPY.handoffOutsideHours;
     }
     case 'STOP':

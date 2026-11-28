@@ -248,8 +248,14 @@ jobs:
           docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 \
             -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-lead:$lead_id', 'ai.lead_submitted', '$lead_id', now(), jsonb_build_object('prospectId', '$lead_id', 'legalEntityId', '$entity_id', 'city', 'Bekasi', 'province', 'Jawa Barat'), 'PENDING')" \
             -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-lead-overdue:$lead_id:ESCALATE', 'ai.lead_overdue', gen_random_uuid(), now(), jsonb_build_object('prospectId', '$lead_id', 'legalEntityId', '$entity_id', 'level', 'ESCALATE', 'city', 'Bekasi', 'province', 'Jawa Barat'), 'PENDING')"
+          # AI-11: a chat handed to CS and its overdue mark, as the hand-over and the SLA sweep write them (ids only).
+          chat_id="$(cat /proc/sys/kernel/random/uuid)"
+          docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-cs:$chat_id', 'ai.cs_handoff', gen_random_uuid(), now(), jsonb_build_object('conversationId', '$chat_id', 'legalEntityId', '$entity_id'), 'PENDING')" \
+            -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-cs-overdue:$chat_id:ESCALATE', 'ai.cs_overdue', gen_random_uuid(), now(), jsonb_build_object('conversationId', '$chat_id', 'legalEntityId', '$entity_id', 'level', 'ESCALATE'), 'PENDING')"
           if ! AIWEB_URL=http://localhost:3000 MOCK_URL=http://localhost:9911 HD_EVENT_SECRET="$E2E_HD_EVENT_SECRET" \
             LEAD_EVENT_ID="ai-lead:$lead_id" LEAD_OVERDUE_EVENT_ID="ai-lead-overdue:$lead_id:ESCALATE" \
+            CS_EVENT_ID="ai-cs:$chat_id" CS_OVERDUE_EVENT_ID="ai-cs-overdue:$chat_id:ESCALATE" \
             ACCESS_EVENT_ID="ai-access-request:$access_id" ACCESS_REQUESTER_ID="$requester_id" \
             N8N_URL=http://localhost:5678 N8N_TOKEN="$E2E_N8N_TOKEN" \
             node scripts/n8n-e2e/driver.mjs; then

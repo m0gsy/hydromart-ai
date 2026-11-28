@@ -16,6 +16,9 @@
 //   POST /crm/api/v1/notifications/external/ai-lead-notice
 //                                          AI-14: a lead of the public form (kind NEW, REMIND or ESCALATE), ids and the
 //                                          place only; the first try of each eventId answers 503
+//   POST /crm/api/v1/notifications/external/ai-cs-notice
+//                                          AI-11: a chat handed to CS or overdue (kind NEW, REMIND or ESCALATE): kind, eventId and
+//                                          conversationId ONLY (a stray field such as a number or a text is a 400); the first try of each eventId answers 503
 //   POST /order/api/v1/machine/orders/by-phone
 //                                          AI-10 / HD-18: the orders of one number as the machine route answers them:
 //                                          0800000000 has none (200, empty), 0800000503 answers 503, any other gets one order
@@ -28,7 +31,7 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], orderLookups: [], alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], csNotices: [], csAttempts: [], orderLookups: [], alerts: [] };
 
 // The driver flips which reminder kind answers truncated: true (none at first): POST /mode.
 let truncatedKind = null;
@@ -146,6 +149,32 @@ createServer(async (req, res) => {
     }
     calls.leadAttempts.push({ eventId: body.eventId, status: 200 });
     calls.leadNotices.push({ workflow: req.headers['x-workflow'] ?? null, body });
+    return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
+  }
+  if (req.method === 'POST' && req.url === '/crm/api/v1/notifications/external/ai-cs-notice') {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    // As crm-service: exactly these three fields (never a number, name or text), a known kind, an eventId that names the conversation.
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const ok =
+      body &&
+      Object.keys(body).sort().join() === 'conversationId,eventId,kind' &&
+      uuid.test(String(body.conversationId)) &&
+      (body.kind === 'NEW'
+        ? new RegExp(`^ai-cs:${body.conversationId}(:[0-9]{1,6})?$`).test(String(body.eventId))
+        : ['REMIND', 'ESCALATE'].includes(body.kind) && new RegExp(`^ai-cs-overdue:${body.conversationId}:${body.kind}(:[0-9]{1,6})?$`).test(String(body.eventId)));
+    if (!ok) {
+      calls.csAttempts.push({ eventId: body?.eventId ?? null, status: 400 });
+      return send(res, 400, { message: 'VALIDATION_ERROR' });
+    }
+    if (!calls.csAttempts.some((a) => a.eventId === body.eventId)) {
+      calls.csAttempts.push({ eventId: body.eventId, status: 503 });
+      return send(res, 503, { message: 'simulated outage' });
+    }
+    calls.csAttempts.push({ eventId: body.eventId, status: 200 });
+    calls.csNotices.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
   }
   if (req.method === 'POST' && req.url === '/order/api/v1/machine/orders/by-phone') {

@@ -8,6 +8,7 @@ const tx = {
   waMessage: { create: vi.fn(), update: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
   waMenuSession: { findUnique: vi.fn(), upsert: vi.fn() },
   waTemplate: { updateMany: vi.fn() },
+  hdEvent: { count: vi.fn(), createMany: vi.fn() },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
 };
@@ -60,6 +61,7 @@ beforeEach(() => {
   tx.waMessage.count.mockResolvedValue(0);
   tx.waMenuSession.findUnique.mockResolvedValue(null);
   tx.waConversation.updateMany.mockResolvedValue({ count: 1 });
+  tx.hdEvent.count.mockResolvedValue(0);
   queueOutbound.mockResolvedValue({ ok: true, messageId: 'out-1' });
   deliver.mockResolvedValue('SENT');
   pushDue.mockResolvedValue(0);
@@ -245,6 +247,8 @@ describe('processInbound', () => {
       tx.waMenuSession.findUnique.mockResolvedValue(session);
       await processInbound(deps(), MSG);
       expect(tx.waConversation.updateMany).toHaveBeenCalledWith({ where: { id: CONV, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: now } });
+      // the event that tells CS is written in the same transaction, under the eventId hydromart-digital's ai-cs-notice takes
+      expect(tx.hdEvent.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [expect.objectContaining({ eventId: `ai-cs:${CONV}`, event: 'ai.cs_handoff', data: { conversationId: CONV, legalEntityId: expect.any(String) } })] }));
       expect(sentText()).toBe(COPY.handoffInHours);
       queueOutbound.mockClear();
       const sunday = new Date('2026-12-06T03:00:00Z');
