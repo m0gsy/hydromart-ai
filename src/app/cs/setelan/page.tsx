@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Setelan CS' };
 
 const at = (d: Date) => `${dayMonth(wibDate(d))}, ${wibClock(d)}`;
-const CATEGORY = { SERVICE: 'Layanan (balasan dalam 24 jam)', UTILITY: 'Utilitas (template lanjutan)' } as const;
+const CATEGORY: Record<string, string> = { SERVICE: 'Layanan (balasan dalam 24 jam)', UTILITY: 'Utilitas (template lanjutan)' };
 const STATUS_TEXT = Object.fromEntries(TEMPLATE_STATUSES.map((s) => [s, s])) as Record<string, string>;
 
 /** AI-11: the state of number 2, its caps and tarif, the template's approval, the pause button and the 20 latest audited changes. No message text. */

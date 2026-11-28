@@ -5,7 +5,7 @@
 import { apiUrlFor } from '@/lib/crm/access';
 import { TIMEOUT_MS } from '@/lib/read/client';
 
-import { waConfig } from './config';
+import { waConfig, type WaLine } from './config';
 
 export type CsAccess = { read: true; reply: boolean; manage: boolean; accountId: string; role: string; name: string };
 export type CsAccessResult = ({ kind: 'ok' } & CsAccess) | { kind: 'none' } | { kind: 'unavailable' };
@@ -14,8 +14,8 @@ const ROLE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Number 2 is on when WA2_ENABLED says so, whether or not the key set is complete. Everything of AI-11 is a 404 otherwise. */
-export function waOn(env: Record<string, string | undefined> = process.env): boolean {
-  const c = waConfig(env);
+export function waOn(env: Record<string, string | undefined> = process.env, line: WaLine = 'CS'): boolean {
+  const c = waConfig(env, line);
   return c.ready || c.enabled;
 }
 

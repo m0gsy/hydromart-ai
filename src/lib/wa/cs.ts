@@ -2,11 +2,13 @@ import type { Prisma } from '@/generated/prisma/client';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { wibDate } from '@/lib/read/format';
-import { monthKey } from './cap';
+import { monthKey, type Category } from './cap';
+import { lineOf } from './config';
 import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
 import { raiseHandoff } from './handoff';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
-import { WA2_TEMPLATES } from './templates';
+import { CATEGORIES } from './sales/inbox-rules';
+import { templateOf, type WaTemplateName } from './templates';
 
 /**
  * AI-11: everything the CS inbox reads and writes. Each function takes the person (`Who`, from csAccess
@@ -242,7 +244,8 @@ export async function reopen(d: WaDeps, who: Who, id: string): Promise<Res> {
       });
       if (count === 0) return fail('BAD_STATE');
       await tx.waSlaMark.deleteMany({ where: { conversationId: id } });
-      await raiseHandoff(tx, id, d.cfg.legalEntityId, now);
+      // The Sales line (number 3) has no hand-over event: its SLA runs on the lead events (sweepSalesChats).
+      if (lineOf(d.cfg) === 'CS') await raiseHandoff(tx, id, d.cfg.legalEntityId, now);
       await audit(tx, d, who, 'REOPEN', id);
       return { ok: true, done: 'REOPENED' } as const;
     });
@@ -272,7 +275,7 @@ const REFUSED: Record<Refusal, ErrorCode> = {
  * A CS line, only for the person who holds the chat. Free text goes through AI-10's queueOutbound (window,
  * caps, STOP are decided there, in SQL); `requestId` is made by the page, so a double click sends once.
  */
-async function send(d: Ready, who: Who, id: string, requestId: string, out: { kind: 'TEXT'; text: string } | { kind: 'TEMPLATE'; template: keyof typeof WA2_TEMPLATES }): Promise<Res> {
+async function send(d: Ready, who: Who, id: string, requestId: string, out: { kind: 'TEXT'; text: string } | { kind: 'TEMPLATE'; template: WaTemplateName }): Promise<Res> {
   if (!who.reply) return fail('NOT_ALLOWED');
   if (!REQUEST_ID.test(requestId)) return fail('BAD_INPUT');
   const now = nowOf(d);
@@ -307,13 +310,14 @@ export async function replyText(d: WaDeps, who: Who, id: string, raw: unknown, r
   return text ? send(d, who, id, requestId, { kind: 'TEXT', text }) : fail('EMPTY');
 }
 
-export const replyTemplate = async (d: WaDeps, who: Who, id: string, requestId: string): Promise<Res> =>
-  ready(d) ? send(d, who, id, requestId, { kind: 'TEMPLATE', template: 'cs_lanjutan' }) : fail('NOT_READY');
+/** Number 2 sends its one template; the Sales line names one of its own (a template the line does not own is refused). */
+export const replyTemplate = async (d: WaDeps, who: Who, id: string, requestId: string, template: WaTemplateName = 'cs_lanjutan'): Promise<Res> =>
+  !ready(d) ? fail('NOT_READY') : templateOf(lineOf(d.cfg), template) ? send(d, who, id, requestId, { kind: 'TEMPLATE', template }) : fail('BAD_INPUT');
 
 // ---- settings -----------------------------------------------------------------------------------
 
 export type Settings = {
-  caps: { category: 'SERVICE' | 'UTILITY'; monthlyMessages: number; rateIdr: number | null; monthlyCostIdr: number | null; paused: boolean; used: number; costIdr: number }[];
+  caps: { category: Category; monthlyMessages: number; rateIdr: number | null; monthlyCostIdr: number | null; paused: boolean; used: number; costIdr: number }[];
   templates: { name: string; status: string; category: string }[];
   problems: { id: string; category: string | null; errorCode: string | null; status: string; at: Date }[];
   history: { id: string; at: Date; actor: string; action: string; conversationId: string | null }[];
@@ -322,16 +326,17 @@ export type Settings = {
 export async function loadSettings(d: WaDeps, who: Who): Promise<Settings | null> {
   if (!ready(d) || !who.manage) return null;
   const month = monthKey(nowOf(d));
+  const line = lineOf(d.cfg);
   return scope(d, async (tx) => {
     const [caps, counters, templates, problems, history] = await Promise.all([
-      tx.waCap.findMany({ where: { line: 'CS' } }),
-      tx.waCostCounter.findMany({ where: { line: 'CS', monthKey: month } }),
-      tx.waTemplate.findMany({ where: { line: 'CS' }, select: { name: true, status: true, category: true } }),
+      tx.waCap.findMany({ where: { line } }),
+      tx.waCostCounter.findMany({ where: { line, monthKey: month } }),
+      tx.waTemplate.findMany({ where: { line }, select: { name: true, status: true, category: true } }),
       tx.waMessage.findMany({ where: { direction: 'OUT', status: { in: ['FAILED', 'CANCELLED'] } }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, category: true, errorCode: true, status: true, createdAt: true } }),
       tx.waAudit.findMany({ orderBy: { at: 'desc' }, take: 20, select: { id: true, at: true, actor: true, action: true, conversationId: true } }),
     ]);
     return {
-      caps: (['SERVICE', 'UTILITY'] as const).map((category) => {
+      caps: CATEGORIES[line].map((category) => {
         const cap = caps.find((c) => c.category === category);
         const counter = counters.find((c) => c.category === category);
         return {
@@ -361,15 +366,17 @@ const money = (raw: string): number | null | 'BAD' => {
 export async function setCap(d: WaDeps, who: Who, category: string, messages: string, rate: string, cost: string): Promise<Res> {
   if (!ready(d)) return fail('NOT_READY');
   if (!who.manage) return fail('NOT_ALLOWED');
-  if (category !== 'SERVICE' && category !== 'UTILITY') return fail('BAD_INPUT');
+  const line = lineOf(d.cfg);
+  const cat = CATEGORIES[line].find((c) => c === category);
+  if (!cat) return fail('BAD_INPUT');
   const monthlyMessages = /^\d{1,7}$/.test(messages.trim()) ? Number(messages) : null;
   const rateIdr = money(rate);
   const monthlyCostIdr = money(cost);
   if (monthlyMessages === null || rateIdr === 'BAD' || monthlyCostIdr === 'BAD') return fail('BAD_INPUT');
   return scope(d, async (tx) => {
     const data = { monthlyMessages, rateIdr, monthlyCostIdr, updatedBy: who.id, updatedAt: nowOf(d) };
-    await tx.waCap.upsert({ where: { line_category: { line: 'CS', category } }, create: { line: 'CS', category, ...data }, update: data });
-    await audit(tx, d, who, 'CAP_EDIT', null, { category, monthlyMessages, rateSet: rateIdr !== null, costSet: monthlyCostIdr !== null });
+    await tx.waCap.upsert({ where: { line_category: { line, category: cat } }, create: { line, category: cat, ...data }, update: data });
+    await audit(tx, d, who, 'CAP_EDIT', null, { category: cat, monthlyMessages, rateSet: rateIdr !== null, costSet: monthlyCostIdr !== null });
     return { ok: true, done: 'CAP_SAVED' } as const;
   });
 }
@@ -379,7 +386,7 @@ export async function setPaused(d: WaDeps, who: Who, paused: boolean): Promise<R
   if (!ready(d)) return fail('NOT_READY');
   if (!paused && !who.manage) return fail('NOT_ALLOWED');
   return scope(d, async (tx) => {
-    await tx.waCap.updateMany({ where: { line: 'CS' }, data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
+    await tx.waCap.updateMany({ where: { line: lineOf(d.cfg) }, data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
     await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', null);
     return { ok: true, done: paused ? 'PAUSED' : 'RESUMED' } as const;
   });
@@ -391,14 +398,15 @@ export const TEMPLATE_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 
 export async function markTemplate(d: WaDeps, who: Who, name: string, status: string): Promise<Res> {
   if (!ready(d)) return fail('NOT_READY');
   if (!who.manage) return fail('NOT_ALLOWED');
-  const known = (Object.keys(WA2_TEMPLATES) as (keyof typeof WA2_TEMPLATES)[]).find((n) => n === name);
+  const line = lineOf(d.cfg);
+  const tpl = templateOf(line, name);
   const next = TEMPLATE_STATUSES.find((s) => s === status);
-  if (!known || !next) return fail('BAD_INPUT');
-  const tpl = WA2_TEMPLATES[known];
+  if (!tpl || !next) return fail('BAD_INPUT');
+  const known = name;
   return scope(d, async (tx) => {
     await tx.waTemplate.upsert({
-      where: { line_name_language: { line: 'CS', name: known, language: tpl.language } },
-      create: { line: 'CS', name: known, language: tpl.language, category: tpl.category, bodyParams: tpl.bodyParams, status: next },
+      where: { line_name_language: { line, name: known, language: tpl.language } },
+      create: { line, name: known, language: tpl.language, category: tpl.category, bodyParams: tpl.bodyParams, status: next },
       update: { status: next, statusReason: null, updatedAt: nowOf(d) },
     });
     await audit(tx, d, who, 'CAP_EDIT', null, { template: known, status: next });
