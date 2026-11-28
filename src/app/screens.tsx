@@ -26,6 +26,8 @@ export const NAV: NavItem[] = [
   { label: 'Konten', href: '/konten' },
   { label: 'Kelola situs', href: '/kelola-situs' },
   { label: 'Pesaing', href: '/pesaing' },
+  // AI-11: the CS inbox, only while WhatsApp number 2 is switched on (the same test as waConfig's: WA2_ENABLED true or 1).
+  ...(['true', '1'].includes((process.env.WA2_ENABLED ?? '').trim().toLowerCase()) ? [{ label: 'CS', href: '/cs' }] : []),
 ];
 
 /** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */

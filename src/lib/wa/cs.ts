@@ -1,0 +1,400 @@
+import type { Prisma } from '@/generated/prisma/client';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { workingMinutesBetween } from '@/lib/leads/sla';
+import { wibDate } from '@/lib/read/format';
+import { monthKey, type Category } from './cap';
+import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
+import { raiseHandoff } from './handoff';
+import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
+import { WA2_TEMPLATES, type WaTemplateName } from './templates';
+
+/**
+ * AI-11: everything the CS inbox reads and writes. Each function takes the person (`Who`, from csAccess
+ * asked again for every write), works inside the one legal entity of number 2 (RLS), and answers a
+ * code from cs-rules.ts, never free text. Message text is read only by `openThread` (the thread page); no list,
+ * count or settings read selects a body. Every write leaves a wa_audit row with ids and counts only.
+ */
+export type Who = { id: string; name: string; reply: boolean; manage: boolean };
+export type Res<T extends object = object> = ({ ok: true; done: DoneCode } & T) | { ok: false; error: ErrorCode };
+type Ready = WaDeps & { cfg: Extract<WaDeps['cfg'], { ready: true }> };
+type Tx = Prisma.TransactionClient;
+
+const OPEN_STATES = ['WAITING_CS', 'WITH_CS'] as const;
+const PAGE = 25;
+const OPEN_AUDIT_EVERY_MS = 15 * 60_000;
+
+const fail = (error: ErrorCode): { ok: false; error: ErrorCode } => ({ ok: false, error });
+const ready = (d: WaDeps): d is Ready => d.cfg.ready;
+const nowOf = (d: WaDeps) => d.now?.() ?? new Date();
+const scope = <T>(d: Ready, work: (tx: Tx) => Promise<T>) => withLegalEntities(d.db, [d.cfg.legalEntityId], work);
+const audit = (tx: Tx, d: Ready, who: Who, action: Prisma.WaAuditCreateInput['action'], conversationId: string | null, detail: Prisma.InputJsonObject = {}) =>
+  tx.waAudit.create({ data: { legalEntityId: d.cfg.legalEntityId, actor: who.id, action, conversationId, detail } });
+/** A database unique violation (the second of two parallel inserts), however Prisma wraps it. */
+const isUnique = (e: unknown) => /23505|P2002|unique/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
+
+/** Why an update that matched nothing matched nothing. */
+async function why(tx: Tx, id: string): Promise<ErrorCode> {
+  const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true } });
+  if (!c) return 'NOT_FOUND';
+  return c.state === 'WITH_CS' ? 'TAKEN' : 'BAD_STATE';
+}
+
+// ---- the list -----------------------------------------------------------------------------------
+
+export type Row = {
+  id: string;
+  phone: string;
+  profileName: string | null;
+  state: 'BOT' | 'WAITING_CS' | 'WITH_CS' | 'CLOSED';
+  handoffAt: Date | null;
+  waitMinutes: number | null;
+  unread: number;
+  assignedName: string | null;
+  assignedTo: string | null;
+  lastMessageAt: Date;
+  closedAt: Date | null;
+  /** Only on the "Saya" tab: the shared queue shows no text. */
+  preview: string | null;
+};
+export type Listing = { rows: Row[]; next: string | null; waiting: number; oldest: number | null; answeredToday: number; banner: 'WARN' | 'STOP' | null };
+
+/** ponytail: the keyset is one timestamp, so two chats with the same millisecond may straddle a page edge. */
+export async function listConversations(d: WaDeps, who: Pick<Who, 'id'>, tab: Tab, after: Date | null): Promise<Listing | null> {
+  if (!ready(d)) return null;
+  const now = nowOf(d);
+  const today = new Date(`${wibDate(now)}T00:00:00+07:00`);
+  return scope(d, async (tx) => {
+    const where: Prisma.WaConversationWhereInput =
+      tab === 'menunggu' ? { state: 'WAITING_CS' } : tab === 'saya' ? { state: { in: [...OPEN_STATES] }, assignedTo: who.id } : tab === 'semua' ? { state: { in: [...OPEN_STATES] } } : { state: 'CLOSED', closedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } };
+    const key = tab === 'menunggu' ? 'handoffAt' : tab === 'selesai' ? 'closedAt' : 'lastMessageAt';
+    const asc = tab === 'menunggu';
+    const found = await tx.waConversation.findMany({
+      where: after ? { AND: [where, { [key]: asc ? { gt: after } : { lt: after } }] } : where,
+      orderBy: { [key]: asc ? 'asc' : 'desc' },
+      take: PAGE + 1,
+      select: {
+        id: true, state: true, handoffAt: true, unread: true, assignedName: true, assignedTo: true, lastMessageAt: true, closedAt: true,
+        contact: { select: { phone: true, profileName: true } },
+        ...(tab === 'saya' ? { messages: { orderBy: { createdAt: 'desc' as const }, take: 1, select: { body: true } } } : {}),
+      },
+    });
+    const page = found.slice(0, PAGE);
+    const last = page.at(-1);
+    const [waiting, oldest, answeredToday, counters] = await Promise.all([
+      tx.waConversation.count({ where: { state: 'WAITING_CS' } }),
+      tx.waConversation.findFirst({ where: { state: 'WAITING_CS', handoffAt: { not: null } }, orderBy: { handoffAt: 'asc' }, select: { handoffAt: true } }),
+      tx.waConversation.count({ where: { firstResponseAt: { gte: today } } }),
+      tx.waCostCounter.findMany({ where: { monthKey: monthKey(now) }, select: { warnedAt: true, stoppedAt: true } }),
+    ]);
+    return {
+      rows: page.map((c) => ({
+        id: c.id,
+        phone: c.contact.phone,
+        profileName: c.contact.profileName,
+        state: c.state,
+        handoffAt: c.handoffAt,
+        waitMinutes: c.state === 'WAITING_CS' && c.handoffAt ? workingMinutesBetween(c.handoffAt, now) : null,
+        unread: c.unread,
+        assignedName: c.assignedName,
+        assignedTo: c.assignedTo,
+        lastMessageAt: c.lastMessageAt,
+        closedAt: c.closedAt,
+        preview: 'messages' in c ? ((c.messages as { body: string | null }[])[0]?.body ?? null) : null,
+      })),
+      next: found.length > PAGE && last ? (last[key] as Date).toISOString() : null,
+      waiting,
+      oldest: oldest?.handoffAt ? workingMinutesBetween(oldest.handoffAt, now) : null,
+      answeredToday,
+      banner: counters.some((c) => c.stoppedAt) ? 'STOP' : counters.some((c) => c.warnedAt) ? 'WARN' : null,
+    };
+  });
+}
+
+// ---- the thread ---------------------------------------------------------------------------------
+
+export type Message = { id: string; direction: 'IN' | 'OUT'; sender: 'CUSTOMER' | 'BOT' | 'CS' | 'SYSTEM'; senderAccount: string | null; kind: 'TEXT' | 'TEMPLATE' | 'UNSUPPORTED'; body: string | null; status: string; errorCode: string | null; createdAt: Date };
+export type Thread = {
+  id: string;
+  state: Row['state'];
+  phone: string;
+  profileName: string | null;
+  assignedTo: string | null;
+  assignedName: string | null;
+  handoffAt: Date | null;
+  windowUntil: Date;
+  closedAt: Date | null;
+  waitMinutes: number | null;
+  messages: Message[];
+};
+
+/** Opens a chat for reading: the one place message text is selected. Audits OPEN once per person per chat per 15 minutes and clears the unread count for the one who holds it. */
+export async function openThread(d: WaDeps, who: Who, id: string): Promise<Thread | null> {
+  if (!ready(d)) return null;
+  const now = nowOf(d);
+  return scope(d, async (tx) => {
+    const c = await tx.waConversation.findUnique({
+      where: { id },
+      select: {
+        id: true, state: true, assignedTo: true, assignedName: true, handoffAt: true, windowUntil: true, closedAt: true, unread: true,
+        contact: { select: { phone: true, profileName: true } },
+        messages: { orderBy: { createdAt: 'desc' }, take: 200, select: { id: true, direction: true, sender: true, senderAccount: true, kind: true, body: true, status: true, errorCode: true, createdAt: true } },
+      },
+    });
+    if (!c) return null;
+    const seen = await tx.waAudit.findFirst({ where: { actor: who.id, action: 'OPEN', conversationId: id, at: { gte: new Date(now.getTime() - OPEN_AUDIT_EVERY_MS) } }, select: { id: true } });
+    if (!seen) await audit(tx, d, who, 'OPEN', id);
+    if (c.assignedTo === who.id && c.unread > 0) await tx.waConversation.update({ where: { id }, data: { unread: 0 } });
+    return {
+      id: c.id,
+      state: c.state,
+      phone: c.contact.phone,
+      profileName: c.contact.profileName,
+      assignedTo: c.assignedTo,
+      assignedName: c.assignedName,
+      handoffAt: c.handoffAt,
+      windowUntil: c.windowUntil,
+      closedAt: c.closedAt,
+      waitMinutes: c.state === 'WAITING_CS' && c.handoffAt ? workingMinutesBetween(c.handoffAt, now) : null,
+      messages: c.messages.reverse(),
+    };
+  });
+}
+
+/** The full number, for a person who may reply. Every call is audited. */
+export async function revealPhone(d: WaDeps, who: Who, id: string): Promise<string | null> {
+  if (!ready(d) || !who.reply) return null;
+  return scope(d, async (tx) => {
+    const c = await tx.waConversation.findUnique({ where: { id }, select: { contact: { select: { phone: true } } } });
+    if (!c) return null;
+    await audit(tx, d, who, 'REVEAL_PHONE', id);
+    return c.contact.phone;
+  });
+}
+
+// ---- the claim and the state --------------------------------------------------------------------
+
+/** Claim (reply) or take over (manage): one UPDATE decides, so of two people only one wins. */
+export async function claim(d: WaDeps, who: Who, id: string, mode: 'CLAIM' | 'TAKE_OVER'): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (mode === 'CLAIM' ? !who.reply : !who.manage) return fail('NOT_ALLOWED');
+  return scope(d, async (tx) => {
+    const { count } = await tx.waConversation.updateMany({
+      where: { id, state: { in: [...OPEN_STATES] }, ...(mode === 'CLAIM' ? { OR: [{ assignedTo: null }, { assignedTo: who.id }] } : {}) },
+      data: { assignedTo: who.id, assignedName: who.name, state: 'WITH_CS' },
+    });
+    if (count === 0) return fail(await why(tx, id));
+    await audit(tx, d, who, mode === 'CLAIM' ? 'CLAIM' : 'ASSIGN', id, { mode });
+    return { ok: true, done: mode === 'CLAIM' ? 'CLAIMED' : 'TAKEN_OVER' } as const;
+  });
+}
+
+/** Back to the queue: the holder, or a manager for anyone's. */
+export async function release(d: WaDeps, who: Who, id: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.reply && !who.manage) return fail('NOT_ALLOWED');
+  return scope(d, async (tx) => {
+    const { count } = await tx.waConversation.updateMany({
+      where: { id, state: 'WITH_CS', ...(who.manage ? {} : { assignedTo: who.id }) },
+      data: { state: 'WAITING_CS', assignedTo: null, assignedName: null },
+    });
+    if (count === 0) return fail((await why(tx, id)) === 'TAKEN' ? 'NOT_YOURS' : 'BAD_STATE');
+    await audit(tx, d, who, 'RELEASE', id);
+    return { ok: true, done: 'RELEASED' } as const;
+  });
+}
+
+export async function close(d: WaDeps, who: Who, id: string, reason: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.reply && !who.manage) return fail('NOT_ALLOWED');
+  const closeReason = CLOSE_REASONS.find((r) => r === reason);
+  if (!closeReason) return fail('BAD_INPUT');
+  const now = nowOf(d);
+  return scope(d, async (tx) => {
+    const { count } = await tx.waConversation.updateMany({
+      where: { id, state: { in: [...OPEN_STATES] }, ...(who.manage ? {} : { OR: [{ assignedTo: null }, { assignedTo: who.id }] }) },
+      data: { state: 'CLOSED', closedAt: now, closedBy: who.id, closeReason },
+    });
+    if (count === 0) return fail((await why(tx, id)) === 'TAKEN' ? 'NOT_YOURS' : 'BAD_STATE');
+    await audit(tx, d, who, 'CLOSE', id, { reason: closeReason });
+    return { ok: true, done: 'CLOSED' } as const;
+  });
+}
+
+/** Reopen within 7 days: back in the queue, a new hand-over event (`:<n>` eventId) and fresh SLA marks. */
+export async function reopen(d: WaDeps, who: Who, id: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.reply && !who.manage) return fail('NOT_ALLOWED');
+  const now = nowOf(d);
+  try {
+    return await scope(d, async (tx) => {
+      const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, closedAt: true } });
+      if (!c) return fail('NOT_FOUND');
+      if (c.state !== 'CLOSED') return fail('BAD_STATE');
+      if (!c.closedAt || now.getTime() - c.closedAt.getTime() > REOPEN_DAYS * 86_400_000) return fail('REOPEN_EXPIRED');
+      const { count } = await tx.waConversation.updateMany({
+        where: { id, state: 'CLOSED' },
+        data: { state: 'WAITING_CS', handoffAt: now, closedAt: null, closedBy: null, closeReason: null, assignedTo: null, assignedName: null },
+      });
+      if (count === 0) return fail('BAD_STATE');
+      await tx.waSlaMark.deleteMany({ where: { conversationId: id } });
+      await raiseHandoff(tx, id, d.cfg.legalEntityId, now);
+      await audit(tx, d, who, 'REOPEN', id);
+      return { ok: true, done: 'REOPENED' } as const;
+    });
+  } catch (error) {
+    // The partial unique index: the customer wrote again and a newer chat is already open.
+    if (isUnique(error)) return fail('ALREADY_OPEN');
+    throw error;
+  }
+}
+
+// ---- sending ------------------------------------------------------------------------------------
+
+const REFUSED: Record<Refusal, ErrorCode> = {
+  OFF: 'OFF',
+  NO_CONVERSATION: 'NOT_FOUND',
+  CAP: 'CAP',
+  PAUSED: 'PAUSED',
+  WINDOW_CLOSED: 'WINDOW_CLOSED',
+  STOPPED: 'STOPPED',
+  PEER_STOP_UNKNOWN: 'PEER_STOP_UNKNOWN',
+  TEMPLATE_NOT_APPROVED: 'TEMPLATE_NOT_APPROVED',
+};
+
+/**
+ * A CS line, only for the person who holds the chat. Free text goes through AI-10's queueOutbound (window,
+ * caps, STOP are decided there, in SQL); `requestId` is made by the page, so a double click sends once.
+ */
+async function send(d: Ready, who: Who, id: string, requestId: string, out: { kind: 'TEXT'; text: string } | { kind: 'TEMPLATE'; template: WaTemplateName }): Promise<Res> {
+  if (!who.reply) return fail('NOT_ALLOWED');
+  if (!REQUEST_ID.test(requestId)) return fail('BAD_INPUT');
+  const now = nowOf(d);
+  const held = await scope(d, (tx) => tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true, messages: { where: { requestId }, select: { id: true }, take: 1 } } }));
+  if (!held) return fail('NOT_FOUND');
+  if (held.messages.length > 0) return { ok: true, done: 'SENT' };
+  if (held.state !== 'WITH_CS' || held.assignedTo !== who.id) return fail('NOT_YOURS');
+
+  let queued;
+  try {
+    queued = await queueOutbound(d, { conversationId: id, sender: 'CS', senderAccount: who.id, requestId, ...out });
+  } catch (error) {
+    if (isUnique(error)) return { ok: true, done: 'SENT' }; // the parallel twin of this click won
+    throw error;
+  }
+  if (!queued.ok) return fail(REFUSED[queued.refusal]);
+  await scope(d, async (tx) => {
+    await tx.waConversation.updateMany({ where: { id, firstResponseAt: null }, data: { firstResponseAt: now } });
+    await audit(tx, d, who, out.kind === 'TEXT' ? 'REPLY' : 'TEMPLATE', id, { messageId: queued.messageId });
+  });
+  const delivery = await deliver(d, queued.messageId).catch((error: unknown) => {
+    console.error('wa cs: delivery failed', (error as Error)?.name);
+    return 'RETRY' as const;
+  });
+  if (delivery === 'SENT') return { ok: true, done: out.kind === 'TEXT' ? 'SENT' : 'TEMPLATE' };
+  return delivery === 'RETRY' ? { ok: true, done: 'QUEUED' } : fail('SEND_FAILED');
+}
+
+export async function replyText(d: WaDeps, who: Who, id: string, raw: unknown, requestId: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  const text = checkReply(raw);
+  return text ? send(d, who, id, requestId, { kind: 'TEXT', text }) : fail('EMPTY');
+}
+
+export const replyTemplate = async (d: WaDeps, who: Who, id: string, requestId: string): Promise<Res> =>
+  ready(d) ? send(d, who, id, requestId, { kind: 'TEMPLATE', template: 'cs_lanjutan' }) : fail('NOT_READY');
+
+// ---- settings -----------------------------------------------------------------------------------
+
+export type Settings = {
+  caps: { category: Category; monthlyMessages: number; rateIdr: number | null; monthlyCostIdr: number | null; paused: boolean; used: number; costIdr: number }[];
+  templates: { name: string; status: string; category: string }[];
+  problems: { id: string; category: string | null; errorCode: string | null; status: string; at: Date }[];
+  history: { id: string; at: Date; actor: string; action: string; conversationId: string | null }[];
+};
+
+export async function loadSettings(d: WaDeps, who: Who): Promise<Settings | null> {
+  if (!ready(d) || !who.manage) return null;
+  const month = monthKey(nowOf(d));
+  return scope(d, async (tx) => {
+    const [caps, counters, templates, problems, history] = await Promise.all([
+      tx.waCap.findMany(),
+      tx.waCostCounter.findMany({ where: { monthKey: month } }),
+      tx.waTemplate.findMany({ select: { name: true, status: true, category: true } }),
+      tx.waMessage.findMany({ where: { direction: 'OUT', status: { in: ['FAILED', 'CANCELLED'] } }, orderBy: { createdAt: 'desc' }, take: 50, select: { id: true, category: true, errorCode: true, status: true, createdAt: true } }),
+      tx.waAudit.findMany({ orderBy: { at: 'desc' }, take: 20, select: { id: true, at: true, actor: true, action: true, conversationId: true } }),
+    ]);
+    return {
+      caps: (['SERVICE', 'UTILITY'] as const).map((category) => {
+        const cap = caps.find((c) => c.category === category);
+        const counter = counters.find((c) => c.category === category);
+        return {
+          category,
+          monthlyMessages: cap?.monthlyMessages ?? 0,
+          rateIdr: cap?.rateIdr == null ? null : Number(cap.rateIdr),
+          monthlyCostIdr: cap?.monthlyCostIdr == null ? null : Number(cap.monthlyCostIdr),
+          paused: cap?.paused ?? false,
+          used: counter?.messages ?? 0,
+          costIdr: counter ? Number(counter.costIdr) : 0,
+        };
+      }),
+      templates,
+      problems: problems.map((p) => ({ id: p.id, category: p.category, errorCode: p.errorCode, status: p.status, at: p.createdAt })),
+      history: history.map((h) => ({ id: h.id, at: h.at, actor: h.actor, action: h.action, conversationId: h.conversationId })),
+    };
+  });
+}
+
+const money = (raw: string): number | null | 'BAD' => {
+  const v = raw.trim().replace(',', '.');
+  if (v === '') return null;
+  return /^\d{1,9}(\.\d{1,2})?$/.test(v) ? Number(v) : 'BAD';
+};
+
+/** Cap and tarif of one category (no guessed Meta rate: an empty tarif stays empty and is shown "belum diisi"). */
+export async function setCap(d: WaDeps, who: Who, category: string, messages: string, rate: string, cost: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.manage) return fail('NOT_ALLOWED');
+  if (category !== 'SERVICE' && category !== 'UTILITY') return fail('BAD_INPUT');
+  const monthlyMessages = /^\d{1,7}$/.test(messages.trim()) ? Number(messages) : null;
+  const rateIdr = money(rate);
+  const monthlyCostIdr = money(cost);
+  if (monthlyMessages === null || rateIdr === 'BAD' || monthlyCostIdr === 'BAD') return fail('BAD_INPUT');
+  return scope(d, async (tx) => {
+    const data = { monthlyMessages, rateIdr, monthlyCostIdr, updatedBy: who.id, updatedAt: nowOf(d) };
+    await tx.waCap.upsert({ where: { category }, create: { category, ...data }, update: data });
+    await audit(tx, d, who, 'CAP_EDIT', null, { category, monthlyMessages, rateSet: rateIdr !== null, costSet: monthlyCostIdr !== null });
+    return { ok: true, done: 'CAP_SAVED' } as const;
+  });
+}
+
+/** The kill switch: any reader may pause (a stop button), only a manager resumes. */
+export async function setPaused(d: WaDeps, who: Who, paused: boolean): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!paused && !who.manage) return fail('NOT_ALLOWED');
+  return scope(d, async (tx) => {
+    await tx.waCap.updateMany({ data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
+    await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', null);
+    return { ok: true, done: paused ? 'PAUSED' : 'RESUMED' } as const;
+  });
+}
+
+export const TEMPLATE_STATUSES = ['DRAFT', 'SUBMITTED', 'APPROVED', 'REJECTED', 'PAUSED'] as const;
+
+/** HQ marks Meta's verdict on the template by hand until Meta's status webhook does (it never creates a template this code does not know). */
+export async function markTemplate(d: WaDeps, who: Who, name: string, status: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.manage) return fail('NOT_ALLOWED');
+  const known = (Object.keys(WA2_TEMPLATES) as WaTemplateName[]).find((n) => n === name);
+  const next = TEMPLATE_STATUSES.find((s) => s === status);
+  if (!known || !next) return fail('BAD_INPUT');
+  const tpl = WA2_TEMPLATES[known];
+  return scope(d, async (tx) => {
+    await tx.waTemplate.upsert({
+      where: { name_language: { name: known, language: tpl.language } },
+      create: { name: known, language: tpl.language, category: tpl.category, bodyParams: tpl.bodyParams, status: next },
+      update: { status: next, statusReason: null, updatedAt: nowOf(d) },
+    });
+    await audit(tx, d, who, 'CAP_EDIT', null, { template: known, status: next });
+    return { ok: true, done: 'TEMPLATE_MARKED' } as const;
+  });
+}
