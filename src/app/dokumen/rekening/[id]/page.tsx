@@ -45,7 +45,7 @@ export default async function RekeningVersionPage({ params, searchParams }: { pa
   if (!v || !entity) notFound();
   const enter = mayEnterAccount(session.role, access);
   const decide = mayDecideClaim(access);
-  // Only a person who may write or decide reads the whole number; everyone else sees the last 4 digits.
+  // The whole number goes to Finance (who may write) and to deciders (who must compare it with the bank letter); everyone else sees the last 4 digits.
   const number = enter || decide ? v.accountNumber : maskAccount(v.accountNumber);
   const own = [v.createdBy, v.submittedBy, v.lastEditedBy].includes(session.sub);
   const hidden = { id: v.id, entity: entity.id };

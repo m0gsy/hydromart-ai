@@ -223,13 +223,16 @@ describe('a pending quote template (AI-24)', () => {
 });
 
 describe('a pending official account (AI-25a)', () => {
-  const account = { id: ID(7), bank_name: 'Bank Contoh', submitted_at: new Date('2026-12-01T03:00:00Z'), created_at: new Date('2026-12-01T00:00:00Z') };
+  const account = { id: ID(7), legal_entity_id: ID(5), bank_name: 'Bank Contoh', submitted_at: new Date('2026-12-01T03:00:00Z'), created_at: new Date('2026-12-01T00:00:00Z') };
 
   it('lists for a manager only, with the manual comparison check, due 2 days after submission', async () => {
-    const t = (await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'))).find((i) => i.kind === 'REKENING')!;
+    const t = (await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'), [ID(5)])).find((i) => i.kind === 'REKENING')!;
     expect(t).toMatchObject({ href: `/dokumen/rekening/${ID(7)}`, title: 'Rekening resmi Bank Contoh', overdue: false });
     expect(t.dueAt.toISOString()).toBe('2026-12-03T03:00:00.000Z');
     expect(t.checks.map((c) => c.result)).toEqual(['manual']);
+    // Another entity's pending account, or no entity list, leaks nothing.
+    expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), NOW, [ID(6)])).some((i) => i.kind === 'REKENING')).toBe(false);
+    expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), NOW)).some((i) => i.kind === 'REKENING')).toBe(false);
     expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('FINANCE', false), NOW)).some((i) => i.kind === 'REKENING')).toBe(false);
   });
 });

@@ -114,3 +114,16 @@ BEGIN
   END LOOP;
   PERFORM set_config('app.legal_entity_ids', previous, true);
 END $$;
+
+-- Only the roles that hold grants on the table may call it (as crm_purge_expired and crm_report_entities).
+DO $$
+DECLARE r record;
+BEGIN
+  REVOKE ALL ON FUNCTION "official_accounts_pending"() FROM PUBLIC;
+  FOR r IN
+    SELECT DISTINCT grantee FROM information_schema.role_table_grants
+    WHERE table_schema = 'public' AND table_name = 'official_accounts' AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.official_accounts_pending() TO %I', r.grantee);
+  END LOOP;
+END $$;
