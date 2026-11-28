@@ -11,6 +11,11 @@ export type InMessage = {
   at: Date | null;
   /** null = not a text message (image, audio, location, sticker, button...): stored without a body. */
   text: string | null;
+  /**
+   * SA-1: the fixed id of a tapped button or chosen list row (`interactive.button_reply|list_reply`, or the
+   * legacy `button` payload). `text` stays null for these, so number 2 stores them as before.
+   */
+  reply?: { id: string; title: string | null };
 };
 export type InStatus = {
   wamid: string;
@@ -40,6 +45,23 @@ function seconds(v: unknown): Date | null {
 
 /** A name or text without control characters (a newline stays in a message). */
 const clean = (s: string, keepNewline: boolean): string => s.replace(keepNewline ? /[\u0000-\u0009\u000b-\u001f\u007f]/g : /[\u0000-\u001f\u007f]/g, '');
+
+/** A tapped button or chosen row; null when the message is not one. */
+function replyOf(msg: Record<string, unknown>): { id: string; title: string | null } | null {
+  let id: string | null = null;
+  let title: string | null = null;
+  if (msg.type === 'interactive') {
+    const i = obj(msg.interactive);
+    const r = obj(i?.type === 'button_reply' ? i.button_reply : i?.type === 'list_reply' ? i.list_reply : null);
+    id = str(r?.id, 256);
+    title = str(r?.title, 200);
+  } else if (msg.type === 'button') {
+    const b = obj(msg.button);
+    id = str(b?.payload, 256);
+    title = str(b?.text, 200);
+  }
+  return id ? { id: clean(id, false), title: title ? clean(title, false).trim().slice(0, 60) || null : null } : null;
+}
 
 const TEMPLATE_STATUS: Record<string, InTemplate['status']> = { APPROVED: 'APPROVED', REJECTED: 'REJECTED', PAUSED: 'PAUSED', DISABLED: 'PAUSED', PENDING: 'SUBMITTED' };
 
@@ -79,12 +101,14 @@ export function parseWebhook(body: unknown, ids: { wabaId: string; phoneNumberId
         const from = str(msg?.from, 32);
         if (!msg || !wamid || !from || SKIPPED_TYPES.has(String(msg.type))) continue;
         const body = msg.type === 'text' ? obj(msg.text)?.body : null;
+        const reply = replyOf(msg);
         out.messages.push({
           wamid,
           from,
           profileName: names.get(from) || null,
           at: seconds(msg.timestamp),
           text: typeof body === 'string' ? clean(body, true).slice(0, MAX_TEXT) : null,
+          ...(reply ? { reply } : {}),
         });
       }
       for (const s of arr(value.statuses)) {

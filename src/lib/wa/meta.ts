@@ -1,5 +1,5 @@
 import type { WaConfig } from './config';
-import { WA2_TEMPLATES, type WaTemplateName } from './templates';
+import { templateOf, type WaTemplateName } from './templates';
 
 /**
  * AI-10: the one call to Meta's Graph API (`POST /{version}/{phone number id}/messages`), the only
@@ -12,15 +12,47 @@ import { WA2_TEMPLATES, type WaTemplateName } from './templates';
  * - retry: 429, 5xx, a network error, a timeout, and 401/403 (a token the owner must fix, not a bad message).
  */
 export type MetaOutcome = { kind: 'sent'; wamid: string } | { kind: 'permanent'; code: string } | { kind: 'retry'; why: string };
-export type MetaPayload = { to: string } & ({ type: 'text'; text: string } | { type: 'template'; template: WaTemplateName });
+/** An interactive message: up to 3 reply buttons, or a list of up to 10 rows. Ids are the fixed codes the flow reads back (`opt:cap:R100_250M`), never personal data. */
+export type InteractiveSpec =
+  | { type: 'buttons'; text: string; buttons: { id: string; title: string }[] }
+  | { type: 'list'; text: string; button: string; rows: { id: string; title: string; description?: string }[] };
+export type MetaPayload = { to: string } & (
+  | { type: 'text'; text: string }
+  | { type: 'template'; template: WaTemplateName; params?: readonly string[] }
+  | { type: 'interactive'; interactive: InteractiveSpec }
+);
 
 const TIMEOUT_MS = 10_000;
+
+/** Meta's limits for an interactive message; null when it fits, else a short code (nothing is sent). */
+export function interactiveError(i: InteractiveSpec): string | null {
+  const bad = (x: { id: string; title: string }, title: number) => x.id === '' || x.id.length > 256 || x.title === '' || x.title.length > title;
+  if (i.text === '' || i.text.length > 1024) return 'TEXT';
+  if (i.type === 'buttons') return i.buttons.length < 1 || i.buttons.length > 3 || i.buttons.some((b) => bad(b, 20)) || new Set(i.buttons.map((b) => b.id)).size !== i.buttons.length ? 'BUTTONS' : null;
+  if (i.button === '' || i.button.length > 20) return 'BUTTON_LABEL';
+  return i.rows.length < 1 || i.rows.length > 10 || i.rows.some((r) => bad(r, 24) || (r.description?.length ?? 0) > 72) || new Set(i.rows.map((r) => r.id)).size !== i.rows.length ? 'ROWS' : null;
+}
+
+/** Template parameters in order, each one line of plain text (Meta refuses newlines and tabs); null when they fit `want`. */
+export const paramsError = (params: readonly string[], want: number): string | null =>
+  params.length !== want || params.some((p) => p === '' || p.length > 200 || /[\n\t]/.test(p)) ? 'PARAMS' : null;
 
 function bodyOf(p: MetaPayload): Record<string, unknown> {
   const common = { messaging_product: 'whatsapp', recipient_type: 'individual', to: p.to };
   if (p.type === 'text') return { ...common, type: 'text', text: { preview_url: false, body: p.text } };
-  const t = WA2_TEMPLATES[p.template];
-  return { ...common, type: 'template', template: { name: p.template, language: { code: t.language } } };
+  if (p.type === 'interactive') {
+    const i = p.interactive;
+    const interactive =
+      i.type === 'buttons'
+        ? { type: 'button', body: { text: i.text }, action: { buttons: i.buttons.map((b) => ({ type: 'reply', reply: { id: b.id, title: b.title } })) } }
+        : { type: 'list', body: { text: i.text }, action: { button: i.button, sections: [{ rows: i.rows.map((r) => ({ id: r.id, title: r.title, ...(r.description ? { description: r.description } : {}) })) }] } };
+    return { ...common, type: 'interactive', interactive };
+  }
+  // Both lines' templates are known here; the line owning the name is checked where the row is queued.
+  const t = templateOf('CS', p.template) ?? templateOf('SALES', p.template);
+  if (!t) throw new Error('TEMPLATE_UNKNOWN');
+  const components = p.params && p.params.length > 0 ? [{ type: 'body', parameters: p.params.map((text) => ({ type: 'text', text })) }] : undefined;
+  return { ...common, type: 'template', template: { name: p.template, language: { code: t.language }, ...(components ? { components } : {}) } };
 }
 
 export async function sendToMeta(cfg: Pick<WaConfig, 'accessToken' | 'graphUrl' | 'graphVersion' | 'phoneNumberId'>, payload: MetaPayload, fetchImpl: typeof fetch = fetch): Promise<MetaOutcome> {

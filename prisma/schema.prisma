@@ -1232,6 +1232,13 @@ enum WaMessageKind {
   TEXT
   TEMPLATE
   UNSUPPORTED
+  INTERACTIVE
+}
+
+/// Which WhatsApp number a cap, counter or template belongs to: CS = number 2, SALES = number 3.
+enum WaLine {
+  CS
+  SALES
 }
 
 enum WaMessageStatus {
@@ -1244,10 +1251,11 @@ enum WaMessageStatus {
   CANCELLED
 }
 
-/// What a message we send costs under. MARKETING is deliberately not here: number 2 sends none.
+/// What a message we send costs under. Only the SALES line ever holds a MARKETING cap row: number 2 sends none.
 enum WaCategory {
   SERVICE
   UTILITY
+  MARKETING
 }
 
 enum WaTemplateCategory {
@@ -1287,6 +1295,7 @@ enum WaOptSource {
   KEYWORD
   STAFF
   HD_SYNC
+  BUTTON
 }
 
 enum WaSlaLevel {
@@ -1368,6 +1377,10 @@ model WaMessage {
   /// WIB month `YYYY-MM` the message was counted in.
   monthKey       String          @map("month_key") @db.Char(7)
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Key of the sequence that produced it (SALES line, later PRs); partial index in the migration.
+  sequence       String?
+  /// Template body parameters in order (a date or time label, no personal data); NULL / empty for the rest.
+  params         String[]
   sentAt         DateTime?       @map("sent_at") @db.Timestamptz(3)
   deliveredAt    DateTime?       @map("delivered_at") @db.Timestamptz(3)
   readAt         DateTime?       @map("read_at") @db.Timestamptz(3)
@@ -1453,7 +1466,8 @@ model WaSyncState {
 
 /// What may be sent in a month, per category. No row = nothing may be sent (fail closed).
 model WaCap {
-  category        WaCategory @id
+  line            WaLine     @default(CS)
+  category        WaCategory
   monthlyMessages Int        @map("monthly_messages")
   /// Never guessed: NULL until HQ types Meta's rate.
   rateIdr         Decimal?   @map("rate_idr") @db.Decimal(12, 2)
@@ -1462,10 +1476,12 @@ model WaCap {
   updatedBy       String     @map("updated_by") @db.Uuid
   updatedAt       DateTime   @default(now()) @map("updated_at") @db.Timestamptz(3)
 
+  @@id([line, category])
   @@map("wa_caps")
 }
 
 model WaCostCounter {
+  line      WaLine     @default(CS)
   monthKey  String     @map("month_key") @db.Char(7)
   category  WaCategory
   messages  Int        @default(0)
@@ -1473,13 +1489,14 @@ model WaCostCounter {
   warnedAt  DateTime?  @map("warned_at") @db.Timestamptz(3)
   stoppedAt DateTime?  @map("stopped_at") @db.Timestamptz(3)
 
-  @@id([monthKey, category])
+  @@id([line, monthKey, category])
   @@map("wa_cost_counters")
 }
 
 /// Meta's approval state per template; the names and parameter order are code (src/lib/wa/templates.ts).
 model WaTemplate {
   id           String             @id @default(uuid()) @db.Uuid
+  line         WaLine             @default(CS)
   name         String
   language     String
   category     WaTemplateCategory
@@ -1488,7 +1505,7 @@ model WaTemplate {
   statusReason String?            @map("status_reason")
   updatedAt    DateTime           @default(now()) @map("updated_at") @db.Timestamptz(3)
 
-  @@unique([name, language])
+  @@unique([line, name, language])
   @@map("wa_templates")
 }
 

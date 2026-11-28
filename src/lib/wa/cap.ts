@@ -1,7 +1,9 @@
-import type { Prisma } from '@/generated/prisma/client';
+import type { Prisma, WaCategory } from '@/generated/prisma/client';
 import { wibDate } from '@/lib/read/format';
+import type { WaLine } from './config';
 
-export type Category = 'SERVICE' | 'UTILITY';
+/** SERVICE, UTILITY, and one more that only the SALES line ever holds a cap row for: number 2 has none, so it can never send it. */
+export type Category = WaCategory;
 
 /** The WIB month a message counts in, `YYYY-MM` (31 Dec 17:00 UTC is already January). */
 export const monthKey = (at: Date): string => wibDate(at).slice(0, 7);
@@ -32,46 +34,46 @@ export const costOf = (messages: number, rateIdr: number | null): number | null 
  * it), so parallel callers cannot overshoot. null = refused (no cap row, paused, or full).
  * Release it with releaseCap when Meta never accepted the message.
  */
-export async function reserveCap(tx: Prisma.TransactionClient, month: string, category: Category): Promise<{ messages: number } | null> {
+export async function reserveCap(tx: Prisma.TransactionClient, month: string, category: Category, line: WaLine = 'CS'): Promise<{ messages: number } | null> {
   const rows = await tx.$queryRaw<{ messages: number }[]>`
-    INSERT INTO "wa_cost_counters" AS c ("month_key", "category", "messages", "cost_idr")
-    SELECT ${month}, ${category}::"WaCategory", 1, coalesce(k."rate_idr", 0)
+    INSERT INTO "wa_cost_counters" AS c ("line", "month_key", "category", "messages", "cost_idr")
+    SELECT ${line}::"WaLine", ${month}, ${category}::"WaCategory", 1, coalesce(k."rate_idr", 0)
     FROM "wa_caps" k
-    WHERE k."category" = ${category}::"WaCategory" AND NOT k."paused" AND k."monthly_messages" >= 1
+    WHERE k."line" = ${line}::"WaLine" AND k."category" = ${category}::"WaCategory" AND NOT k."paused" AND k."monthly_messages" >= 1
       AND (k."rate_idr" IS NULL OR k."monthly_cost_idr" IS NULL OR k."rate_idr" <= k."monthly_cost_idr")
-    ON CONFLICT ("month_key", "category") DO UPDATE
+    ON CONFLICT ("line", "month_key", "category") DO UPDATE
       SET "messages" = c."messages" + 1, "cost_idr" = c."cost_idr" + excluded."cost_idr"
-      WHERE c."messages" < (SELECT k."monthly_messages" FROM "wa_caps" k WHERE k."category" = c."category" AND NOT k."paused")
+      WHERE c."messages" < (SELECT k."monthly_messages" FROM "wa_caps" k WHERE k."line" = c."line" AND k."category" = c."category" AND NOT k."paused")
         AND (SELECT k."rate_idr" IS NULL OR k."monthly_cost_idr" IS NULL OR c."cost_idr" + k."rate_idr" <= k."monthly_cost_idr"
-             FROM "wa_caps" k WHERE k."category" = c."category")
+             FROM "wa_caps" k WHERE k."line" = c."line" AND k."category" = c."category")
     RETURNING c."messages"`;
   return rows[0] ?? null;
 }
 
 /** Gives one reservation back (Meta refused the message for good); never below zero. */
-export async function releaseCap(tx: Prisma.TransactionClient, month: string, category: Category): Promise<void> {
+export async function releaseCap(tx: Prisma.TransactionClient, month: string, category: Category, line: WaLine = 'CS'): Promise<void> {
   await tx.$executeRaw`
     UPDATE "wa_cost_counters" c
     SET "messages" = greatest(c."messages" - 1, 0),
-        "cost_idr" = greatest(c."cost_idr" - coalesce((SELECT k."rate_idr" FROM "wa_caps" k WHERE k."category" = c."category"), 0), 0)
-    WHERE c."month_key" = ${month} AND c."category" = ${category}::"WaCategory"`;
+        "cost_idr" = greatest(c."cost_idr" - coalesce((SELECT k."rate_idr" FROM "wa_caps" k WHERE k."line" = c."line" AND k."category" = c."category"), 0), 0)
+    WHERE c."line" = ${line}::"WaLine" AND c."month_key" = ${month} AND c."category" = ${category}::"WaCategory"`;
 }
 
 /**
  * Stamps `warned_at` (80 % reached) or `stopped_at` (cap reached) once; true only for the one
  * caller that wins, who then sends the alarm. A conditional UPDATE, so parallel crossings cannot both win.
  */
-export async function claimMark(tx: Prisma.TransactionClient, month: string, category: Category, mark: 'WARN' | 'STOP'): Promise<boolean> {
+export async function claimMark(tx: Prisma.TransactionClient, month: string, category: Category, mark: 'WARN' | 'STOP', line: WaLine = 'CS'): Promise<boolean> {
   const rows =
     mark === 'WARN'
       ? await tx.$queryRaw<unknown[]>`
           UPDATE "wa_cost_counters" c SET "warned_at" = now() FROM "wa_caps" k
-          WHERE c."month_key" = ${month} AND c."category" = ${category}::"WaCategory" AND k."category" = c."category"
+          WHERE c."line" = ${line}::"WaLine" AND c."month_key" = ${month} AND c."category" = ${category}::"WaCategory" AND k."line" = c."line" AND k."category" = c."category"
             AND c."warned_at" IS NULL AND c."messages" >= ceil(k."monthly_messages" * 0.8)
           RETURNING 1`
       : await tx.$queryRaw<unknown[]>`
           UPDATE "wa_cost_counters" c SET "stopped_at" = now() FROM "wa_caps" k
-          WHERE c."month_key" = ${month} AND c."category" = ${category}::"WaCategory" AND k."category" = c."category"
+          WHERE c."line" = ${line}::"WaLine" AND c."month_key" = ${month} AND c."category" = ${category}::"WaCategory" AND k."line" = c."line" AND k."category" = c."category"
             AND c."stopped_at" IS NULL AND c."messages" >= k."monthly_messages"
           RETURNING 1`;
   return rows.length > 0;
