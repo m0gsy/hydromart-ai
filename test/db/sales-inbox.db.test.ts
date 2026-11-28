@@ -50,6 +50,8 @@ const prospect = async (phone: string, now = T0) => {
     now,
     { source: 'WA_NUMBER_3', consent: null, formConsentVersion: '2026-11-28', formConsentAt: now, createNote: 'WhatsApp nomor 3', repeatNote: 'chat WhatsApp nomor 3' },
   );
+  // The prospect row takes the database clock as created_at; the sweeps here run on T0, so pin it to the injected clock.
+  await db.superuser.prospect.update({ where: { id: r.prospectId! }, data: { createdAt: now } });
   return r.prospectId;
 };
 const ctx = (actor: string) => ({ db: db.app, legalEntityIds: [A], actor });
