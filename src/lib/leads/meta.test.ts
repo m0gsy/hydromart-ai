@@ -19,7 +19,7 @@ const env = {
   META_LEADS_PAGE_TOKEN: 'P'.repeat(40),
   META_LEADS_FORM_IDS: `70001=${LEADADS_CONSENT_VERSION}, 70002=2020-01-01`,
   META_LEADS_GRAPH_VERSION: 'v21.0',
-  META_LEADS_LEGAL_ENTITY_ID: ENTITY.toUpperCase(),
+  LEAD_FORM_LEGAL_ENTITY_ID: ENTITY.toUpperCase(),
 };
 const ready = (over: Record<string, string> = {}) => {
   const c = metaLeadsConfig({ ...env, ...over });
@@ -41,9 +41,10 @@ describe('metaLeadsConfig', () => {
     const r = metaLeadsConfig({ ...env, META_LEADS_PAGE_TOKEN: '', META_LEADS_FORM_IDS: '70001' });
     expect(r).toEqual({ ready: false, enabled: true, missing: ['META_LEADS_PAGE_TOKEN', 'META_LEADS_FORM_IDS'] });
   });
-  it('lowercases the entity, refuses one that differs from the lead form entity, and allows a rotation secret', () => {
+  it('takes the lead form entity (lowercased), is not ready while it is blank or not a UUID, and allows a rotation secret', () => {
     expect(ready().legalEntityId).toBe(ENTITY);
-    expect(metaLeadsConfig({ ...env, LEAD_FORM_LEGAL_ENTITY_ID: '11111111-2222-4333-8444-555555555555' })).toMatchObject({ ready: false, missing: ['META_LEADS_LEGAL_ENTITY_ID'] });
+    expect(metaLeadsConfig({ ...env, LEAD_FORM_LEGAL_ENTITY_ID: '' })).toMatchObject({ ready: false, missing: ['LEAD_FORM_LEGAL_ENTITY_ID'] });
+    expect(metaLeadsConfig({ ...env, LEAD_FORM_LEGAL_ENTITY_ID: 'nope' })).toMatchObject({ ready: false, missing: ['LEAD_FORM_LEGAL_ENTITY_ID'] });
     expect(ready({ META_LEADS_APP_SECRET_NEXT: 'n3xt-app-secret-00000000000000000000' }).appSecrets).toHaveLength(2);
   });
   it('takes a graph URL only as https (http only outside production)', () => {
@@ -99,9 +100,9 @@ describe('fetchLead', () => {
   const cfg = { pageToken: 'PAGE-TOKEN-SECRET', graphUrl: 'https://graph.example', graphVersion: 'v21.0' };
   const answer = (status: number, json?: unknown) => vi.fn(async () => new Response(json === undefined ? null : JSON.stringify(json), { status }));
   it('sends the page token in a header only, does not follow redirects, and reads field_data', async () => {
-    const f = answer(200, { campaign_name: 'C1', field_data: [{ name: 'Full_Name', values: [' Budi '] }, { name: 'city', values: ['Bekasi'] }, { name: 'x', values: [] }] });
+    const f = answer(200, { campaign_name: 'C1', form_id: '70001', field_data: [{ name: 'Full_Name', values: [' Budi '] }, { name: 'city', values: ['Bekasi'] }, { name: 'x', values: [] }] });
     const r = await fetchLead(cfg, '9001', f as unknown as typeof fetch);
-    expect(r).toEqual({ ok: true, fields: { full_name: 'Budi', city: 'Bekasi' }, campaign: 'C1' });
+    expect(r).toEqual({ ok: true, fields: { full_name: 'Budi', city: 'Bekasi' }, campaign: 'C1', formId: '70001' });
     const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toBe('https://graph.example/v21.0/9001?fields=field_data,campaign_name,form_id');
     expect(url).not.toContain('PAGE-TOKEN');
@@ -116,6 +117,8 @@ describe('fetchLead', () => {
   it('retries on a network error, a bad answer, and refuses an id that is not digits', async () => {
     expect(await fetchLead(cfg, '9001', (async () => { throw new TypeError('x'); }) as unknown as typeof fetch)).toEqual({ ok: false, kind: 'retry', why: 'TypeError' });
     expect(await fetchLead(cfg, '9001', answer(200, { nope: 1 }) as unknown as typeof fetch)).toMatchObject({ ok: false, kind: 'retry' });
+    expect(await fetchLead(cfg, '9001', (async () => new Response('x'.repeat(70_000), { status: 200 })) as unknown as typeof fetch)).toEqual({ ok: false, kind: 'permanent', why: 'ANSWER_SIZE' });
+    expect(await fetchLead(cfg, '9001', (async () => new Response('{not json', { status: 200 })) as unknown as typeof fetch)).toMatchObject({ ok: false, kind: 'retry' });
     expect(await fetchLead(cfg, '1/../me', answer(200, {}) as unknown as typeof fetch)).toMatchObject({ ok: false, kind: 'permanent' });
   });
 });
@@ -130,7 +133,7 @@ describe('processLead', () => {
     claimedRow = { leadgen_id: '9001', form_id: form, attempts: 1, created_at: new Date(NOW.getTime() - 60_000) };
     return processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl }, '9001');
   };
-  const graph = (status = 200, json: unknown = { campaign_name: 'C1', field_data: fields }) => (async () => new Response(JSON.stringify(json), { status })) as unknown as typeof fetch;
+  const graph = (status = 200, json: unknown = { campaign_name: 'C1', form_id: '70001', field_data: fields }) => (async () => new Response(JSON.stringify(json), { status })) as unknown as typeof fetch;
   beforeEach(() => {
     vi.clearAllMocks();
     sendAlarm.mockResolvedValue(true);
@@ -164,7 +167,7 @@ describe('processLead', () => {
     expect(update).toHaveBeenCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'DUPLICATE', prospectId: 'p0' }) });
   });
   it('rejects an invalid phone with a code and creates nothing', async () => {
-    await run(graph(200, { field_data: [{ name: 'full_name', values: ['Budi'] }, { name: 'phone_number', values: ['12'] }, { name: 'city', values: ['Bekasi'] }] }));
+    await run(graph(200, { form_id: '70001', field_data: [{ name: 'full_name', values: ['Budi'] }, { name: 'phone_number', values: ['12'] }, { name: 'city', values: ['Bekasi'] }] }));
     expect(update).toHaveBeenCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'REJECTED', rejectReason: 'PHONE_INVALID' }) });
     expect(createIntake).not.toHaveBeenCalled();
   });
@@ -177,6 +180,19 @@ describe('processLead', () => {
     expect(await run(graph(403, {}))).toBe('RETRY');
     expect(sendAlarm).toHaveBeenCalledTimes(1);
     expect(String(sendAlarm.mock.calls[0]![0])).not.toContain('PPPP');
+  });
+  it('keeps a lead waiting on an auth refusal: 30 min, no attempt used, never FAILED, created once the token works', async () => {
+    claimedRow = { leadgen_id: '9001', form_id: '70001', attempts: 5, created_at: new Date(NOW.getTime() - 3 * 24 * 3_600_000) };
+    expect(await processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl: graph(401, {}) }, '9001')).toBe('RETRY');
+    expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: { claimedAt: null, attempts: { decrement: 1 }, nextTryAt: new Date(NOW.getTime() + 30 * 60_000), updatedAt: NOW } });
+    expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ state: 'FAILED' }) }));
+    expect(await processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl: graph() }, '9001')).toBe('DONE');
+    expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'CREATED' }) });
+  });
+  it('rejects a lead whose Graph form_id differs from the stored one', async () => {
+    expect(await run(graph(200, { form_id: '70009', field_data: fields }))).toBe('DONE');
+    expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'REJECTED', rejectReason: 'FORM_MISMATCH' }) });
+    expect(createIntake).not.toHaveBeenCalled();
   });
   it('gives up as FAILED after 5 tries (one alarm, no ids) and at once on another 4xx', async () => {
     claimedRow = { leadgen_id: '9001', form_id: '70001', attempts: 5, created_at: new Date(NOW.getTime() - 60_000) };

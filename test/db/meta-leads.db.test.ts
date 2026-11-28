@@ -21,14 +21,14 @@ const cfg = (entity: string) => {
     META_LEADS_PAGE_TOKEN: 'P'.repeat(40),
     META_LEADS_FORM_IDS: `70001=${LEADADS_CONSENT_VERSION}`,
     META_LEADS_GRAPH_VERSION: 'v21.0',
-    META_LEADS_LEGAL_ENTITY_ID: entity,
+    LEAD_FORM_LEGAL_ENTITY_ID: entity,
   });
   if (!c.ready) throw new Error('config');
   return c;
 };
 const lead = (id: string, form = '70001') => ({ leadgenId: id, pageId: '100200300', formId: form, adId: '8001' });
 const graph = (phone: string) =>
-  (async () => new Response(JSON.stringify({ campaign_name: 'Promo', field_data: [{ name: 'full_name', values: ['Budi Santoso'] }, { name: 'phone_number', values: [phone] }, { name: 'city', values: ['Bekasi'] }] }), { status: 200 })) as unknown as typeof fetch;
+  (async () => new Response(JSON.stringify({ campaign_name: 'Promo', form_id: '70001', field_data: [{ name: 'full_name', values: ['Budi Santoso'] }, { name: 'phone_number', values: [phone] }, { name: 'city', values: ['Bekasi'] }] }), { status: 200 })) as unknown as typeof fetch;
 
 describeDb('SA-4 Meta Lead Ads on real Postgres', () => {
   beforeAll(async () => {

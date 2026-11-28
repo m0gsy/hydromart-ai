@@ -38,6 +38,7 @@ CREATE POLICY "meta_leads_by_legal_entity" ON "meta_leads"
 
 -- Retention: the ids go after 90 days (the prospect is the long-lived record). A function of its
 -- own, not an edit of wa_purge_expired: Lead Ads runs whether or not number 2 is on. The clock is the database's.
+-- Any role holding a grant on meta_leads may run this; it only deletes rows older than the retention window.
 CREATE FUNCTION "meta_leads_purge_expired"(entity uuid) RETURNS integer
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $ml$
 DECLARE

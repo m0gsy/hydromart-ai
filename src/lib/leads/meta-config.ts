@@ -5,10 +5,10 @@
  *
  * META_LEADS_APP_SECRET (+ _NEXT for a rotation), META_LEADS_VERIFY_TOKEN, META_LEADS_PAGE_ID,
  * META_LEADS_PAGE_TOKEN, META_LEADS_GRAPH_VERSION, META_LEADS_GRAPH_URL (optional: staging mock, https
- * unless not production), META_LEADS_LEGAL_ENTITY_ID (the lead form's entity), and
- * META_LEADS_FORM_IDS: comma separated `formId=consentVersion`. A form is allowed only while the
+ * unless not production), and META_LEADS_FORM_IDS: comma separated `formId=consentVersion`. A form is allowed only while the
  * version the owner confirmed equals the pinned LEADADS_CONSENT_VERSION, so a changed disclaimer
- * stops every form until the owner confirms it again.
+ * stops every form until the owner confirms it again. The leads belong to the lead form's entity
+ * (LEAD_FORM_LEGAL_ENTITY_ID, the franchisor); blank or not a UUID means not ready.
  */
 import { LEADADS_CONSENT_VERSION } from './consent-text';
 
@@ -47,10 +47,8 @@ export function metaLeadsConfig(env: Record<string, string | undefined> = proces
   const pageId = need('PAGE_ID', (v) => DIGITS.test(v));
   const pageToken = need('PAGE_TOKEN', (v) => TOKEN.test(v));
   const graphVersion = need('GRAPH_VERSION', (v) => VERSION.test(v));
-  const legalEntityId = need('LEGAL_ENTITY_ID', (v) => UUID.test(v));
-  // The leads belong to the lead form's entity (the franchisor), when that is set.
-  const form = env.LEAD_FORM_LEGAL_ENTITY_ID?.trim().toLowerCase();
-  if (UUID.test(legalEntityId) && form && legalEntityId.toLowerCase() !== form) missing.push('META_LEADS_LEGAL_ENTITY_ID');
+  const legalEntityId = env.LEAD_FORM_LEGAL_ENTITY_ID?.trim() ?? '';
+  if (!UUID.test(legalEntityId)) missing.push('LEAD_FORM_LEGAL_ENTITY_ID');
   const next = get('APP_SECRET_NEXT');
   if (next !== '' && !SECRET.test(next)) missing.push('META_LEADS_APP_SECRET_NEXT');
   const forms = new Map<string, string>();

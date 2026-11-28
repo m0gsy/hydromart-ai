@@ -37,8 +37,7 @@ beforeEach(() => {
   vi.stubEnv('META_LEADS_FORM_IDS', '70001=2026-11-28');
   vi.stubEnv('META_LEADS_GRAPH_VERSION', 'v21.0');
   vi.stubEnv('META_LEADS_GRAPH_URL', '');
-  vi.stubEnv('META_LEADS_LEGAL_ENTITY_ID', '33333333-4444-4555-8666-777777777777');
-  vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', '');
+  vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', '33333333-4444-4555-8666-777777777777');
   storeLeads.mockResolvedValue(['9001']);
   processLead.mockResolvedValue('DONE');
 });
@@ -93,6 +92,17 @@ describe('POST, signature test vectors over the raw bytes', () => {
     ['missing header', () => ({ 'x-hub-signature-256': '' })],
   ])('answers 401 and stores nothing: %s', async (_name, headers) => {
     expect((await post(raw, headers())).status).toBe(401);
+    expect(storeLeads).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['tampered body', raw.replace('9001', '9002'), sign(raw)],
+    ['wrong sha256= prefix', raw, `sha512=${sign(raw).slice(7)}`],
+    ['missing header', raw, ''],
+    ['wrong-length signature', raw, sign(raw).slice(0, -2)],
+    ['uppercase hex', raw, `sha256=${sign(raw).slice(7).toUpperCase()}`],
+    ['non-hex signature', raw, `sha256=${'z'.repeat(64)}`],
+  ])('signature vector answers 401 and stores nothing: %s', async (_name, body, header) => {
+    expect((await post(body, { 'x-hub-signature-256': header })).status).toBe(401);
     expect(storeLeads).not.toHaveBeenCalled();
   });
   it('answers 415 for another content type, 413 for a body over the limit', async () => {

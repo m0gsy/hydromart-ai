@@ -23,6 +23,8 @@ const TIMEOUT_MS = 10_000;
 const MAX_TRIES = 5;
 const GIVE_UP_MS = 24 * 3_600_000;
 const LEASE_SECONDS = 120;
+const MAX_ANSWER = 64 * 1024;
+const AUTH_BACKOFF_MS = 30 * 60_000;
 const ID = /^[0-9]{1,30}$/;
 const alarms = new AlarmThrottle(60 * 60_000);
 
@@ -65,7 +67,7 @@ export async function storeLeads(db: PrismaClient, cfg: MetaLeadsConfig, leads: 
 
 // ---- the Graph API --------------------------------------------------------------------------
 
-export type Fetched = { ok: true; fields: Record<string, string>; campaign: string | null } | { ok: false; kind: 'retry' | 'auth' | 'permanent'; why: string };
+export type Fetched = { ok: true; fields: Record<string, string>; campaign: string | null; formId: string | null } | { ok: false; kind: 'retry' | 'auth' | 'permanent'; why: string };
 
 /** The page token goes in a header, never the URL; redirects are not followed; nothing but a status goes to a log. */
 export async function fetchLead(cfg: Pick<MetaLeadsConfig, 'pageToken' | 'graphUrl' | 'graphVersion'>, leadgenId: string, fetchImpl: typeof fetch = fetch): Promise<Fetched> {
@@ -81,14 +83,21 @@ export async function fetchLead(cfg: Pick<MetaLeadsConfig, 'pageToken' | 'graphU
     if (res.status === 401 || res.status === 403) return { ok: false, kind: 'auth', why: `HTTP_${res.status}` };
     if (res.status === 429 || res.status >= 500 || res.status === 408 || (res.status >= 300 && res.status < 400)) return { ok: false, kind: 'retry', why: `HTTP_${res.status}` };
     if (!res.ok) return { ok: false, kind: 'permanent', why: `HTTP_${res.status}` };
-    const json = (await res.json().catch(() => null)) as { field_data?: unknown; campaign_name?: unknown } | null;
+    const text = await res.text();
+    if (text.length > MAX_ANSWER) return { ok: false, kind: 'permanent', why: 'ANSWER_SIZE' };
+    let json: { field_data?: unknown; campaign_name?: unknown; form_id?: unknown } | null = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
     if (!json || !Array.isArray(json.field_data)) return { ok: false, kind: 'retry', why: 'ANSWER' };
     const fields: Record<string, string> = {};
     for (const f of json.field_data as { name?: unknown; values?: unknown }[]) {
       const first = Array.isArray(f?.values) ? f.values[0] : undefined;
       if (typeof f?.name === 'string' && typeof first === 'string') fields[f.name.toLowerCase()] = first.trim();
     }
-    return { ok: true, fields, campaign: typeof json.campaign_name === 'string' ? json.campaign_name : null };
+    return { ok: true, fields, campaign: typeof json.campaign_name === 'string' ? json.campaign_name : null, formId: idOf(json.form_id) };
   } catch (error) {
     return { ok: false, kind: 'retry', why: (error as Error)?.name || 'ERROR' };
   }
@@ -183,8 +192,17 @@ export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'D
       await settle('FAILED', got.why);
       return 'DONE';
     }
-    if (got.kind === 'auth') await alarm('auth', `Meta refused the page token (${got.why}); Lead Ads leads are waiting`);
+    if (got.kind === 'auth') {
+      // A revoked or expired page token is ours to fix: the lead keeps waiting (no attempt used, no 24 h give-up); only the 90 day purge ends it.
+      await alarm('auth', `Meta refused the page token (${got.why}); Lead Ads leads are waiting`);
+      await scope((tx) => tx.metaLead.update({ where: { leadgenId }, data: { claimedAt: null, attempts: { decrement: 1 }, nextTryAt: new Date(now.getTime() + AUTH_BACKOFF_MS), updatedAt: now } }));
+      return 'RETRY';
+    }
     return retry(got.why);
+  }
+  if (got.formId !== claimed.form_id) {
+    await settle('REJECTED', 'FORM_MISMATCH');
+    return 'DONE';
   }
   const mapped = mapLead(got.fields, got.campaign, claimed.form_id);
   if (!mapped.ok) {
