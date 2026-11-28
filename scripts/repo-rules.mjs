@@ -80,6 +80,28 @@ const STYLE_RULES = [
   },
 ];
 
+/**
+ * The public site (AI-15: src/site and src/app/situs, tests excluded): plain HTML with no script file, no
+ * outside address in src or href, no cookie or storage, no tracker, no markup injection, no inline style
+ * attribute (the CSP allows one hashed stylesheet), and none of the promises the claims registry bans.
+ * The phrases are assembled, as this file may not hold what it forbids.
+ */
+const SITE_PATH = /^src\/(?:site|app\/situs)\/(?!.*\.test\.)/;
+const SITE_PHRASES = ['pasti untung', 'untung pasti', 'dijamin', 'bebas risiko', 'tanpa risiko', 'penghasilan pasti', 'testimoni', 'kesaksian', 'kata pelanggan', 'kata mitra'];
+const SITE_RULES = [
+  { id: 'site-script', re: /<script\b[^>]*\bsrc\s*=/i, why: 'situs: tanpa berkas skrip' },
+  { id: 'site-origin', re: /\b(?:src|href)\s*=\s*["']?https?:/i, why: 'situs: tanpa alamat luar di src atau href' },
+  { id: 'site-storage', re: /document\.cookie|localStorage|sessionStorage|set-cookie/i, why: 'situs: tanpa cookie atau penyimpanan' },
+  { id: 'site-tracker', re: /gtag|fbq\(|googletagmanager|google-analytics|fonts\.googleapis/i, why: 'situs: tanpa pelacak atau font luar' },
+  { id: 'site-markup', re: /innerHTML|outerHTML|insertAdjacentHTML|document\.write/, why: 'situs: tanpa penyisipan markup' },
+  { id: 'site-style-attr', re: /\bstyle\s*=\s*["'{]/, why: 'situs: tanpa atribut style (CSP hanya mengizinkan satu stylesheet)' },
+  {
+    id: 'site-promise',
+    re: new RegExp(`\\b(?:${SITE_PHRASES.map((p) => p.replace(' ', '\\s+')).join('|')})`, 'i'),
+    why: 'situs: janji dan testimoni dilarang',
+  },
+];
+
 const HEX = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi;
 const STYLED = /^src\/.*\.(?:[cm]?[jt]sx?|css|svg|html|mdx?)$/;
 export const BINARY = /\.(?:png|jpe?g|gif|webp|ico|woff2?|ttf|otf|pdf)$/i;
@@ -94,6 +116,7 @@ export function scan(path, text) {
   text.split('\n').forEach((line, i) => {
     const at = (rule, why) => found.push({ path, line: i + 1, rule, why });
     for (const r of TEXT_RULES) if (r.re.test(line)) at(r.id, r.why);
+    if (SITE_PATH.test(path)) for (const r of SITE_RULES) if (r.re.test(line)) at(r.id, r.why);
     if (!styled) return;
     for (const r of STYLE_RULES) if (r.re.test(line)) at(r.id, r.why);
     for (const [hex] of line.matchAll(HEX)) {

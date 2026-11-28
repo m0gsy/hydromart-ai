@@ -305,3 +305,40 @@ jobs:
         run: |
           npx --yes @lhci/cli@0.16.1 collect
           npx --yes @lhci/cli@0.16.1 assert
+      # AI-15: the public site. The container above runs with SITE_MODE blank, so every /situs path must be
+      # a 404 there (merged code is OFF). A second container with SITE_MODE=preview serves the six pages;
+      # lighthouserc.site.json holds the budgets (first-page JS under 130 KB compressed, LCP, CLS, a11y,
+      # best practices). The SEO category is not asserted whole: a preview is noindex on purpose, which
+      # Lighthouse counts against it, so the audits that matter are asserted one by one.
+      - name: Site (OFF without SITE_MODE; preview pages, headers and budgets)
+        run: |
+          for path in /situs /situs/peluang /situs/robots.txt /situs/sitemap.xml; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:3000$path")" = 404
+          done
+          docker run -d --name site --network host \
+            -e PORT=3100 -e SITE_MODE=preview -e SITE_URL=https://hydromart.id -e LEAD_FORM_WA_NUMBER=628123456789 \
+            -e AI_WEB_URL=https://ai.example.test \
+            -e HYDROMART_WEB_URL=https://web.example.test \
+            -e HYDROMART_API_URL=https://api.example.test \
+            -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"
+          # Ready when /situs answers 200 (up to 60 s); the container's log and state say why when it never does.
+          ok=''
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null http://localhost:3100/situs; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then docker ps -a --filter name=site; docker logs site; exit 1; fi
+          for path in /situs /situs/tentang /situs/peluang /situs/faq /situs/konsultasi /situs/kelola /situs/sitemap.xml /situs/robots.txt; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:3100$path")" = 200
+          done
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/situs/nope)" = 404
+          headers="$(curl -sS -D - -o /dev/null http://localhost:3100/situs)"
+          echo "$headers"
+          echo "$headers" | grep -qi "^content-security-policy: default-src 'none'; style-src 'sha256-"
+          echo "$headers" | grep -qi '^x-robots-tag: noindex'
+          echo "$headers" | grep -qi '^etag: '
+          ! echo "$headers" | grep -qi '^set-cookie:'
+          # The /kit run above left its reports in .lighthouseci: the site is asserted on its own.
+          rm -rf .lighthouseci
+          npx --yes @lhci/cli@0.16.1 collect --config=lighthouserc.site.json
+          npx --yes @lhci/cli@0.16.1 assert --config=lighthouserc.site.json

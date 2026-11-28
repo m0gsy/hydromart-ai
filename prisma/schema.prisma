@@ -1001,6 +1001,7 @@ model Claim {
   replaces          Claim?             @relation("Replacement", fields: [replacesId], references: [id])
   replacedBy        Claim[]            @relation("Replacement")
   legalItems        LegalReviewItem[]
+  siteVersions      SiteVersionClaim[]
 
   @@index([status, category])
   @@map("claims")
@@ -1520,4 +1521,79 @@ model WaSlaMark {
 
   @@id([conversationId, level])
   @@map("wa_sla_marks")
+}
+
+// AI-15 PR-S1: the public site hydromart.id. Brand data, no row level security. The words of a page live in
+// typed blocks; a number reaches a page only through a claim the registry approved (the database holds it).
+enum SiteVersionStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  LIVE
+  RETIRED
+}
+
+/// Six fixed pages (no creation by staff in v1): beranda, tentang, peluang, faq, konsultasi, kelola.
+model SitePage {
+  id    String @id @default(uuid()) @db.Uuid
+  slug  String @unique
+
+  versions SitePageVersion[]
+
+  @@map("site_pages")
+}
+
+/// DRAFT/REJECTED -> PENDING -> APPROVED/REJECTED -> LIVE -> RETIRED (triggers); at most one LIVE per page (a partial unique index).
+model SitePageVersion {
+  id              String            @id @default(uuid()) @db.Uuid
+  pageId          String            @map("page_id") @db.Uuid
+  number          Int
+  title           String
+  status          SiteVersionStatus @default(DRAFT)
+  metaTitle       String            @map("meta_title")
+  metaDescription String            @map("meta_description")
+  blocks          Json
+  createdBy       String            @map("created_by") @db.Uuid
+  lastEditedBy    String?           @map("last_edited_by") @db.Uuid
+  submittedBy     String?           @map("submitted_by") @db.Uuid
+  submittedAt     DateTime?         @map("submitted_at") @db.Timestamptz(3)
+  decidedBy       String?           @map("decided_by") @db.Uuid
+  decidedAt       DateTime?         @map("decided_at") @db.Timestamptz(3)
+  rejectNote      String?           @map("reject_note")
+  liveFrom        DateTime?         @map("live_from") @db.Timestamptz(3)
+  retiredBy       String?           @map("retired_by") @db.Uuid
+  retiredAt       DateTime?         @map("retired_at") @db.Timestamptz(3)
+  retiredNote     String?           @map("retired_note")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  page   SitePage           @relation(fields: [pageId], references: [id])
+  claims SiteVersionClaim[]
+
+  @@unique([pageId, number])
+  @@map("site_page_versions")
+}
+
+model SiteVersionClaim {
+  versionId String @map("version_id") @db.Uuid
+  claimId   String @map("claim_id") @db.Uuid
+
+  version SitePageVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  claim   Claim           @relation(fields: [claimId], references: [id])
+
+  @@id([versionId, claimId])
+  @@map("site_version_claims")
+}
+
+/// First-party aggregates: no IP, no user agent, no cookie, no visitor id. kind: VIEW, WA_CLICK, FORM_SENT.
+model SiteDailyHit {
+  day          String @db.Char(10)
+  path         String
+  kind         String
+  referrerHost String @default("") @map("referrer_host")
+  device       String @default("")
+  hits         Int
+
+  @@id([day, path, kind, referrerHost, device])
+  @@map("site_daily_hits")
 }

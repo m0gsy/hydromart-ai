@@ -13,7 +13,9 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: '/:path*',
+        // Not the public site (/situs): its handlers set their own full header set, and a rule here would replace
+        // their same-name headers (the site CSP) with this one. Anchored: /situsx and /situs-foo keep the rule.
+        source: '/:path((?!situs(?:/|$)).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },

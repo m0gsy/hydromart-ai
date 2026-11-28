@@ -81,4 +81,22 @@ describe('repo rules', () => {
     expect(rules('src/app/a.css', 'color: rgb(0 0 0);')).toEqual(['colour-fn']);
     expect(rules('src/app/a.css', 'color: oklch(60% 0.1 250);')).toEqual(['colour-fn']);
   });
+
+  it('holds the public site to plain HTML: no script file, outside address, cookie, tracker, markup injection, style attribute or promise', () => {
+    const site = 'src/site/render.ts';
+    expect(rules(site, '<script src="/a.js"></script>')).toEqual(['site-script']);
+    expect(rules(site, '<a href="https://contoh.test">x</a>')).toEqual(['site-origin']);
+    expect(rules(site, 'document.cookie = 1')).toEqual(['site-storage']);
+    expect(rules(site, 'window.localStorage')).toEqual(['site-storage']);
+    expect(rules(site, 'googletagmanager')).toEqual(['site-tracker']);
+    expect(rules(site, 'el.innerHTML = x')).toEqual(['site-markup']);
+    expect(rules(site, '<p style="color:red">')).toEqual(['site-style-attr']);
+    expect(rules('src/app/situs/route.ts', ['Hasil', 'pasti', 'untung'].join(' '))).toEqual(['site-promise']);
+    expect(rules(site, 'Konsultasi calon mitra, href="${hrefTo(mode, path)}"')).toEqual([]);
+  });
+
+  it('leaves the site rules off other files and off the site tests', () => {
+    expect(rules('src/lib/content/rules.ts', ['pasti', 'untung'].join(' '))).toEqual([]);
+    expect(rules('src/site/render.test.ts', '<a href="https://contoh.test">x</a>')).toEqual([]);
+  });
 });
