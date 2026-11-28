@@ -1504,6 +1504,7 @@ model WaSlaMark {
 
   @@id([conversationId, level])
   @@map("wa_sla_marks")
+}
 
 // AI-15 PR-S1: the public site hydromart.id. Brand data, no row level security. The words of a page live in
 // typed blocks; a number reaches a page only through a claim the registry approved (the database holds it).
