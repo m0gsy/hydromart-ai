@@ -44,3 +44,6 @@ export function docsConfig(env: Env = process.env): DocsConfig {
 
 /** The one question the staff pages and actions ask. */
 export const quotesEnabled = (env: Env = process.env): boolean => docsConfig(env).quotes;
+
+/** AI-25a: the account register (and later the invoices) follow INVOICES_ENABLED. */
+export const invoicesEnabled = (env: Env = process.env): boolean => docsConfig(env).invoices;

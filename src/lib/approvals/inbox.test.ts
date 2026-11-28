@@ -12,7 +12,7 @@ const OLD = new Date('2026-11-20T00:00:00Z');
 type ClaimRow = { id: string; text: string; submittedAt: Date };
 type PostRow = { id: string; channel: string; scheduledOn: string; title: string; body: string; topic: string; submittedAt: Date; createdAt: Date; claims: { claim: { id: string; text: string; status: string; validFrom: string; validTo: string | null } }[] };
 
-function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; accounts?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -33,6 +33,7 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
     contentItem: { findMany: vi.fn(async () => over.posts ?? []) },
     sitePageVersion: { findMany: vi.fn(async () => over.versions ?? []) },
     quoteTemplate: { findMany: vi.fn(async () => over.templates ?? []) },
+    $queryRaw: vi.fn(async () => over.accounts ?? []),
     approvalEscalation: { findMany: vi.fn(async () => over.escalations ?? []), createMany },
     depotHoldState: { findUnique: vi.fn(async () => (over.hold ? { status: over.hold } : null)) },
   };
@@ -218,6 +219,18 @@ describe('a pending quote template (AI-24)', () => {
     const t = (await loadInbox(f.db, me('DIREKTUR', true), new Date('2026-12-03T04:00:00Z'))).find((i) => i.kind === 'TEMPLAT')!;
     expect(t.checks[0]).toMatchObject({ result: 'fail', automatic: true });
     expect(t.overdue).toBe(true);
+  });
+});
+
+describe('a pending official account (AI-25a)', () => {
+  const account = { id: ID(7), bank_name: 'Bank Contoh', submitted_at: new Date('2026-12-01T03:00:00Z'), created_at: new Date('2026-12-01T00:00:00Z') };
+
+  it('lists for a manager only, with the manual comparison check, due 2 days after submission', async () => {
+    const t = (await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'))).find((i) => i.kind === 'REKENING')!;
+    expect(t).toMatchObject({ href: `/dokumen/rekening/${ID(7)}`, title: 'Rekening resmi Bank Contoh', overdue: false });
+    expect(t.dueAt.toISOString()).toBe('2026-12-03T03:00:00.000Z');
+    expect(t.checks.map((c) => c.result)).toEqual(['manual']);
+    expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('FINANCE', false), NOW)).some((i) => i.kind === 'REKENING')).toBe(false);
   });
 });
 

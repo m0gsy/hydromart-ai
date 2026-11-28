@@ -5,8 +5,8 @@ import type { TeamAccess } from '@/lib/agents/rules';
 import type { HoldVerdict } from '@/lib/depot/hold';
 import { addDays } from '@/lib/read/format';
 
-export type ApprovalKind = 'PLAYBOOK' | 'TARGET' | 'FLAG' | 'CLAIM' | 'CONTENT' | 'SITUS' | 'TEMPLAT';
-export const KINDS: readonly ApprovalKind[] = ['PLAYBOOK', 'TARGET', 'FLAG', 'CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT'];
+export type ApprovalKind = 'PLAYBOOK' | 'TARGET' | 'FLAG' | 'CLAIM' | 'CONTENT' | 'SITUS' | 'TEMPLAT' | 'REKENING';
+export const KINDS: readonly ApprovalKind[] = ['PLAYBOOK', 'TARGET', 'FLAG', 'CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT', 'REKENING'];
 
 const DAY_MS = 86_400_000;
 
@@ -24,12 +24,14 @@ export const DUE = {
   situsDays: 2,
   /** A submitted quote or proposal template is due this many days after submission (AI-24). */
   templatDays: 2,
+  /** A submitted official bank account is due this many days after submission (AI-25a). */
+  rekeningDays: 2,
   /** A weekly target is due on Monday of its week at this hour, WIB. */
   targetHourWib: 12,
 } as const;
 
 /** The role an overdue item is escalated to. */
-export const ESCALATE_TO: Record<ApprovalKind, string> = { PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR' };
+export const ESCALATE_TO: Record<ApprovalKind, string> = { PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR', REKENING: 'DIREKTUR' };
 
 /**
  * `at` is the proposal/raise time; for a target it is its weekStart (a WIB Monday, YYYY-MM-DD). A post
@@ -37,7 +39,7 @@ export const ESCALATE_TO: Record<ApprovalKind, string> = { PLAYBOOK: 'SUPER_ADMI
  */
 export function dueAt(kind: ApprovalKind, at: Date | string, scheduledOn?: string): Date {
   if (kind === 'TARGET') return new Date(`${at as string}T${String(DUE.targetHourWib).padStart(2, '0')}:00:00+07:00`);
-  const days = { PLAYBOOK: DUE.playbookDays, FLAG: DUE.flagDays, CLAIM: DUE.claimDays, CONTENT: DUE.contentDays, SITUS: DUE.situsDays, TEMPLAT: DUE.templatDays }[kind];
+  const days = { PLAYBOOK: DUE.playbookDays, FLAG: DUE.flagDays, CLAIM: DUE.claimDays, CONTENT: DUE.contentDays, SITUS: DUE.situsDays, TEMPLAT: DUE.templatDays, REKENING: DUE.rekeningDays }[kind];
   const due = new Date(new Date(at).getTime() + days * DAY_MS);
   if (kind !== 'CONTENT' || scheduledOn === undefined) return due;
   const dayBefore = new Date(`${addDays(scheduledOn, -1)}T${String(DUE.targetHourWib).padStart(2, '0')}:00:00+07:00`);
@@ -63,6 +65,7 @@ const MANUAL: Record<ApprovalKind, string> = {
   CONTENT: 'Naskah sudah dibaca dan sesuai aturan',
   SITUS: 'Halaman sudah dibaca di pratinjau dan sesuai aturan',
   TEMPLAT: 'Templat sudah dibaca dan sesuai aturan',
+  REKENING: 'Nomor dan nama pemilik sudah dicocokkan dengan surat bank atau buku rekening',
 };
 
 /**

@@ -32,8 +32,13 @@ export type DocError =
   | 'WA_NO_OPTIN'
   | 'WA_STOP'
   | 'WA_WAIT'
-  | 'WA_REFUSED';
-export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS' | 'WA_SENT';
+  | 'WA_REFUSED'
+  | 'NO_ENTITY'
+  | 'NO_ACCOUNT'
+  | 'BAD_ACCOUNT'
+  | 'HOLDER_MISMATCH'
+  | 'OPEN_ACCOUNT';
+export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS' | 'WA_SENT' | 'ACCOUNT_SAVED' | 'ACCOUNT_SUBMITTED' | 'ACCOUNT_APPROVED' | 'ACCOUNT_REJECTED' | 'ACCOUNT_RETIRED';
 
 export const DOC_ERROR: Record<DocError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -69,6 +74,11 @@ export const DOC_ERROR: Record<DocError, string> = {
   WA_STOP: 'Calon mitra sudah berhenti (STOP), ditarik persetujuannya, atau tahapnya sudah ditutup. Tidak ada pesan yang dikirim.',
   WA_WAIT: 'Belum boleh dikirim sekarang (jam kirim 08.00 sampai 20.00 WIB, Senin sampai Sabtu, atau batas pesan per kontak).',
   WA_REFUSED: 'Pesan ditolak: kuota nomor 3 habis, templat belum disetujui Meta, atau pengiriman dijeda.',
+  NO_ENTITY: 'Badan hukum tidak ditemukan di akses Anda.',
+  NO_ACCOUNT: 'Rekening tidak ditemukan.',
+  BAD_ACCOUNT: 'Isi tidak valid: nama bank 2 sampai 60 karakter, nomor rekening 5 sampai 30 angka, bukti 3 sampai 200 karakter, tanggal berlaku YYYY-MM-DD, sidik jari bukti (bila diisi) 64 karakter heksadesimal.',
+  HOLDER_MISMATCH: 'Nama pemilik rekening harus sama dengan nama badan hukum (PT). Rekening pribadi tidak boleh didaftarkan.',
+  OPEN_ACCOUNT: 'Badan hukum ini masih punya versi rekening yang belum selesai. Selesaikan atau buang dulu.',
 };
 
 export const DOC_DONE: Record<DocDone, string> = {
@@ -83,8 +93,15 @@ export const DOC_DONE: Record<DocDone, string> = {
   WA_SENT: 'Tautan penawaran diantrekan ke WhatsApp nomor 3 dan dikirim begitu jam kirim dan batas pesan mengizinkan.',
   WITHDRAWN: 'Penawaran ditarik.',
   SETTINGS: 'Setelan dokumen disimpan.',
+  ACCOUNT_SAVED: 'Draf rekening disimpan.',
+  ACCOUNT_SUBMITTED: 'Rekening diajukan. Orang lain yang menyetujuinya.',
+  ACCOUNT_APPROVED: 'Rekening disetujui dan jadi rekening resmi. Versi sebelumnya dipensiunkan. Bandingkan dengan surat bank.',
+  ACCOUNT_REJECTED: 'Rekening dikembalikan ke draf.',
+  ACCOUNT_RETIRED: 'Rekening dipensiunkan.',
 };
 
 export const KIND_TEXT: Record<string, string> = { QUOTE: 'Penawaran', PROPOSAL: 'Proposal kemitraan', UPSELL: 'Tawaran tambahan' };
 export const TEMPLATE_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', RETIRED: 'Dipensiunkan' };
 export const QUOTE_STATUS: Record<string, string> = { DRAFT: 'Draf', SENT: 'Terkirim', ACCEPTED: 'Diterima', EXPIRED: 'Kedaluwarsa', WITHDRAWN: 'Ditarik' };
+
+export const ACCOUNT_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Resmi', RETIRED: 'Dipensiunkan' };

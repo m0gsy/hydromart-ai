@@ -141,6 +141,23 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
       });
     }
   }
+  if (kinds.includes('REKENING')) {
+    // AI-25a: official bank accounts waiting for a second person. The rows are per legal entity; the owner-run function
+    // reads them for every entity and hands back the bank and the dates only (the number is read on the decision page).
+    const rows = await db.$queryRaw<{ id: string; bank_name: string; submitted_at: Date | null; created_at: Date }[]>`SELECT * FROM official_accounts_pending()`;
+    for (const r of rows) {
+      const at = r.submitted_at ?? r.created_at;
+      out.push({
+        kind: 'REKENING',
+        id: r.id,
+        title: `Rekening resmi ${r.bank_name}`,
+        createdAt: at,
+        dueAt: dueAt('REKENING', at),
+        href: `/dokumen/rekening/${r.id}`,
+        depotId: null,
+      });
+    }
+  }
   const when = (i: OpenItem) => (Number.isNaN(i.dueAt.getTime()) ? Infinity : i.dueAt.getTime());
   return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
