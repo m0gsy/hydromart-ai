@@ -1,7 +1,7 @@
 -- AI-15 (PR-S1): what the public site may read. The site service connects (PR-S5) as a role `ai_site` that can
 -- SELECT these two views and write only the hit counts: no claim drafts, no person ids, no staff table.
 -- Views run with their owner's rights, so the role needs nothing on the tables behind them.
--- Rollback: DROP VIEW site_live_pages, site_live_claims.
+-- Rollback (first of the site rollbacks, before the tables' own): DROP VIEW site_live_pages, site_live_claims;
 
 -- The LIVE version of each page, and nothing else (the preview of a draft reads the tables in the staff container).
 CREATE VIEW "site_live_pages" AS

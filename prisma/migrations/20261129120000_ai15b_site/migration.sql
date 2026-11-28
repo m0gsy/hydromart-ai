@@ -1,8 +1,10 @@
 -- AI-15 (PR-S1): the public site hydromart.id. Brand data, network-wide: no calon mitra or customer data, so no
 -- row level security (like claims). Six fixed pages, each with versions whose words are typed blocks; a number
 -- reaches a page only through a claim the registry approved, and the database holds that (site_cites_valid).
--- Rollback (nothing else refers to it): DROP TABLE site_daily_hits, site_version_claims, site_page_versions, site_pages;
--- DROP TYPE "SiteVersionStatus"; DROP FUNCTION site_version_transition, site_cites_valid, site_version_claims_editable.
+-- Rollback (newest migration first: the views migration's rollback runs before this one; nothing else refers to it):
+-- DROP TABLE site_daily_hits, site_version_claims, site_page_versions, site_pages;
+-- DROP FUNCTION site_version_transition(), site_cites_valid(), site_version_claims_editable(), site_version_deletable();
+-- DROP TYPE "SiteVersionStatus";
 
 -- CreateEnum
 CREATE TYPE "SiteVersionStatus" AS ENUM ('DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'LIVE', 'RETIRED');
