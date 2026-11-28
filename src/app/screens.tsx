@@ -28,6 +28,8 @@ export const NAV: NavItem[] = [
   { label: 'Pesaing', href: '/pesaing' },
   // AI-11: the CS inbox, only while WhatsApp number 2 is switched on (the same test as waConfig's: WA2_ENABLED true or 1).
   ...(['true', '1'].includes((process.env.WA2_ENABLED ?? '').trim().toLowerCase()) ? [{ label: 'CS', href: '/cs' }] : []),
+  // AI-17: the ad campaign registry, only while ATTRIBUTION_ENABLED is set.
+  ...(['true', '1'].includes((process.env.ATTRIBUTION_ENABLED ?? '').trim().toLowerCase()) ? [{ label: 'Iklan', href: '/iklan' }] : []),
 ];
 
 /** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */
