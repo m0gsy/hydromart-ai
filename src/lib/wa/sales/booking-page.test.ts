@@ -88,15 +88,18 @@ describe('the public booking page', () => {
     it('refuses another origin, another content type and a big body before touching the database', async () => {
       const { db, tx } = fakeDb();
       expect((await post(form({ aksi: 'pesan', slot: SLOT }, { origin: 'https://evil.example' }), db)).status).toBe(403);
-      expect((await post(ask(`/jadwal/${token}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }), db)).status).toBe(415);
-      expect((await post(form({ aksi: 'pesan', slot: 'x'.repeat(5000) }), db)).status).toBe(413);
+      // No Origin: refused unless the browser says same-origin.
+      expect((await post(form({ aksi: 'pesan', slot: SLOT }), db)).status).toBe(403);
+      expect((await post(form({ aksi: 'pesan', slot: SLOT }, { 'sec-fetch-site': 'cross-site' }), db)).status).toBe(403);
+      expect((await post(ask(`/jadwal/${token}`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' }), db)).status).toBe(415);
+      expect((await post(form({ aksi: 'pesan', slot: 'x'.repeat(5000) }, { 'sec-fetch-site': 'same-origin' }), db)).status).toBe(413);
       expect(tx.salesBooking.findFirst).not.toHaveBeenCalled();
     });
 
     it('an unknown action or a malformed slot books nothing and says it failed', async () => {
       const { db } = fakeDb();
       for (const fields of [{ aksi: 'hapus' }, { aksi: 'pesan', slot: 'not-a-uuid' }, {}] as Record<string, string>[]) {
-        const body = await (await post(form(fields, { origin: 'https://ai.example' }), db)).text();
+        const body = await (await post(form(fields, { 'sec-fetch-site': 'same-origin' }), db)).text();
         expect(body).toContain(MESSAGES.failed);
       }
     });

@@ -123,6 +123,20 @@ describeDb('SA-6: booking a talk with Sales on real Postgres', () => {
     await expect(db.superuser.salesBooking.create({ data: { legalEntityId: A, slotId: lost.id, prospectId: l.prospectId, channel: 'LINK' } })).rejects.toThrow();
   });
 
+  it('refuses another Sales person slot, a too-near and a too-far slot: nothing changes', async () => {
+    const l = await lead('6281200000701', null);
+    const PIC = randomUUID();
+    await db.superuser.prospect.update({ where: { id: l.prospectId }, data: { picAccountId: PIC } });
+    const other = await slot(TALK, SALES); // not the PIC's
+    const near = await slot(new Date(WED.getTime() + 30 * 60_000), PIC);
+    const far = await slot(new Date(WED.getTime() + 61 * 24 * HOUR), PIC);
+    for (const id of [other, near, far]) expect(await bookSlot(actor(), l.prospectId, id, 'LINK')).toEqual({ ok: false, error: 'TAKEN' });
+    expect(await db.superuser.salesSlot.count({ where: { state: 'OPEN' } })).toBe(3);
+    expect(await db.superuser.salesBooking.count()).toBe(0);
+    const own = await slot(new Date(TALK.getTime() + 30 * 60_000), PIC);
+    expect((await bookSlot(actor(), l.prospectId, own, 'LINK')).ok).toBe(true);
+  });
+
   it('cancelling frees the slot, closes the follow-up, keeps the cancelled row, and the slot can be booked again', async () => {
     const [x, y] = [await lead('6281200000631', null), await lead('6281200000632', null)];
     const s = await slot(TALK);
@@ -179,6 +193,14 @@ describeDb('SA-6: booking a talk with Sales on real Postgres', () => {
     expect(await out()).toHaveLength(2);
     const row = await db.superuser.salesBooking.findUniqueOrThrow({ where: { id: b } });
     expect([row.remindDayAt, row.remindHourAt]).toEqual([wib('2026-12-02 18:00'), wib('2026-12-03 08:00')]);
+  });
+
+  it('reminders: the day-before of a Monday 08:00 talk goes Saturday 18:00', async () => {
+    await templates();
+    const l = await lead('6281200000711');
+    await booked(l.prospectId, await slot(wib('2026-12-07 08:00')));
+    expect(await runReminders(deps(wib('2026-12-05 17:59')), BOOKING_ENV)).toEqual({ sent: 0, skipped: 0 });
+    expect(await runReminders(deps(wib('2026-12-05 18:00')), BOOKING_ENV)).toEqual({ sent: 1, skipped: 0 });
   });
 
   it('reminders: a STOP, a cancelled booking, a form lead with no chat, booking off: nothing is sent, nothing loops', async () => {

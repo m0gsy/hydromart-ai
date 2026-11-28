@@ -200,12 +200,14 @@ export async function bookSlot(a: Actor, prospectId: string, slotId: string, cha
   let won: { bookingId: string; startsAt: Date; accountId: string };
   try {
     const r = await withLegalEntities(a.db, [a.entity], async (tx): Promise<BookResult | { bookingId: string; startsAt: Date; accountId: string }> => {
-      const p = await tx.prospect.findUnique({ where: { id: prospectId }, select: { id: true, legalEntityId: true, stage: true } });
+      const p = await tx.prospect.findUnique({ where: { id: prospectId }, select: { id: true, legalEntityId: true, stage: true, picAccountId: true } });
       if (!p) return { ok: false, error: 'NOT_FOUND' };
       if (CLOSED_STAGES.includes(p.stage)) return { ok: false, error: 'CLOSED' };
       if (await liveBooking(tx, p.id)) return { ok: false, error: 'HAS_BOOKING' };
+      // A prospect with a real PIC books that person's slots only (the shared queue: any Sales person's), inside the same window the offer uses.
+      const own = isQueue(p.picAccountId) ? null : p.picAccountId;
       const rows = await tx.$queryRaw<{ account_id: string; starts_at: Date }[]>`
-        UPDATE "sales_slots" SET "state" = 'BOOKED' WHERE "id" = ${slotId}::uuid AND "state" = 'OPEN' AND "starts_at" > ${a.now} RETURNING "account_id", "starts_at"`;
+        UPDATE "sales_slots" SET "state" = 'BOOKED' WHERE "id" = ${slotId}::uuid AND "state" = 'OPEN' AND "starts_at" >= ${new Date(a.now.getTime() + MIN_AHEAD_MS)} AND "starts_at" <= ${new Date(a.now.getTime() + MAX_AHEAD_DAYS * DAY)} AND (${own}::uuid IS NULL OR "account_id" = ${own}::uuid) RETURNING "account_id", "starts_at"`;
       const slot = rows[0];
       if (!slot) return { ok: false, error: 'TAKEN' };
       const booking = await tx.salesBooking.create({ data: { legalEntityId: a.entity, slotId, prospectId: p.id, channel }, select: { id: true } });
@@ -334,7 +336,7 @@ export async function runReminders(deps: WaDeps, env: Env = process.env): Promis
   const toDeliver: string[] = [];
   await withLegalEntities(deps.db, [entity], async (tx) => {
     const rows = await tx.salesBooking.findMany({
-      where: { state: 'CONFIRMED', slot: { is: { startsAt: { gt: now, lt: new Date(now.getTime() + 36 * HOUR) } } }, OR: [{ remindDayAt: null }, { remindHourAt: null }] },
+      where: { state: 'CONFIRMED', slot: { is: { startsAt: { gt: now, lt: new Date(now.getTime() + 72 * HOUR) } } }, OR: [{ remindDayAt: null }, { remindHourAt: null }] },
       orderBy: { createdAt: 'asc' },
       take: 50,
       select: { id: true, prospectId: true, createdAt: true, remindDayAt: true, remindHourAt: true, slot: { select: { startsAt: true } } },

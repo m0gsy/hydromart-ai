@@ -99,7 +99,8 @@ export async function bookingPage(req: Request, token: string, deps: PageDeps): 
 
   // The form is posted from this very page: a request that names another origin is not.
   const origin = req.headers.get('origin');
-  if (origin && origin !== ownOrigin(env)) return html(403, `${TITLE}<p class="note">Permintaan ditolak.</p>`);
+  // No Origin header: only a browser that says it is the same site (Sec-Fetch-Site) is let through.
+  if (origin ? origin !== ownOrigin(env) : req.headers.get('sec-fetch-site') !== 'same-origin') return html(403, `${TITLE}<p class="note">Permintaan ditolak.</p>`);
   if (!(req.headers.get('content-type') ?? '').startsWith('application/x-www-form-urlencoded')) return html(415, `${TITLE}<p class="note">Permintaan ditolak.</p>`);
   const raw = await readBody(req, MAX_BODY);
   if (raw === null) return html(413, `${TITLE}<p class="note">Permintaan terlalu besar.</p>`);
