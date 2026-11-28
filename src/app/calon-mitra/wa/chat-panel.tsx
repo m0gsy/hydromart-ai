@@ -21,7 +21,7 @@ export async function waChatPanel({ access, prospectId, me }: { access: CrmAcces
   if (!cfg.ready || access.kind !== 'full' || !access.legalEntities.some((e) => e.id === cfg.legalEntityId)) return null;
   const deps = { db: prisma, cfg };
   const chatId = await chatOfProspect(deps, prospectId);
-  const thread = chatId ? await openThread(deps, { id: me, name: 'Sales', reply: true, manage: access.settings }, chatId) : null;
+  const thread = chatId ? await openThread(deps, { id: me, name: 'Sales', reply: true, manage: false }, chatId) : null;
   if (!chatId || !thread) return null;
   const left = windowLeft(thread.windowUntil, new Date());
   return (

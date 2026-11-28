@@ -176,10 +176,12 @@ export async function chatFacts(d: WaDeps, id: string): Promise<ChatFacts | null
 
 // ---- the actions only Sales has ---------------------------------------------------------------------
 
-/** Ambil: the chat and, in the same action, its prospect leaves the shared queue (the chat is claimed first, so of two people one wins both). */
+/** Ambil: the chat and, in the same action, its prospect leave the shared queue. The chat is claimed first (of two people one wins both); if the prospect cannot follow, the chat goes back, so its holder always equals the PIC. */
 export async function takeChat(d: WaDeps, ctx: Ctx, who: Who, id: string): Promise<Res> {
   const taken = await claim(d, who, id, 'CLAIM');
   if (!taken.ok || !ready(d)) return taken;
+  const undo = (error: ErrorCode) =>
+    scope(d, (tx) => tx.waConversation.updateMany({ where: { id, state: 'WITH_CS', assignedTo: who.id }, data: { state: 'WAITING_CS', assignedTo: null, assignedName: null } })).then(() => fail(error));
   try {
     const prospectId = await scope(d, async (tx) => {
       const c = await tx.waConversation.findUnique({ where: { id }, select: { contact: { select: { phone: true } } } });
@@ -187,42 +189,54 @@ export async function takeChat(d: WaDeps, ctx: Ctx, who: Who, id: string): Promi
     });
     if (prospectId) {
       const t = await takeFromQueue(ctx, prospectId);
-      // ALREADY_TAKEN: the prospect already has a PIC (a repeat chat goes to its PIC): nothing to take.
-      if (!t.ok && t.error !== 'ALREADY_TAKEN') return fail('FAILED');
+      if (!t.ok && t.error !== 'ALREADY_TAKEN') return await undo('FAILED');
+      if (!t.ok) {
+        // The prospect already has a PIC: fine when it is this person, otherwise the chat must not stay with someone who is not the PIC.
+        const pic = await scope(d, (tx) => tx.prospect.findUnique({ where: { id: prospectId }, select: { picAccountId: true } }));
+        if (pic?.picAccountId !== who.id) return await undo('PIC_OTHER');
+      }
     }
   } catch (error) {
-    // ponytail: the chat stays claimed and the prospect in the queue; Ambil again retries the prospect.
     console.error('wa sales: taking the prospect failed', (error as Error)?.name);
-    return fail('FAILED');
+    return undo('FAILED');
   }
   return taken;
 }
 
-/** Alihkan ke PIC lain: the prospect's PIC changes through assignPic (history row included) and the chat follows it. Only the holder, or anyone while nobody holds it. */
+/**
+ * Alihkan ke PIC lain. The chat moves first with a conditional update (state and holder as they were read, so a chat that
+ * changed in between moves nothing), then the prospect's PIC through assignPic (history row included); if that fails the chat
+ * is put back. Passing a waiting chat gives it to the target (WITH_CS), so another person's Ambil is told TAKEN.
+ */
 export async function passChat(d: WaDeps, ctx: Ctx, who: Who, id: string, pic: string, picName: string): Promise<Res> {
   if (!ready(d)) return fail('NOT_READY');
   if (!who.reply) return fail('NOT_ALLOWED');
   if (!UUID.test(pic) || isQueue(pic)) return fail('BAD_INPUT');
-  const name = picName.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  const target = pic.toLowerCase();
+  const name = picName.replace(/[ -]/g, ' ').replace(/s+/g, ' ').trim().slice(0, 80) || null;
   const chat = await scope(d, async (tx) => {
-    const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true, contact: { select: { phone: true } } } });
+    const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true, assignedName: true, contact: { select: { phone: true } } } });
     return c ? { ...c, prospectId: await prospectOfChat(tx, id, c.contact.phone) } : null;
   });
   if (!chat) return fail('NOT_FOUND');
   if (!(OPEN_STATES as readonly string[]).includes(chat.state)) return fail('BAD_STATE');
   if (chat.assignedTo !== null && chat.assignedTo !== who.id && !who.manage) return fail('NOT_YOURS');
   if (!chat.prospectId) return fail('NO_PROSPECT');
-  const moved = await assignPic(ctx, chat.prospectId, pic.toLowerCase());
-  if (!moved.ok) return fail(moved.error === 'NOT_FOUND' ? 'NOT_FOUND' : 'FAILED');
-  return scope(d, async (tx) => {
-    const { count } = await tx.waConversation.updateMany({
-      where: { id, state: { in: [...OPEN_STATES] }, ...(who.manage ? {} : { OR: [{ assignedTo: null }, { assignedTo: who.id }] }) },
-      data: { assignedTo: pic.toLowerCase(), assignedName: name || null },
-    });
-    if (count === 0) return fail('BAD_STATE');
-    await audit(tx, d, who, 'ASSIGN', id, { mode: 'PASS', to: pic.toLowerCase() });
-    return { ok: true, done: 'PASSED' } as const;
-  });
+  const prospectId = chat.prospectId;
+  const moved = await scope(d, (tx) => tx.waConversation.updateMany({ where: { id, state: chat.state, assignedTo: chat.assignedTo }, data: { state: 'WITH_CS', assignedTo: target, assignedName: name } }));
+  if (moved.count === 0) return fail('BAD_STATE');
+  const putBack = (error: ErrorCode) =>
+    scope(d, (tx) => tx.waConversation.updateMany({ where: { id, state: 'WITH_CS', assignedTo: target }, data: { state: chat.state, assignedTo: chat.assignedTo, assignedName: chat.assignedName } })).then(() => fail(error));
+  let result: Awaited<ReturnType<typeof assignPic>>;
+  try {
+    result = await assignPic(ctx, prospectId, target);
+  } catch (error) {
+    console.error('wa sales: assignPic failed', (error as Error)?.name);
+    return putBack('FAILED');
+  }
+  if (!result.ok) return putBack(result.error === 'NOT_FOUND' ? 'NOT_FOUND' : 'FAILED');
+  await scope(d, (tx) => audit(tx, d, who, 'ASSIGN', id, { mode: 'PASS', to: target }));
+  return { ok: true, done: 'PASSED' };
 }
 
 /** Jeda otomatisasi: one flag on the chat's sales state. Sequences (SA-5) read it before every send. */
@@ -293,6 +307,9 @@ export async function sweepSalesChats(db: PrismaClient, cfg: WaConfigResult, now
       orderBy: { handoffAt: 'asc' },
       take: BATCH,
     });
+    // First to fire wins: the event id names the prospect and the level only, so the lead sweep (sweepLeads) and this one never notify twice
+    // for one level, and a chat reopened later raises no second ai.lead_overdue for the same prospect and level. A chat with no prospect is
+    // still marked (the marks drive the chips) but raises nothing: before a prospect exists it is in nobody's queue.
     for (const chat of waiting) {
       const waited = workingMinutesBetween(chat.handoffAt as Date, now);
       const marked = new Set(chat.slaMarks.map((m) => m.level));

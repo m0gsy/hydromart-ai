@@ -68,6 +68,8 @@ export const ERROR = {
   NO_PROSPECT: 'Percakapan ini belum terhubung ke calon mitra.',
   NO_OPTIN: 'Calon mitra ini belum setuju menerima pesan promosi lewat WhatsApp.',
   FAILED: 'Tindakan gagal, coba lagi.',
+  PIC_OTHER: 'Calon mitra ini sudah dipegang PIC lain; minta dialihkan.',
+  NO_CAP: 'Isi batas dulu.',
 } as const;
 export type ErrorCode = keyof typeof ERROR;
 

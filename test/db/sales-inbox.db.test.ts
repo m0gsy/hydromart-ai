@@ -89,6 +89,10 @@ describeDb('SA-3: the Sales inbox of number 3 on real Postgres', () => {
     const pic = (await db.superuser.prospect.findUniqueOrThrow({ where: { id: p } })).picAccountId;
     expect(row.state).toBe('WITH_CS');
     expect(pic).toBe(row.assignedTo);
+    // the loser changed nothing: the chat and the prospect belong to the winner alone
+    const loser = out.findIndex((o) => !o.ok) === 0 ? ME : OTHER;
+    expect(row.assignedTo).not.toBe(loser);
+    expect(await db.superuser.prospectHistory.count({ where: { prospectId: p, kind: 'PIC' } })).toBe(1);
   });
 
   it('passes the chat and its prospect to another PIC through assignPic, only from the holder', async () => {

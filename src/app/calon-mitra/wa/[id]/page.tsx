@@ -52,7 +52,7 @@ export default async function SalesThreadPage({ params, searchParams }: { params
     );
   }
   const deps = { db: prisma, cfg };
-  const who = { id: session.sub, name: 'Sales', reply: true, manage: access.settings };
+  const who = { id: session.sub, name: 'Sales', reply: true, manage: false };
   const thread = await openThread(deps, who, id);
   if (!thread) notFound();
   const [facts, people, templates] = await Promise.all([chatFacts(deps, id), picCandidates(session.token), approvedTemplates(deps)]);
@@ -124,12 +124,12 @@ export default async function SalesThreadPage({ params, searchParams }: { params
               <Submit>Ambil</Submit>
             </Act>
           ) : null}
-          {mine || (thread.state === 'WITH_CS' && access.settings) ? (
+          {mine ? (
             <Act action={releaseAction} hidden={{ id }} className="flex">
               <Submit tone="secondary">Lepas ke antrean</Submit>
             </Act>
           ) : null}
-          {open && facts?.prospectId && (thread.assignedTo === null || thread.assignedTo === session.sub || access.settings) ? (
+          {open && facts?.prospectId && (thread.assignedTo === null || thread.assignedTo === session.sub) ? (
             <Act action={passAction} hidden={{ id }} className="flex items-end gap-2">
               <Pick label="Alihkan ke PIC lain" name="pic" options={picOptions(people, session.sub)} defaultValue={session.sub} />
               <Submit tone="secondary">Alihkan</Submit>
@@ -140,7 +140,7 @@ export default async function SalesThreadPage({ params, searchParams }: { params
               <Submit tone="secondary">{facts?.automationPaused ? 'Lanjutkan otomatisasi' : 'Jeda otomatisasi'}</Submit>
             </Act>
           ) : null}
-          {open && (access.settings || thread.assignedTo === null || mine) ? (
+          {open && (thread.assignedTo === null || thread.assignedTo === session.sub) ? (
             <Act action={closeAction} hidden={{ id }} className="flex items-end gap-2">
               <Pick label="Alasan" name="alasan" options={CLOSE_LABEL} defaultValue={CLOSE_REASONS[0]} />
               <Submit tone="secondary">Tutup</Submit>

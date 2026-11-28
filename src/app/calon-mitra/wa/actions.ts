@@ -42,7 +42,8 @@ async function act(path: string, run: Run, id = '', param: 'e' | 'wae' = 'e', se
   if (!cfg.ready) redirect(`${path}?${param}=NOT_READY`);
   if (!access.legalEntities.some((e) => e.id === cfg.legalEntityId)) redirect(`${path}?${param}=NOT_ALLOWED`);
   const ctx: Ctx = { db: prisma, legalEntityIds: [cfg.legalEntityId], actor: session.sub };
-  const who: Who = { id: session.sub, name: `Sales ${shortId(session.sub)}`, reply: true, manage: access.settings };
+  // Chat actions use the capability the CRM uses to assign a PIC (full access); only the settings card needs `settings`.
+  const who: Who = { id: session.sub, name: `Sales ${shortId(session.sub)}`, reply: true, manage: settings };
   const result = await run({ deps: { db: prisma, cfg }, ctx, who, token: session.token }, id);
   redirect(`${path}?${result.ok ? `${ok}=${result.done}` : `${param}=${result.error}`}`);
 }

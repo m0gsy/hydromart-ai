@@ -91,6 +91,7 @@ export async function listConversations(d: WaDeps, who: Pick<Who, 'id'>, tab: Ta
       tx.waConversation.count({ where: { state: 'WAITING_CS' } }),
       tx.waConversation.findFirst({ where: { state: 'WAITING_CS', handoffAt: { not: null } }, orderBy: { handoffAt: 'asc' }, select: { handoffAt: true } }),
       tx.waConversation.count({ where: { firstResponseAt: { gte: today } } }),
+      // The banner's cost counter is the CS line's only (the Sales screens read their own).
       tx.waCostCounter.findMany({ where: { line: 'CS', monthKey: monthKey(now) }, select: { warnedAt: true, stoppedAt: true } }),
     ]);
     return {
@@ -386,7 +387,8 @@ export async function setPaused(d: WaDeps, who: Who, paused: boolean): Promise<R
   if (!ready(d)) return fail('NOT_READY');
   if (!paused && !who.manage) return fail('NOT_ALLOWED');
   return scope(d, async (tx) => {
-    await tx.waCap.updateMany({ where: { line: lineOf(d.cfg) }, data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
+    const { count } = await tx.waCap.updateMany({ where: { line: lineOf(d.cfg) }, data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
+    if (count === 0) return fail('NO_CAP'); // no cap row yet: nothing was paused, nothing to audit
     await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', null);
     return { ok: true, done: paused ? 'PAUSED' : 'RESUMED' } as const;
   });
