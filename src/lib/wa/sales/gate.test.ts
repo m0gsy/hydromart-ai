@@ -111,7 +111,7 @@ describe('the gate', () => {
     // the limit lifts at 21:30 (outside the hours): the next opening is 08:00 the day after
     expect(decide(base({ now: wib('2026-12-02 10:00'), sentAt: [wib('2026-12-01 21:30')] }))).toEqual({ go: false, wait: wib('2026-12-03 08:00'), why: 'QUIET_HOURS' });
     expect(decide(base({ now: wib('2026-12-02 19:00'), sentAt: [wib('2026-12-01 18:30')] }))).toEqual({ go: true });
-    expect(decide(base({ now: wib('2026-12-02 11:00'), sentAt: [wib('2026-12-01 21:30'), wib('2026-12-01 21:00'), wib('2026-12-01 20:30')] }))).toMatchObject({ go: false, why: 'WEEK' });
+    expect(decide(base({ now: wib('2026-12-02 11:00'), sentAt: [wib('2026-12-01 21:30'), wib('2026-12-01 21:00'), wib('2026-12-01 20:30')] }))).toMatchObject({ go: false, wait: wib('2026-12-09 08:00') });
   });
   it('checks stops before waits: a revoked person is stopped even in quiet hours or at a full cap', () => {
     expect(decide(base({ now: wib('2026-12-06 11:00'), usedThisMonth: 10, ledger: { MARKETING: false } }))).toEqual({ go: false, stop: 'STOP' });
