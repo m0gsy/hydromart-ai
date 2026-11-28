@@ -15,7 +15,8 @@ const nextConfig: NextConfig = {
       {
         // Not the public site (/situs): its handlers set their own full header set, and a rule here would replace
         // their same-name headers (the site CSP) with this one. Anchored: /situsx and /situs-foo keep the rule.
-        source: '/:path((?!situs(?:/|$)).*)',
+        // Nor the staff preview of a site page, which the CMS editor frames from its own origin (AI-15 S2).
+        source: '/:path((?!situs(?:/|$)|kelola-situs/[a-z]+/pratinjau$).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
