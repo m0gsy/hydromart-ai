@@ -274,7 +274,7 @@ describe('processBacklog', () => {
 });
 
 describe('receive', () => {
-  const message: { wamid: string; from: string; profileName: string | null; at: Date | null; text: string | null } = { wamid: 'wamid.N', from: '6281234567890', profileName: 'Budi', at: new Date('2026-12-01T02:59:00Z'), text: 'halo' };
+  const message: { wamid: string; from: string; profileName: string | null; at: Date | null; text: string | null; reply?: { id: string; title: string | null } } = { wamid: 'wamid.N', from: '6281234567890', profileName: 'Budi', at: new Date('2026-12-01T02:59:00Z'), text: 'halo' };
   const parsed = (m: Partial<Omit<typeof message, 'text'>> & { text?: string | null } = {}) => ({ messages: [{ ...message, ...m }], statuses: [], templates: [] });
   beforeEach(() => {
     tx.waInboundEvent.createMany.mockResolvedValue({ count: 1 });
@@ -298,6 +298,30 @@ describe('receive', () => {
   it('stores a kind it cannot read with no body', async () => {
     await receive(db, cfg, parsed({ text: null }), now);
     expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ kind: 'UNSUPPORTED', body: null });
+  });
+  describe('number 3 (SA-2)', () => {
+    const sales = waConfig(
+      { WA3_ENABLED: 'true', WA3_ACCESS_TOKEN: 'A'.repeat(40), WA3_APP_SECRET: 's'.repeat(40), WA3_VERIFY_TOKEN: 'v'.repeat(40), WA3_PHONE_NUMBER_ID: '888999000', WA3_WABA_ID: '300400500', WA3_GRAPH_VERSION: 'v21.0', WA3_LEGAL_ENTITY_ID: '33333333-4444-4555-8666-777777777778' },
+      'SALES',
+    );
+    if (!sales.ready) throw new Error('test config');
+    it('keeps a tapped button or row as its fixed id, kind INTERACTIVE', async () => {
+      await receive(db, sales, parsed({ text: null, reply: { id: 'opt:cap:R100_250M', title: 'Rp100 - 250 juta' } }), now);
+      expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ kind: 'INTERACTIVE', body: 'opt:cap:R100_250M', direction: 'IN', sender: 'CUSTOMER' });
+      expect(tx.waContact.upsert.mock.calls[0]![0].create.legalEntityId).toBe(sales.legalEntityId);
+    });
+    it('number 2 still stores the same tap as an unsupported kind with no body', async () => {
+      await receive(db, cfg, parsed({ text: null, reply: { id: 'opt:cap:R100_250M', title: 'x' } }), now);
+      expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ kind: 'UNSUPPORTED', body: null });
+    });
+    it('keeps typed text as text', async () => {
+      await receive(db, sales, parsed(), now);
+      expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ kind: 'TEXT', body: 'halo' });
+    });
+    it('sets a template approval on its own line only', async () => {
+      await receive(db, sales, { messages: [], statuses: [], templates: [{ key: 'tpl:9:APPROVED:5', name: 'sales_ringan', language: 'id', status: 'APPROVED', reason: null }] }, now);
+      expect(tx.waTemplate.updateMany).toHaveBeenCalledWith({ where: { line: 'SALES', name: 'sales_ringan', language: 'id' }, data: expect.objectContaining({ status: 'APPROVED' }) });
+    });
   });
   it('skips a repeat of a wamid it already has (the dedupe row), writing nothing', async () => {
     tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
@@ -364,7 +388,7 @@ describe('receive', () => {
 
   it('sets a template approval only on a row HQ made, and only once per update', async () => {
     await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);
-    expect(tx.waTemplate.updateMany).toHaveBeenCalledWith({ where: { name: 'cs_lanjutan', language: 'id' }, data: expect.objectContaining({ status: 'APPROVED' }) });
+    expect(tx.waTemplate.updateMany).toHaveBeenCalledWith({ where: { line: 'CS', name: 'cs_lanjutan', language: 'id' }, data: expect.objectContaining({ status: 'APPROVED' }) });
     tx.waTemplate.updateMany.mockClear();
     tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
     await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);

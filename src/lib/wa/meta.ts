@@ -1,4 +1,4 @@
-import type { WaConfig } from './config';
+import { lineOf, type WaConfig, type WaLine } from './config';
 import { templateOf, type WaTemplateName } from './templates';
 
 /**
@@ -37,7 +37,7 @@ export function interactiveError(i: InteractiveSpec): string | null {
 export const paramsError = (params: readonly string[], want: number): string | null =>
   params.length !== want || params.some((p) => p === '' || p.length > 200 || /[\n\t]/.test(p)) ? 'PARAMS' : null;
 
-function bodyOf(p: MetaPayload): Record<string, unknown> {
+function bodyOf(p: MetaPayload, line: WaLine): Record<string, unknown> {
   const common = { messaging_product: 'whatsapp', recipient_type: 'individual', to: p.to };
   if (p.type === 'text') return { ...common, type: 'text', text: { preview_url: false, body: p.text } };
   if (p.type === 'interactive') {
@@ -48,19 +48,18 @@ function bodyOf(p: MetaPayload): Record<string, unknown> {
         : { type: 'list', body: { text: i.text }, action: { button: i.button, sections: [{ rows: i.rows.map((r) => ({ id: r.id, title: r.title, ...(r.description ? { description: r.description } : {}) })) }] } };
     return { ...common, type: 'interactive', interactive };
   }
-  // Both lines' templates are known here; the line owning the name is checked where the row is queued.
-  const t = templateOf('CS', p.template) ?? templateOf('SALES', p.template);
+  const t = templateOf(line, p.template);
   if (!t) throw new Error('TEMPLATE_UNKNOWN');
   const components = p.params && p.params.length > 0 ? [{ type: 'body', parameters: p.params.map((text) => ({ type: 'text', text })) }] : undefined;
   return { ...common, type: 'template', template: { name: p.template, language: { code: t.language }, ...(components ? { components } : {}) } };
 }
 
-export async function sendToMeta(cfg: Pick<WaConfig, 'accessToken' | 'graphUrl' | 'graphVersion' | 'phoneNumberId'>, payload: MetaPayload, fetchImpl: typeof fetch = fetch): Promise<MetaOutcome> {
+export async function sendToMeta(cfg: Pick<WaConfig, 'accessToken' | 'graphUrl' | 'graphVersion' | 'phoneNumberId' | 'line'>, payload: MetaPayload, fetchImpl: typeof fetch = fetch): Promise<MetaOutcome> {
   try {
     const res = await fetchImpl(`${cfg.graphUrl}/${cfg.graphVersion}/${cfg.phoneNumberId}/messages`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${cfg.accessToken}` },
-      body: JSON.stringify(bodyOf(payload)),
+      body: JSON.stringify(bodyOf(payload, lineOf(cfg))),
       redirect: 'manual',
       cache: 'no-store',
       signal: AbortSignal.timeout(TIMEOUT_MS),

@@ -1,0 +1,54 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the copy the owner reads > is exactly this (a change here is a change to what calon mitra read) 1`] = `
+{
+  "CAPITAL_ROWS": {
+    "OVER_1B": "Di atas Rp1 miliar",
+    "R100_250M": "Rp100 - 250 juta",
+    "R250_500M": "Rp250 - 500 juta",
+    "R500M_1B": "Rp500 juta - 1 miliar",
+    "UNDER_100M": "Di bawah Rp100 juta",
+  },
+  "LOCATION_BUTTONS": {
+    "NONE": "Belum punya lokasi",
+    "OWNED": "Milik sendiri",
+    "RENTED": "Sewa",
+  },
+  "SALES_CONSENT_VERSION": "2026-11-28",
+  "SALES_COPY": {
+    "askCapital": "Berapa kisaran dana yang kamu siapkan? Ini hanya untuk membantu Sales memahami kebutuhanmu, bukan penawaran.",
+    "askCapitalButton": "Pilih dana",
+    "askCity": "Di kota atau kabupaten mana kamu berencana membuka depot?",
+    "askLocation": "Apakah kamu sudah punya lokasi usaha?",
+    "askMarketing": "Boleh kami kabari kamu lewat WhatsApp ini tentang kemitraan, termasuk saat obrolan ini sudah lama berhenti? Balas STOP kapan saja untuk berhenti.",
+    "askName": "Siapa nama lengkapmu?",
+    "askStart": "Kapan kamu berencana mulai?",
+    "askStartButton": "Pilih waktu",
+    "declined": "Baik, tidak ada data yang kami simpan. Kamu bisa menulis lagi kapan saja.",
+    "doneInHours": "Terima kasih, datamu sudah kami catat. Tim Sales Hydromart akan membalas sebentar lagi di sini.",
+    "doneOutside": "Terima kasih, datamu sudah kami catat. Tim Sales membalas di jam kerja, Senin sampai Sabtu pukul 08.00 sampai 17.00 WIB.",
+    "greeting": "Halo, ini WhatsApp resmi Hydromart untuk calon mitra waralaba. Supaya Sales bisa membantu, kami perlu menyimpan namamu, kotamu, dan jawabanmu di sini untuk menghubungimu soal kemitraan, sesuai Kebijakan Privasi Hydromart. Pilih Lanjut jika setuju. Kamu bisa menarik persetujuan kapan saja dengan membalas STOP.",
+    "greetingButtons": {
+      "go": "Lanjut",
+      "no": "Berhenti",
+    },
+    "marketingButtons": {
+      "no": "Tidak usah",
+      "yes": "Boleh",
+    },
+    "notUnderstood": "Maaf, aku belum paham. Pilih salah satu pilihan di atas, atau ketik MENU untuk mengulang.",
+    "resumed": "Oke, kami akan menghubungimu lagi soal kemitraan.",
+    "secondStrike": "Kami sambungkan ke tim Sales supaya kamu dibantu langsung.",
+    "stopped": "Kamu tidak akan menerima pesan lanjutan dari Hydromart lagi. Kalau berubah pikiran, ketik MULAI.",
+    "tooMany": "Terlalu banyak pesan. Tim Sales akan membalas.",
+    "unsupported": "Kami baru bisa membaca pesan teks. Tim Sales akan melihat pesanmu.",
+  },
+  "START_ROWS": {
+    "M1_3": "1 sampai 3 bulan",
+    "M3_6": "3 sampai 6 bulan",
+    "OVER_6M": "Lebih dari 6 bulan",
+    "UNDECIDED": "Belum menentukan",
+    "WITHIN_1M": "Dalam 1 bulan",
+  },
+}
+`;

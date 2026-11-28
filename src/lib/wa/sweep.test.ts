@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 
-const { pushDue, pullPeer, processBacklog, sendDue, sendAlarm } = vi.hoisted(() => ({ pushDue: vi.fn(), pullPeer: vi.fn(), processBacklog: vi.fn(), sendDue: vi.fn(), sendAlarm: vi.fn() }));
+const { pushDue, pullPeer, processBacklog, sendDue, sendAlarm, finishDue, purgeAbandoned } = vi.hoisted(() => ({ pushDue: vi.fn(), pullPeer: vi.fn(), processBacklog: vi.fn(), sendDue: vi.fn(), sendAlarm: vi.fn(), finishDue: vi.fn(), purgeAbandoned: vi.fn() }));
+vi.mock('./sales/inbound', () => ({ finishDue, purgeAbandoned }));
 vi.mock('./optout-sync', () => ({ pushDue, pullPeer }));
 vi.mock('./inbound', () => ({ processBacklog }));
 vi.mock('./send', () => ({ sendDue }));
@@ -64,3 +65,38 @@ describe('waSweeper', () => {
     expect(String(sendAlarm.mock.calls[0]![0])).not.toContain('6281234567890');
   });
 });
+
+describe('waSweeper for the SALES line (number 3)', () => {
+  const SALES = {
+    WA3_ENABLED: 'true',
+    WA3_ACCESS_TOKEN: 'A'.repeat(40),
+    WA3_APP_SECRET: 's'.repeat(40),
+    WA3_VERIFY_TOKEN: 'v'.repeat(40),
+    WA3_PHONE_NUMBER_ID: '888999000',
+    WA3_WABA_ID: '300400500',
+    WA3_GRAPH_VERSION: 'v21.0',
+    WA3_LEGAL_ENTITY_ID: '33333333-4444-4555-8666-777777777778',
+  };
+  it('touches nothing while WA3_ENABLED is blank, even with number 2 switched on', async () => {
+    await waSweeper(db, undefined, 'SALES')();
+    for (const job of [pushDue, pullPeer, processBacklog, sendDue, finishDue, purgeAbandoned, query]) expect(job).not.toHaveBeenCalled();
+  });
+  it('runs the backlog, the hand-over and the send queue for its own entity, and no STOP sync with number 1', async () => {
+    for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);
+    await waSweeper(db, undefined, 'SALES')();
+    expect(pushDue).not.toHaveBeenCalled();
+    expect(pullPeer).not.toHaveBeenCalled();
+    for (const job of [processBacklog, finishDue, sendDue]) expect(job).toHaveBeenCalledOnce();
+    expect(processBacklog.mock.calls[0]![0].cfg).toMatchObject({ line: 'SALES', legalEntityId: SALES.WA3_LEGAL_ENTITY_ID });
+    expect(String(query.mock.calls[0]![1])).toBe(SALES.WA3_LEGAL_ENTITY_ID); // the purge function, called for number 3's entity
+    expect(purgeAbandoned).toHaveBeenCalledOnce();
+  });
+  it('alarms as number 3, and a failing job of number 3 does not silence the same job of number 2', async () => {
+    for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);
+    sendDue.mockRejectedValue(Object.assign(new Error('x'), { name: 'PrismaError' }));
+    await waSweeper(db, undefined, 'SALES')();
+    await waSweeper(db)();
+    expect(sendAlarm.mock.calls.map((c) => String(c[0]).slice(0, 25))).toEqual(['WhatsApp nomor 3: the sen', 'WhatsApp nomor 2: the sen']);
+  });
+});
+

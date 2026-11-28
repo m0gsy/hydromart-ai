@@ -38,9 +38,10 @@ export async function ledgerOf(tx: Tx, phone: string): Promise<Partial<Record<Pu
 
 /**
  * Writes one answer per purpose for the phone, once per `ref` (a replayed wamid is a no-op).
- * UTILITY rows are born pushed: HD only takes the marketing list.
+ * UTILITY rows are born pushed: HD only takes the marketing list. On the SALES line every row is born
+ * pushed: number 3's ledger never leaves this database (SA-2).
  */
-async function write(tx: Tx, entity: string, phone: string, purposes: readonly Purpose[], granted: boolean, ref: string, now: Date): Promise<void> {
+async function write(tx: Tx, entity: string, phone: string, purposes: readonly Purpose[], granted: boolean, ref: string, now: Date, line: WaLine = 'CS'): Promise<void> {
   await tx.waOptout.createMany({
     data: purposes.map((purpose) => ({
       legalEntityId: entity,
@@ -50,7 +51,7 @@ async function write(tx: Tx, entity: string, phone: string, purposes: readonly P
       source: 'KEYWORD' as const,
       sourceRef: `${ref}:${purpose}`,
       recordedAt: now,
-      pushedAt: purpose === 'UTILITY' ? now : null,
+      pushedAt: purpose === 'UTILITY' || line === 'SALES' ? now : null,
     })),
     skipDuplicates: true,
   });
@@ -58,7 +59,7 @@ async function write(tx: Tx, entity: string, phone: string, purposes: readonly P
 
 /** STOP: both purposes revoked, every queued template to the phone cancelled and its cap given back, in one transaction. */
 export async function recordStop(tx: Tx, entity: string, phone: string, ref: string, now: Date, line: WaLine = 'CS'): Promise<void> {
-  await write(tx, entity, phone, PURPOSES, false, ref, now);
+  await write(tx, entity, phone, PURPOSES, false, ref, now, line);
   const queued = await tx.waMessage.findMany({ where: { direction: 'OUT', kind: 'TEMPLATE', status: 'QUEUED', conversation: { contact: { phone } } }, select: { id: true, monthKey: true, category: true } });
   for (const m of queued) {
     const done = await tx.waMessage.updateMany({ where: { id: m.id, status: 'QUEUED' }, data: { status: 'CANCELLED', errorCode: 'STOPPED' } });
@@ -67,9 +68,9 @@ export async function recordStop(tx: Tx, entity: string, phone: string, ref: str
 }
 
 /** MULAI: restores the purposes whose newest row is a revoke. Returns false (and writes nothing) when there is none. */
-export async function recordResume(tx: Tx, entity: string, phone: string, ref: string, now: Date, revoked: readonly Purpose[]): Promise<boolean> {
+export async function recordResume(tx: Tx, entity: string, phone: string, ref: string, now: Date, revoked: readonly Purpose[], line: WaLine = 'CS'): Promise<boolean> {
   if (revoked.length === 0) return false;
-  await write(tx, entity, phone, revoked, true, ref, now);
+  await write(tx, entity, phone, revoked, true, ref, now, line);
   return true;
 }
 

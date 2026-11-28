@@ -3,7 +3,7 @@ import type { N8nConfig } from '@/lib/events/config';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { monthKey, releaseCap, type Category } from './cap';
-import { lineOf, type WaConfig } from './config';
+import { lineOf, type WaConfig, type WaLine } from './config';
 import { COPY } from './copy';
 import { depotReply } from './depots';
 import { fetchDepots, type HdDeps } from './hd';
@@ -13,6 +13,7 @@ import { ledgerOf, pushDue, recordResume, recordStop } from './optout-sync';
 import { formatOrders } from './orders';
 import { lookupOrders } from './orders-client';
 import { normalizeWaPhone } from './phone';
+import { processSales } from './sales/inbound';
 import { deliver, queueOutbound, type WaDeps } from './send';
 import { messageTime, nextState, type InMessage, type InStatus, type InTemplate, type ParsedWebhook } from './webhook';
 import { windowUntil } from './window';
@@ -40,13 +41,15 @@ export async function receive(db: PrismaClient, cfg: WaConfig, parsed: ParsedWeb
     if (id) ids.push(id);
   }
   for (const s of parsed.statuses) await storeStatus(db, cfg, s, now);
-  for (const t of parsed.templates) await storeTemplate(db, t);
+  for (const t of parsed.templates) await storeTemplate(db, lineOf(cfg), t);
   return ids;
 }
 
 async function storeMessage(db: PrismaClient, cfg: WaConfig, m: InMessage, now: Date): Promise<string | null> {
   const phone = normalizeWaPhone(m.from);
   const at = messageTime(m.at, now);
+  // SA-2: number 3 keeps a tapped button or row as its fixed id (no personal data); number 2 stores it as it always did.
+  const tapped = lineOf(cfg) === 'SALES' ? (m.reply?.id ?? null) : null;
   return withLegalEntities(db, [cfg.legalEntityId], async (tx) => {
     const fresh = await tx.waInboundEvent.createMany({ data: [{ eventKey: m.wamid, kind: 'message' }], skipDuplicates: true });
     if (fresh.count === 0) return null;
@@ -69,8 +72,8 @@ async function storeMessage(db: PrismaClient, cfg: WaConfig, m: InMessage, now: 
         conversationId: conversation.id,
         direction: 'IN',
         sender: 'CUSTOMER',
-        kind: m.text === null ? 'UNSUPPORTED' : 'TEXT',
-        body: m.text,
+        kind: tapped !== null ? 'INTERACTIVE' : m.text === null ? 'UNSUPPORTED' : 'TEXT',
+        body: tapped ?? m.text,
         metaMessageId: m.wamid,
         status: 'RECEIVED',
         monthKey: monthKey(now),
@@ -117,19 +120,19 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
   });
 }
 
-async function storeTemplate(db: PrismaClient, t: InTemplate): Promise<void> {
+async function storeTemplate(db: PrismaClient, line: WaLine, t: InTemplate): Promise<void> {
   await db.$transaction(async (tx) => {
     const fresh = await tx.waInboundEvent.createMany({ data: [{ eventKey: t.key, kind: 'template' }], skipDuplicates: true });
     if (fresh.count === 0) return;
     // Only the approval state of a template this code knows (HQ made the row): never creates one.
-    await tx.waTemplate.updateMany({ where: { name: t.name, language: t.language }, data: { status: t.status, statusReason: t.reason, updatedAt: new Date() } });
+    await tx.waTemplate.updateMany({ where: { line, name: t.name, language: t.language }, data: { status: t.status, statusReason: t.reason, updatedAt: new Date() } });
   });
 }
 
 /** Whether CS is at work now (Monday to Saturday 08:00-17:00 WIB: the same working time as the lead SLA). ponytail: a minute probe, so the last 30 seconds of the day read as closed. */
 const inCsHours = (now: Date): boolean => workingMinutesBetween(now, new Date(now.getTime() + 60_000)) > 0;
 
-type Claimed = { id: string; conversation_id: string; kind: 'TEXT' | 'UNSUPPORTED'; body: string | null; meta_message_id: string | null };
+export type Claimed = { id: string; conversation_id: string; kind: 'TEXT' | 'UNSUPPORTED' | 'INTERACTIVE'; body: string | null; meta_message_id: string | null };
 
 /**
  * Answers one stored inbound message. Order (spec 4.2): STOP/MULAI win over everything; a
@@ -155,6 +158,8 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
 
   const conv = await scope((tx) => tx.waConversation.findUnique({ where: { id: claimed.conversation_id }, select: { id: true, state: true, contactId: true, contact: { select: { phone: true } } } }));
   if (!conv) return 'SKIPPED';
+  // SA-2: number 3 has its own fixed flow; everything below is number 2's menu, unchanged.
+  if (lineOf(cfg) === 'SALES') return processSales(deps, claimed, conv, now);
   const phone = conv.contact.phone;
   const ref = claimed.meta_message_id ?? claimed.id;
   const text = claimed.kind === 'TEXT' ? (claimed.body ?? '') : null;

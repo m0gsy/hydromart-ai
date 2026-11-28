@@ -134,9 +134,9 @@ describe('parseWebhook button and list replies', () => {
 
 describe('sendToMeta payloads', () => {
   const cfg = { accessToken: 'TOKEN-ABCDEFGHIJKLMNOPQRSTUV', graphUrl: 'https://graph.example', graphVersion: 'v21.0', phoneNumberId: '555666777' };
-  const sent = async (payload: Parameters<typeof sendToMeta>[1]) => {
+  const sent = async (payload: Parameters<typeof sendToMeta>[1], line?: 'SALES') => {
     const f = vi.fn(async () => new Response(JSON.stringify({ messages: [{ id: 'wamid.OK' }] }), { status: 200 }));
-    expect(await sendToMeta(cfg, payload, f)).toEqual({ kind: 'sent', wamid: 'wamid.OK' });
+    expect(await sendToMeta(line ? { ...cfg, line } : cfg, payload, f)).toEqual({ kind: 'sent', wamid: 'wamid.OK' });
     return JSON.parse((f.mock.calls[0] as unknown as [string, RequestInit])[1].body as string) as Record<string, unknown>;
   };
   it('sends reply buttons', async () => {
@@ -149,13 +149,17 @@ describe('sendToMeta payloads', () => {
     expect(JSON.stringify(b)).not.toContain('"description":undefined');
   });
   it('sends template parameters as body components, in order, and none when there are none', async () => {
-    const b = await sent({ to: '62', type: 'template', template: 'sales_jadwal_konfirmasi', params: ['Senin, 30 November', '10.00'] });
+    const b = await sent({ to: '62', type: 'template', template: 'sales_jadwal_konfirmasi', params: ['Senin, 30 November', '10.00'] }, 'SALES');
     expect(b.template).toEqual({ name: 'sales_jadwal_konfirmasi', language: { code: 'id' }, components: [{ type: 'body', parameters: [{ type: 'text', text: 'Senin, 30 November' }, { type: 'text', text: '10.00' }] }] });
     expect((await sent({ to: '62', type: 'template', template: 'cs_lanjutan' })).template).toEqual({ name: 'cs_lanjutan', language: { code: 'id' } });
   });
   it('never calls Meta for an unknown template (a retry-class error, token never logged)', async () => {
     const f = vi.fn();
     expect(await sendToMeta(cfg, { to: '62', type: 'template', template: 'nope' as never }, f as never)).toEqual({ kind: 'retry', why: 'Error' });
+    expect(f).not.toHaveBeenCalled();
+    // The line picks the table: number 2 cannot build a sales template, number 3 cannot build a CS one.
+    expect(await sendToMeta(cfg, { to: '62', type: 'template', template: 'sales_ringan' }, f as never)).toEqual({ kind: 'retry', why: 'Error' });
+    expect(await sendToMeta({ ...cfg, line: 'SALES' }, { to: '62', type: 'template', template: 'cs_lanjutan' }, f as never)).toEqual({ kind: 'retry', why: 'Error' });
     expect(f).not.toHaveBeenCalled();
   });
 });
