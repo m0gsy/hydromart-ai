@@ -71,6 +71,19 @@ describeDb('AI-15 S2: the site CMS service on real Postgres', () => {
     expect(await decideVersion(app, WRITER, { ...direksi, role: 'MARKETING' }, draftId, 'APPROVED', '', siteVersionToken(v as never, v.claims.map((x) => x.claim)), NOW)).toEqual({ ok: false, error: 'SAME_PERSON' });
   });
 
+  it('holds one unfinished version per page in the database, while a LIVE page may have one next draft', async () => {
+    const page = await app.sitePage.findUniqueOrThrow({ where: { slug: 'peluang' } });
+    const second = (over: Record<string, unknown> = {}) => app.sitePageVersion.create({ data: { pageId: page.id, number: 2, title: 'Peluang', metaTitle: 'Peluang', metaDescription: 'Paket.', blocks: [{ type: 'PARAGRAPH', text: 'x' }], createdBy: WRITER.sub, ...over } as never });
+    await expect(second()).rejects.toThrow(/one_open|Unique constraint/); // a second DRAFT beside the first
+    expect(await startVersion(app, WRITER, marketing, 'peluang')).toEqual({ ok: false, error: 'OPEN_VERSION' });
+    const c = await claim();
+    await save([{ type: 'CLAIM', claimId: c.id }]);
+    await submitVersion(app, WRITER, marketing, draftId, NOW);
+    await approve();
+    await publishVersion(app, BOSS, direksi, draftId, NOW);
+    await second(); // LIVE is not unfinished
+  });
+
   it('retires the previous LIVE version in the same transaction as the next one goes live, then retires with a reason', async () => {
     const c = await claim();
     await save([{ type: 'CLAIM', claimId: c.id }]);

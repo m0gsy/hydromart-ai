@@ -211,6 +211,11 @@ describe('/kelola-situs/[slug]/pratinjau', () => {
 
   it('is closed to someone without access, and is 404 for a bad version id or an unknown version', async () => {
     access.mockResolvedValue({ kind: 'none' });
+    const denied = await get();
+    expect(denied.status).toBe(403);
+    expect(denied.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(denied.headers.get('content-security-policy')).toBe("frame-ancestors 'self'");
+    access.mockResolvedValue({ kind: 'ok', read: true, manage: false, stop: false, role: 'FINANCE' }); // may read Tim AI, may not see unapproved text
     expect((await get()).status).toBe(403);
     access.mockResolvedValue(MARKETING);
     expect((await get('peluang', 'x')).status).toBe(404);

@@ -34,7 +34,8 @@ async function guard(run: () => Promise<SiteResult>): Promise<SiteResult> {
   try {
     return await run();
   } catch (e) {
-    if (e instanceof Error && /site version/.test(e.message)) return fail('CLAIM_NOT_VALID');
+    // Only the two citation triggers of site_cites_valid are a failed check; any other refusal surfaces as the error it is.
+    if (e instanceof Error && /a site version (cites a claim that is not approved and valid today|shows a claim or figure it does not cite|cites a claim without a legal clearance)/.test(e.message)) return fail(/legal clearance/.test(e.message) ? 'NOT_CLEARED' : 'CLAIM_NOT_VALID');
     throw e;
   }
 }
@@ -42,7 +43,17 @@ async function guard(run: () => Promise<SiteResult>): Promise<SiteResult> {
 /** A new DRAFT version of a page, a copy of its newest version. Only one unfinished version per page. */
 export async function startVersion(db: PrismaClient, who: Who, access: TeamAccess, slug: string): Promise<SiteResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
-  return db.$transaction(async (tx) => {
+  try {
+    return await startTx(db, who, slug);
+  } catch (e) {
+    // The partial unique index site_page_versions_one_open: a second unfinished version lost the race.
+    if (e instanceof Error && /site_page_versions_one_open|Unique constraint/.test(e.message)) return fail('OPEN_VERSION');
+    throw e;
+  }
+}
+
+const startTx = (db: PrismaClient, who: Who, slug: string): Promise<SiteResult> =>
+  db.$transaction(async (tx) => {
     const page = (await tx.$queryRaw<{ id: string }[]>`SELECT id FROM site_pages WHERE slug = ${slug} FOR UPDATE`)[0];
     if (!page) return fail('NO_PAGE');
     if (await tx.sitePageVersion.findFirst({ where: { pageId: page.id, status: { in: [...OPEN] } }, select: { id: true } })) return fail('OPEN_VERSION');
@@ -53,7 +64,6 @@ export async function startVersion(db: PrismaClient, who: Who, access: TeamAcces
     });
     return { ok: true, done: 'CREATED', id: row.id } as const;
   });
-}
 
 /** A draft or a rejected version is edited in place; anything submitted keeps its words. The wording is checked now, the numbers on submit. */
 export async function saveVersion(db: PrismaClient, who: Who, access: TeamAccess, id: string, input: SiteInput): Promise<SiteResult> {

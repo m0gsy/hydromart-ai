@@ -159,6 +159,20 @@ describe('submitting a version', () => {
   });
 });
 
+describe('what the database refuses', () => {
+  it('answers OPEN_VERSION when a second unfinished version loses the race on the unique index', async () => {
+    const f = fakeDb([version({ status: 'RETIRED' })]);
+    (f.db as { sitePageVersion: { create: ReturnType<typeof vi.fn> } }).sitePageVersion.create.mockRejectedValueOnce(new Error('Unique constraint failed on site_page_versions_one_open'));
+    expect(await startVersion(f.db, WRITER, marketing, 'peluang')).toEqual({ ok: false, error: 'OPEN_VERSION' });
+  });
+
+  it('lets any other trigger refusal surface instead of calling it a failed check', async () => {
+    const f = fakeDb([version()]);
+    (f.db as { sitePageVersion: { update: ReturnType<typeof vi.fn> } }).sitePageVersion.update.mockRejectedValueOnce(new Error('a site version cannot go from DRAFT to LIVE'));
+    await expect(submitVersion(f.db, WRITER, marketing, ID(5), NOW)).rejects.toThrow(/cannot go from/);
+  });
+});
+
 describe('deciding a version', () => {
   const pending = (over: Row = {}) => version({ status: 'PENDING', submittedBy: WRITER.sub, submittedAt: new Date('2026-12-09T00:00:00Z'), claims: [cited(claimRow())], ...over });
 
