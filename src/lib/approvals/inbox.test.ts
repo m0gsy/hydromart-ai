@@ -12,7 +12,7 @@ const OLD = new Date('2026-11-20T00:00:00Z');
 type ClaimRow = { id: string; text: string; submittedAt: Date };
 type PostRow = { id: string; channel: string; scheduledOn: string; title: string; body: string; topic: string; submittedAt: Date; createdAt: Date; claims: { claim: { id: string; text: string; status: string; validFrom: string; validTo: string | null } }[] };
 
-function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -31,6 +31,7 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; targets?: { id: 
     financeFlag: { findMany: vi.fn(async () => [{ id: ID(4), rule: 'LARGE_SHORTFALL', period: '2026-11-20..2026-11-26', depotId: DEPOT, createdAt: OLD }]) },
     claim: { findMany: vi.fn(async () => over.claims ?? []) },
     contentItem: { findMany: vi.fn(async () => over.posts ?? []) },
+    sitePageVersion: { findMany: vi.fn(async () => over.versions ?? []) },
     approvalEscalation: { findMany: vi.fn(async () => over.escalations ?? []), createMany },
     depotHoldState: { findUnique: vi.fn(async () => (over.hold ? { status: over.hold } : null)) },
   };
@@ -152,6 +153,41 @@ describe('claims and posts in the inbox (AI-30)', () => {
     const data = f.createMany.mock.calls.at(-1)![0] as { data: { kind: string; escalatedTo: string }[]; skipDuplicates: boolean };
     expect(data.skipDuplicates).toBe(true);
     expect(data.data.filter((d) => d.kind === 'CLAIM' || d.kind === 'CONTENT').map((d) => d.kind + '>' + d.escalatedTo).sort()).toEqual(['CLAIM>DIREKTUR', 'CONTENT>DIREKTUR']);
+  });
+});
+
+describe('site page versions in the inbox (AI-15)', () => {
+  const version = (claimText: string, over: Record<string, unknown> = {}) => ({
+    id: ID(5),
+    number: 2,
+    title: 'Peluang dan paket',
+    metaTitle: 'Peluang',
+    metaDescription: 'Paket kemitraan.',
+    blocks: [{ type: 'CLAIM', claimId: ID(8) }],
+    submittedAt: new Date('2026-12-01T03:00:00Z'),
+    createdAt: new Date('2026-12-01T00:00:00Z'),
+    page: { slug: 'peluang' },
+    claims: [{ claim: { id: ID(8), text: claimText, status: 'APPROVED', validFrom: '2026-01-01', validTo: null, figureKey: null } }],
+    ...over,
+  });
+
+  it('lists a pending version for a manager with its page, three automatic checks and the legal reminder', async () => {
+    const items = await loadInbox(fakeDb({ versions: [version('Depot buka setiap hari.')] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'));
+    const v = items.find((i) => i.kind === 'SITUS')!;
+    expect(v).toMatchObject({ href: '/kelola-situs/peluang', overdue: false, escalatedTo: null });
+    expect(v.checks.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'manual', 'manual']);
+    expect(await loadInbox(fakeDb({ versions: [version('Depot buka setiap hari.')] }).db, me('MARKETING', false), NOW)).toEqual([]);
+  });
+
+  it('fails the citation check when a cited claim was withdrawn, and is overdue 2 days after submission, escalated to DIREKTUR', async () => {
+    const f = fakeDb({ versions: [version('Depot buka setiap hari.', { claims: [{ claim: { id: ID(8), text: 'Depot buka setiap hari.', status: 'WITHDRAWN', validFrom: '2026-01-01', validTo: null, figureKey: null } }] })] });
+    const items = await loadInbox(f.db, me('DIREKTUR', true), new Date('2026-12-03T04:00:00Z'));
+    const v = items.find((i) => i.kind === 'SITUS')!;
+    expect(v.checks[0]).toMatchObject({ result: 'fail', automatic: true });
+    expect(v.overdue).toBe(true);
+    await escalateOverdue(f.db, new Date('2026-12-03T04:00:00Z'));
+    const data = f.createMany.mock.calls.at(-1)![0] as { data: { kind: string; escalatedTo: string }[] };
+    expect(data.data.filter((d) => d.kind === 'SITUS').map((d) => d.escalatedTo)).toEqual(['DIREKTUR']);
   });
 });
 
