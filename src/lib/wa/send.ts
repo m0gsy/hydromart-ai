@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
+import { AlarmThrottle } from '@/lib/n8n-failure';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { claimMark, capRefusal, crossed, monthKey, releaseCap, reserveCap, warnAt, type Category } from './cap';
 import type { WaConfigResult } from './config';
@@ -33,6 +34,8 @@ export type Queued = { ok: true; messageId: string } | { ok: false; refusal: Ref
 const PEER = 'HD_OPTOUTS';
 /** A try holds the row for 120 seconds (the SQL below, like hd_events): a failed try is retried after at least that. */
 const MAX_TRIES = 3;
+// An expired or revoked token fails every send: one alarm an hour, so it is seen without paging per message.
+const authAlarms = new AlarmThrottle(60 * 60_000);
 const GIVE_UP_MS = 15 * 60_000;
 
 type Tx = Prisma.TransactionClient;
@@ -170,12 +173,16 @@ export async function deliver(deps: WaDeps, messageId: string): Promise<Delivery
     await settle('FAILED', { errorCode: outcome.code }, true);
     return 'FAILED';
   }
+  // At-least-once: if the process dies after Meta accepted the message but before the row turns SENT, the row is still QUEUED and is sent again once its lease runs out (a duplicate line to the customer, bounded by the cap).
   // Transient: the lease (claimed_at) is kept, so the next try is at least 120 s away.
   if (claimed.attempts >= MAX_TRIES || now.getTime() - claimed.created_at.getTime() > GIVE_UP_MS) {
     await settle('FAILED', { errorCode: `RETRIES_${outcome.why}`.slice(0, 40) }, true);
     return 'FAILED';
   }
   console.error(`wa send: will retry (${outcome.why})`);
+  if ((outcome.why === 'HTTP_401' || outcome.why === 'HTTP_403') && authAlarms.admit('meta-auth') !== null) {
+    await (deps.alarm ?? sendAlarm)(`WhatsApp nomor 2: Meta refused the access token (${outcome.why}); check WA2_ACCESS_TOKEN. Sends wait.`).catch(() => undefined);
+  }
   return 'RETRY';
 }
 

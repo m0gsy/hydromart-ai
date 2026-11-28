@@ -135,6 +135,42 @@ describe('processInbound', () => {
     });
   });
 
+  describe('past 20 bot lines an hour', () => {
+    const overLimit = () => tx.waMessage.count.mockImplementation(async (a: { where: { body?: unknown } }) => (a.where.body === COPY.tooMany ? 1 : 25));
+    it.each([['stop'], ['STOP'], ['berhenti']])('still writes the STOP (%s) every time and stays silent', async (word) => {
+      overLimit();
+      tx.$queryRaw.mockResolvedValue(claimed(word));
+      await processInbound(deps(), MSG);
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalledTimes(2);
+      expect(queueOutbound).not.toHaveBeenCalled();
+      expect(pushDue).toHaveBeenCalledTimes(2);
+    });
+    it('alternating STOP and MULAI keeps writing the ledger and never answers', async () => {
+      overLimit();
+      ledgerOf.mockResolvedValue({ UTILITY: false, MARKETING: false });
+      recordResume.mockResolvedValue(true);
+      for (const word of ['STOP', 'MULAI', 'STOP', 'MULAI']) {
+        tx.$queryRaw.mockResolvedValue(claimed(word));
+        await processInbound(deps(), MSG);
+      }
+      expect(recordStop).toHaveBeenCalledTimes(2);
+      expect(recordResume).toHaveBeenCalledTimes(2);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+    it('menu 4 still stops, other menu input gets one "too many" line only when it was not said yet, and CS-held conversations stay silent', async () => {
+      overLimit();
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
+      await processInbound(deps(), MSG);
+      expect(recordStop).toHaveBeenCalledOnce();
+      expect(queueOutbound).not.toHaveBeenCalled();
+      tx.$queryRaw.mockResolvedValue(claimed('3'));
+      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WAITING_CS', contactId: CONTACT, contact: { phone: '6281234567890' } });
+      await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+  });
+
   describe('a conversation CS holds', () => {
     it.each([['WAITING_CS'], ['WITH_CS']])('gets no bot line in %s, except that asking for CS again says they are in the queue', async (state) => {
       tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state, contactId: CONTACT, contact: { phone: '6281234567890' } });
@@ -180,17 +216,18 @@ describe('processInbound', () => {
       await processInbound(deps(), MSG);
       expect(sentText()).toBe(COPY.orderError);
     });
-    it('allows 3 order lookups per contact per hour; the fourth is answered with the error line and never asks HD', async () => {
+    it('allows 3 order lookups per contact per hour, counted in the database; the fourth gets the error line and never asks HD', async () => {
       tx.$queryRaw.mockResolvedValue(claimed('1'));
       tx.waMenuSession.findUnique.mockResolvedValue(session);
-      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'BOT', contactId: '00000000-0000-4000-8000-0000000000d3', contact: { phone: '6281234567892' } });
-      lookupOrders.mockResolvedValue({ kind: 'ok', orders: [] });
-      for (let i = 0; i < 4; i += 1) {
-        queueOutbound.mockClear();
-        await processInbound(deps(), MSG);
-      }
-      expect(lookupOrders).toHaveBeenCalledTimes(3);
+      tx.waMessage.count.mockImplementation(async (a: { where: { OR?: unknown } }) => (a.where.OR ? 3 : 0));
+      await processInbound(deps(), MSG);
+      expect(lookupOrders).not.toHaveBeenCalled();
       expect(sentText()).toBe(COPY.orderError);
+      queueOutbound.mockClear();
+      tx.waMessage.count.mockImplementation(async (a: { where: { OR?: unknown } }) => (a.where.OR ? 2 : 0));
+      lookupOrders.mockResolvedValue({ kind: 'ok', orders: [] });
+      await processInbound(deps(), MSG);
+      expect(lookupOrders).toHaveBeenCalledOnce();
     });
     it('menu 2 then a city answers from HD\'s depot list, or says it cannot read it', async () => {
       tx.$queryRaw.mockResolvedValue(claimed('Bekasi'));
@@ -288,7 +325,7 @@ describe('receive', () => {
       tx.waMessage.findFirst.mockResolvedValue({ id: MSG, status: 'READ', monthKey: '2026-12', category: 'SERVICE' });
       await receive(db, cfg, status({}) as never, now);
       tx.waMessage.findFirst.mockResolvedValue(null);
-      await receive(db, cfg, status({}) as never, now);
+      await receive(db, cfg, status({ at: new Date(now.getTime() - 20 * 60_000) }) as never, now);
       expect(tx.waMessage.update).not.toHaveBeenCalled();
     });
     it('marks a failure with its code and gives the cap back', async () => {
@@ -303,6 +340,19 @@ describe('receive', () => {
       tx.$executeRaw.mockClear();
       tx.waInboundEvent.createMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
       await receive(db, cfg, status({ billable: false, status: 'read' }) as never, now);
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+    });
+    it('rolls back (throws, so Meta retries) a fresh status that beats the send bookkeeping, but consumes an old one for a message that is not ours', async () => {
+      tx.waMessage.findFirst.mockResolvedValue(null);
+      await expect(receive(db, cfg, status({ at: new Date(now.getTime() - 1000) }) as never, now)).rejects.toThrow('STATUS_BEFORE_SEND');
+      await expect(receive(db, cfg, status({ at: new Date(now.getTime() - 11 * 60_000) }) as never, now)).resolves.toEqual([]);
+    });
+    it('never gives the cap back twice for a failed message that is also not billable', async () => {
+      await receive(db, cfg, status({ status: 'failed', errorCode: '131026', billable: false }) as never, now);
+      expect(tx.$executeRaw).toHaveBeenCalledOnce();
+      tx.$executeRaw.mockClear();
+      tx.waMessage.findFirst.mockResolvedValue({ id: MSG, status: 'FAILED', monthKey: '2026-12', category: 'SERVICE' });
+      await receive(db, cfg, status({ status: 'sent', billable: false }) as never, now);
       expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
     it('skips a status it has seen', async () => {

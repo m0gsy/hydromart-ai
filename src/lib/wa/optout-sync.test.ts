@@ -108,6 +108,13 @@ describe('pullPeer', () => {
     expect(pullOptOuts.mock.calls.map((c) => c[0])).toEqual([4000, 4500, 5000, 5500, 6000]);
     expect(pullOptOuts).toHaveBeenCalledTimes(5);
   });
+  it('never moves the cursor past the largest seq it received, and alarms when HD runs ahead', async () => {
+    pullOptOuts.mockResolvedValue({ ok: true, items: [item(5100)], nextAfter: 9000 });
+    tx.waOptout.createMany.mockResolvedValue({ count: 1 });
+    await pullPeer({ ...ctx, alarm: sendAlarm });
+    expect(state.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: expect.objectContaining({ afterSeq: 5100 }) }));
+    expect(sendAlarm).toHaveBeenCalledOnce();
+  });
   it('never moves the cursor backwards on an empty page', async () => {
     pullOptOuts.mockResolvedValue({ ok: true, items: [], nextAfter: 4000 });
     await pullPeer(ctx);

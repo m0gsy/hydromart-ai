@@ -1,7 +1,6 @@
 import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { N8nConfig } from '@/lib/events/config';
 import { workingMinutesBetween } from '@/lib/leads/sla';
-import { Limits } from '@/lib/leads/limits';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { monthKey, releaseCap, type Category } from './cap';
 import type { WaConfig } from './config';
@@ -29,8 +28,6 @@ export type BotDeps = WaDeps & { n8n: N8nConfig | null; hd?: HdDeps };
 const HOUR = 3_600_000;
 const BOT_REPLIES_PER_HOUR = 20;
 const ORDER_LOOKUPS_PER_HOUR = 3;
-/** In memory, one process (see src/lib/leads/limits.ts). ponytail: per container; a restart forgets, which only lets a contact ask again. */
-const lookups = new Limits();
 
 type Scope = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>) => Promise<T>;
 const MENU_NODES: readonly string[] = ['ROOT', 'ORDER', 'DEPOT_CITY', 'HANDOFF_CONFIRM'];
@@ -89,8 +86,14 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
     const fresh = await tx.waInboundEvent.createMany({ data: [{ eventKey: `${s.wamid}:${s.status}`, kind: 'status' }], skipDuplicates: true });
     if (fresh.count === 0) return;
     const m = await tx.waMessage.findFirst({ where: { metaMessageId: s.wamid, direction: 'OUT' }, select: { id: true, status: true, monthKey: true, category: true } });
-    if (!m) return;
+    if (!m) {
+      // A status can beat the send's own bookkeeping (deliver has not stored the wamid yet): roll the dedupe row back so Meta retries.
+      // A status older than 10 minutes is for a message that is not ours: consumed.
+      if (now.getTime() - (s.at ?? now).getTime() < 10 * 60_000) throw new Error('STATUS_BEFORE_SEND');
+      return;
+    }
     const next = nextState(m.status, s.status);
+    let released = false;
     const at = s.at ?? now;
     if (next) {
       await tx.waMessage.update({
@@ -101,10 +104,13 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
         },
       });
       // Meta refused it after accepting it: the reservation goes back.
-      if (next === 'FAILED' && m.category) await releaseCap(tx, m.monthKey, m.category as Category);
+      if (next === 'FAILED' && m.category) {
+        await releaseCap(tx, m.monthKey, m.category as Category);
+        released = true;
+      }
     }
-    // Not billable: the reservation goes back once (its own dedupe key, the first status that says so).
-    if (s.billable === false && m.category) {
+    // Not billable: the reservation goes back once (its own dedupe key, the first status that says so), never a second time for a message already given back.
+    if (s.billable === false && m.category && !released && m.status !== 'FAILED') {
       const once = await tx.waInboundEvent.createMany({ data: [{ eventKey: `${s.wamid}:unbilled`, kind: 'status' }], skipDuplicates: true });
       if (once.count === 1) await releaseCap(tx, m.monthKey, m.category as Category);
     }
@@ -154,6 +160,8 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   const text = claimed.kind === 'TEXT' ? (claimed.body ?? '') : null;
   const hourAgo = new Date(now.getTime() - HOUR);
 
+  const over =
+    (await scope((tx) => tx.waMessage.count({ where: { direction: 'OUT', sender: 'BOT', createdAt: { gte: hourAgo }, status: { not: 'CANCELLED' }, conversation: { contactId: conv.contactId } } }))) >= BOT_REPLIES_PER_HOUR;
   let reply: string | null = null;
   let stopped = false;
   const keyword = text === null ? null : parseKeyword(text);
@@ -180,13 +188,20 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
       const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));
       if (said === 0) reply = COPY.unsupported;
     } else {
-      reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, ref, text, now, hourAgo }, () => {
+      reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, ref, text, now, hourAgo, over }, () => {
         stopped = true;
       });
     }
   }
 
+  // The limit covers EVERY bot line (menu, STOP/MULAI confirmations, "CS already holds it"); the ledger writes above always happened.
+  // Only the single "too many" line may go past it (botStep says it once).
+  if (over && reply !== COPY.tooMany) reply = null;
+
   // The reply is queued (durable) before the message counts as answered; the HTTP call is the sweep's to finish if it fails here.
+  // At-least-once windows, accepted: a crash after queueOutbound but before processedAt is set re-queues one more reply when the
+  // lease (120 s) runs out; a crash between Meta accepting a send and the row turning SENT sends it again after its own lease.
+  // A repeated greeting or confirmation is harmless; the cap and the hourly limit bound it.
   const queued = reply === null ? null : await queueOutbound(deps, { conversationId: conv.id, sender: 'BOT', kind: 'TEXT', text: reply });
   await scope((tx) => tx.waMessage.update({ where: { id: claimed.id }, data: { processedAt: now } }));
   if (queued?.ok) await deliver(deps, queued.messageId).catch((error: unknown) => console.error('wa bot: delivery failed', (error as Error)?.name));
@@ -194,7 +209,7 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   return 'DONE';
 }
 
-type Step = { conversationId: string; contactId: string; phone: string; ref: string; text: string; now: Date; hourAgo: Date };
+type Step = { conversationId: string; contactId: string; phone: string; ref: string; text: string; now: Date; hourAgo: Date; over: boolean };
 
 /** The BOT state: rate limit, then one step of the fixed menu. Returns the reply text, or null for silence. */
 async function botStep(
@@ -205,8 +220,8 @@ async function botStep(
 ): Promise<string | null> {
   const { cfg } = deps;
   if (!cfg.ready) return null;
-  const sent = await scope((tx) => tx.waMessage.count({ where: { direction: 'OUT', sender: 'BOT', createdAt: { gte: s.hourAgo }, status: { not: 'CANCELLED' }, conversation: { contactId: s.contactId } } }));
-  if (sent >= BOT_REPLIES_PER_HOUR) {
+  // Past the reply limit only menu 4 (STOP) still acts; everything else gets the one "too many" line, then silence.
+  if (s.over && s.text.normalize('NFKC').trim() !== '4') {
     const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: s.conversationId, direction: 'OUT', sender: 'BOT', body: COPY.tooMany, createdAt: { gte: s.hourAgo } } }));
     return said === 0 ? COPY.tooMany : null;
   }
@@ -227,8 +242,19 @@ async function botStep(
       return step.reply;
     case 'ORDER_LOOKUP': {
       // The number asked about is always the sender's own (set by WhatsApp), so no stranger can read another's orders.
-      if (lookups.wait(`order:${s.contactId}`, ORDER_LOOKUPS_PER_HOUR, HOUR) > 0) return COPY.orderError;
-      lookups.add(`order:${s.contactId}`);
+      // Counted in the database from the bot's own earlier answers (any order line), so a restart or a second replica does not reset it.
+      const asked = await scope((tx) =>
+        tx.waMessage.count({
+          where: {
+            direction: 'OUT',
+            sender: 'BOT',
+            createdAt: { gte: s.hourAgo },
+            conversation: { contactId: s.contactId },
+            OR: [{ body: { startsWith: COPY.orderHeader } }, { body: { in: [COPY.orderEmpty, COPY.orderError] } }],
+          },
+        }),
+      );
+      if (asked >= ORDER_LOOKUPS_PER_HOUR) return COPY.orderError;
       const found = await lookupOrders(deps.n8n, s.phone, deps.fetchImpl);
       return found.kind === 'ok' ? formatOrders(found.orders) : COPY.orderError;
     }

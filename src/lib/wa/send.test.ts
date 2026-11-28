@@ -170,6 +170,17 @@ describe('deliver', () => {
     expect(f).not.toHaveBeenCalled();
   });
 
+  it('alarms once an hour when Meta refuses the token (401/403), without the token in it', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (let i = 0; i < 3; i += 1) {
+      arrange(claimed());
+      expect(await deliver(deps({ fetchImpl: meta(401, { error: { code: 190 } }) }), MSG)).toBe('RETRY');
+    }
+    expect(alarm).toHaveBeenCalledOnce();
+    expect(String(alarm.mock.calls[0]![0])).toContain('WA2_ACCESS_TOKEN');
+    log.mockRestore();
+  });
+
   it('fails a permanent refusal for good and gives the cap back', async () => {
     arrange(claimed());
     expect(await deliver(deps({ fetchImpl: meta(400, { error: { code: 131026 } }) }), MSG)).toBe('FAILED');

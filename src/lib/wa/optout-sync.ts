@@ -109,6 +109,12 @@ export async function pullPeer(ctx: Ctx): Promise<number> {
       console.error(`wa sync: peer unavailable (${got.error})`);
       return written;
     }
+    // HD's nextAfter is never trusted past the largest seq of the rows we actually received; a cursor that jumps ahead would skip STOPs.
+    const maxSeq = got.items.reduce((m, i) => Math.max(m, i.seq), after);
+    const nextAfter = Math.min(got.nextAfter, maxSeq);
+    if (got.nextAfter > maxSeq && alarms.admit('wa-cursor') !== null) {
+      await (ctx.alarm ?? sendAlarm)('WhatsApp nomor 2: hydromart-digital answered a STOP list cursor ahead of the rows it sent; the cursor was held back');
+    }
     const known = await withLegalEntities(ctx.db, [entity], (tx) => tx.waOptout.findMany({ where: { source: 'HD_SYNC', sourceRef: { in: got.items.map((i) => i.id) } }, select: { sourceRef: true } }));
     const merged = mergePull(got.items, new Set(known.map((k) => k.sourceRef ?? '')), cursor);
     await withLegalEntities(ctx.db, [entity], async (tx) => {
@@ -119,10 +125,10 @@ export async function pullPeer(ctx: Ctx): Promise<number> {
       written += made.count;
     });
     // The cursor moves only after the page is stored; a page never moves it backwards.
-    cursor = Math.max(cursor, merged.cursor, got.nextAfter);
+    cursor = Math.max(cursor, merged.cursor, nextAfter);
     await ctx.db.waSyncState.upsert({ where: { peer: PEER }, create: { peer: PEER, afterSeq: cursor, lastOkAt: now }, update: { afterSeq: cursor, lastOkAt: now, lastError: null } });
-    if (got.items.length < PAGE || got.nextAfter <= after) break;
-    after = got.nextAfter;
+    if (got.items.length < PAGE || nextAfter <= after) break;
+    after = nextAfter;
   }
   return written;
 }

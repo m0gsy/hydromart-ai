@@ -43,14 +43,15 @@ export async function POST(request: Request) {
   const cfg = waConfig();
   if (!cfg.ready) return status(404);
   const ip = clientIp(request.headers);
+  // The global bucket is checked here but only COUNTED after a valid signature, so unsigned traffic cannot starve Meta.
   const wait = Math.max(limits.wait(`wa:${ip}`, PER_IP, 60_000), limits.wait('wa:all', ALL, 60_000));
   if (wait > 0) return status(429, { 'retry-after': String(Math.ceil(wait / 1000)) });
   limits.add(`wa:${ip}`);
-  limits.add('wa:all');
   if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) return status(415);
   const raw = await readBody(request, MAX_BODY);
   if (!raw) return status(413);
   if (!verifyMetaSignature({ rawBody: raw, signature: request.headers.get('x-hub-signature-256'), secrets: cfg.appSecrets })) return status(401);
+  limits.add('wa:all');
 
   let body: unknown;
   try {

@@ -59,6 +59,16 @@ describe('while WA2_ENABLED is blank or the key set is incomplete', () => {
   });
 });
 
+describe('POST while off', () => {
+  it('is a 404 with no body and reads nothing', async () => {
+    vi.stubEnv('WA2_ENABLED', '');
+    const res = await post(envelope(textValue));
+    expect(res.status).toBe(404);
+    expect(await res.text()).toBe('');
+    expect(readBody).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET (the subscription handshake)', () => {
   it('echoes a numeric challenge for the right token', async () => {
     const res = await get(`hub.mode=subscribe&hub.verify_token=${VERIFY}&hub.challenge=1158201444`);
@@ -122,6 +132,11 @@ describe('POST', () => {
     expect(afterJobs).toHaveLength(0);
     expect(JSON.stringify(spy.mock.calls)).not.toContain('6281234567890');
     spy.mockRestore();
+  });
+  it('is not starved by unsigned traffic: 3,000 unsigned posts from other addresses do not use up the global bucket', async () => {
+    const raw = envelope(textValue);
+    for (let i = 0; i < 3000; i += 1) await post(raw, { 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) });
+    expect((await post(raw)).status).toBe(200);
   });
   it('sets no-store and never a body', async () => {
     const res = await post(envelope(textValue));

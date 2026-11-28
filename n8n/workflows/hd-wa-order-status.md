@@ -28,6 +28,10 @@ Tidak terjadwal: berjalan setiap pelanggan meminta status. Satu kali coba ulang 
 hydromart-digital gagal menjawab. Web AI membatasi 3 permintaan per pelanggan per jam. Kalau tetap gagal,
 web AI memberi tahu pelanggan bahwa status belum bisa dicek (tidak pernah berkata "tidak ada pesanan").
 
+## Catatan data
+
+Permintaan yang gagal tersimpan di riwayat n8n sekitar 72 jam (aturan lint: saveDataErrorExecution harus "all", keputusan pemilik 24 Nov 2026) dan memuat nomor HP pengirim di badan permintaan. Setelah itu terhapus sendiri.
+
 ## Cek consent
 
 Pesan dibalas hanya ke nomor pengirim yang menulis lebih dulu. Tidak ada pesan yang dimulai oleh workflow
