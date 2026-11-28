@@ -6,6 +6,7 @@ import { processBacklog } from './inbound';
 import { waConfig, type WaLine } from './config';
 import { pullPeer, pushDue } from './optout-sync';
 import { finishDue, purgeAbandoned } from './sales/inbound';
+import { sweepSalesChats } from './sales/inbox';
 import { sendDue } from './send';
 
 /**
@@ -42,6 +43,7 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     }
     await job('inbound backlog', () => processBacklog({ db, cfg, n8n: n8nConfig(), now: at }));
     if (line === 'SALES') await job('lead hand-over', () => finishDue({ db, cfg, n8n: n8nConfig(), now: at }));
+    if (line === 'SALES') await job('chat SLA', () => sweepSalesChats(db, cfg, at()));
     await job('send queue', () => sendDue({ db, cfg, now: at }));
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();
