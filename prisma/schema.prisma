@@ -348,6 +348,7 @@ model Prospect {
   checklist ProspectChecklist[]
   simulations ProspectSimulation[]
   quotes    Quote[]
+  bookings  SalesBooking[]
   slaMarks  LeadSlaMark[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
@@ -1834,4 +1835,63 @@ model WaSequenceCap {
 
   @@id([line, sequence])
   @@map("wa_sequence_caps")
+}
+
+enum SalesSlotState {
+  OPEN
+  BOOKED
+  CANCELLED
+}
+
+enum SalesBookingState {
+  CONFIRMED
+  CANCELLED
+  DONE
+  NO_SHOW
+}
+
+enum SalesBookingChannel {
+  WHATSAPP
+  LINK
+}
+
+/// SA-6: one 30-minute talk Sales offers (their own table, no external calendar). One starting time per person.
+model SalesSlot {
+  id            String         @id @default(uuid()) @db.Uuid
+  legalEntityId String         @map("legal_entity_id") @db.Uuid
+  /// The Sales person (a hydromart account).
+  accountId     String         @map("account_id") @db.Uuid
+  startsAt      DateTime       @map("starts_at") @db.Timestamptz(3)
+  endsAt        DateTime       @map("ends_at") @db.Timestamptz(3)
+  state         SalesSlotState @default(OPEN)
+  createdBy     String         @map("created_by") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  bookings SalesBooking[]
+
+  @@unique([accountId, startsAt])
+  @@unique([id, legalEntityId])
+  @@map("sales_slots")
+}
+
+/// A calon mitra's booking of a slot. One CONFIRMED per slot and one per prospect (partial unique indexes in the migration).
+model SalesBooking {
+  id             String              @id @default(uuid()) @db.Uuid
+  legalEntityId  String              @map("legal_entity_id") @db.Uuid
+  slotId         String              @map("slot_id") @db.Uuid
+  prospectId     String              @map("prospect_id") @db.Uuid
+  state          SalesBookingState   @default(CONFIRMED)
+  channel        SalesBookingChannel
+  confirmedMsgId String?             @map("confirmed_msg_id") @db.Uuid
+  remindDayAt    DateTime?           @map("remind_day_at") @db.Timestamptz(3)
+  remindHourAt   DateTime?           @map("remind_hour_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// PROSPECT, SALES or the system.
+  cancelledBy    String?             @map("cancelled_by")
+
+  slot     SalesSlot @relation(fields: [slotId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  prospect Prospect  @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId])
+  @@map("sales_bookings")
 }

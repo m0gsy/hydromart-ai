@@ -16,7 +16,8 @@ const nextConfig: NextConfig = {
         // Not the public site (/situs) nor the public document pages (/dok, AI-24b): their handlers set their own full header set, and a rule here would replace
         // their same-name headers (the site CSP) with this one. Anchored: /situsx and /situs-foo keep the rule.
         // Nor the staff preview of a site page, which the CMS editor frames from its own origin (AI-15 S2).
-        source: '/:path((?!situs(?:/|$)|dok(?:/|$)|kelola-situs/[a-z]+/pratinjau$).*)',
+        // Nor the public booking page (/jadwal/<token>, SA-6), which sets its own CSP and headers.
+        source: '/:path((?!situs(?:/|$)|dok(?:/|$)|jadwal(?:/|$)|kelola-situs/[a-z]+/pratinjau$).*)',
         headers: [
           { key: 'X-Frame-Options', value: 'DENY' },
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },

@@ -9,6 +9,7 @@ import { crmAccess, type CrmAccess } from '@/lib/crm/access';
 import { DONE, REFUSAL } from '@/lib/crm/labels';
 import { QUEUE_NAME, isQueue } from '@/lib/leads/queue';
 import { shortId, type PicPerson } from '@/lib/crm/pics';
+import { bookingOn } from '@/lib/wa/sales/booking';
 import { longDate, wibDate } from '@/lib/read/format';
 
 import { CRM_NAV, NAV } from '../screens';
@@ -35,12 +36,13 @@ export function CrmFrame({ access, children, now = Date.now() }: { access: CrmAc
   );
 }
 
-export function SubNav({ access, current }: { access: CrmAccess; current: 'daftar' | 'ringkasan' | 'laporan' | 'baru' | 'setelan' | 'wa' }) {
+export function SubNav({ access, current }: { access: CrmAccess; current: 'daftar' | 'ringkasan' | 'laporan' | 'baru' | 'setelan' | 'wa' | 'jadwal' }) {
   if (access.kind !== 'full' && access.kind !== 'aggregate') return null;
   const items: { key: typeof current; label: string; href: string }[] = [
     ...(access.kind === 'full' ? [{ key: 'daftar' as const, label: 'Daftar', href: '/calon-mitra' }] : []),
     { key: 'ringkasan', label: 'Ringkasan', href: '/calon-mitra/ringkasan' },
     { key: 'wa', label: 'WhatsApp nomor 3', href: '/calon-mitra/wa' },
+    ...(access.kind === 'full' && bookingOn() ? [{ key: 'jadwal' as const, label: 'Jadwal', href: '/calon-mitra/jadwal' }] : []),
     { key: 'laporan', label: 'Laporan mingguan', href: '/calon-mitra/laporan' },
     ...(access.kind === 'full' ? [{ key: 'baru' as const, label: 'Calon mitra baru', href: '/calon-mitra/baru' }, { key: 'setelan' as const, label: 'Setelan', href: '/calon-mitra/setelan' }] : []),
   ];
