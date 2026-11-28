@@ -2,6 +2,8 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { n8nConfig, type N8nConfig } from '@/lib/events/config';
 import { purgeExpired } from '@/lib/crm/purge';
 import { sendAlarm } from '@/lib/alarm';
+import { docsConfig } from '@/lib/docs/config';
+import { expireQuotes, purgeQuotes } from '@/lib/docs/public';
 import { forwardDue } from '@/lib/events/forward';
 import { releaseStaleLlmSpend } from '@/lib/llm-guard';
 import { metaLeadsSweeper } from '@/lib/leads/meta-sweep';
@@ -18,6 +20,7 @@ import { waSweeper } from '@/lib/wa/sweep';
  * - every tick: WhatsApp number 2's own jobs (src/lib/wa/sweep.ts), a no-op while WA2_ENABLED is blank;
  *   and number 3's (the Sales line), a no-op while WA3_ENABLED is blank.
  * - every tick: the Meta Lead Ads worker (src/lib/leads/meta-sweep.ts), a no-op while META_LEADS_ENABLED is blank.
+ * - every 10 minutes: quotes past their validity go SENT -> EXPIRED (AI-24b), a no-op while QUOTES_ENABLED and DOC_LINKS_MODE are blank.
  * - every 6 hours: delete the calon mitra records whose retention ran out (AI-13a, src/lib/crm/purge.ts).
  *
  * One tick at a time; a tick that throws is logged and the next one runs as usual.
@@ -26,11 +29,13 @@ const TICK_MS = 30_000;
 const LLM_EVERY_MS = 5 * 60_000;
 const LLM_STALE_MS = 60 * 60_000;
 const PURGE_EVERY_MS = 6 * 3_600_000;
+const EXPIRE_EVERY_MS = 10 * 60_000;
 
 export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => number = Date.now) {
   let running = false;
   let llmAt = Number.NEGATIVE_INFINITY;
   let purgeAt = Number.NEGATIVE_INFINITY;
+  let expireAt = Number.NEGATIVE_INFINITY;
   const wa = waSweeper(db, now);
   const wa3 = waSweeper(db, now, 'SALES');
   const metaLeads = metaLeadsSweeper(db, now);
@@ -46,8 +51,21 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
         llmAt = now();
         await releaseStaleLlmSpend(db, new Date(now() - LLM_STALE_MS));
       }
+      const docs = docsConfig();
+      if ((docs.quotes || docs.links) && now() - expireAt >= EXPIRE_EVERY_MS) {
+        expireAt = now();
+        await expireQuotes(db, new Date(now()));
+      }
       if (now() - purgeAt >= PURGE_EVERY_MS) {
         purgeAt = now();
+        if (docs.quotes || docs.links) {
+          try {
+            await purgeQuotes(db);
+          } catch (error) {
+            console.error('sweep: the quote purge failed', error);
+            await sendAlarm(`the quote retention purge failed (${(error as Error)?.name ?? 'error'}); expired quotes are being kept`);
+          }
+        }
         // A purge that cannot run (a grant missing, the function absent) must not fail quietly:
         // personal data would then be kept past its time. On-call is told, once per attempt, with
         // the error's name only (never its message).

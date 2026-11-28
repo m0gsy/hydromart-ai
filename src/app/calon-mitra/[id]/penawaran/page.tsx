@@ -6,8 +6,9 @@ import { Link } from '@/components/ui';
 import { getProspect } from '@/lib/crm/queries';
 import { lastRuns } from '@/lib/crm/simulation';
 import { prisma } from '@/lib/db';
-import { quotesEnabled } from '@/lib/docs/config';
+import { docsConfig, quotesEnabled } from '@/lib/docs/config';
 import { DOC_DONE, DOC_ERROR, KIND_TEXT, QUOTE_STATUS } from '@/lib/docs/labels';
+import { linkUrl } from '@/lib/docs/link';
 import { listQuotes } from '@/lib/docs/quotes';
 import { defaultValidDays, DOC_KINDS, NOTE_MAX, type SnapshotItem } from '@/lib/docs/rules';
 import { getDocSettings } from '@/lib/docs/settings';
@@ -26,7 +27,26 @@ const DAYS = { '7': '7 hari', '14': '14 hari', '30': '30 hari' };
 const stamp = (d: Date) => `${longDate(wibDate(d))} ${wibClock(d)}`;
 const KINDS = Object.fromEntries(DOC_KINDS.map((k) => [k, KIND_TEXT[k]!]));
 
-/** AI-24a: the quotes and proposals of one calon mitra. Sending is a state change only here: the public link is AI-24b. */
+/** The public link of a sent quote (AI-24b) and what the calon mitra did with it; nothing but a note while DOC_LINKS_MODE is not ready. */
+function LinkBox({ quote }: { quote: { id: string; linkVersion: number; openCount: number; firstOpenedAt: Date | null; lastOpenedAt: Date | null } }) {
+  const cfg = docsConfig();
+  const url = cfg.links ? linkUrl(quote.id, quote.linkVersion) : null;
+  return (
+    <div className="mt-3">
+      {url ? (
+        <label className="block">
+          <span className="type-kicker text-label">Tautan untuk calon mitra (salin, berlaku sampai tanggal di atas)</span>
+          <input readOnly value={url} className="mt-1 block w-full border border-ink p-2" />
+        </label>
+      ) : (
+        <p className="text-text-2">{cfg.missing.length ? `Tautan belum siap: isi ${cfg.missing.join(', ')}.` : 'Tautan publik belum dibuka (DOC_LINKS_MODE).'}</p>
+      )}
+      <p className="mt-1 text-text-2">{quote.openCount > 0 && quote.firstOpenedAt && quote.lastOpenedAt ? `Dibuka ${quote.openCount} kali, pertama ${stamp(quote.firstOpenedAt)}, terakhir ${stamp(quote.lastOpenedAt)}.` : 'Belum dibuka.'}</p>
+    </div>
+  );
+}
+
+/** AI-24a: the quotes and proposals of one calon mitra. AI-24b adds the public link and the receipt counters. */
 export default async function PenawaranPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   if (!quotesEnabled()) notFound();
   const { id } = await params;
@@ -118,10 +138,11 @@ export default async function PenawaranPage({ params, searchParams }: { params: 
           {shown.note ? <p className="mt-1">{`Catatan: ${shown.note}`}</p> : null}
           {shown.status === 'WITHDRAWN' && shown.withdrawReason ? <p className="mt-1">{`Ditarik: ${shown.withdrawReason}`}</p> : null}
           {shown.status === 'ACCEPTED' && shown.acceptedAt && shown.acceptedName ? <p className="mt-1">{`Diterima ${longDate(wibDate(shown.acceptedAt))} oleh ${shown.acceptedName}.`}</p> : null}
+          {shown.status === 'SENT' || shown.status === 'ACCEPTED' ? <LinkBox quote={shown} /> : null}
           <Preview items={items} label={shown.prospectusVersionLabel} />
           {shown.status === 'DRAFT' ? (
             <Act action={sendQuoteAction} hidden={{ id, q: shown.id }}>
-              <p className="text-text-2">Kirim memeriksa ulang klaim, prospektus aktif, dan kata, lalu membekukan isinya. Tautan publik menyusul di tahap berikutnya.</p>
+              <p className="text-text-2">Kirim memeriksa ulang klaim, prospektus aktif, dan kata, lalu membekukan isinya. Tautan publik muncul di sini setelah terkirim.</p>
               <Pick label="Masa berlaku" name="hari" options={DAYS} defaultValue={String(defaultValidDays(settings.quoteValidDays))} />
               <div>
                 <Submit>Kirim penawaran</Submit>
