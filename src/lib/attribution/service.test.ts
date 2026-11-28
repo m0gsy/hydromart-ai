@@ -66,17 +66,19 @@ describe('referral codes', () => {
     expect(data.code).toMatch(/^[23456789abcdefghjkmnpqrstuvwxyz]{6}$/);
     expect(Object.keys(data).join()).not.toMatch(/reward|points|imbalan/i);
   });
-  it('a partner with no label takes the partner name; an unknown partner is NOT_FOUND', async () => {
+  it('a partner code keeps the label as typed, never the prospect name; an unknown partner is NOT_FOUND', async () => {
     const P = '00000000-0000-4000-8000-0000000000c1';
-    tx.prospect.findUnique.mockResolvedValue({ fullName: 'Pak Budi' });
-    expect(await issueCode(db as never, E, ME, { holderKind: 'PARTNER', holderProspectId: P, holderLabel: '' })).toEqual({ ok: true });
-    expect(tx.referralCode.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ holderLabel: 'Pak Budi', holderProspectId: P }) });
+    tx.prospect.findUnique.mockResolvedValue({ id: P });
+    expect(await issueCode(db as never, E, ME, { holderKind: 'PARTNER', holderProspectId: P, holderLabel: 'Mitra Bekasi Timur' })).toEqual({ ok: true });
+    expect(tx.referralCode.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ holderLabel: 'Mitra Bekasi Timur', holderProspectId: P }) });
+    expect(await issueCode(db as never, E, ME, { holderKind: 'PARTNER', holderProspectId: P, holderLabel: '' })).toEqual({ ok: false, error: 'INVALID' });
     tx.prospect.findUnique.mockResolvedValue(null);
-    expect(await issueCode(db as never, E, ME, { holderKind: 'PARTNER', holderProspectId: P, holderLabel: '' })).toEqual({ ok: false, error: 'NOT_FOUND' });
+    expect(await issueCode(db as never, E, ME, { holderKind: 'PARTNER', holderProspectId: P, holderLabel: 'Mitra' })).toEqual({ ok: false, error: 'NOT_FOUND' });
   });
   it('an empty or too long label is INVALID; the database limit answers LIMIT', async () => {
     expect(await issueCode(db as never, E, ME, { holderKind: 'STAFF', holderLabel: ' ' })).toEqual({ ok: false, error: 'INVALID' });
     expect(await issueCode(db as never, E, ME, { holderKind: 'STAFF', holderLabel: 'x'.repeat(81) })).toEqual({ ok: false, error: 'INVALID' });
+    for (const bad of ['Budi 081234567890', 'budi@x.id', 'http://x.id']) expect(await issueCode(db as never, E, ME, { holderKind: 'STAFF', holderLabel: bad })).toEqual({ ok: false, error: 'INVALID' });
     tx.referralCode.create.mockRejectedValueOnce(new Error('at most 2 referral codes per holder'));
     expect(await issueCode(db as never, E, ME, { holderKind: 'STAFF', holderLabel: 'Sales' })).toEqual({ ok: false, error: 'LIMIT' });
   });

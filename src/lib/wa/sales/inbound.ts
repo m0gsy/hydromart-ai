@@ -236,7 +236,7 @@ export async function finishProspect(deps: BotDeps, conversationId: string, now:
     // Only the pointer stays: the answers now live in the prospect.
     await tx.waSalesState.update({
       where: { conversationId },
-      data: { prospectId: result.prospectId, name: null, city: null, capitalRange: null, locationOwnership: null, startPlan: null, srcCode: null, updatedAt: now },
+      data: { prospectId: result.prospectId, name: null, city: null, capitalRange: null, locationOwnership: null, startPlan: null, ...(attributionOn() ? { srcCode: null } : {}), updatedAt: now },
     });
     await tx.waConversation.updateMany({
       where: { id: conversationId, state: 'BOT' },

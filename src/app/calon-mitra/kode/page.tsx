@@ -54,7 +54,7 @@ export default async function KodePage({ searchParams }: { searchParams?: Promis
           <Act action={issueCodeAction} hidden={{ be: e.id }} className="mt-4 flex max-w-xl flex-col gap-3">
             <Pick label="Jenis pemegang" name="jenis" options={HOLDER_KIND} />
             <Pick label="Mitra (bila pemegangnya mitra)" name="mitra" options={Object.fromEntries(partners.map((p) => [p.id, p.fullName]))} empty="Bukan mitra: isi label di bawah" />
-            <Field label="Label pemegang (paling banyak 80 karakter)" name="label" maxLength={80} hint="Tanpa nomor telepon, email atau tautan. Kosong = nama mitra." />
+            <Field label="Label pemegang (paling banyak 80 karakter)" name="label" required maxLength={80} hint="Ketik sendiri, misalnya Mitra Bekasi Timur. Bukan nama orang, tanpa nomor telepon, email atau tautan." />
             <Field label="Catatan (opsional)" name="catatan" maxLength={200} />
             <div>
               <Submit>Terbitkan</Submit>

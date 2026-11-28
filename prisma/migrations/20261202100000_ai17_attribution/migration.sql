@@ -135,7 +135,8 @@ ALTER TABLE "lead_attributions" ADD CONSTRAINT "lead_attributions_shape" CHECK (
   AND ("utm_content" IS NULL OR "utm_content" ~ '^[a-z0-9][a-z0-9._-]{0,63}$')
   AND ("meta_form_id" IS NULL OR "meta_form_id" ~ '^[0-9]{5,30}$')
   AND ("meta_ad_id" IS NULL OR "meta_ad_id" ~ '^[0-9]{5,30}$')
-  AND ("source_band" = 'REFERRAL') = ("referral_code_id" IS NOT NULL)
+  -- One way: a REFERRAL row may lose its link when its retired code is deleted (ON DELETE SET NULL); a link always means REFERRAL.
+  AND ("referral_code_id" IS NULL OR "source_band" = 'REFERRAL')
   AND ("source_band" <> 'AD' OR "campaign_id" IS NOT NULL OR "channel" = 'LEAD_ADS')
 );
 ALTER TABLE "ad_spend" ADD CONSTRAINT "ad_spend_shape" CHECK (

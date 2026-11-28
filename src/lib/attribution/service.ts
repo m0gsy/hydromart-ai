@@ -23,13 +23,10 @@ export async function issueCode(db: PrismaClient, entityId: string, actor: strin
   if (input.holderProspectId !== undefined && !UUID.test(input.holderProspectId)) return fail('INVALID');
   try {
     return await withLegalEntities(db, [entityId], async (tx): Promise<Result> => {
-      let label = input.holderLabel.trim();
-      if (input.holderProspectId) {
-        const p = await tx.prospect.findUnique({ where: { id: input.holderProspectId }, select: { fullName: true } });
-        if (!p) return fail('NOT_FOUND');
-        label = label || p.fullName;
-      }
-      if (label.length < 1 || label.length > 80) return fail('INVALID');
+      // The label is typed by Marketing ("Mitra Bekasi Timur"), never copied from a person's name: it outlives the prospect record when that is purged.
+      const label = input.holderLabel.trim();
+      if (label.length < 1 || label.length > 80 || /[0-9]{7}|@|http/i.test(label)) return fail('INVALID');
+      if (input.holderProspectId && !(await tx.prospect.findUnique({ where: { id: input.holderProspectId }, select: { id: true } }))) return fail('NOT_FOUND');
       // 887 million codes: a clash is a rare event, checked rather than caught (a failed insert would abort the transaction).
       let fresh = newRefCode();
       for (let i = 0; i < 5 && (await tx.referralCode.findFirst({ where: { legalEntityId: entityId, code: fresh }, select: { id: true } })); i += 1) fresh = newRefCode();
@@ -79,7 +76,8 @@ export type CampaignInput = { code: string; name: string; objective: CampaignObj
 /**
  * Registers a campaign, then runs matchPending(code) once: a lead that arrived under this code before it was registered
  * (band DIRECT, or AD from Lead Ads, with no campaign) is linked to it. That is the one edit a first-touch row ever gets.
- * `entityIds` are the caller's legal entities (the leads it may repair).
+ * `entityIds` are the caller's legal entities (the leads it may repair). Limit: leads of an entity the caller cannot see are not repaired here
+ * (a code is registered once, brand-wide), so with several entities that repair is a one-off SQL job.
  */
 export async function createCampaign(db: PrismaClient, entityIds: readonly string[], actor: string, input: CampaignInput): Promise<Result> {
   const c = input.code.trim().toLowerCase();

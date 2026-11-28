@@ -147,6 +147,16 @@ describeDb('AI-17a: attribution on real Postgres', () => {
     for (const bad of ['Budi 081234567890', 'budi@x.id', 'http://x.id']) expect(await issueCode(app, A, ANNA, { holderKind: 'OTHER', holderLabel: bad })).toMatchObject({ ok: false });
   });
 
+  it('deleting a retired code keeps the band of its attributions and drops only the link', async () => {
+    expect(await issueCode(app, A, ANNA, { holderKind: 'OTHER', holderLabel: 'Panitia Bekasi' })).toEqual({ ok: true });
+    const code = await withLegalEntities(app, [A], (tx) => tx.referralCode.findFirstOrThrow({ where: { holderLabel: 'Panitia Bekasi' } }));
+    await createIntake(app, A, lead('+6281234567851') as never, new Date(), formVia(null, { channel: 'FORM', ref: code.code }));
+    expect((await attributions())[0]).toMatchObject({ sourceBand: 'REFERRAL', referralCodeId: code.id });
+    expect(await setCodeStatus(app, A, code.id, 'RETIRED')).toEqual({ ok: true });
+    expect(await removeCode(app, A, code.id)).toEqual({ ok: true });
+    expect((await attributions())[0]).toMatchObject({ sourceBand: 'REFERRAL', referralCodeId: null });
+  });
+
   it('spend: one row per campaign, entity and month, replaced on save, every save kept as an event that nobody can change', async () => {
     const k = (await campaign()).id;
     expect(await saveSpend(app, A, ANNA, { campaignId: k, month: '2026-11', amountIdr: 1_000_000 })).toEqual({ ok: true });

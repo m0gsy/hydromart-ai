@@ -39,7 +39,7 @@ const FIXED: Record<string, string> = {
 
 /** The groups under `min` people show no counts (aggregate-only access never sees a handful of persons). */
 export const maskSmall = (rows: SourceRow[], min: number): SourceRow[] =>
-  rows.map((r) => (r.leads > 0 && r.leads < min ? { ...r, leads: 0, warm: 0, qualified: 0, won: 0, perLead: null, perQualified: null, perWon: null, small: true } : r));
+  rows.map((r) => (r.leads > 0 && r.leads < min ? { ...r, label: 'Kelompok kecil', leads: 0, warm: 0, qualified: 0, won: 0, perLead: null, perQualified: null, perWon: null, small: true } : r));
 
 export async function sourceReport(db: PrismaClient, entityIds: readonly string[], month: string, opts: { mask?: boolean } = {}): Promise<SourceRow[]> {
   const { raw, campaigns, codes, spend } = await withLegalEntities(db, entityIds, async (tx) => {
