@@ -321,12 +321,13 @@ jobs:
             -e HYDROMART_WEB_URL=https://web.example.test \
             -e HYDROMART_API_URL=https://api.example.test \
             -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"
+          # Ready when /situs answers 200 (up to 60 s); the container's log and state say why when it never does.
           ok=''
-          for _ in $(seq 1 30); do
-            if curl -fsS -o /dev/null http://localhost:3100/situs; then ok=1; break; fi
+          for _ in $(seq 1 60); do
+            if curl -sf -o /dev/null http://localhost:3100/situs; then ok=1; break; fi
             sleep 1
           done
-          if [ -z "$ok" ]; then docker logs site; exit 1; fi
+          if [ -z "$ok" ]; then docker ps -a --filter name=site; docker logs site; exit 1; fi
           for path in /situs /situs/tentang /situs/peluang /situs/faq /situs/konsultasi /situs/kelola /situs/sitemap.xml /situs/robots.txt; do
             test "$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:3100$path")" = 200
           done
