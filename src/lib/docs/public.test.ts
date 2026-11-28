@@ -63,7 +63,7 @@ describe('openQuote', () => {
   it('withdraws the quote when a cited claim is no longer live, with a history row', async () => {
     const f = fake(quote(), { claims: [] });
     expect(await openQuote(f.db, token(), AT, true, ENV)).toEqual({ kind: 'WITHDRAWN', justNow: true });
-    expect(f.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'WITHDRAWN', withdrawReason: 'CLAIM_WITHDRAWN' }) }));
+    expect(f.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'WITHDRAWN', withdrawReason: 'CLAIM_WITHDRAWN', withdrawnAt: AT }) }));
     expect(f.create).toHaveBeenCalledTimes(1);
   });
   it('keeps an accepted quote readable for 180 days, not longer', async () => {

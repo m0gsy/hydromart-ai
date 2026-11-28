@@ -76,7 +76,7 @@ describeDb('AI-24b: document links on real Postgres', () => {
       await expect(db.superuser.$executeRawUnsafe(`UPDATE quotes SET ${set} WHERE id = '${id}'`)).rejects.toThrow(/keeps its receipt/);
     }
     // still allowed after acceptance: a withdrawal, which keeps the receipt
-    await db.superuser.$executeRawUnsafe(`UPDATE quotes SET status = 'WITHDRAWN', withdrawn_at = now() WHERE id = '${id}'`);
+    await db.superuser.$executeRawUnsafe(`UPDATE quotes SET status = 'WITHDRAWN', withdrawn_at = now(), withdraw_reason = 'uji' WHERE id = '${id}'`);
     await expect(db.superuser.$executeRawUnsafe(`UPDATE quotes SET accepted_name = 'Lain' WHERE id = '${id}'`)).rejects.toThrow(/keeps its receipt/);
   });
 
