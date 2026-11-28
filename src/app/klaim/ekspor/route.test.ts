@@ -37,7 +37,7 @@ describe('GET /klaim/ekspor', () => {
     expect(res.headers.get('content-disposition')).toMatch(/^attachment; filename="klaim-\d{4}-\d{2}-\d{2}\.csv"$/);
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('x-truncated')).toBeNull();
-    expect((await res.text()).charCodeAt(0)).toBe(0xfeff);
+    expect([...new Uint8Array(await res.arrayBuffer()).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
     exportRows.mockResolvedValue({ rows: [], truncated: true });
     expect((await get()).headers.get('x-truncated')).toBe('true');
   });

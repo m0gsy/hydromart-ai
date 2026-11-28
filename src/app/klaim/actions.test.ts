@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-const act = vi.hoisted(() => vi.fn(async () => undefined));
+const act = vi.hoisted(() => vi.fn<(...a: unknown[]) => Promise<undefined>>(async () => undefined));
 vi.mock('./act', async (orig) => ({ ...(await orig<typeof import('./act')>()), act }));
 const recordLegalReview = vi.hoisted(() => vi.fn(async () => ({ ok: true, done: 'REVIEWED', id: 'r' })));
 vi.mock('@/lib/claims/service', () => ({ recordLegalReview }));
