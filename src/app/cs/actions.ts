@@ -2,8 +2,7 @@
 
 // AI-11: the writes of the CS screens. Every action is a 404 while WA2_ENABLED is blank, checks the session, asks
 // hydromart-digital for the person's CS access AGAIN (the token's role is up to 15 minutes old, and a form posted
-// after a grant was taken back must not work), and hands the decision to src/lib/wa/cs.ts, which rechecks the claim,
-// the window and the caps in SQL. The person is the session's, never a field of the form. What happened travels
+// after a grant was taken back must not work), and hands the decision to src/lib/wa/cs.ts, which rechecks the holder (a shared row lock inside the send's own transaction), the window and the caps in SQL. The person is the session's, never a field of the form. What happened travels
 // back as a code of src/lib/wa/cs-rules.ts in the query string, never as text.
 import { notFound, redirect } from 'next/navigation';
 
@@ -35,7 +34,11 @@ async function act(path: string, run: (deps: WaDeps, who: Who, id: string) => Pr
   redirect(`${path}?${result.ok ? `ok=${result.done}` : `e=${result.error}`}`);
 }
 
-const onChat = (form: FormData, run: (deps: WaDeps, who: Who, id: string) => Promise<Res>) => act(chatPath(form), run, text(form, 'id'));
+const onChat = (form: FormData, run: (deps: WaDeps, who: Who, id: string) => Promise<Res>) => {
+  const id = text(form, 'id');
+  // A malformed id is NOT_FOUND, never a database error.
+  return act(chatPath(form), UUID.test(id) ? run : async () => ({ ok: false, error: 'NOT_FOUND' }), id);
+};
 
 export async function claimAction(form: FormData) {
   await onChat(form, (d, w, id) => claim(d, w, id, 'CLAIM'));
@@ -64,8 +67,10 @@ export async function capAction(form: FormData) {
 }
 /** The red button (pause, any reader) and its undo (resume, managers). */
 export async function pauseAction(form: FormData) {
-  if (text(form, 'yakin') !== 'ya') redirect('/cs/setelan?jeda=1');
-  await act('/cs/setelan', (d, w) => setPaused(d, w, text(form, 'aksi') !== 'lanjut'));
+  await act('/cs/setelan', async (d, w) => {
+    if (text(form, 'yakin') !== 'ya') redirect('/cs/setelan?jeda=1');
+    return setPaused(d, w, text(form, 'aksi') !== 'lanjut');
+  });
 }
 export async function templateStatusAction(form: FormData) {
   await act('/cs/setelan', (d, w) => markTemplate(d, w, text(form, 'nama'), text(form, 'status')));

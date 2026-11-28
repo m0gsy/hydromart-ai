@@ -161,6 +161,13 @@ describe('the thread', () => {
     expect(await open({ nomor: '1' })).not.toContain('812-3456-7890');
     expect(revealPhone).not.toHaveBeenCalled();
   });
+  it('does not offer Ambil alih to a manager who may not reply', async () => {
+    openThread.mockResolvedValue(thread({ assignedTo: OTHER, assignedName: 'Rina' }));
+    access.mockResolvedValue(okAccess({ reply: false, manage: true }));
+    expect(await open()).not.toContain('Ambil alih');
+    access.mockResolvedValue(okAccess({ reply: true, manage: true }));
+    expect(await open()).toContain('Ambil alih');
+  });
   it('says who took the chat when a claim lost the race', async () => {
     openThread.mockResolvedValue(thread({ assignedTo: OTHER, assignedName: 'Rina' }));
     expect(await open({ e: 'TAKEN' })).toContain('Sudah diambil Rina');

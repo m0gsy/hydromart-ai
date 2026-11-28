@@ -121,7 +121,7 @@ export default async function CsThreadPage({ params, searchParams }: { params: P
               <Submit tone="secondary">Lepas ke antrean</Submit>
             </Act>
           ) : null}
-          {thread.state === 'WITH_CS' && !mine && access.manage ? (
+          {thread.state === 'WITH_CS' && !mine && access.manage && access.reply ? (
             <Act action={takeOverAction} hidden={{ id }} className="flex">
               <Submit>Ambil alih</Submit>
             </Act>

@@ -30,7 +30,12 @@ const scope = <T>(d: Ready, work: (tx: Tx) => Promise<T>) => withLegalEntities(d
 const audit = (tx: Tx, d: Ready, who: Who, action: Prisma.WaAuditCreateInput['action'], conversationId: string | null, detail: Prisma.InputJsonObject = {}) =>
   tx.waAudit.create({ data: { legalEntityId: d.cfg.legalEntityId, actor: who.id, action, conversationId, detail } });
 /** A database unique violation (the second of two parallel inserts), however Prisma wraps it. */
-const isUnique = (e: unknown) => /23505|P2002|unique/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
+/** Only Postgres 23505 / Prisma P2002 on the named constraint: any other error is a failure, never "already done". */
+export function isUnique(e: unknown, constraint: string): boolean {
+  const err = e as { code?: string; message?: string; meta?: unknown };
+  const text = `${err?.message ?? ''} ${JSON.stringify(err?.meta ?? {})}`;
+  return /23505|P2002/.test(`${err?.code ?? ''} ${text}`) && text.includes(constraint);
+}
 
 /** Why an update that matched nothing matched nothing. */
 async function why(tx: Tx, id: string): Promise<ErrorCode> {
@@ -176,7 +181,7 @@ export async function revealPhone(d: WaDeps, who: Who, id: string): Promise<stri
 /** Claim (reply) or take over (manage): one UPDATE decides, so of two people only one wins. */
 export async function claim(d: WaDeps, who: Who, id: string, mode: 'CLAIM' | 'TAKE_OVER'): Promise<Res> {
   if (!ready(d)) return fail('NOT_READY');
-  if (mode === 'CLAIM' ? !who.reply : !who.manage) return fail('NOT_ALLOWED');
+  if (mode === 'CLAIM' ? !who.reply : !(who.manage && who.reply)) return fail('NOT_ALLOWED');
   return scope(d, async (tx) => {
     const { count } = await tx.waConversation.updateMany({
       where: { id, state: { in: [...OPEN_STATES] }, ...(mode === 'CLAIM' ? { OR: [{ assignedTo: null }, { assignedTo: who.id }] } : {}) },
@@ -243,7 +248,7 @@ export async function reopen(d: WaDeps, who: Who, id: string): Promise<Res> {
     });
   } catch (error) {
     // The partial unique index: the customer wrote again and a newer chat is already open.
-    if (isUnique(error)) return fail('ALREADY_OPEN');
+    if (isUnique(error, 'wa_conversations_one_open')) return fail('ALREADY_OPEN');
     throw error;
   }
 }
@@ -253,6 +258,7 @@ export async function reopen(d: WaDeps, who: Who, id: string): Promise<Res> {
 const REFUSED: Record<Refusal, ErrorCode> = {
   OFF: 'OFF',
   NO_CONVERSATION: 'NOT_FOUND',
+  NOT_HELD: 'NOT_YOURS',
   CAP: 'CAP',
   PAUSED: 'PAUSED',
   WINDOW_CLOSED: 'WINDOW_CLOSED',
@@ -276,9 +282,9 @@ async function send(d: Ready, who: Who, id: string, requestId: string, out: { ki
 
   let queued;
   try {
-    queued = await queueOutbound(d, { conversationId: id, sender: 'CS', senderAccount: who.id, requestId, ...out });
+    queued = await queueOutbound(d, { conversationId: id, sender: 'CS', senderAccount: who.id, requestId, holder: who.id, ...out });
   } catch (error) {
-    if (isUnique(error)) return { ok: true, done: 'SENT' }; // the parallel twin of this click won
+    if (isUnique(error, 'request_id')) return { ok: true, done: 'SENT' }; // the parallel twin of this click won
     throw error;
   }
   if (!queued.ok) return fail(REFUSED[queued.refusal]);

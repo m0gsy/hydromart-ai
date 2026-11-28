@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
 import { claim, close, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
+import { queueOutbound } from '@/lib/wa/send';
 import { raiseHandoff } from '@/lib/wa/handoff';
 import { sweepCs } from '@/lib/wa/sla';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
@@ -68,7 +69,9 @@ describeDb('the CS inbox on real Postgres', () => {
     expect((await claim(deps(), ani, c.id, 'CLAIM')).ok).toBe(true);
     expect(await release(deps(), rina, c.id)).toEqual({ ok: false, error: 'NOT_YOURS' });
     expect(await close(deps(), rina, c.id, 'RESOLVED')).toEqual({ ok: false, error: 'NOT_YOURS' });
-    expect(await claim(deps(), { ...boss, manage: true }, c.id, 'TAKE_OVER')).toEqual({ ok: true, done: 'TAKEN_OVER' });
+    expect(await claim(deps(), { ...boss, reply: true }, c.id, 'TAKE_OVER')).toEqual({ ok: true, done: 'TAKEN_OVER' });
+    // a manager who may not reply (DIREKTUR) cannot take a chat over
+    expect(await claim(deps(), boss, c.id, 'TAKE_OVER')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: c.id } })).assignedTo).toBe(ADMIN);
   });
 
@@ -81,6 +84,15 @@ describeDb('the CS inbox on real Postgres', () => {
     expect(await db.superuser.waMessage.count({ where: { conversationId: c.id, direction: 'OUT' } })).toBe(1);
     expect(f).toHaveBeenCalledTimes(1);
     expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: c.id } })).firstResponseAt).not.toBeNull();
+  });
+
+  it('queues nothing for a holder who no longer holds the chat, inside the send itself', async () => {
+    const c = await chat({ state: 'WITH_CS', assignedTo: ANI, assignedName: 'Ani' });
+    const out = { conversationId: c.id, sender: 'CS' as const, kind: 'TEXT' as const, text: 'Halo' };
+    expect((await queueOutbound(deps(), { ...out, holder: ANI })).ok).toBe(true);
+    await release(deps(), ani, c.id);
+    expect(await queueOutbound(deps(), { ...out, holder: ANI })).toEqual({ ok: false, refusal: 'NOT_HELD' });
+    expect(await db.superuser.waMessage.count({ where: { conversationId: c.id } })).toBe(1);
   });
 
   it('refuses a reply from someone who does not hold the chat, and after the window closed', async () => {

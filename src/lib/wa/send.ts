@@ -27,8 +27,8 @@ export type WaDeps = {
   fetchImpl?: typeof fetch;
   alarm?: (text: string) => Promise<unknown>;
 };
-export type Refusal = 'OFF' | 'NO_CONVERSATION' | 'CAP' | 'PAUSED' | 'WINDOW_CLOSED' | 'STOPPED' | 'PEER_STOP_UNKNOWN' | 'TEMPLATE_NOT_APPROVED' | 'INVALID';
-export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null; /** CS only: the page's own id of one send, unique per conversation (a double click inserts once). */ requestId?: string } & (
+export type Refusal = 'OFF' | 'NO_CONVERSATION' | 'CAP' | 'PAUSED' | 'WINDOW_CLOSED' | 'NOT_HELD' | 'STOPPED' | 'PEER_STOP_UNKNOWN' | 'TEMPLATE_NOT_APPROVED' | 'INVALID';
+export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null; /** CS only: the page's own id of one send, unique per conversation (a double click inserts once). */ requestId?: string; /** CS only: the account that must hold the chat (WITH_CS, assigned to it) in this very transaction, or nothing is queued. */ holder?: string } & (
   | { kind: 'TEXT'; text: string }
   | { kind: 'INTERACTIVE'; interactive: InteractiveSpec }
   | { kind: 'TEMPLATE'; template: WaTemplateName; params?: string[] }
@@ -74,6 +74,11 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
     const refuse = (refusal: Refusal) => ({ queued: { ok: false, refusal } as Queued, marks: null });
     const conv = await tx.waConversation.findUnique({ where: { id: out.conversationId }, select: { id: true, legalEntityId: true, contact: { select: { phone: true } } } });
     if (!conv) return refuse('NO_CONVERSATION');
+    if (out.holder) {
+      // FOR SHARE: a release or take-over UPDATE of this chat waits until this transaction ends, so a reply cannot outlive the claim.
+      const held = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "wa_conversations" WHERE "id" = ${conv.id}::uuid AND "state" = 'WITH_CS' AND "assigned_to" = ${out.holder}::uuid FOR SHARE`;
+      if (!held[0]) return refuse('NOT_HELD');
+    }
     const cap = await tx.waCap.findUnique({ where: { line_category: { line, category } } });
     const capped = capRefusal(cap);
     if (capped || !cap) return refuse(capped ?? 'CAP');
