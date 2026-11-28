@@ -4,6 +4,7 @@ import { purgeExpired } from '@/lib/crm/purge';
 import { sendAlarm } from '@/lib/alarm';
 import { forwardDue } from '@/lib/events/forward';
 import { releaseStaleLlmSpend } from '@/lib/llm-guard';
+import { metaLeadsSweeper } from '@/lib/leads/meta-sweep';
 import { waSweeper } from '@/lib/wa/sweep';
 
 /**
@@ -16,6 +17,7 @@ import { waSweeper } from '@/lib/wa/sweep';
  * - every 5 minutes: expire LLM spend reservations older than an hour (README, "Data").
  * - every tick: WhatsApp number 2's own jobs (src/lib/wa/sweep.ts), a no-op while WA2_ENABLED is blank;
  *   and number 3's (the Sales line), a no-op while WA3_ENABLED is blank.
+ * - every tick: the Meta Lead Ads worker (src/lib/leads/meta-sweep.ts), a no-op while META_LEADS_ENABLED is blank.
  * - every 6 hours: delete the calon mitra records whose retention ran out (AI-13a, src/lib/crm/purge.ts).
  *
  * One tick at a time; a tick that throws is logged and the next one runs as usual.
@@ -31,6 +33,7 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
   let purgeAt = Number.NEGATIVE_INFINITY;
   const wa = waSweeper(db, now);
   const wa3 = waSweeper(db, now, 'SALES');
+  const metaLeads = metaLeadsSweeper(db, now);
   return async function tick(): Promise<void> {
     if (running) return;
     running = true;
@@ -38,6 +41,7 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
       if (n8n) await forwardDue({ db, n8n });
       await wa();
       await wa3();
+      await metaLeads();
       if (now() - llmAt >= LLM_EVERY_MS) {
         llmAt = now();
         await releaseStaleLlmSpend(db, new Date(now() - LLM_STALE_MS));
