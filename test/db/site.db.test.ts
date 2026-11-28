@@ -238,6 +238,34 @@ describeDb('AI-15: the public site on real Postgres', () => {
     expect(cols.map((x) => x.column_name)).toEqual(['day', 'path', 'kind', 'referrer_host', 'device', 'hits']);
   });
 
+  it('counts a hit by upsert as the site role (S3): one row per day, path and kind, hits added, the kind list held', async () => {
+    const role = `ai_site_h${randomUUID().slice(0, 8).replace(/-/g, '')}`;
+    const sql = readFileSync(join(process.cwd(), 'prisma/migrations/20261129120100_ai15b_site_views/migration.sql'), 'utf8');
+    try {
+      await db.superuser.$executeRawUnsafe(`CREATE ROLE ${role} NOLOGIN`);
+      await db.owner.$executeRawUnsafe(sql.slice(sql.indexOf('DO ' + '$$')).replaceAll('ai_site', role));
+      const count = (kind: string) =>
+        db.superuser.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);
+          await tx.$executeRawUnsafe(
+            `INSERT INTO site_daily_hits (day, path, kind, hits) VALUES ('2026-12-01', '/peluang', '${kind}', 1) ON CONFLICT (day, path, kind, referrer_host, device) DO UPDATE SET hits = site_daily_hits.hits + 1`,
+          );
+        });
+      await count('VIEW');
+      await count('VIEW');
+      await count('WA_CLICK');
+      const rows = await app.siteDailyHit.findMany({ orderBy: { kind: 'asc' } });
+      expect(rows.map((r) => [r.path, r.kind, r.hits, r.referrerHost, r.device])).toEqual([
+        ['/peluang', 'VIEW', 2, '', ''],
+        ['/peluang', 'WA_CLICK', 1, '', ''],
+      ]);
+      await expect(count('MYSTERY')).rejects.toThrow();
+    } finally {
+      await db.superuser.$executeRawUnsafe(`DROP OWNED BY ${role}`).catch(() => undefined);
+      await db.superuser.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined);
+    }
+  });
+
   it('grants a site role only the two views and the hit counts, when such a role exists', async () => {
     const role = `ai_site_t${randomUUID().slice(0, 8).replace(/-/g, '')}`;
     const sql = readFileSync(join(process.cwd(), 'prisma/migrations/20261129120100_ai15b_site_views/migration.sql'), 'utf8');

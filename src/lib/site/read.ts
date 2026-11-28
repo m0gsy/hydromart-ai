@@ -1,6 +1,7 @@
 // AI-15 (PR-S2): what the CMS screens read. Never a person's contact data; ids of staff are shown shortened.
 import type { PrismaClient } from '@/generated/prisma/client';
 import { liveClaims, type LiveClaim } from '@/lib/claims/read';
+import { wibDate } from '@/lib/read/format';
 import { PAGES } from '@/site/pages';
 
 export type PageState = {
@@ -38,3 +39,14 @@ export async function pageStates(db: PrismaClient, day: string): Promise<PageSta
 
 /** The claims a draft may pick: approved and valid today, with their legal state (a "Belum ditinjau hukum" claim can be drafted, not published). */
 export const pickableClaims = (db: Pick<PrismaClient, 'claim'>, day: string): Promise<LiveClaim[]> => liveClaims(db, { day, legal: 'ANY' });
+
+export type SiteStatsRow = { path: string; nav: string; views: number; waClicks: number; formsSent: number };
+export const STATS_DAYS = 30;
+
+/** Per page, the last 30 WIB days (today included) of the first-party counts: views, WhatsApp clicks, forms sent. Aggregates only. */
+export async function siteStats(db: Pick<PrismaClient, 'siteDailyHit'>, now: number): Promise<{ from: string; rows: SiteStatsRow[] }> {
+  const from = wibDate(now - (STATS_DAYS - 1) * 86_400_000);
+  const sums = await db.siteDailyHit.groupBy({ by: ['path', 'kind'], where: { day: { gte: from } }, _sum: { hits: true } });
+  const n = (path: string, kind: string) => sums.find((s) => s.path === path && s.kind === kind)?._sum.hits ?? 0;
+  return { from, rows: PAGES.map((p) => ({ path: p.path, nav: p.nav, views: n(p.path, 'VIEW'), waClicks: n(p.path, 'WA_CLICK'), formsSent: n(p.path, 'FORM_SENT') })) };
+}

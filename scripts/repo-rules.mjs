@@ -89,7 +89,8 @@ const STYLE_RULES = [
 const SITE_PATH = /^src\/(?:site|app\/situs)\/(?!.*\.test\.)/;
 const SITE_PHRASES = ['pasti untung', 'untung pasti', 'dijamin', 'bebas risiko', 'tanpa risiko', 'penghasilan pasti', 'testimoni', 'kesaksian', 'kata pelanggan', 'kata mitra'];
 const SITE_RULES = [
-  { id: 'site-script', re: /<script\b[^>]*\bsrc\s*=/i, why: 'situs: tanpa berkas skrip' },
+  // A script file only from this origin: a path ("/skrip/x.js") or a template that builds one, never an address.
+  { id: 'site-script', re: /<script\b[^>]*\bsrc\s*=\s*(?!["']?(?:\/[^/\\]|\$\{))/i, why: 'situs: skrip hanya dari berkas situs sendiri' },
   { id: 'site-origin', re: /\b(?:src|href)\s*=\s*["']?https?:/i, why: 'situs: tanpa alamat luar di src atau href' },
   { id: 'site-storage', re: /document\.cookie|localStorage|sessionStorage|set-cookie/i, why: 'situs: tanpa cookie atau penyimpanan' },
   { id: 'site-tracker', re: /gtag|fbq\(|googletagmanager|google-analytics|fonts\.googleapis/i, why: 'situs: tanpa pelacak atau font luar' },

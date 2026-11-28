@@ -40,3 +40,8 @@ export function leadFormConfig(env: Record<string, string | undefined> = process
       }),
   };
 }
+
+/** CORS only for a listed origin: the echo, never `*`, and no credentials are involved. */
+export function corsFor(origin: string | null, allowed: readonly string[]): Record<string, string> {
+  return origin && allowed.includes(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {};
+}

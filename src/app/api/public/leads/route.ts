@@ -7,7 +7,7 @@ import { readBody } from '@/lib/http-body';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { sendAlarm } from '@/lib/alarm';
-import { leadFormConfig } from '@/lib/leads/config';
+import { corsFor, leadFormConfig } from '@/lib/leads/config';
 import { createIntake } from '@/lib/leads/intake';
 import { clientIp, holdUntil, ipWait, Limits } from '@/lib/leads/limits';
 import { parseLead } from '@/lib/leads/schema';
@@ -31,11 +31,6 @@ const alarms = new AlarmThrottle(60 * 60_000);
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } });
-
-/** CORS only for a listed origin: the echo, never `*`, and no credentials are involved. */
-function corsFor(origin: string | null, allowed: readonly string[]): Record<string, string> {
-  return origin && allowed.includes(origin) ? { 'access-control-allow-origin': origin, vary: 'Origin' } : {};
-}
 
 export async function OPTIONS(request: Request) {
   const config = leadFormConfig();

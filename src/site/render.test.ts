@@ -126,3 +126,49 @@ describe('the document', () => {
     expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 });
+
+describe('the Konsultasi form (S3)', () => {
+  const konsul = (over: Partial<RenderCtx> = {}) => {
+    const c = ctx([{ type: 'CTA', kind: 'WA' }], over);
+    return renderPage({ ...c, page: { ...c.page, slug: 'konsultasi' } }, '/konsultasi');
+  };
+
+  it('renders the form hidden with every field labelled, the honeypot out of the tab order, and the no-JavaScript copy', () => {
+    const html = konsul({ script: true });
+    expect(html).toContain('<form id="konsul-form" data-v="2026-11-28" novalidate hidden>');
+    for (const name of ['fullName', 'phone', 'city', 'province', 'capitalRange', 'locationOwnership', 'startPlan', 'consent']) {
+      expect(html).toContain(`<label`);
+      expect(html).toContain(`id="f-${name}"`);
+      expect(html).toContain(`id="e-${name}" hidden`);
+    }
+    expect(html).toMatch(/name="kantor_url" tabindex="-1" autocomplete="off"/);
+    expect(html).toContain('<noscript><p class="catatan">Formulir ini memerlukan JavaScript.');
+    expect(html).toContain('<div id="konsul-tutup" hidden><h3>Formulir belum dibuka.</h3>');
+    expect(html).toContain('Saya setuju Hydromart menyimpan data');
+    expect(html).toContain('<option value="UNKNOWN" selected>Belum diketahui</option>');
+  });
+
+  it('keeps the WhatsApp button outside the form, and only the Konsultasi page has the form', () => {
+    const html = konsul({ script: true });
+    expect(html.indexOf('</form>')).toBeLessThan(html.lastIndexOf('data-wa'));
+    expect(konsul({ waNumber: null })).not.toContain('wa.me');
+    expect(renderPage(ctx([]), '/peluang')).not.toContain('konsul-form');
+  });
+
+  it('loads the one script by its hashed name from this origin, with the beacon path and the AI web origin', () => {
+    expect(konsul({ script: true, aiOrigin: 'https://ai.hydromart-digital.com', mode: 'live' })).toMatch(
+      /<script src="\/skrip\/[0-9a-f]{16}\.js" defer data-hit="\/_hit" data-slug="konsultasi" data-ai="https:\/\/ai\.hydromart-digital\.com"><\/script><\/body>/,
+    );
+    expect(konsul({ script: true, mode: 'preview' })).toContain('data-hit="/situs/_hit" data-slug="konsultasi" data-ai=""');
+    expect(konsul()).not.toContain('<script src');
+    expect(messagePage('live', 'x', 'y', { privacyUrl: null, contactEmail: null })).not.toContain('<script src');
+  });
+
+  it('has nothing axe-core reports on the form page', async () => {
+    document.documentElement.innerHTML = konsul({ script: true }).replace(/^<!doctype html><html[^>]*>/, '').replace(/<\/html>$/, '');
+    document.documentElement.lang = 'id';
+    document.getElementById('konsul-form')!.removeAttribute('hidden');
+    const { violations } = await axe.run(document, { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
+    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+});

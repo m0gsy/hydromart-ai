@@ -114,6 +114,11 @@ writes at most one history row a day and never edits the record. Abuse: honeypot
 
 - Closed until configured: `LEAD_FORM_LEGAL_ENTITY_ID` (uuid of the franchisor entity) and
   `LEAD_FORM_SECRET` (32 to 200 printable characters). Also `LEAD_FORM_WA_NUMBER`, `LEAD_FORM_ORIGINS`.
+- The public site's Konsultasi page (AI-15) asks `GET /api/public/lead-token` for the same signed token (the site holds no
+  secret; `no-store`, 503 `CLOSED` while the form is closed, CORS only for `LEAD_FORM_ORIGINS`, 60 an hour per address),
+  then posts to the leads route. List the site origin in `LEAD_FORM_ORIGINS`; the site service sets `SITE_AI_ORIGIN` to
+  this web's origin (blank = same origin, the staging preview). The site's own `POST /situs/_hit` only counts views,
+  WhatsApp clicks and sent forms per page per day (statistics at `/kelola-situs/statistik`).
 - Consent wording and version: `src/lib/leads/consent-text.ts` (hash-pinned by its test).
 - SLA: first call within 2 working hours (reminder) and 4 (escalation), Monday to Saturday 08.00-17.00 WIB;
   n8n `ai-lead-sla` calls `/api/internal/n8n/ai-lead-sla` every 30 minutes, which raises `ai.lead_overdue`
