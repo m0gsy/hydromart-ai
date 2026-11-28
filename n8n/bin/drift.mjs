@@ -70,12 +70,20 @@ function main() {
 
   const out = mkdtempSync(join(tmpdir(), 'n8n-drift-'));
   try {
-    for (const id of published.filter((p) => git.has(p))) {
-      const file = join(out, `${id}.json`);
-      n8n('export:workflow', `--id=${id}`, '--published', `--output=${file}`);
+    // ONE export of every published version, not one per workflow: each `n8n` call boots the CLI
+    // (about 8 s on production, 40 s in staging's smaller container), so a call per workflow
+    // outgrew the deploy probe's 300 s once there were 18 (28 Nov 2026). n8n 2.48's
+    // `--all --published` exports each workflow's activeVersionId and skips unpublished ones.
+    const checked = published.filter((p) => git.has(p));
+    if (checked.length > 0) {
+      const file = join(out, 'published.json');
+      n8n('export:workflow', '--all', '--published', `--output=${file}`);
       const exported = JSON.parse(readFileSync(file, 'utf8'));
-      const running = Array.isArray(exported) ? exported[0] : exported;
-      if (canonical(running) !== canonical(git.get(id))) drift.push(`workflow ${id} as published differs from git`);
+      const running = new Map((Array.isArray(exported) ? exported : [exported]).map((w) => [w.id, w]));
+      for (const id of checked) {
+        if (!running.has(id)) throw new CheckError(`workflow ${id} is published but its published version was not exported`);
+        if (canonical(running.get(id)) !== canonical(git.get(id))) drift.push(`workflow ${id} as published differs from git`);
+      }
     }
     const credFile = join(out, 'credentials.json');
     n8n('export:credentials', '--all', `--output=${credFile}`);
