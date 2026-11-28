@@ -48,13 +48,16 @@ export default async function KlaimPage({ searchParams }: { searchParams?: Promi
           Terapkan
         </button>
       </form>
-      {mayWriteClaim(access) ? (
-        <div className="mt-4">
+      <div className="mt-4 flex flex-wrap gap-6">
+        {mayWriteClaim(access) ? (
           <Link variant="action" arrow href="/klaim/baru">
             Klaim baru
           </Link>
-        </div>
-      ) : null}
+        ) : null}
+        <Link variant="action" href="/klaim/prospektus">
+          Versi prospektus
+        </Link>
+      </div>
       <div className="mt-4">
         {claims.length === 0 ? (
           <EmptyNote title="Belum ada klaim">Tanpa klaim yang disetujui, agen Konten tidak menyusun naskah apa pun.</EmptyNote>

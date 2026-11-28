@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
-import { CLAIM_DONE, CLAIM_ERROR } from './labels';
-import { claimProblem, claimVersion, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
-import { approveClaim, createClaim, submitClaim, updateClaim, withdrawClaim } from './service';
+import { CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, STATUS_LABEL } from './labels';
+import { claimProblem, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { approveClaim, createClaim, recordLegalReview, registerProspectusVersion, setEndDay, submitClaim, updateClaim, withdrawClaim, type ReviewInput } from './service';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const WRITER = { sub: ID(1), role: 'MARKETING' };
@@ -29,6 +29,9 @@ function fakeDb(start: Row[] = []) {
   const rows = new Map<string, Row>(start.map((r) => [r.id as string, r]));
   const events: Row[] = [];
   const logs: Row[] = [];
+  const versions = new Map<string, Row>();
+  const reviews: Row[] = [];
+  const items: Row[] = [];
   const queryRaw = vi.fn(async () => []);
   const tx = {
     $queryRaw: queryRaw,
@@ -38,7 +41,8 @@ function fakeDb(start: Row[] = []) {
         rows.set(row.id as string, row);
         return row;
       }),
-      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null),
+      findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (rows.has(where.id) ? { ...rows.get(where.id) } : null)),
+      count: vi.fn(async ({ where }: { where: { id: { in: string[] }; status: string } }) => where.id.in.filter((i) => rows.get(i)?.status === where.status).length),
       update: vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(rows.get(where.id)!, data)),
       updateMany: vi.fn(async ({ where, data }: { where: Row; data: Row }) => {
         const row = rows.get(where.id as string);
@@ -47,12 +51,30 @@ function fakeDb(start: Row[] = []) {
         return { count: 1 };
       }),
     },
+    prospectusVersion: {
+      findUnique: vi.fn(async ({ where }: { where: { id?: string; label?: string } }) => [...versions.values()].find((v) => (where.id ? v.id === where.id : v.label === where.label)) ?? null),
+      findFirst: vi.fn(async () => [...versions.values()].find((v) => v.supersededOn === null) ?? null),
+      update: vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(versions.get(where.id)!, data)),
+      create: vi.fn(async ({ data }: { data: Row }) => {
+        const row = { id: ID(8), supersededOn: null, ...data };
+        versions.set(row.id as string, row);
+        return row;
+      }),
+    },
+    legalReview: {
+      create: vi.fn(async ({ data }: { data: Row }) => {
+        const row = { id: ID(7), ...data };
+        reviews.push(row);
+        return row;
+      }),
+    },
+    legalReviewItem: { create: vi.fn(async ({ data }: { data: Row }) => items.push(data)) },
     contentItem: { updateMany: vi.fn(async () => ({ count: 1 })) },
     claimEvent: { create: vi.fn(async ({ data }: { data: Row }) => events.push(data)) },
     agentWorkLog: { create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
   };
   const db = { ...tx, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) };
-  return { db: db as never, rows, events, logs, queryRaw, posts: tx.contentItem.updateMany };
+  return { db: db as never, rows, versions, reviews, items, events, logs, queryRaw, posts: tx.contentItem.updateMany };
 }
 const draft = (over: Row = {}): Row => ({ id: ID(5), ...ok(), createdBy: WRITER.sub, status: 'DRAFT', submittedAt: null, ...over });
 
@@ -73,9 +95,23 @@ describe('claimProblem', () => {
   it('wants a prospectus or an HQ assumption behind a financial claim, and the label on an assumption', () => {
     expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'DOKUMEN' }))).toBe('FINANCE_SOURCE');
     expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'PENGUKURAN' }))).toBe('FINANCE_SOURCE');
-    expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS' }))).toBeNull();
+    expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS' }))).toBe('NO_VERSION');
+    expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', prospectusVersionId: ID(8) }))).toBeNull();
     expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ' }))).toBe('ASSUMPTION_LABEL');
     expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: balik modal dalam 30 bulan.' }))).toBeNull();
+  });
+
+  it('holds the shape of an official figure', () => {
+    const fig = (over: Partial<ClaimInput>) => ok({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', figureKey: 'paket.owner.modal', prospectusVersionId: ID(8), ...over });
+    expect(claimProblem(fig({}))).toBeNull();
+    expect(claimProblem(fig({ category: 'HARGA' }))).toBeNull();
+    expect(claimProblem(fig({ category: 'KEMITRAAN' }))).toBeNull();
+    for (const key of ['Paket', 'p', '1paket', 'paket modal', 'paket-modal', 'a'.repeat(62)]) expect(claimProblem(fig({ figureKey: key })), key).toBe('BAD_FIGURE');
+    expect(claimProblem(fig({ category: 'PRODUK' }))).toBe('BAD_FIGURE');
+    expect(claimProblem(fig({ sourceKind: 'DOKUMEN', category: 'HARGA', prospectusVersionId: null }))).toBe('BAD_FIGURE');
+    expect(claimProblem(fig({ prospectusVersionId: null }))).toBe('NO_VERSION');
+    expect(claimProblem(fig({ sourceKind: 'ASUMSI_HQ', prospectusVersionId: null, text: 'Asumsi HQ: modal 100 juta.' }))).toBeNull();
+    expect(claimProblem(ok({ prospectusVersionId: ID(8) }))).toBe('BAD_SOURCE');
   });
 
   it('tells who may write and who may decide', () => {
@@ -165,5 +201,163 @@ describe('the claim service', () => {
       where: { status: 'APPROVED', claims: { some: { claimId: ID(5) } } },
       data: { status: 'REJECTED', decidedBy: BOSS.sub, decidedAt: new Date('2026-12-02T00:00:00Z'), rejectNote: 'Klaim yang dikutip ditarik: ' + ID(5).slice(0, 8) },
     });
+  });
+});
+
+describe('legal state and expiry', () => {
+  const item = (outcome: string, reviewedOn: string, validUntil: string | null = null, at = '2026-12-01T00:00:00Z') => ({ outcome, reviewedOn, validUntil, recordedAt: new Date(at) });
+  it('mirrors claim_legal_state: the newest review decides, CLEARED expires, CHANGES never counts as cleared', () => {
+    expect(legalState([], '2026-12-02')).toBe('NONE');
+    expect(legalState([item('CLEARED', '2026-12-01')], '2026-12-02')).toBe('CLEARED');
+    expect(legalState([item('CLEARED', '2026-12-01', '2026-12-02')], '2026-12-02')).toBe('CLEARED');
+    expect(legalState([item('CLEARED', '2026-12-01', '2026-12-02')], '2026-12-03')).toBe('EXPIRED');
+    expect(legalState([item('CLEARED_WITH_CHANGES', '2026-12-01')], '2026-12-02')).toBe('CHANGES');
+    expect(legalState([item('NOT_CLEARED', '2026-12-01')], '2026-12-02')).toBe('NOT_CLEARED');
+    expect(legalState([item('NOT_CLEARED', '2026-11-01'), item('CLEARED', '2026-12-01')], '2026-12-02')).toBe('CLEARED');
+    expect(legalState([item('CLEARED', '2026-12-01', null, '2026-12-01T01:00:00Z'), item('NOT_CLEARED', '2026-12-01', null, '2026-12-01T02:00:00Z')], '2026-12-02')).toBe('NOT_CLEARED');
+  });
+  it('needs a clearance for finance, partnership and figures only', () => {
+    expect(LEGAL_REQUIRED({ category: 'KEUANGAN' })).toBe(true);
+    expect(LEGAL_REQUIRED({ category: 'KEMITRAAN' })).toBe(true);
+    expect(LEGAL_REQUIRED({ category: 'HARGA', figureKey: 'harga.galon' })).toBe(true);
+    for (const category of ['PRODUK', 'HARGA', 'DUKUNGAN', 'LAINNYA']) expect(LEGAL_REQUIRED({ category })).toBe(false);
+  });
+  it('warns 14 days ahead, 30 for a figure or a legal-required claim', () => {
+    const plain = (validTo: string | null) => ({ category: 'PRODUK', validTo });
+    expect(expiryWindow(plain('2026-12-16'), '2026-12-02')).toBe(14);
+    expect(expiryWindow(plain('2026-12-17'), '2026-12-02')).toBeNull();
+    expect(expiryWindow(plain('2026-12-15'), '2026-12-02')).toBe(13);
+    expect(expiryWindow(plain('2026-12-02'), '2026-12-02')).toBe(0);
+    expect(expiryWindow(plain('2026-12-01'), '2026-12-02')).toBeNull();
+    expect(expiryWindow(plain(null), '2026-12-02')).toBeNull();
+    expect(expiryWindow({ category: 'KEUANGAN', validTo: '2027-01-01' }, '2026-12-02')).toBe(30);
+    expect(expiryWindow({ category: 'KEUANGAN', validTo: '2027-01-02' }, '2026-12-02')).toBeNull();
+    expect(expiryWindow({ category: 'HARGA', figureKey: 'harga.galon', validTo: '2026-12-31' }, '2026-12-02')).toBe(29);
+  });
+});
+
+describe('replacing, end days, versions and legal reviews', () => {
+  const approvedOld = () => draft({ id: ID(4), status: 'APPROVED', approvedBy: BOSS.sub, validFrom: '2026-11-01' });
+  const replacement = (over: Row = {}) => draft({ replacesId: ID(4), submittedAt: new Date('2026-12-01T01:00:00Z'), validFrom: '2026-12-02', ...over });
+  const NOW = new Date('2026-12-02T03:00:00Z'); // 10.00 WIB, 2 Dec
+  const seen = (rows: Map<string, Row>) => claimVersion(rows.get(ID(5)) as never);
+
+  it('ends the old claim in the same approval when the replacement starts today or earlier', async () => {
+    const { db, rows, events, posts } = fakeDb([approvedOld(), replacement()]);
+    expect(await approveClaim(db, BOSS, direksi, ID(5), seen(rows), NOW)).toMatchObject({ ok: true, done: 'REPLACED' });
+    expect(rows.get(ID(4))).toMatchObject({ status: 'WITHDRAWN', withdrawnBy: BOSS.sub, withdrawReason: `Diganti oleh ${ID(5).slice(0, 8)}` });
+    expect(rows.get(ID(5))).toMatchObject({ status: 'APPROVED' });
+    expect(events.map((e) => [e.claimId, e.kind])).toEqual([[ID(4), 'REPLACED'], [ID(5), 'REPLACED'], [ID(5), 'APPROVED']]);
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'APPROVED', claims: { some: { claimId: ID(4) } } } }));
+  });
+
+  it('only gives the old claim an end day when the replacement starts later (a scheduled switch-over)', async () => {
+    const { db, rows, events, posts } = fakeDb([approvedOld(), replacement({ validFrom: '2026-12-10' })]);
+    expect(await approveClaim(db, BOSS, direksi, ID(5), seen(rows), NOW)).toMatchObject({ ok: true, done: 'REPLACED' });
+    expect(rows.get(ID(4))).toMatchObject({ status: 'APPROVED', validTo: '2026-12-09' });
+    expect(events).toContainEqual(expect.objectContaining({ claimId: ID(4), kind: 'END_DAY', note: 'tanpa batas -> 2026-12-09' }));
+    expect(posts).not.toHaveBeenCalled();
+  });
+
+  it('keeps an earlier end day, and refuses a start that leaves the old claim no day', async () => {
+    const a = fakeDb([{ ...approvedOld(), validTo: '2026-12-05' }, replacement({ validFrom: '2026-12-10' })]);
+    await approveClaim(a.db, BOSS, direksi, ID(5), seen(a.rows), NOW);
+    expect(a.rows.get(ID(4))).toMatchObject({ validTo: '2026-12-05' });
+    const b = fakeDb([{ ...approvedOld(), validFrom: '2026-12-10' }, replacement({ validFrom: '2026-12-10' })]);
+    expect(await approveClaim(b.db, BOSS, direksi, ID(5), seen(b.rows), NOW)).toEqual({ ok: false, error: 'BAD_DAYS' });
+    expect(b.rows.get(ID(5))).toMatchObject({ status: 'DRAFT' });
+  });
+
+  it('refuses a replacement of a claim that is no longer approved, and the writer approving their own replacement', async () => {
+    const gone = fakeDb([draft({ id: ID(4), status: 'WITHDRAWN' }), replacement()]);
+    expect(await approveClaim(gone.db, BOSS, direksi, ID(5), seen(gone.rows), NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    const own = fakeDb([approvedOld(), replacement()]);
+    expect(await approveClaim(own.db, WRITER, direksi, ID(5), seen(own.rows), NOW)).toEqual({ ok: false, error: 'SAME_PERSON' });
+    expect(own.rows.get(ID(4))).toMatchObject({ status: 'APPROVED' });
+  });
+
+  it('writes a draft only against a registered version and an approved claim to replace', async () => {
+    const { db } = fakeDb([approvedOld(), draft({ id: ID(3), status: 'WITHDRAWN' })]);
+    const fig = { category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', figureKey: 'paket.owner.modal', prospectusVersionId: ID(8), text: 'Modal paket owner Rp100 juta.' };
+    expect(await createClaim(db, WRITER, marketing, ok(fig))).toEqual({ ok: false, error: 'NO_VERSION' });
+    expect(await createClaim(db, WRITER, marketing, ok({ replacesId: ID(3) }))).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await createClaim(db, WRITER, marketing, ok({ replacesId: ID(2) }))).toEqual({ ok: false, error: 'NO_CLAIM' });
+    expect(await createClaim(db, WRITER, marketing, ok({ replacesId: ID(4) }))).toMatchObject({ ok: true, done: 'CREATED' });
+  });
+
+  it('moves the end day of an approved claim: manage only, not before today or its start, an event with old and new', async () => {
+    const { db, rows, events } = fakeDb([approvedOld(), draft()]);
+    expect(await setEndDay(db, BOSS, marketing, ID(4), '2026-12-20', NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await setEndDay(db, BOSS, direksi, ID(5), '2026-12-20', NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-12-01', NOW)).toEqual({ ok: false, error: 'BAD_DAYS' });
+    expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-02-30', NOW)).toEqual({ ok: false, error: 'BAD_DAYS' });
+    rows.get(ID(4))!.validTo = '2026-12-01'; // already over: it comes back only through a replacement
+    expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-12-20', NOW)).toEqual({ ok: false, error: 'EXPIRED' });
+    rows.get(ID(4))!.validTo = null;
+    expect(await setEndDay(db, BOSS, direksi, ID(4), '2026-12-20', NOW)).toMatchObject({ ok: true, done: 'END_DAY' });
+    expect(rows.get(ID(4))).toMatchObject({ validTo: '2026-12-20' });
+    expect(events).toEqual([expect.objectContaining({ kind: 'END_DAY', note: 'tanpa batas -> 2026-12-20' })]);
+  });
+
+  const SHA = 'a'.repeat(64);
+  it('registers a version: the current one ends the day the new one is issued; a taken label or an earlier day is refused', async () => {
+    const { db, versions } = fakeDb();
+    const input = { label: '2026-11', sha256: SHA, issuedOn: '2026-11-01', note: '' };
+    expect(await registerProspectusVersion(db, BOSS, marketing, input)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await registerProspectusVersion(db, BOSS, direksi, { ...input, sha256: 'xyz' })).toEqual({ ok: false, error: 'BAD_VERSION' });
+    expect(await registerProspectusVersion(db, BOSS, direksi, { ...input, label: 'x'.repeat(41) })).toEqual({ ok: false, error: 'BAD_VERSION' });
+    expect(await registerProspectusVersion(db, BOSS, direksi, input)).toMatchObject({ ok: true, done: 'VERSION_ADDED' });
+    expect(await registerProspectusVersion(db, BOSS, direksi, input)).toEqual({ ok: false, error: 'LABEL_TAKEN' });
+    expect(await registerProspectusVersion(db, BOSS, direksi, { ...input, label: 'lama', issuedOn: '2026-10-01' })).toEqual({ ok: false, error: 'BAD_DAYS' });
+    const first = [...versions.values()][0]!;
+    expect(await registerProspectusVersion(db, BOSS, direksi, { ...input, label: '2026-12', issuedOn: '2026-12-01' })).toMatchObject({ ok: true });
+    expect(first.supersededOn).toBe('2026-12-01');
+  });
+
+  it('words the new events for the history table, and keeps them out of the status filter', () => {
+    for (const k of ['END_DAY', 'REPLACED', 'LEGAL']) {
+      expect(EVENT_LABEL[k]).toBeTruthy();
+      expect(STATUS_LABEL[k]).toBeUndefined();
+    }
+  });
+
+  it('answers a coded error, not a crash, when two prospectus versions are registered at once', async () => {
+    const racing = { $transaction: async () => { throw Object.assign(new Error('Unique constraint failed'), { code: 'P2002' }); } } as never;
+    const input = { label: '2026-12', sha256: SHA, issuedOn: '2026-12-01', note: '' };
+    expect(await registerProspectusVersion(racing, BOSS, direksi, input)).toEqual({ ok: false, error: 'VERSION_BUSY' });
+    const broken = { $transaction: async () => { throw new Error('connection lost'); } } as never;
+    await expect(registerProspectusVersion(broken, BOSS, direksi, input)).rejects.toThrow('connection lost');
+  });
+
+  const review = (over: Partial<ReviewInput> = {}): ReviewInput => ({
+    reviewerName: 'Dr. Contoh',
+    reviewerOrg: 'Firma Hukum',
+    docRef: 'Opini 12/2026',
+    docSha256: null,
+    reviewedOn: '2026-12-01',
+    validUntil: null,
+    scopeNote: 'Klaim keuangan paket owner',
+    items: [{ claimId: ID(4), outcome: 'CLEARED', note: '' }],
+    ...over,
+  });
+  it('records a legal review of approved claims only, with a LEGAL event per claim', async () => {
+    const { db, reviews, items, events } = fakeDb([approvedOld(), draft()]);
+    expect(await recordLegalReview(db, BOSS, marketing, review(), NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await recordLegalReview(db, BOSS, direksi, review({ items: [{ claimId: ID(5), outcome: 'CLEARED', note: '' }] }), NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(reviews).toEqual([]);
+    expect(await recordLegalReview(db, BOSS, direksi, review(), NOW)).toMatchObject({ ok: true, done: 'REVIEWED' });
+    expect(reviews).toEqual([expect.objectContaining({ reviewerName: 'Dr. Contoh', recordedBy: BOSS.sub })]);
+    expect(items).toEqual([expect.objectContaining({ claimId: ID(4), outcome: 'CLEARED' })]);
+    expect(events).toEqual([expect.objectContaining({ claimId: ID(4), kind: 'LEGAL', note: `${ID(7).slice(0, 8)} CLEARED` })]);
+  });
+  it('refuses a review from the future, an empty or doubled list, an unknown outcome and a valid-until before the review', async () => {
+    const { db } = fakeDb([approvedOld()]);
+    const bad = async (over: Partial<ReviewInput>) => recordLegalReview(db, BOSS, direksi, review(over), NOW);
+    expect(await bad({ reviewedOn: '2026-12-03' })).toEqual({ ok: false, error: 'BAD_REVIEW' });
+    expect(await bad({ items: [] })).toEqual({ ok: false, error: 'BAD_REVIEW' });
+    expect(await bad({ items: [{ claimId: ID(4), outcome: 'CLEARED', note: '' }, { claimId: ID(4), outcome: 'CLEARED', note: '' }] })).toEqual({ ok: false, error: 'BAD_REVIEW' });
+    expect(await bad({ items: [{ claimId: ID(4), outcome: 'MAYBE', note: '' }] })).toEqual({ ok: false, error: 'BAD_REVIEW' });
+    expect(await bad({ validUntil: '2026-11-30' })).toEqual({ ok: false, error: 'BAD_REVIEW' });
+    expect(await bad({ reviewerName: ' ' })).toEqual({ ok: false, error: 'BAD_REVIEW' });
   });
 });

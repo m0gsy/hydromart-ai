@@ -25,8 +25,15 @@ export type ClaimInput = {
   sourceSha256: string | null;
   validFrom: string;
   validTo: string | null;
+  /** AI-15: an official figure (its key), the registered prospectus version it follows, the claim it replaces. */
+  figureKey?: string | null;
+  prospectusVersionId?: string | null;
+  replacesId?: string | null;
 };
-export type ClaimProblem = 'BAD_TEXT' | 'BAD_CATEGORY' | 'BAD_SOURCE' | 'FINANCE_SOURCE' | 'ASSUMPTION_LABEL' | 'BAD_DAYS';
+export type ClaimProblem = 'BAD_TEXT' | 'BAD_CATEGORY' | 'BAD_SOURCE' | 'FINANCE_SOURCE' | 'ASSUMPTION_LABEL' | 'BAD_DAYS' | 'BAD_FIGURE' | 'NO_VERSION';
+
+const FIGURE_KEY = /^[a-z][a-z0-9_.]{2,60}$/;
+const FIGURE_CATEGORIES = ['KEUANGAN', 'KEMITRAAN', 'HARGA'];
 
 /** The first thing wrong with a claim as typed, or null. */
 export function claimProblem(c: ClaimInput): ClaimProblem | null {
@@ -36,6 +43,10 @@ export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (c.category === 'KEUANGAN' && c.sourceKind !== 'PROSPEKTUS' && c.sourceKind !== 'ASUMSI_HQ') return 'FINANCE_SOURCE';
   if (c.sourceKind === 'ASUMSI_HQ' && !c.text.startsWith(ASSUMPTION_LABEL)) return 'ASSUMPTION_LABEL';
   if (!isDay(c.validFrom) || (c.validTo !== null && (!isDay(c.validTo) || c.validTo < c.validFrom))) return 'BAD_DAYS';
+  if (c.prospectusVersionId && c.sourceKind !== 'PROSPEKTUS') return 'BAD_SOURCE';
+  if (c.figureKey != null && (!FIGURE_KEY.test(c.figureKey) || !FIGURE_CATEGORIES.includes(c.category) || (c.sourceKind !== 'PROSPEKTUS' && c.sourceKind !== 'ASUMSI_HQ'))) return 'BAD_FIGURE';
+  // A new official money claim (and any figure from a prospectus) names its registered version.
+  if (!c.prospectusVersionId && ((c.category === 'KEUANGAN' && c.sourceKind === 'PROSPEKTUS') || (c.figureKey != null && c.sourceKind === 'PROSPEKTUS'))) return 'NO_VERSION';
   return null;
 }
 
@@ -45,7 +56,7 @@ export function claimProblem(c: ClaimInput): ClaimProblem | null {
  */
 export const claimVersion = (c: ClaimInput & { status: string; submittedAt: Date | null; lastEditedBy: string | null }): string =>
   createHash('sha256')
-    .update(JSON.stringify([c.text, c.category, c.sourceKind, c.sourceRef, c.sourceSha256, c.validFrom, c.validTo, c.status, c.submittedAt?.toISOString() ?? null, c.lastEditedBy]))
+    .update(JSON.stringify([c.text, c.category, c.sourceKind, c.sourceRef, c.sourceSha256, c.validFrom, c.validTo, c.figureKey ?? null, c.prospectusVersionId ?? null, c.replacesId ?? null, c.status, c.submittedAt?.toISOString() ?? null, c.lastEditedBy]))
     .digest('hex')
     .slice(0, 16);
 
@@ -56,3 +67,24 @@ export const mayDecideClaim = (a: TeamAccess): boolean => a.manage;
 
 /** The automatic inbox check of a claim: its text holds no forbidden wording. */
 export const claimTextClean = (text: string): boolean => !breaksContentRules(text);
+
+/** Claims that need a legal clearance before a public page may carry them: finance and partnership, and any official figure. */
+export const LEGAL_REQUIRED = (c: { category: string; figureKey?: string | null }): boolean => c.category === 'KEUANGAN' || c.category === 'KEMITRAAN' || c.figureKey != null;
+
+export type LegalState = 'NONE' | 'CLEARED' | 'CHANGES' | 'NOT_CLEARED' | 'EXPIRED';
+export type LegalItem = { outcome: string; reviewedOn: string; recordedAt: Date; validUntil: string | null };
+
+/** The twin of the SQL function claim_legal_state: the newest item decides; CLEARED expires after its valid-until day. */
+export function legalState(items: readonly LegalItem[], day: string): LegalState {
+  const latest = [...items].sort((a, b) => b.reviewedOn.localeCompare(a.reviewedOn) || b.recordedAt.getTime() - a.recordedAt.getTime())[0];
+  if (!latest) return 'NONE';
+  if (latest.outcome === 'CLEARED') return latest.validUntil !== null && latest.validUntil < day ? 'EXPIRED' : 'CLEARED';
+  return latest.outcome === 'CLEARED_WITH_CHANGES' ? 'CHANGES' : 'NOT_CLEARED';
+}
+
+/** Days left (0 to the window) when the end day falls inside the window, else null: 14 days, 30 for a figure or a legal-required claim. */
+export function expiryWindow(c: { category: string; figureKey?: string | null; validTo: string | null }, day: string): number | null {
+  if (c.validTo === null) return null;
+  const left = Math.round((Date.parse(`${c.validTo}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000);
+  return left >= 0 && left <= (LEGAL_REQUIRED(c) ? 30 : 14) ? left : null;
+}
