@@ -176,6 +176,16 @@ describeDb('AI-25b: invoices on real Postgres', () => {
     await db.superuser.$executeRawUnsafe(`UPDATE invoice_lines SET unit_idr = 1000, amount_idr = 1000 WHERE invoice_id = '${id}'`);
     expect(await issue(id)).toEqual({ ok: false, error: 'BAD_TOTALS' });
     await expect(rawIssue(id, w.account!)).rejects.toThrow(/does not match|not written in its claim/);
+    // A claim that writes two different figures is no line, whichever figure the unit is.
+    const two = await claim({ text: 'Biaya Rp1.000.000 atau Rp2.000.000 menurut paket.' }, (await app.prospectusVersion.findFirstOrThrow()).id);
+    const multi = await draft(await prospect(addDays(today, -20)), 'REGULAR', [w.fee.id]);
+    await db.superuser.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.$executeRawUnsafe(`UPDATE invoice_lines SET claim_id = '${two.id}', claim_text = '${two.text}', unit_idr = 1000000, amount_idr = 1000000 WHERE invoice_id = '${multi}'`);
+      await tx.$executeRawUnsafe(`UPDATE invoices SET subtotal_idr = 1000000, total_idr = 1000000 WHERE id = '${multi}'`);
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = DEFAULT');
+    });
+    await expect(rawIssue(multi, w.account!)).rejects.toThrow(/not written in its claim/);
     // A booking invoice cannot carry a regular line.
     const booking = await draft(await prospect(addDays(today, -1)), 'BOOKING_FEE');
     await db.superuser.$executeRawUnsafe(
@@ -217,9 +227,10 @@ describeDb('AI-25b: invoices on real Postgres', () => {
     expect(await issue(extra)).toMatchObject({ ok: true });
     expect((await row(extra)).number).toBe(`HKP/INV/${year}/00007`);
     // Another year starts at 1 and does not move this one.
-    const other = await inA((tx) => tx.$queryRawUnsafe<{ n: number }[]>(`SELECT invoice_take_number('${A}'::uuid, 2099) AS n`));
-    expect(other[0]!.n).toBe(1);
+    // A direct call is refused; a year is counted alone, through an issue dated in it.
+    await expect(inA((tx) => tx.$queryRawUnsafe(`SELECT invoice_take_number('${A}'::uuid, 2099)`))).rejects.toThrow(/only by issuing/);
     expect((await db.superuser.invoiceCounter.findFirstOrThrow({ where: { year: Number(year) } })).lastSeq).toBe(7);
+    await expect(db.superuser.$queryRawUnsafe(`SELECT invoice_take_number('${A}'::uuid, 2099)`)).rejects.toThrow(/only by issuing/);
   });
 
   it('keeps the number of a void invoice, freezes an issued one, and takes a payment only as the total from someone else', async () => {
@@ -246,6 +257,9 @@ describeDb('AI-25b: invoices on real Postgres', () => {
     expect(await markPaid(app, [A], FIN2, second, { ...pay, paidAmountIdr: 1_000_000 })).toEqual({ ok: false, error: 'BAD_PAYMENT' });
     expect(await markPaid(app, [A], FIN2, second, { ...pay, paidOn: addDays(today, 2) })).toEqual({ ok: false, error: 'BAD_PAYMENT' });
     expect(await markPaid(app, [A], FIN2, second, { ...pay, paidRef: 'x' })).toEqual({ ok: false, error: 'BAD_PAYMENT' });
+    expect(await markPaid(app, [A], FIN2, second, { ...pay, paidOn: `${today.slice(0, 4)}-02-30` })).toEqual({ ok: false, error: 'BAD_PAYMENT' });
+    // The database refuses an impossible day too, past the service.
+    await expect(inA((tx) => tx.$executeRawUnsafe(`UPDATE invoices SET status = 'PAID', paid_on = '${today.slice(0, 4)}-02-30', paid_amount_idr = total_idr, paid_ref = 'MUT-9', paid_marked_by = '${FIN2.sub}', paid_marked_at = now() WHERE id = '${second}'`))).rejects.toThrow();
     expect(await markPaid(app, [A], FIN2, second, pay)).toEqual({ ok: true, done: 'INVOICE_PAID', id: second });
     expect(await row(second)).toMatchObject({ status: 'PAID', paidRef: 'MUT-001', paidAmountIdr: 2_500_000n, paidMarkedBy: FIN2.sub });
     expect(await voidInvoice(app, [A], FIN, second, 'Terlambat')).toEqual({ ok: false, error: 'WRONG_STATE' });

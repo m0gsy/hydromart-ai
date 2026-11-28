@@ -10,7 +10,7 @@ import { liveClaims } from '@/lib/claims/read';
 import { LEGAL_REQUIRED } from '@/lib/claims/rules';
 import { history, lockProspect, type Ctx } from '@/lib/crm/service';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
-import { wibDate } from '@/lib/read/format';
+import { addDays, wibDate } from '@/lib/read/format';
 
 import { officialAccount, type Entity } from './accounts';
 import { invoicesEnabled } from './config';
@@ -221,7 +221,7 @@ export async function markPaid(db: PrismaClient, entityIds: readonly string[], w
   if (!mayIssue(who.role)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_INVOICE');
   const ref = pay.paidRef.trim();
-  if (ref.length < 3 || ref.length > 200 || !DAY.test(pay.paidOn) || !Number.isInteger(pay.paidAmountIdr)) return fail('BAD_PAYMENT');
+  if (ref.length < 3 || ref.length > 200 || !DAY.test(pay.paidOn) || addDays(pay.paidOn, 0) !== pay.paidOn || !Number.isInteger(pay.paidAmountIdr)) return fail('BAD_PAYMENT');
   try {
     return await withLegalEntities(db, entityIds, async (tx): Promise<InvoiceResult> => {
       await tx.$queryRaw`SELECT id FROM invoices WHERE id = ${id}::uuid FOR UPDATE`;
@@ -235,7 +235,7 @@ export async function markPaid(db: PrismaClient, entityIds: readonly string[], w
       return { ok: true, done: 'INVOICE_PAID', id };
     });
   } catch (e) {
-    if (e instanceof Error && /payment day/.test(e.message)) return fail('BAD_PAYMENT');
+    if (e instanceof Error && /payment day|out of range/.test(e.message)) return fail('BAD_PAYMENT');
     throw e;
   }
 }

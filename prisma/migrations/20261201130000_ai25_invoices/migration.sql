@@ -171,7 +171,7 @@ BEGIN
     OR NEW."void_reason" IS DISTINCT FROM OLD."void_reason" OR NEW."voided_by" IS DISTINCT FROM OLD."voided_by" OR NEW."voided_at" IS DISTINCT FROM OLD."voided_at") THEN
     RAISE EXCEPTION 'a paid or void invoice is final';
   END IF;
-  IF NEW."status" = 'PAID' AND OLD."status" = 'ISSUED' AND (NEW."paid_on" < OLD."issue_date" OR NEW."paid_on" > today) THEN
+  IF NEW."status" = 'PAID' AND OLD."status" = 'ISSUED' AND (NEW."paid_on"::date < OLD."issue_date"::date OR NEW."paid_on"::date > today::date) THEN
     RAISE EXCEPTION 'the payment day of an invoice is between its issue day and today';
   END IF;
   RETURN NEW;
@@ -202,12 +202,17 @@ CREATE FUNCTION "invoice_take_number"("e" uuid, "y" integer) RETURNS integer
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n integer;
 BEGIN
+  -- Only the issue trigger may take a number, and only for an entity declared to this transaction: a direct call would burn numbers.
+  IF pg_trigger_depth() = 0 OR NOT ("e"::text = ANY (string_to_array(coalesce(current_setting('app.legal_entity_ids', true), ''), ','))) THEN
+    RAISE EXCEPTION 'invoice numbers are taken only by issuing an invoice';
+  END IF;
   INSERT INTO "invoice_counters" ("legal_entity_id", "year", "last_seq") VALUES ("e", "y", 1)
   ON CONFLICT ("legal_entity_id", "year") DO UPDATE SET "last_seq" = "invoice_counters"."last_seq" + 1
   RETURNING "last_seq" INTO n;
   RETURN n;
 END $$;
 
+-- (bill_to_* and seller_* are copied by the service, the only writer, and are not compared with the prospect or settings here.)
 -- The whole issue rule, on the DRAFT -> ISSUED step: the day, the handover and its 14 days (REGULAR only), the official account,
 -- every line from a cleared claim of the right kind with its amount written in that claim, the totals, the due day, the tax
 -- reference, and then the number. Runs after invoice_guard (trigger names fire in order).
@@ -263,7 +268,9 @@ BEGIN
     END IF;
     IF l."role" = 'AMOUNT' THEN
       -- The amount is one of the Rp figures written in the claim's own sentence (dots as thousands separators).
-      IF NOT EXISTS (SELECT 1 FROM regexp_matches(l."claim_text", 'Rp ?([0-9]{1,3}([.][0-9]{3}){1,4}|[0-9]{1,15})', 'g') AS m WHERE replace(m[1], '.', '')::bigint = l."unit_idr") THEN
+      -- The claim holds exactly one distinct Rp figure and it is the unit (as unitOf in src/lib/docs/invoice-rules.ts).
+      IF (SELECT count(DISTINCT replace(m[1], '.', '')::bigint) FROM regexp_matches(l."claim_text", 'Rp ?([0-9]{1,3}([.][0-9]{3}){1,4}|[0-9]{1,15})', 'g') AS m) <> 1
+         OR NOT EXISTS (SELECT 1 FROM regexp_matches(l."claim_text", 'Rp ?([0-9]{1,3}([.][0-9]{3}){1,4}|[0-9]{1,15})', 'g') AS m WHERE replace(m[1], '.', '')::bigint = l."unit_idr") THEN
         RAISE EXCEPTION 'invoice amount is not written in its claim';
       END IF;
       amounts := amounts + 1;
@@ -332,6 +339,8 @@ DECLARE
 BEGIN
   FOR e IN SELECT "legal_entity_id" FROM "crm_legal_entities" LOOP
     PERFORM set_config('app.legal_entity_ids', e::text, true);
+    -- The rows are locked first, in id order: the order rescoreEntity (src/lib/crm/scoring.ts) locks
+    -- in, so a purge and a rescoring of one entity cannot deadlock.
     DELETE FROM "prospects" WHERE "id" IN (
       SELECT p."id" FROM "prospects" p
       WHERE p."legal_entity_id" = e
