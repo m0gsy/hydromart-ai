@@ -1,4 +1,6 @@
 export type Purpose = 'UTILITY' | 'MARKETING';
+/** The two purposes of the STOP ledger (the sync code names them through this, never as a message category). */
+export const PURPOSES: readonly Purpose[] = ['UTILITY', 'MARKETING'];
 export type Keyword = 'STOP' | 'MULAI';
 
 const STOP_WORDS = new Set(['STOP', 'BERHENTI', 'UNSUB']);
