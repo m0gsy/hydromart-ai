@@ -105,6 +105,8 @@ describeDb('AI-24a: quote templates and quotes on real Postgres', () => {
     expect(a).toMatchObject({ ok: true });
     expect(await startTemplate(app, WRITER, marketing, 'QUOTE')).toEqual({ ok: false, error: 'OPEN_TEMPLATE' });
     expect(await startTemplate(app, WRITER, marketing, 'UPSELL')).toEqual({ ok: false, error: 'BAD_KIND' });
+    // The database holds it too: a second open template of the kind is refused even past the service.
+    await expect(app.quoteTemplate.create({ data: { kind: 'QUOTE', number: 99, title: 'Lain', blocks: [], createdBy: WRITER.sub } })).rejects.toThrow();
     if (!a.ok) return;
     expect(await saveTemplate(app, WRITER, marketing, a.id, { title: 'x', blocks: [{ type: 'CTA', kind: 'WA' }] })).toEqual({ ok: false, error: 'BAD_BLOCKS' });
     expect(await saveTemplate(app, WRITER, marketing, a.id, { title: 'x', blocks: [{ type: 'PARAGRAPH', text: 'Pasti untung besar.' }] })).toEqual({ ok: false, error: 'BAD_WORDING' });
@@ -122,6 +124,8 @@ describeDb('AI-24a: quote templates and quotes on real Postgres', () => {
     // The trigger holds the same when a writer goes round the service.
     await expect(app.quoteTemplate.update({ where: { id: started.id }, data: { status: 'APPROVED', approvedBy: BOSS.sub, approvedAt: new Date() } })).rejects.toThrow(/without a legal clearance/);
     await expect(app.quoteTemplate.update({ where: { id: started.id }, data: { blocks: [{ type: 'PARAGRAPH', text: 'Lain.' }] } })).rejects.toThrow(/keeps its words/);
+    // Erasing the authors in the same statement does not get the writer past the second-person rule.
+    await expect(app.quoteTemplate.update({ where: { id: started.id }, data: { status: 'APPROVED', approvedBy: WRITER.sub, approvedAt: new Date(), lastEditedBy: null, submittedBy: null } })).rejects.toThrow();
     await expect(app.quoteTemplate.update({ where: { id: started.id }, data: { status: 'APPROVED', approvedBy: WRITER.sub, approvedAt: new Date() } })).rejects.toThrow();
     const review = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: 'Opini 12/2026', reviewedOn: '2026-01-15', scopeNote: 'Klaim kemitraan', recordedBy: BOSS.sub } });
     await app.legalReviewItem.create({ data: { reviewId: review.id, claimId: figure.id, outcome: 'CLEARED' } });
@@ -198,7 +202,7 @@ describeDb('AI-24a: quote templates and quotes on real Postgres', () => {
     await withLegalEntities(app, [A], (tx) => tx.docSettings.create({ data: { legalEntityId: A, updatedBy: ANNA } }));
     expect(await withLegalEntities(app, [B], (tx) => tx.docSettings.count())).toBe(0);
     await expect(withLegalEntities(app, [A], (tx) => tx.docSettings.create({ data: { legalEntityId: B, updatedBy: ANNA } }))).rejects.toThrow();
-    await expect(withLegalEntities(app, [A], (tx) => tx.docSettings.update({ where: { legalEntityId: A }, data: { quoteValidDays: 3 } }))).rejects.toThrow();
+    await expect(withLegalEntities(app, [B], (tx) => tx.docSettings.update({ where: { legalEntityId: A }, data: { quoteValidDays: 10 } }))).rejects.toThrow();
   });
 
   it('refuses a row naming another entity\'s prospect (composite foreign key) and goes with the prospect', async () => {

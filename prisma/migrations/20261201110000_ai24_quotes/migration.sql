@@ -86,6 +86,8 @@ CREATE TABLE "quotes" (
 CREATE UNIQUE INDEX "quote_templates_kind_number_key" ON "quote_templates"("kind", "number");
 -- At most one APPROVED template per kind.
 CREATE UNIQUE INDEX "quote_templates_one_approved" ON "quote_templates"("kind") WHERE "status" = 'APPROVED';
+-- At most one unfinished template per kind, held by the database as well as by the service's advisory lock.
+CREATE UNIQUE INDEX "quote_templates_one_open" ON "quote_templates"("kind") WHERE "status" IN ('DRAFT', 'PENDING');
 CREATE INDEX "quotes_prospect_id_created_at_idx" ON "quotes"("prospect_id", "created_at");
 CREATE INDEX "quotes_sent_valid_until_idx" ON "quotes"("valid_until") WHERE "status" = 'SENT';
 
@@ -151,6 +153,12 @@ BEGIN
        NEW."kind" IS DISTINCT FROM OLD."kind" OR NEW."number" IS DISTINCT FROM OLD."number"
     OR NEW."title" IS DISTINCT FROM OLD."title" OR NEW."blocks" IS DISTINCT FROM OLD."blocks") THEN
     RAISE EXCEPTION 'a submitted quote template keeps its words';
+  END IF;
+  -- Who wrote it, last edited it and submitted it is the record the second-person rule reads: frozen once it leaves DRAFT.
+  IF OLD."status" <> 'DRAFT' AND (
+       NEW."created_by" IS DISTINCT FROM OLD."created_by" OR NEW."last_edited_by" IS DISTINCT FROM OLD."last_edited_by"
+    OR NEW."submitted_by" IS DISTINCT FROM OLD."submitted_by") THEN
+    RAISE EXCEPTION 'a submitted quote template keeps its authors';
   END IF;
   RETURN NEW;
 END $$;
