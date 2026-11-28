@@ -86,7 +86,7 @@ export async function lockProspect(tx: Prisma.TransactionClient, id: string) {
 }
 
 type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
-type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION';
+type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION' | 'QUOTE';
 
 export const history = (
   tx: Prisma.TransactionClient,

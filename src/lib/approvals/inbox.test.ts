@@ -12,7 +12,7 @@ const OLD = new Date('2026-11-20T00:00:00Z');
 type ClaimRow = { id: string; text: string; submittedAt: Date };
 type PostRow = { id: string; channel: string; scheduledOn: string; title: string; body: string; topic: string; submittedAt: Date; createdAt: Date; claims: { claim: { id: string; text: string; status: string; validFrom: string; validTo: string | null } }[] };
 
-function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -32,6 +32,7 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
     claim: { findMany: vi.fn(async () => over.claims ?? []) },
     contentItem: { findMany: vi.fn(async () => over.posts ?? []) },
     sitePageVersion: { findMany: vi.fn(async () => over.versions ?? []) },
+    quoteTemplate: { findMany: vi.fn(async () => over.templates ?? []) },
     approvalEscalation: { findMany: vi.fn(async () => over.escalations ?? []), createMany },
     depotHoldState: { findUnique: vi.fn(async () => (over.hold ? { status: over.hold } : null)) },
   };
@@ -188,6 +189,35 @@ describe('site page versions in the inbox (AI-15)', () => {
     await escalateOverdue(f.db, new Date('2026-12-03T04:00:00Z'));
     const data = f.createMany.mock.calls.at(-1)![0] as { data: { kind: string; escalatedTo: string }[] };
     expect(data.data.filter((d) => d.kind === 'SITUS').map((d) => d.escalatedTo)).toEqual(['DIREKTUR']);
+  });
+});
+
+describe('a pending quote template (AI-24)', () => {
+  const template = (over: Record<string, unknown> = {}) => ({
+    id: ID(9),
+    kind: 'QUOTE',
+    number: 2,
+    title: 'Penawaran paket',
+    blocks: [{ type: 'CLAIM', claimId: ID(8) }],
+    submittedAt: new Date('2026-12-01T03:00:00Z'),
+    createdAt: new Date('2026-12-01T00:00:00Z'),
+    claims: [{ claim: { id: ID(8), text: 'Depot buka setiap hari.', status: 'APPROVED', validFrom: '2026-01-01', validTo: null, figureKey: null } }],
+    ...over,
+  });
+
+  it('lists for a manager with three automatic checks and the legal reminder, and links to the template screen', async () => {
+    const items = await loadInbox(fakeDb({ templates: [template()] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'));
+    const t = items.find((i) => i.kind === 'TEMPLAT')!;
+    expect(t).toMatchObject({ href: `/dokumen/templat/${ID(9)}`, title: 'Templat penawaran 2: Penawaran paket', overdue: false });
+    expect(t.checks.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'manual', 'manual']);
+    expect(await loadInbox(fakeDb({ templates: [template()] }).db, me('MARKETING', false), NOW)).toEqual([]);
+  });
+
+  it('fails the citation check when a cited claim was withdrawn, and is overdue 2 days after submission', async () => {
+    const f = fakeDb({ templates: [template({ claims: [{ claim: { id: ID(8), text: 'Depot buka setiap hari.', status: 'WITHDRAWN', validFrom: '2026-01-01', validTo: null, figureKey: null } }] })] });
+    const t = (await loadInbox(f.db, me('DIREKTUR', true), new Date('2026-12-03T04:00:00Z'))).find((i) => i.kind === 'TEMPLAT')!;
+    expect(t.checks[0]).toMatchObject({ result: 'fail', automatic: true });
+    expect(t.overdue).toBe(true);
   });
 });
 

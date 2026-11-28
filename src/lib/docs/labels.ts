@@ -1,0 +1,77 @@
+// AI-24a: the words of the document screens. A result travels in the query string as one of these codes.
+export type DocError =
+  | 'NOT_ALLOWED'
+  | 'OFF'
+  | 'BAD_KIND'
+  | 'NO_TEMPLATE'
+  | 'NO_VERSION'
+  | 'NO_PROSPECT'
+  | 'NO_QUOTE'
+  | 'WRONG_STATE'
+  | 'OPEN_TEMPLATE'
+  | 'BAD_FIELDS'
+  | 'BAD_BLOCKS'
+  | 'BAD_WORDING'
+  | 'STRAY_NUMBER'
+  | 'CLAIM_NOT_VALID'
+  | 'FIGURE_UNRESOLVED'
+  | 'NOT_CLEARED'
+  | 'SAME_PERSON'
+  | 'STALE'
+  | 'NOTE_REQUIRED'
+  | 'STAGE'
+  | 'NO_ACTIVE_PROSPECTUS'
+  | 'BAD_NOTE'
+  | 'BAD_DAYS'
+  | 'LABEL_MISMATCH'
+  | 'CLAIM_ENDS_SOON'
+  | 'NO_SIMULATION'
+  | 'BAD_SETTINGS';
+export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS';
+
+export const DOC_ERROR: Record<DocError, string> = {
+  NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
+  OFF: 'Penawaran belum dibuka.',
+  BAD_KIND: 'Jenis dokumen tidak dikenal.',
+  NO_TEMPLATE: 'Belum ada templat yang disetujui untuk jenis ini.',
+  NO_VERSION: 'Templat tidak ditemukan.',
+  NO_PROSPECT: 'Calon mitra tidak ditemukan di badan hukum Anda.',
+  NO_QUOTE: 'Penawaran tidak ditemukan.',
+  WRONG_STATE: 'Dokumen ini tidak dalam keadaan yang memungkinkan langkah itu.',
+  OPEN_TEMPLATE: 'Jenis ini masih punya templat yang belum selesai. Selesaikan atau buang dulu.',
+  BAD_FIELDS: 'Judul harus 1 sampai 120 karakter.',
+  BAD_BLOCKS: 'Isi tidak valid: teks polos tanpa tautan atau kode, hanya blok judul, paragraf, daftar, langkah, klaim, dan angka resmi.',
+  BAD_WORDING: 'Isi memuat kata terlarang (janji pasti, testimoni), emoji, tanda pisah panjang, atau tidak memakai "calon mitra".',
+  STRAY_NUMBER: 'Ada angka di teks yang tidak berasal dari klaim atau angka resmi yang dikutip. Angka hanya lewat blok Klaim atau Angka.',
+  CLAIM_NOT_VALID: 'Ada klaim yang dikutip yang belum disetujui, sudah ditarik, atau tidak berlaku hari ini.',
+  FIGURE_UNRESOLVED: 'Ada blok Angka yang kuncinya belum punya klaim yang disetujui dan berlaku hari ini.',
+  NOT_CLEARED: 'Ada klaim wajib tinjauan hukum yang belum lolos. Catat tinjauan hukum di Klaim dulu.',
+  SAME_PERSON: 'Templat disetujui orang lain, bukan penulis, pengaju, atau penyunting terakhirnya.',
+  STALE: 'Templat atau klaim yang dikutipnya berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
+  NOTE_REQUIRED: 'Tulis catatan atau alasan (1 sampai 300 karakter).',
+  STAGE: 'Penawaran hanya untuk calon mitra yang sudah Terkualifikasi atau lebih jauh, dan belum Batal.',
+  NO_ACTIVE_PROSPECTUS: 'Belum ada prospektus aktif yang diserahkan ke calon mitra ini. Catat penyerahan prospektus dulu.',
+  BAD_NOTE: 'Catatan paling banyak 200 karakter, tanpa angka dan tanpa kata terlarang.',
+  BAD_DAYS: 'Masa berlaku harus 7, 14, atau 30 hari.',
+  LABEL_MISMATCH: 'Angka dalam templat mengikuti prospektus yang berbeda dari yang diserahkan ke calon mitra ini.',
+  CLAIM_ENDS_SOON: 'Ada angka yang berakhir terlalu dekat dengan masa berlaku. Pilih masa berlaku yang lebih pendek.',
+  NO_SIMULATION: 'Simulasi yang dipilih tidak ditemukan untuk calon mitra ini.',
+  BAD_SETTINGS: 'Masa berlaku penawaran 7 sampai 30 hari, jatuh tempo invoice 3 sampai 30 hari, PPN 0 sampai 20 persen.',
+};
+
+export const DOC_DONE: Record<DocDone, string> = {
+  CREATED: 'Templat baru dibuat sebagai draf.',
+  SAVED: 'Draf disimpan.',
+  SUBMITTED: 'Templat diajukan untuk disetujui.',
+  APPROVED: 'Templat disetujui. Templat sebelumnya untuk jenis ini dipensiunkan.',
+  REJECTED: 'Templat dikembalikan ke draf.',
+  RETIRED: 'Templat dipensiunkan.',
+  DRAFTED: 'Draf penawaran dibuat dari angka hari ini. Periksa pratinjau, lalu kirim.',
+  SENT: 'Penawaran ditandai terkirim. Isinya dibekukan.',
+  WITHDRAWN: 'Penawaran ditarik.',
+  SETTINGS: 'Setelan dokumen disimpan.',
+};
+
+export const KIND_TEXT: Record<string, string> = { QUOTE: 'Penawaran', PROPOSAL: 'Proposal kemitraan', UPSELL: 'Tawaran tambahan' };
+export const TEMPLATE_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', RETIRED: 'Dipensiunkan' };
+export const QUOTE_STATUS: Record<string, string> = { DRAFT: 'Draf', SENT: 'Terkirim', ACCEPTED: 'Diterima', EXPIRED: 'Kedaluwarsa', WITHDRAWN: 'Ditarik' };

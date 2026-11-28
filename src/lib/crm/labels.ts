@@ -86,6 +86,9 @@ export const HISTORY_KIND: Record<HistoryKind, string> = {
   ASSESSMENT: 'Penilaian',
   DETAILS: 'Data diubah',
   SIMULATION: 'Simulasi usaha',
+  QUOTE: 'Penawaran',
+  INVOICE: 'Invoice',
+  UPSELL: 'Tawaran tambahan',
 };
 
 /** Why an action was refused, in words for the person who pressed the button. */
