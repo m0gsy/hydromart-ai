@@ -261,6 +261,26 @@ describe('processSales: the end of the flow', () => {
   });
 });
 
+describe('AI-17: the Kode line of the first message', () => {
+  const first = 'Halo, saya tertarik jadi calon mitra Hydromart. Kode: Meta-Nov';
+  it('is stored from the very first message when ATTRIBUTION_ENABLED is set', async () => {
+    vi.stubEnv('ATTRIBUTION_ENABLED', 'true');
+    await processSales(deps(), claimed(first), conv(), now);
+    expect(tx.waSalesState.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ step: 'GREET', srcCode: 'meta-nov' }) }));
+    vi.unstubAllEnvs();
+  });
+  it('is not stored while it is blank, and not from a later message', async () => {
+    await processSales(deps(), claimed(first), conv(), now);
+    expect(tx.waSalesState.update.mock.calls[0]![0].data).not.toHaveProperty('srcCode');
+    vi.stubEnv('ATTRIBUTION_ENABLED', 'true');
+    tx.waSalesState.findUniqueOrThrow.mockResolvedValue(row({ step: 'GREET' }));
+    tx.waSalesState.update.mockClear();
+    await processSales(deps(), claimed(first), conv(), now);
+    expect(tx.waSalesState.update.mock.calls[0]![0].data).not.toHaveProperty('srcCode');
+    vi.unstubAllEnvs();
+  });
+});
+
 describe('finishProspect, finishDue and purgeAbandoned', () => {
   it.each([
     ['not finished yet', { step: 'CITY' }],
@@ -285,6 +305,17 @@ describe('finishProspect, finishDue and purgeAbandoned', () => {
     ledgerOf.mockResolvedValue(ledger);
     expect(await finishProspect(deps(), CONV, now)).toBeNull();
     expect(createIntake).not.toHaveBeenCalled();
+  });
+  it('AI-17: hands the Kode tag to attribution as a WhatsApp lead, and only while ATTRIBUTION_ENABLED is set', async () => {
+    const done = { ...row({ step: 'DONE', consentDataAt: now, name: 'Budi', city: 'Bekasi', srcCode: 'meta-nov' }), conversation: { contact: { phone: '6281234567890' } } };
+    tx.waSalesState.findUnique.mockResolvedValue(done);
+    await finishProspect(deps(), CONV, now);
+    expect(createIntake.mock.calls[0]![4]).not.toHaveProperty('attribution');
+    vi.stubEnv('ATTRIBUTION_ENABLED', 'true');
+    await finishProspect(deps(), CONV, now);
+    expect(createIntake.mock.calls[1]![4]).toMatchObject({ attribution: { channel: 'WHATSAPP', srcCode: 'meta-nov' } });
+    expect(tx.waSalesState.update).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ srcCode: null, prospectId: PROSPECT }) }));
+    vi.unstubAllEnvs();
   });
   it('deletes an unfinished answer set after 30 days, never a DONE one', async () => {
     tx.$executeRaw.mockResolvedValue(2);

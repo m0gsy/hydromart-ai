@@ -1,5 +1,7 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
+import type { Attribution } from '@/lib/attribution/record';
+import { attributionOn } from '@/lib/attribution/rules';
 import { CAPITAL, OWNERSHIP, START_PLAN } from '@/lib/crm/labels';
 import { toE164 } from '@/lib/crm/phone';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -148,7 +150,7 @@ const viaOf = (src: string | null): IntakeVia => ({
 
 // ---- the worker -----------------------------------------------------------------------------
 
-type Claimed = { leadgen_id: string; form_id: string; attempts: number; created_at: Date };
+type Claimed = { leadgen_id: string; form_id: string; ad_id: string | null; attempts: number; created_at: Date };
 const backoffMs = (attempts: number) => Math.min(attempts * attempts * 60_000, 3_600_000);
 
 async function alarm(key: string, text: string): Promise<void> {
@@ -165,7 +167,7 @@ export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'D
       UPDATE "meta_leads" SET "claimed_at" = now(), "attempts" = "attempts" + 1, "updated_at" = now()
       WHERE "leadgen_id" = ${leadgenId} AND "state" = 'PENDING' AND "next_try_at" <= now()
         AND ("claimed_at" IS NULL OR "claimed_at" < now() - make_interval(secs => ${LEASE_SECONDS}))
-      RETURNING "leadgen_id", "form_id", "attempts", "created_at"`;
+      RETURNING "leadgen_id", "form_id", "ad_id", "attempts", "created_at"`;
     return rows[0] ?? null;
   });
   if (!claimed) return 'SKIPPED';
@@ -210,7 +212,9 @@ export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'D
     return 'DONE';
   }
   try {
-    const r = await createIntake(db, cfg.legalEntityId, mapped.input, now, viaOf(mapped.input.src));
+    // AI-17: the campaign name (the slug in `src`) and the ad ids, first-touch; only while ATTRIBUTION_ENABLED is set.
+    const attribution: Attribution | undefined = attributionOn() ? { channel: 'LEAD_ADS', srcCode: mapped.input.src, metaFormId: claimed.form_id, metaAdId: claimed.ad_id ?? null } : undefined;
+    const r = await createIntake(db, cfg.legalEntityId, mapped.input, now, { ...viaOf(mapped.input.src), ...(attribution ? { attribution } : {}) });
     await settle(r.status === 'created' ? 'CREATED' : 'DUPLICATE', null, r.prospectId);
     return 'DONE';
   } catch (error) {

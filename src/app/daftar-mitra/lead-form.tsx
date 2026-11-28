@@ -46,7 +46,15 @@ function Field({ label, name, error, children }: { label: string; name: string; 
   );
 }
 
-export function LeadForm({ token, policyUrl }: { token: string; policyUrl: string | null }) {
+/** The UTM tags of the link (`utm_campaign`, `utm_content`) and the `?ref=` code, only when attribution is on (AI-17); each is checked again on the server. */
+function trackingFields(form: FormData): Record<string, string> {
+  const q = new URLSearchParams(window.location.search);
+  const tag = (k: string) => (q.get(k) ?? '').trim().toLowerCase();
+  const typed = typeof form.get('ref') === 'string' ? (form.get('ref') as string).trim() : '';
+  return { utmCampaign: SRC.test(tag('utm_campaign')) ? tag('utm_campaign') : '', utmContent: SRC.test(tag('utm_content')) ? tag('utm_content') : '', ref: typed || (q.get('ref') ?? '').trim() };
+}
+
+export function LeadForm({ token, policyUrl, attribution = false }: { token: string; policyUrl: string | null; attribution?: boolean }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
@@ -76,6 +84,7 @@ export function LeadForm({ token, policyUrl }: { token: string; policyUrl: strin
           consentVersion: FORM_CONSENT_VERSION,
           formToken: token,
           kantor_url: get('kantor_url'),
+          ...(attribution ? trackingFields(form) : {}),
         }),
       });
       if (res.ok) {
@@ -126,6 +135,11 @@ export function LeadForm({ token, policyUrl }: { token: string; policyUrl: strin
       <Field label="Rencana mulai" name="startPlan" error={errors.startPlan}>
         {select('startPlan', START_PLAN, 'UNDECIDED')}
       </Field>
+      {attribution ? (
+        <Field label="Kode referensi (jika punya)" name="ref">
+          <input id="ref" name="ref" maxLength={12} autoComplete="off" className={INPUT} />
+        </Field>
+      ) : null}
       {/* Honeypot: out of sight, out of the tab order, ignored by screen readers. */}
       <div aria-hidden="true" className="absolute -left-[9999px] h-px w-px overflow-hidden">
         <label>

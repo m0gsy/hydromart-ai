@@ -1,5 +1,7 @@
 import type { PrismaClient, ProspectSource } from '@/generated/prisma/client';
 import { createProspect } from '@/lib/crm/service';
+import { recordAttribution, type Attribution } from '@/lib/attribution/record';
+import { attributionOn } from '@/lib/attribution/rules';
 import { oneLine } from '@/lib/events/contract';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 
@@ -56,13 +58,16 @@ export type IntakeVia = {
   formConsentAt?: Date;
   createNote: string;
   repeatNote: string;
+  /** AI-17: where the person came from, recorded first-touch in the creation transaction; ignored while ATTRIBUTION_ENABLED is blank. */
+  attribution?: Attribution;
 };
-const formVia = (src: string | null): IntakeVia => ({
+export const formVia = (src: string | null, attribution?: Attribution): IntakeVia => ({
   source: 'FORM_WARALABA',
   consent: { source: FORM_CONSENT_SOURCE, version: FORM_CONSENT_VERSION },
   formConsentVersion: FORM_CONSENT_VERSION,
   createNote: `formulir publik${src ? `; kode: ${src}` : ''}`,
   repeatNote: REPEAT_NOTE,
+  ...(attribution ? { attribution } : {}),
 });
 
 /**
@@ -88,6 +93,7 @@ export async function createIntake(db: PrismaClient, legalEntityId: string, inpu
     formConsentVersion: via.formConsentVersion,
     formConsentAt: via.formConsentAt ?? now,
     createNote: via.createNote,
+    ...(via.attribution && attributionOn() ? { inTx: (tx, id) => recordAttribution(tx, legalEntityId.toLowerCase(), id, via.attribution!) } : {}),
   });
   if (result.ok) {
     await raiseSubmitted(db, result.prospectId, legalEntityId, input.city, input.province, now);
