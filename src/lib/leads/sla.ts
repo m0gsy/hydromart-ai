@@ -53,7 +53,7 @@ export async function sweepLeads(db: PrismaClient, now: Date): Promise<SweepResu
       const leads = await tx.prospect.findMany({
         where: {
           stage: 'NEW',
-          source: 'FORM_WARALABA',
+          source: { in: ['FORM_WARALABA', 'LEAD_ADS'] },
           legacyApplicationId: null,
           formConsentAt: { not: null },
           createdAt: { gte: since, lte: new Date(now.getTime() - GRACE_MS) },
