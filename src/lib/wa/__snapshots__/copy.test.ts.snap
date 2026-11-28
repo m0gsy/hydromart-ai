@@ -1,0 +1,55 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the copy the owner reads > is exactly this (a change here is a change to what customers read) 1`] = `
+{
+  "CANNED": [
+    "Terima kasih sudah menghubungi Hydromart. Boleh kami tahu nomor pesananmu?",
+    "Kami cek dulu ya, mohon tunggu sebentar.",
+    "Mohon maaf atas ketidaknyamanannya. Kami bantu tindak lanjuti.",
+    "Pesananmu sedang kami proses dan akan diantar sesuai jadwal.",
+    "Untuk perubahan jadwal atau alamat, silakan lewat aplikasi Hydromart atau kasir depot.",
+    "Ada lagi yang bisa kami bantu?",
+  ],
+  "COPY": {
+    "csClosed": "Percakapan ini kami tutup. Tulis lagi kapan saja kalau butuh bantuan.",
+    "depotAsk": "Tulis nama kota atau kecamatanmu.",
+    "depotHoursUnknown": "Jam buka: lihat di aplikasi Hydromart",
+    "handoffAlready": "Kamu sudah dalam antrean CS.",
+    "handoffInHours": "Kami hubungkan ke tim CS. Mohon tunggu, kami balas secepatnya. Kamu bisa langsung tulis pertanyaanmu di sini.",
+    "handoffOutsideHours": "Tim CS kami membalas Senin sampai Sabtu pukul 08.00-17.00 WIB. Pesanmu sudah kami terima dan akan dibalas di jam kerja berikutnya.",
+    "notUnderstood": "Maaf, aku belum paham. Balas angka 1 sampai 4, ya.
+Halo, ini layanan WhatsApp Hydromart. Balas dengan angka:
+1. Cek status pesanan
+2. Jam buka dan lokasi depot
+3. Bicara dengan tim CS
+4. Berhenti menerima pesan (STOP)
+Ketik MENU kapan saja untuk kembali ke sini.",
+    "orderEmpty": "Kami tidak menemukan pesanan di nomor ini. Kalau kamu memesan dengan nomor lain, balas 3 untuk bicara dengan CS.",
+    "orderError": "Status pesanan belum bisa dicek sekarang. Coba lagi beberapa menit lagi atau balas 3 untuk CS.",
+    "orderHeader": "Pesanan di nomor ini:",
+    "orderTail": "Ketik MENU untuk kembali.",
+    "resumed": "Oke, kamu akan menerima pemberitahuan Hydromart lagi.",
+    "rootMenu": "Halo, ini layanan WhatsApp Hydromart. Balas dengan angka:
+1. Cek status pesanan
+2. Jam buka dan lokasi depot
+3. Bicara dengan tim CS
+4. Berhenti menerima pesan (STOP)
+Ketik MENU kapan saja untuk kembali ke sini.",
+    "secondStrike": "Atau ketik 3 untuk bicara dengan CS.",
+    "stopped": "Kamu tidak akan menerima pesan promo atau pemberitahuan dari Hydromart lagi. Kalau butuh bantuan, kamu tetap bisa menulis di sini.",
+    "tooMany": "Terlalu banyak pesan. Balas 3 untuk bicara dengan CS.",
+    "unsupported": "Saya baru bisa membaca pesan teks. Ketik MENU atau pilih 3 untuk CS.",
+  },
+  "WA2_TEMPLATES": {
+    "cs_lanjutan": {
+      "bodyParams": 0,
+      "category": "UTILITY",
+      "language": "id",
+      "text": "Halo, tim CS Hydromart ingin melanjutkan percakapan sebelumnya. Balas pesan ini supaya kami bisa membantu. Balas STOP untuk berhenti menerima pesan.",
+    },
+  },
+  "capReached": "WhatsApp nomor 2: batas UTILITY bulan ini tercapai. Pengiriman berhenti; pesan masuk tetap tersimpan.",
+  "capWarning": "WhatsApp nomor 2: UTILITY sudah 80% dari batas bulan ini (8/10).",
+  "depotNone": "Belum ada depot dengan nama itu. Kota yang kami layani: Bekasi, Depok.",
+}
+`;
