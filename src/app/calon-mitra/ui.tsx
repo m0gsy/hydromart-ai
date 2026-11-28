@@ -35,11 +35,12 @@ export function CrmFrame({ access, children, now = Date.now() }: { access: CrmAc
   );
 }
 
-export function SubNav({ access, current }: { access: CrmAccess; current: 'daftar' | 'ringkasan' | 'laporan' | 'baru' | 'setelan' }) {
+export function SubNav({ access, current }: { access: CrmAccess; current: 'daftar' | 'ringkasan' | 'laporan' | 'baru' | 'setelan' | 'wa' }) {
   if (access.kind !== 'full' && access.kind !== 'aggregate') return null;
   const items: { key: typeof current; label: string; href: string }[] = [
     ...(access.kind === 'full' ? [{ key: 'daftar' as const, label: 'Daftar', href: '/calon-mitra' }] : []),
     { key: 'ringkasan', label: 'Ringkasan', href: '/calon-mitra/ringkasan' },
+    { key: 'wa', label: 'WhatsApp nomor 3', href: '/calon-mitra/wa' },
     { key: 'laporan', label: 'Laporan mingguan', href: '/calon-mitra/laporan' },
     ...(access.kind === 'full' ? [{ key: 'baru' as const, label: 'Calon mitra baru', href: '/calon-mitra/baru' }, { key: 'setelan' as const, label: 'Setelan', href: '/calon-mitra/setelan' }] : []),
   ];

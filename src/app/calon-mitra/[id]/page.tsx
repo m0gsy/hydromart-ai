@@ -30,6 +30,7 @@ import {
   setConsentAction,
   updateDetailsAction,
 } from '../actions';
+import { waChatPanel } from '../wa/chat-panel';
 import { Act, Area, blocked, CrmFrame, Field, one, openCrm, Pick, picOptions, Result, SubNav, Submit } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -198,6 +199,8 @@ export default async function DetailPage({
           );
         })}
       </ul>
+
+      {await waChatPanel({ access, prospectId: p.id, me: session.sub })}
 
       <h2 className={H2}>Tahap</h2>
       {closed ? (

@@ -7,6 +7,7 @@ import { fetchLegacy, IMPORT_CAP, previewLegacy } from '@/lib/crm/legacy';
 import { getScoreSettings } from '@/lib/crm/settings';
 
 import { importLegacyAction, resetPointsAction, setCostAction, setPointsAction, setThresholdsAction } from '../actions';
+import { waCapsCard } from '../wa/caps-card';
 import { Act, Field, Pick, blocked, CrmFrame, one, openCrm, Result, SubNav, Submit } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -167,6 +168,8 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
           ) : null}
         </>
       ) : null}
+
+      {access.settings ? await waCapsCard({ access, q }) : null}
 
       <h2 className="type-h2 mt-8 border-t border-ink pt-4">Biaya iklan mingguan</h2>
       <p className="mt-1 text-text-2">Biaya satu sumber untuk satu minggu (tulis tanggal Senin, atau hari mana pun di minggu itu). Mengisi ulang minggu yang sama menggantikan angkanya.</p>
