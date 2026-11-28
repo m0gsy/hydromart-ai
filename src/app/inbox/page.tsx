@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
 
 import { Note } from '@/components/data-state';
+import { Link } from '@/components/ui';
 import { loadInbox } from '@/lib/approvals/inbox';
+import { expiringClaims } from '@/lib/claims/read';
+import { mayWriteClaim } from '@/lib/claims/rules';
 import { prisma } from '@/lib/db';
-import { dayMonth, wibClock, wibDate } from '@/lib/read/format';
+import { dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
 
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
 import { InboxItem, type InboxRow } from './item';
@@ -37,6 +40,8 @@ export default async function InboxPage() {
     href: i.href,
     checks: i.checks,
   }));
+  // Reminders, computed on read: claims ending soon that live posts still cite. Not an approval: no due time, no escalation.
+  const reminders = mayWriteClaim(access) ? (await expiringClaims(prisma, wibDate(now))).filter((c) => c.cited > 0) : [];
   return (
     <TimFrame section="Inbox" now={now.getTime()}>
       <h1 className="type-display mt-4">Inbox</h1>
@@ -52,6 +57,21 @@ export default async function InboxPage() {
           ))}
         </ul>
       )}
+      {reminders.length > 0 ? (
+        <>
+          <h2 className="type-h2 mt-8 border-t border-ink pt-4">Pengingat</h2>
+          <ul className="mt-2 divide-y divide-rule border-y border-rule">
+            {reminders.map((c) => (
+              <li key={c.id} className="py-3">
+                <Link variant="action" href={`/klaim/${c.id}`}>
+                  {c.text}
+                </Link>
+                <p className="text-text-2">{`Klaim berakhir ${longDate(c.validTo)} dan dikutip ${c.cited} naskah. Ganti atau perpanjang sebelum hari itu.`}</p>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
     </TimFrame>
   );
 }

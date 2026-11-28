@@ -3,8 +3,9 @@ import { notFound } from 'next/navigation';
 
 import { DenseTable } from '@/components/cards';
 import { Link } from '@/components/ui';
-import { CATEGORY_LABEL, CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, SOURCE_LABEL, STATUS_LABEL } from '@/lib/claims/labels';
-import { claimVersion, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { CATEGORY_LABEL, CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, OUTCOME_LABEL, SOURCE_LABEL, STATUS_LABEL } from '@/lib/claims/labels';
+import { legalOf } from '@/lib/claims/read';
+import { claimVersion, LEGAL_REQUIRED, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 import { claimUsage } from '@/lib/claims/usage';
 import { prisma } from '@/lib/db';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
@@ -12,7 +13,7 @@ import { longDate, wibClock, wibDate } from '@/lib/read/format';
 import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
 import { approveClaimAction, setEndDayAction, submitClaimAction, updateClaimAction, withdrawClaimAction } from '../actions';
-import { ClaimFields, Notice, StatusChip } from '../ui';
+import { ClaimFields, LegalChip, Notice, StatusChip } from '../ui';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Klaim' };
@@ -34,12 +35,14 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
     );
   }
   if (!UUID.test(id)) notFound();
-  const claim = await prisma.claim.findUnique({ where: { id }, include: { events: { orderBy: { at: 'asc' } }, prospectusVersion: { select: { label: true } }, replacedBy: { select: { id: true, status: true } } } });
+  const claim = await prisma.claim.findUnique({ where: { id }, include: { events: { orderBy: { at: 'asc' } }, prospectusVersion: { select: { label: true } }, replacedBy: { select: { id: true, status: true } }, legalItems: { include: { review: true } } } });
   if (!claim) notFound();
   const usage = await claimUsage(prisma, id);
   const versions = Object.fromEntries((await prisma.prospectusVersion.findMany({ orderBy: { issuedOn: 'desc' }, select: { id: true, label: true } })).map((v) => [v.id, v.label]));
   const successor = claim.replacedBy.find((r) => r.status === 'APPROVED');
   const own = claim.createdBy === session.sub;
+  const legal = legalOf(claim, wibDate(Date.now()));
+  const reviews = [...claim.legalItems].sort((a, b) => b.review.reviewedOn.localeCompare(a.review.reviewedOn) || b.review.recordedAt.getTime() - a.review.recordedAt.getTime());
   return (
     <TimFrame section="Klaim">
       <h1 className="type-display mt-4">Klaim</h1>
@@ -51,6 +54,7 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
             Diganti oleh {shortId(successor.id)}
           </Link>
         ) : null}
+        {claim.status === 'APPROVED' && (LEGAL_REQUIRED(claim) || legal !== 'NONE') ? <LegalChip state={legal} /> : null}
       </div>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={CLAIM_ERROR} done={CLAIM_DONE} />
       <dl className="mt-4 grid max-w-3xl grid-cols-[auto_1fr] gap-x-6 gap-y-1">
@@ -157,6 +161,38 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
           }))}
         />
       )}
+
+      {claim.status === 'APPROVED' ? (
+        <>
+          <h2 className={H2}>Tinjauan hukum</h2>
+          {reviews.length === 0 ? (
+            <p className="mt-2 text-text-2">{LEGAL_REQUIRED(claim) ? 'Klaim ini butuh tinjauan hukum sebelum tampil di halaman publik, dan belum ditinjau.' : 'Belum ditinjau hukum (klaim ini tidak wajib).'}</p>
+          ) : (
+            <DenseTable
+              columns={[
+                { key: 'on', label: 'Hari tinjauan' },
+                { key: 'who', label: 'Peninjau' },
+                { key: 'outcome', label: 'Hasil' },
+                { key: 'until', label: 'Berlaku sampai' },
+              ]}
+              rows={reviews.map((i) => ({
+                id: i.id,
+                cells: {
+                  on: longDate(i.review.reviewedOn),
+                  who: i.review.reviewerOrg ? `${i.review.reviewerName}, ${i.review.reviewerOrg}` : i.review.reviewerName,
+                  outcome: `${OUTCOME_LABEL[i.outcome] ?? i.outcome}${i.note ? ` (${i.note})` : ''}`,
+                  until: i.review.validUntil ? longDate(i.review.validUntil) : 'Tanpa batas',
+                },
+              }))}
+            />
+          )}
+          <div className="mt-3">
+            <Link variant="action" href="/klaim/hukum">
+              Catat atau lihat tinjauan hukum
+            </Link>
+          </div>
+        </>
+      ) : null}
 
       {claim.status === 'APPROVED' && mayWriteClaim(access) ? (
         <>

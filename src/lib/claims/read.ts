@@ -2,9 +2,10 @@
 // It is the only code that obtains "the number" for a public page: APPROVED, valid on the day and, when asked,
 // legal-cleared if the claim needs it. It never returns who created or approved a claim.
 import type { PrismaClient } from '@/generated/prisma/client';
+import { addDays } from '@/lib/read/format';
 
 import { SOURCE_LABEL } from './labels';
-import { LEGAL_REQUIRED, legalState, type LegalState } from './rules';
+import { expiryWindow, LEGAL_REQUIRED, legalState, type LegalState } from './rules';
 
 export type LiveClaim = {
   id: string;
@@ -46,7 +47,7 @@ export async function liveClaims(db: Pick<PrismaClient, 'claim'>, q: LiveQuery):
       validTo: c.validTo,
       sourceLabel: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}`,
       prospectusLabel: c.prospectusVersion?.label ?? null,
-      legal: legalState(c.legalItems.map((i) => ({ outcome: i.outcome, ...i.review })), q.day),
+      legal: legalOf(c, q.day),
     }))
     .filter((c) => q.legal === 'ANY' || !LEGAL_REQUIRED(c) || c.legal === 'CLEARED');
 }
@@ -54,4 +55,25 @@ export async function liveClaims(db: Pick<PrismaClient, 'claim'>, q: LiveQuery):
 /** The one valid claim holding a figure on a day, or null (the database allows at most one). Legal-cleared unless asked otherwise. */
 export async function figureFor(db: Pick<PrismaClient, 'claim'>, key: string, day: string, legal: 'CLEARED' | 'ANY' = 'CLEARED'): Promise<LiveClaim | null> {
   return (await liveClaims(db, { day, legal, figureKeys: [key] }))[0] ?? null;
+}
+
+/** A claim's legal state on a day, from its review items (each with its review's dates). */
+export const legalOf = (c: { legalItems: { outcome: string; review: { reviewedOn: string; recordedAt: Date; validUntil: string | null } }[] }, day: string): LegalState =>
+  legalState(c.legalItems.map((i) => ({ outcome: i.outcome, reviewedOn: i.review.reviewedOn, recordedAt: i.review.recordedAt, validUntil: i.review.validUntil })), day);
+
+export type Expiring = { id: string; text: string; validTo: string; left: number; /** Live posts (approved or published) that cite it. */ cited: number };
+
+/** Approved claims whose end day is inside their window (14 days, 30 for figures and legal-required claims), soonest first. Computed on read. */
+export async function expiringClaims(db: Pick<PrismaClient, 'claim'>, day: string): Promise<Expiring[]> {
+  const rows = await db.claim.findMany({
+    where: { status: 'APPROVED', validTo: { gte: day, lte: addDays(day, 30) } },
+    orderBy: [{ validTo: 'asc' }, { id: 'asc' }],
+    take: 500,
+    select: { id: true, text: true, category: true, figureKey: true, validTo: true, content: { select: { content: { select: { status: true } } } } },
+  });
+  return rows.flatMap((c) => {
+    const left = expiryWindow(c, day);
+    if (left === null || c.validTo === null) return [];
+    return [{ id: c.id, text: c.text, validTo: c.validTo, left, cited: c.content.filter((x) => x.content.status === 'APPROVED' || x.content.status === 'TAYANG').length }];
+  });
 }

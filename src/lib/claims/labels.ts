@@ -69,3 +69,8 @@ export const LEGAL_LABEL: Record<string, string> = {
   NOT_CLEARED: 'Tidak lolos',
   EXPIRED: 'Tinjauan kedaluwarsa',
 };
+export const OUTCOME_LABEL: Record<string, string> = {
+  CLEARED: 'Lolos',
+  CLEARED_WITH_CHANGES: 'Lolos dengan perubahan (belum dihitung lolos)',
+  NOT_CLEARED: 'Tidak lolos',
+};
