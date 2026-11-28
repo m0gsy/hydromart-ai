@@ -30,6 +30,11 @@ const trimmed = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 // control and invisible format characters
 const HIDDEN = /[\p{Cc}\p{Cf}]/u;
 
+/** A full name as the form and the WhatsApp flow take it: 2 to 120 characters, nothing hidden, no link or address. */
+export const nameOk = (v: string): boolean => v.length >= 2 && v.length <= 120 && !HIDDEN.test(v) && !/https?:|www\.|@/i.test(v);
+/** A place name as the form and the WhatsApp flow take it: 1 to 80 characters, letters and place punctuation. */
+export const placeOk = (v: string): boolean => v.length >= 1 && v.length <= 80 && PLACE_NAME.test(v);
+
 function place(v: unknown, label: string): { value: string; error?: string } {
   const value = trimmed(v);
   if (value.length < 1 || value.length > 80) return { value, error: `${label} wajib diisi, paling banyak 80 huruf.` };
@@ -45,7 +50,7 @@ function pick<T extends string>(table: Record<string, string>, v: unknown, fallb
 export function parseLead(body: Record<string, unknown>): { ok: true; value: LeadInput } | { ok: false; errors: LeadErrors } {
   const errors: LeadErrors = {};
   const fullName = trimmed(body.fullName);
-  if (fullName.length < 2 || fullName.length > 120 || HIDDEN.test(fullName) || /https?:|www\.|@/i.test(fullName)) {
+  if (!nameOk(fullName)) {
     errors.fullName = 'Nama lengkap wajib diisi (2 sampai 120 huruf), tanpa tautan.';
   }
   const phone = typeof body.phone === 'string' ? toE164(body.phone) : null;
