@@ -5,6 +5,7 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { claimMark, capRefusal, crossed, monthKey, releaseCap, reserveCap, warnAt, type Category } from './cap';
 import { lineOf, type WaConfigResult, type WaLine } from './config';
 import { capReached, capWarning } from './copy';
+import { isSequence, recheck } from './sales/gate';
 import { interactiveError, paramsError, sendToMeta, type InteractiveSpec, type MetaOutcome } from './meta';
 import { newestByPurpose, templateRefusal } from './optouts';
 import { templateOf, type WaTemplateName } from './templates';
@@ -28,7 +29,7 @@ export type WaDeps = {
   alarm?: (text: string) => Promise<unknown>;
 };
 export type Refusal = 'OFF' | 'NO_CONVERSATION' | 'CAP' | 'PAUSED' | 'WINDOW_CLOSED' | 'NOT_HELD' | 'STOPPED' | 'PEER_STOP_UNKNOWN' | 'TEMPLATE_NOT_APPROVED' | 'INVALID';
-export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null; /** CS only: the page's own id of one send, unique per conversation (a double click inserts once). */ requestId?: string; /** CS only: the account that must hold the chat (WITH_CS, assigned to it) in this very transaction, or nothing is queued. */ holder?: string } & (
+export type Outbound = { conversationId: string; sender: 'BOT' | 'CS' | 'SYSTEM'; senderAccount?: string | null; /** CS only: the page's own id of one send, unique per conversation (a double click inserts once). */ requestId?: string; /** CS only: the account that must hold the chat (WITH_CS, assigned to it) in this very transaction, or nothing is queued. */ holder?: string; /** SA-5: the sequence (or later feature) that produced the message; the per-contact gate counts by it. */ sequence?: string } & (
   | { kind: 'TEXT'; text: string }
   | { kind: 'INTERACTIVE'; interactive: InteractiveSpec }
   | { kind: 'TEMPLATE'; template: WaTemplateName; params?: string[] }
@@ -55,7 +56,11 @@ async function templateBlock(tx: Tx, line: WaLine, phone: string, now: Date, max
   return templateRefusal({ newest: newestByPurpose(rows.map((r) => ({ seq: Number(r.seq), purpose: r.purpose, granted: r.granted }))), lastOkAt: line === 'CS' ? (sync?.lastOkAt ?? null) : now, now, maxAgeSeconds });
 }
 
-export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued> {
+/**
+ * `outer`: SA-5 passes the caller's transaction so the queued row commits or rolls back together with what the caller
+ * writes next (a sequence's step). It must already be scoped to the line's legal entity (withLegalEntities).
+ */
+export async function queueOutbound(deps: WaDeps, out: Outbound, outer?: Tx): Promise<Queued> {
   const { cfg } = deps;
   if (!cfg.ready) return { ok: false, refusal: 'OFF' };
   const now = deps.now?.() ?? new Date();
@@ -70,7 +75,8 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
   }
   if (out.kind === 'INTERACTIVE' && interactiveError(out.interactive)) return { ok: false, refusal: 'INVALID' };
 
-  const result = await withLegalEntities(deps.db, [cfg.legalEntityId], async (tx): Promise<{ queued: Queued; marks: Marks | null }> => {
+  const inScope = <T>(work: (tx: Tx) => Promise<T>): Promise<T> => (outer ? work(outer) : withLegalEntities(deps.db, [cfg.legalEntityId], work));
+  const result = await inScope(async (tx): Promise<{ queued: Queued; marks: Marks | null }> => {
     const refuse = (refusal: Refusal) => ({ queued: { ok: false, refusal } as Queued, marks: null });
     const conv = await tx.waConversation.findUnique({ where: { id: out.conversationId }, select: { id: true, legalEntityId: true, contact: { select: { phone: true } } } });
     if (!conv) return refuse('NO_CONVERSATION');
@@ -91,8 +97,8 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
       // An interactive message keeps its spec as JSON in `body` (fixed prompt text and ids, no personal data).
       const body = out.kind === 'TEXT' ? out.text : JSON.stringify(out.interactive);
       const rows = await tx.$queryRaw<{ id: string }[]>`
-        INSERT INTO "wa_messages" ("id", "legal_entity_id", "conversation_id", "direction", "sender", "sender_account", "kind", "body", "status", "category", "month_key", "request_id")
-        SELECT gen_random_uuid(), c."legal_entity_id", c."id", 'OUT'::"WaDirection", ${out.sender}::"WaSender", ${out.senderAccount ?? null}::uuid, ${out.kind}::"WaMessageKind", ${body}, 'QUEUED'::"WaMessageStatus", 'SERVICE'::"WaCategory", ${month}, ${out.requestId ?? null}
+        INSERT INTO "wa_messages" ("id", "legal_entity_id", "conversation_id", "direction", "sender", "sender_account", "kind", "body", "status", "category", "month_key", "request_id", "sequence")
+        SELECT gen_random_uuid(), c."legal_entity_id", c."id", 'OUT'::"WaDirection", ${out.sender}::"WaSender", ${out.senderAccount ?? null}::uuid, ${out.kind}::"WaMessageKind", ${body}, 'QUEUED'::"WaMessageStatus", 'SERVICE'::"WaCategory", ${month}, ${out.requestId ?? null}, ${out.sequence ?? null}
         FROM "wa_conversations" c
         WHERE c."id" = ${conv.id}::uuid AND c."window_until" > now()
         RETURNING "id"`;
@@ -107,7 +113,7 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
       if (blocked) return refuse(blocked);
       messageId = (
         await tx.waMessage.create({
-          data: { legalEntityId: conv.legalEntityId, conversationId: conv.id, direction: 'OUT', sender: out.sender, senderAccount: out.senderAccount ?? null, kind: 'TEMPLATE', body: `[template:${out.template}]`, status: 'QUEUED', category, monthKey: month, requestId: out.requestId ?? null, ...(out.params?.length ? { params: out.params } : {}) },
+          data: { legalEntityId: conv.legalEntityId, conversationId: conv.id, direction: 'OUT', sender: out.sender, senderAccount: out.senderAccount ?? null, kind: 'TEMPLATE', body: `[template:${out.template}]`, status: 'QUEUED', category, monthKey: month, requestId: out.requestId ?? null, sequence: out.sequence ?? null, ...(out.params?.length ? { params: out.params } : {}) },
           select: { id: true },
         })
       ).id;
@@ -149,11 +155,11 @@ export async function deliver(deps: WaDeps, messageId: string): Promise<Delivery
   const scope = <T>(work: (tx: Tx) => Promise<T>) => withLegalEntities(deps.db, [cfg.legalEntityId], work);
 
   const claimed = await scope(async (tx) => {
-    const rows = await tx.$queryRaw<{ id: string; conversation_id: string; kind: 'TEXT' | 'TEMPLATE' | 'INTERACTIVE'; body: string | null; category: Category; month_key: string; attempts: number; created_at: Date; params: string[] | null }[]>`
+    const rows = await tx.$queryRaw<{ id: string; conversation_id: string; kind: 'TEXT' | 'TEMPLATE' | 'INTERACTIVE'; body: string | null; category: Category; month_key: string; attempts: number; created_at: Date; params: string[] | null; sequence: string | null }[]>`
       UPDATE "wa_messages" SET "claimed_at" = now(), "attempts" = "attempts" + 1
       WHERE "id" = ${messageId}::uuid AND "direction" = 'OUT' AND "status" = 'QUEUED'
         AND ("claimed_at" IS NULL OR "claimed_at" < now() - interval '120 seconds')
-      RETURNING "id", "conversation_id", "kind", "body", "category", "month_key", "attempts", "created_at", "params"`;
+      RETURNING "id", "conversation_id", "kind", "body", "category", "month_key", "attempts", "created_at", "params", "sequence"`;
     return rows[0] ?? null;
   });
   if (!claimed) return 'SKIPPED';
@@ -169,11 +175,19 @@ export async function deliver(deps: WaDeps, messageId: string): Promise<Delivery
     const conv = await tx.waConversation.findUnique({ where: { id: claimed.conversation_id }, select: { windowUntil: true, contact: { select: { phone: true } } } });
     if (!conv) return null;
     const blocked = claimed.kind === 'TEMPLATE' ? await templateBlock(tx, line, conv.contact.phone, now, cfg.peerMaxAgeSeconds) : null;
-    return { phone: conv.contact.phone, windowUntil: conv.windowUntil, blocked };
+    // SA-5: an automated message is judged again right before it leaves (a pause, a stop or a kill switch since the queueing).
+    const halt = blocked ? { cancel: blocked } : claimed.sequence && isSequence(claimed.sequence) ? await recheck(tx, claimed.id, claimed.sequence, now) : null;
+    return { phone: conv.contact.phone, windowUntil: conv.windowUntil, blocked: halt && 'cancel' in halt ? halt.cancel : null, defer: halt && 'defer' in halt ? halt.defer : null };
   });
   if (!ctx) {
     await settle('CANCELLED', { errorCode: 'NO_CONVERSATION' }, true);
     return 'CANCELLED';
+  }
+  if (ctx.defer) {
+    // Outside the sending hours: keep the row QUEUED, give the try back, and look again at the next opening (the sweep's lease filter).
+    const until = ctx.defer;
+    await scope((tx) => tx.$executeRaw`UPDATE "wa_messages" SET "claimed_at" = ${until}::timestamptz - interval '120 seconds', "attempts" = greatest("attempts" - 1, 0) WHERE "id" = ${claimed.id}::uuid`);
+    return 'RETRY';
   }
   const stopped = ctx.blocked ?? (claimed.kind !== 'TEMPLATE' && !windowOpen(ctx.windowUntil, now) ? 'WINDOW_CLOSED' : null);
   if (stopped) {

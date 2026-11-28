@@ -23,8 +23,8 @@ vi.mock('@/lib/db', () => ({ prisma: {} }));
 const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/crm/access', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/access')>()), crmAccess: (...a: unknown[]) => access(...a) }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates: vi.fn(async () => [{ id: ME, fullName: 'Ani' }]) }));
-const m = vi.hoisted(() => ({ listSales: vi.fn(), salesCounts: vi.fn(), chatFacts: vi.fn(), approvedTemplates: vi.fn(), openThread: vi.fn(), revealPhone: vi.fn(), loadSettings: vi.fn() }));
-vi.mock('@/lib/wa/sales/inbox', async (orig) => ({ ...(await orig<typeof import('@/lib/wa/sales/inbox')>()), listSales: m.listSales, salesCounts: m.salesCounts, chatFacts: m.chatFacts, approvedTemplates: m.approvedTemplates }));
+const m = vi.hoisted(() => ({ listSales: vi.fn(), salesCounts: vi.fn(), chatFacts: vi.fn(), loadSequenceCaps: vi.fn(), approvedTemplates: vi.fn(), openThread: vi.fn(), revealPhone: vi.fn(), loadSettings: vi.fn() }));
+vi.mock('@/lib/wa/sales/inbox', async (orig) => ({ ...(await orig<typeof import('@/lib/wa/sales/inbox')>()), listSales: m.listSales, salesCounts: m.salesCounts, chatFacts: m.chatFacts, loadSequenceCaps: m.loadSequenceCaps, approvedTemplates: m.approvedTemplates }));
 vi.mock('@/lib/wa/cs', async (orig) => ({ ...(await orig<typeof import('@/lib/wa/cs')>()), openThread: m.openThread, revealPhone: m.revealPhone, loadSettings: m.loadSettings }));
 
 import SalesInboxPage from './page';
@@ -57,7 +57,7 @@ const thread = (over = {}) => ({
   messages: [{ id: 'm1', direction: 'IN', sender: 'CUSTOMER', senderAccount: null, kind: 'TEXT', body: 'Halo, saya mau tanya paket', status: 'RECEIVED', errorCode: null, createdAt: NOW }],
   ...over,
 });
-const facts = (over = {}) => ({ prospectId: PROSPECT, prospectName: 'Budi Santoso', automationPaused: false, stopped: false, marketingOk: true, ...over });
+const facts = (over = {}) => ({ prospectId: PROSPECT, prospectName: 'Budi Santoso', automationPaused: false, stopped: false, marketingOk: true, runs: [], ...over });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -70,6 +70,7 @@ beforeEach(() => {
   m.chatFacts.mockResolvedValue(facts());
   m.approvedTemplates.mockResolvedValue([]);
   m.loadSettings.mockResolvedValue(null);
+  m.loadSequenceCaps.mockResolvedValue([]);
   document.documentElement.lang = 'id';
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -170,6 +171,14 @@ describe('the thread', () => {
     expect(text).not.toContain('Kirim sales_ringan');
     expect(text).toContain('belum setuju');
   });
+  it('shows the live automatic run and the Hentikan button only while one runs', async () => {
+    m.chatFacts.mockResolvedValue(facts({ runs: [{ id: 'r1', label: 'Follow-up 2 dari 3, berikutnya Rabu 08.10 WIB' }] }));
+    const text = await show(SalesThreadPage({ params: Promise.resolve({ id: CHAT }), searchParams: q() }));
+    expect(text).toContain('Follow-up 2 dari 3, berikutnya Rabu 08.10 WIB');
+    expect(text).toContain('Hentikan otomatisasi');
+    m.chatFacts.mockResolvedValue(facts());
+    expect(await show(SalesThreadPage({ params: Promise.resolve({ id: CHAT }), searchParams: q() }))).not.toContain('Hentikan otomatisasi');
+  });
   it('is a 404 for a chat the entity does not hold (RLS answers null)', async () => {
     m.openThread.mockResolvedValue(null);
     await expect(SalesThreadPage({ params: Promise.resolve({ id: CHAT }), searchParams: q() })).rejects.toThrow('NOT_FOUND');
@@ -203,7 +212,13 @@ describe('the caps card on the settings page', () => {
   });
   it('shows the three categories with the rate "belum diisi" until it is typed, and the five templates', async () => {
     m.loadSettings.mockResolvedValue(caps());
+    m.loadSequenceCaps.mockResolvedValue([
+      { sequence: 'FOLLOWUP', label: 'Follow-up', monthlyMessages: 0, paused: false, used: 0 },
+      { sequence: 'REENGAGE', label: 'Hubungi kembali', monthlyMessages: 30, paused: true, used: 4 },
+    ]);
     const text = await card();
+    expect(text).toContain('Urutan otomatis belum dibuka');
+    expect(text).toContain('Hubungi kembali (dijeda)');
     expect(text).toContain('Pemasaran');
     expect(text).toContain('belum diisi');
     expect(text).toContain('Tarif belum diisi');

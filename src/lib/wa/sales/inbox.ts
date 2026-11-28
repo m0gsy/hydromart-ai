@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@/generated/prisma/client';
+import type { Prisma, PrismaClient, WaSequence } from '@/generated/prisma/client';
 import { assignPic, takeFromQueue, type Ctx } from '@/lib/crm/service';
 import { oneLine } from '@/lib/events/contract';
 import { isQueue } from '@/lib/leads/queue';
@@ -11,6 +11,9 @@ import { ledgerOf } from '../optout-sync';
 import { newestByPurpose } from '../optouts';
 import type { WaDeps } from '../send';
 import { templateOf, type WaTemplateName } from '../templates';
+import { monthKey } from '../cap';
+import { sequenceUsed } from './gate';
+import { activeRuns, runLabel, SEQUENCE_KEYS, SEQUENCES, stopRuns } from './sequences';
 import { SALES_ESCALATE_MINUTES, SALES_REMIND_MINUTES, slaLevel, type SalesTab, type SlaLevel } from './inbox-rules';
 
 /**
@@ -160,7 +163,7 @@ export async function chatOfProspect(d: WaDeps, prospectId: string): Promise<str
   });
 }
 
-export type ChatFacts = { prospectId: string | null; prospectName: string | null; automationPaused: boolean; stopped: boolean; marketingOk: boolean };
+export type ChatFacts = { prospectId: string | null; prospectName: string | null; automationPaused: boolean; stopped: boolean; marketingOk: boolean; /** SA-5: the live automatic sequences ("Follow-up 2 dari 3, berikutnya ..."). */ runs: { id: string; label: string }[] };
 
 /** What the thread page shows next to the messages: the prospect, the automation pause, STOP and the marketing opt-in. */
 export async function chatFacts(d: WaDeps, id: string): Promise<ChatFacts | null> {
@@ -169,8 +172,9 @@ export async function chatFacts(d: WaDeps, id: string): Promise<ChatFacts | null
     const c = await tx.waConversation.findUnique({ where: { id }, select: { contact: { select: { phone: true } }, salesState: { select: { automationPaused: true } } } });
     if (!c) return null;
     const prospectId = await prospectOfChat(tx, id, c.contact.phone);
+    const runs = (await activeRuns(tx, id)).map((r) => ({ id: r.id, label: runLabel({ sequence: r.sequence, step: r.step, anchorAt: r.anchorAt, nextDueAt: r.pausedUntil && r.pausedUntil > r.nextDueAt ? r.pausedUntil : r.nextDueAt }) }));
     const [p, ledger] = await Promise.all([prospectId ? tx.prospect.findUnique({ where: { id: prospectId }, select: { fullName: true } }) : null, ledgerOf(tx, c.contact.phone)]);
-    return { prospectId: p ? prospectId : null, prospectName: p?.fullName ?? null, automationPaused: c.salesState?.automationPaused ?? false, stopped: ledger.UTILITY === false || ledger.MARKETING === false, marketingOk: ledger.MARKETING === true };
+    return { prospectId: p ? prospectId : null, prospectName: p?.fullName ?? null, automationPaused: c.salesState?.automationPaused ?? false, stopped: ledger.UTILITY === false || ledger.MARKETING === false, marketingOk: ledger.MARKETING === true, runs };
   });
 }
 
@@ -213,7 +217,7 @@ export async function passChat(d: WaDeps, ctx: Ctx, who: Who, id: string, pic: s
   if (!who.reply) return fail('NOT_ALLOWED');
   if (!UUID.test(pic) || isQueue(pic)) return fail('BAD_INPUT');
   const target = pic.toLowerCase();
-  const name = picName.replace(/[ -]/g, ' ').replace(/s+/g, ' ').trim().slice(0, 80) || null;
+  const name = picName.replace(/[ -]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
   const chat = await scope(d, async (tx) => {
     const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true, assignedName: true, contact: { select: { phone: true } } } });
     return c ? { ...c, prospectId: await prospectOfChat(tx, id, c.contact.phone) } : null;
@@ -239,7 +243,10 @@ export async function passChat(d: WaDeps, ctx: Ctx, who: Who, id: string, pic: s
   return { ok: true, done: 'PASSED' };
 }
 
-/** Jeda otomatisasi: one flag on the chat's sales state. Sequences (SA-5) read it before every send. */
+/**
+ * Jeda otomatisasi: one flag on the chat's sales state. SA-5: the tick never takes a run of a paused chat, the gate checks it again
+ * before every send and deliver once more right before the call, so the flag alone pauses the runs (and lifting it resumes them).
+ */
 export async function setAutomation(d: WaDeps, who: Who, id: string, paused: boolean): Promise<Res> {
   if (!ready(d)) return fail('NOT_READY');
   if (!who.reply) return fail('NOT_ALLOWED');
@@ -247,10 +254,69 @@ export async function setAutomation(d: WaDeps, who: Who, id: string, paused: boo
   return scope(d, async (tx) => {
     const c = await tx.waConversation.findUnique({ where: { id }, select: { id: true } });
     if (!c) return fail('NOT_FOUND');
-    // ponytail: SA-5 hooks in here: pausing also sets paused_until on the chat's ACTIVE wa_sequence_runs (and a Sales reply pauses them 72 h).
     await tx.waSalesState.upsert({ where: { conversationId: id }, create: { conversationId: id, legalEntityId: d.cfg.legalEntityId, automationPaused: paused }, update: { automationPaused: paused, updatedAt: now } });
     await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', id, { automation: true });
     return { ok: true, done: paused ? 'AUTOMATION_PAUSED' : 'AUTOMATION_RESUMED' } as const;
+  });
+}
+
+/** Hentikan: ends the chat's live automatic runs for good (they are not started again for this chat). */
+export async function stopAutomation(d: WaDeps, who: Who, id: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.reply) return fail('NOT_ALLOWED');
+  const now = nowOf(d);
+  return scope(d, async (tx) => {
+    const c = await tx.waConversation.findUnique({ where: { id }, select: { id: true } });
+    if (!c) return fail('NOT_FOUND');
+    const n = await stopRuns(tx, id, 'STAFF', now);
+    await audit(tx, d, who, 'PAUSE', id, { automation: true, stopped: n });
+    return { ok: true, done: 'AUTOMATION_PAUSED' } as const;
+  });
+}
+
+export type SequenceCapRow = { sequence: WaSequence; label: string; monthlyMessages: number; paused: boolean; used: number };
+
+/** The per-sequence caps of number 3 for the settings card: no row shows 0 (nothing is sent), never a guessed default. */
+export async function loadSequenceCaps(d: WaDeps, who: Pick<Who, 'manage'>): Promise<SequenceCapRow[] | null> {
+  if (!ready(d) || !who.manage) return null;
+  const month = monthKey(nowOf(d));
+  return scope(d, async (tx) => {
+    const caps = await tx.waSequenceCap.findMany({ where: { line: 'SALES' } });
+    return Promise.all(
+      SEQUENCE_KEYS.map(async (sequence) => {
+        const cap = caps.find((c) => c.sequence === sequence);
+        return { sequence, label: SEQUENCES[sequence].label, monthlyMessages: cap?.monthlyMessages ?? 0, paused: cap?.paused ?? false, used: await sequenceUsed(tx, sequence, month) };
+      }),
+    );
+  });
+}
+
+/** The monthly cap of one sequence (settings access). A cap of 0 sends nothing. */
+export async function setSequenceCap(d: WaDeps, who: Who, sequence: string, messages: string): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.manage) return fail('NOT_ALLOWED');
+  const key = SEQUENCE_KEYS.find((s) => s === sequence);
+  const monthlyMessages = /^\d{1,6}$/.test(messages.trim()) ? Number(messages) : null;
+  if (!key || monthlyMessages === null) return fail('BAD_INPUT');
+  return scope(d, async (tx) => {
+    const data = { monthlyMessages, updatedBy: who.id, updatedAt: nowOf(d) };
+    await tx.waSequenceCap.upsert({ where: { line_sequence: { line: 'SALES', sequence: key } }, create: { line: 'SALES', sequence: key, ...data }, update: data });
+    await audit(tx, d, who, 'CAP_EDIT', null, { sequence: key, monthlyMessages });
+    return { ok: true, done: 'CAP_SAVED' } as const;
+  });
+}
+
+/** The kill switch of one sequence: runs keep their place and wait (no message, no lost step) until it is resumed. */
+export async function setSequencePaused(d: WaDeps, who: Who, sequence: string, paused: boolean): Promise<Res> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.manage) return fail('NOT_ALLOWED');
+  const key = SEQUENCE_KEYS.find((s) => s === sequence);
+  if (!key) return fail('BAD_INPUT');
+  return scope(d, async (tx) => {
+    const { count } = await tx.waSequenceCap.updateMany({ where: { line: 'SALES', sequence: key }, data: { paused, updatedBy: who.id, updatedAt: nowOf(d) } });
+    if (count === 0) return fail('NO_CAP');
+    await audit(tx, d, who, paused ? 'PAUSE' : 'RESUME', null, { sequence: key });
+    return { ok: true, done: paused ? 'PAUSED' : 'RESUMED' } as const;
   });
 }
 

@@ -1352,6 +1352,7 @@ model WaConversation {
   messages WaMessage[]
   session  WaMenuSession?
   salesState WaSalesState?
+  sequenceRuns WaSequenceRun[]
   slaMarks WaSlaMark[]
 
   @@unique([id, legalEntityId])
@@ -1779,4 +1780,58 @@ model Quote {
 
   @@index([prospectId, createdAt])
   @@map("quotes")
+}
+
+/// SA-5: the automatic sequences of number 3 (src/lib/wa/sales/sequences.ts).
+enum WaSequence {
+  NUDGE
+  FOLLOWUP
+  PROPOSAL
+  REENGAGE
+}
+
+enum WaSequenceState {
+  ACTIVE
+  DONE
+  STOPPED
+}
+
+/// One calon mitra's walk through one sequence. One ACTIVE run per chat and sequence (partial unique index in the migration).
+model WaSequenceRun {
+  id             String          @id @default(uuid()) @db.Uuid
+  legalEntityId  String          @map("legal_entity_id") @db.Uuid
+  conversationId String          @map("conversation_id") @db.Uuid
+  prospectId     String?         @map("prospect_id") @db.Uuid
+  sequence       WaSequence
+  /// Messages sent so far; the next one is `step` (0-based) of the sequence's offsets.
+  step           Int             @default(0)
+  state          WaSequenceState @default(ACTIVE)
+  /// What the offsets count from: the last inbound, the unfinished step, the prospectus handover.
+  anchorAt       DateTime        @map("anchor_at") @db.Timestamptz(3)
+  nextDueAt      DateTime        @map("next_due_at") @db.Timestamptz(3)
+  /// A Sales reply pauses the run for 72 hours.
+  pausedUntil    DateTime?       @map("paused_until") @db.Timestamptz(3)
+  /// The tick's lease: two ticks never work one run.
+  leasedUntil    DateTime?       @map("leased_until") @db.Timestamptz(3)
+  stopReason     String?         @map("stop_reason")
+  startedAt      DateTime        @default(now()) @map("started_at") @db.Timestamptz(3)
+  endedAt        DateTime?       @map("ended_at") @db.Timestamptz(3)
+
+  conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("wa_sequence_runs")
+}
+
+/// A sequence's monthly cap and kill switch. No row = nothing of that sequence is sent (fail closed).
+model WaSequenceCap {
+  line            WaLine
+  sequence        WaSequence
+  monthlyMessages Int        @map("monthly_messages")
+  paused          Boolean    @default(false)
+  updatedBy       String     @map("updated_by") @db.Uuid
+  updatedAt       DateTime   @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@id([line, sequence])
+  @@map("wa_sequence_caps")
 }

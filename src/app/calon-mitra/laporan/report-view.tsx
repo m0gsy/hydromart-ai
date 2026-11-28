@@ -46,6 +46,15 @@ export function ReportView({
           { id: 'without', cells: { k: 'Berjalan tanpa tindak lanjut terjadwal', v: n.followUps.openWithout } },
           { id: 'cost', cells: { k: 'Biaya', v: idr(n.cost.totalIdr) } },
           { id: 'perLead', cells: { k: 'Biaya per calon mitra', v: n.cost.perLeadIdr === null ? 'belum bisa dihitung' : rupiah(n.cost.perLeadIdr) } },
+          ...(n.wa
+            ? [
+                { id: 'waChats', cells: { k: 'Chat WhatsApp nomor 3 dimulai', v: n.wa.chats } },
+                { id: 'waQualified', cells: { k: 'Calon mitra dari chat nomor 3', v: n.wa.qualified } },
+                { id: 'waTemplates', cells: { k: 'Template otomatis terkirim', v: Object.values(n.wa.templates).reduce((t, v) => t + (v ?? 0), 0) } },
+                { id: 'waStops', cells: { k: 'STOP', v: n.wa.stops } },
+                ...n.wa.spend.map((s) => ({ id: `waSpend${s.category}`, cells: { k: `Pemakaian ${s.category} bulan ini (batas ${s.cap})`, v: s.used } })),
+              ]
+            : []),
         ]}
       />
 

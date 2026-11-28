@@ -8,12 +8,14 @@ import type { CrmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import { rupiah } from '@/lib/read/format';
 import { waConfig } from '@/lib/wa/config';
+import { loadSequenceCaps } from '@/lib/wa/sales/inbox';
+import { sequencesOn } from '@/lib/wa/sales/sequences';
 import { loadSettings, TEMPLATE_STATUSES } from '@/lib/wa/cs';
 import { entityRefusal } from '@/lib/wa/sales/inbox-rules';
 import { WA3_TEMPLATES } from '@/lib/wa/sales/templates';
 
 import { Act, Field, one, Pick, Submit } from '../ui';
-import { capAction, pauseAction, templateStatusAction } from './actions';
+import { capAction, pauseAction, sequenceCapAction, sequencePauseAction, templateStatusAction } from './actions';
 import { WaResult } from './ui';
 
 const CATEGORY = { SERVICE: 'Layanan (balasan dalam 24 jam)', UTILITY: 'Utilitas', MARKETING: 'Pemasaran' } as const;
@@ -24,6 +26,7 @@ export async function waCapsCard({ access, q }: { access: Extract<CrmAccess, { k
   const cfg = waConfig(process.env, 'SALES');
   const mine = cfg.ready && access.legalEntities.some((e) => e.id === cfg.legalEntityId);
   const settings = cfg.ready && mine ? await loadSettings({ db: prisma, cfg }, { id: '', name: '', reply: false, manage: true }) : null;
+  const sequenceCaps = settings ? await loadSequenceCaps({ db: prisma, cfg }, { manage: true }) : null;
   const paused = settings?.caps.some((c) => c.paused) ?? false;
   const status = !cfg.ready ? (cfg.enabled ? { kind: 'attention' as const, text: 'Konfigurasi belum lengkap' } : { kind: 'plain' as const, text: 'Belum dibuka' }) : !mine ? { kind: 'attention' as const, text: 'Badan hukum tidak terbuka untuk Anda' } : paused ? { kind: 'hold' as const, text: 'Dijeda' } : { kind: 'complete' as const, text: 'Aktif' };
   const reason = !cfg.ready && cfg.enabled ? entityRefusal(process.env) : null;
@@ -83,6 +86,45 @@ export async function waCapsCard({ access, q }: { access: Extract<CrmAccess, { k
                       <Field label="Batas biaya (Rp)" name="biaya" defaultValue={c.monthlyCostIdr ?? ''} maxLength={12} />
                       <Submit tone="secondary">Simpan</Submit>
                     </Act>
+                  ),
+                },
+              }))}
+            />
+          </div>
+
+          <h3 className="type-h3 mt-6">Urutan otomatis</h3>
+          <p className="mt-1 text-text-2">
+            {sequencesOn(cfg) ? 'Urutan otomatis aktif.' : 'Urutan otomatis belum dibuka (SALES_SEQUENCES_ENABLED kosong).'} Batas kosong berarti urutan itu tidak mengirim. Paling banyak satu pesan otomatis per calon mitra per 24 jam, tiga per 7 hari, enam per 30 hari, Senin sampai Sabtu pukul 08.00 sampai 20.00 WIB.
+          </p>
+          <div className="mt-3">
+            <DenseTable
+              columns={[
+                { key: 'seq', label: 'Urutan' },
+                { key: 'used', label: 'Terkirim bulan ini', numeric: true },
+                { key: 'cap', label: 'Batas', numeric: true },
+                { key: 'edit', label: 'Ubah' },
+              ]}
+              rows={(sequenceCaps ?? []).map((c) => ({
+                id: c.sequence,
+                cells: {
+                  seq: (
+                    <>
+                      {c.label}
+                      {c.paused ? ' (dijeda)' : ''}
+                    </>
+                  ),
+                  used: c.used,
+                  cap: c.monthlyMessages > 0 ? String(c.monthlyMessages) : 'belum diisi',
+                  edit: (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <Act action={sequenceCapAction} hidden={{ urutan: c.sequence }} className="flex flex-wrap items-end gap-2">
+                        <Field label="Batas pesan" name="batas" required defaultValue={c.monthlyMessages} maxLength={6} />
+                        <Submit tone="secondary">Simpan</Submit>
+                      </Act>
+                      <Act action={sequencePauseAction} hidden={{ urutan: c.sequence, aksi: c.paused ? 'lanjut' : 'jeda' }} className="flex">
+                        <Submit tone="secondary">{c.paused ? 'Lanjutkan' : 'Jeda'}</Submit>
+                      </Act>
+                    </div>
                   ),
                 },
               }))}

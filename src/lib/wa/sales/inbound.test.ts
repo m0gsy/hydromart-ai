@@ -7,6 +7,7 @@ const tx = {
   prospectPhone: { findFirst: vi.fn() },
   prospect: { findUnique: vi.fn() },
   waConversation: { updateMany: vi.fn() },
+  waSequenceRun: { updateMany: vi.fn() },
   waMessage: { count: vi.fn(), update: vi.fn() },
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
@@ -82,6 +83,7 @@ beforeEach(() => {
   tx.waSalesState.findUniqueOrThrow.mockResolvedValue(row());
   tx.waMessage.count.mockResolvedValue(0);
   tx.waConversation.updateMany.mockResolvedValue({ count: 1 });
+  tx.waSequenceRun.updateMany.mockResolvedValue({ count: 0 });
   tx.prospectPhone.findFirst.mockResolvedValue(null);
   queueOutbound.mockResolvedValue({ ok: true, messageId: 'out-1' });
   deliver.mockResolvedValue('SENT');
@@ -150,6 +152,8 @@ describe('processSales: STOP and MULAI', () => {
   it.each([['STOP'], [' stop. '], ['Berhenti'], ['UNSUB']])('%j writes the local ledger (both purposes, number 3 rows), confirms, and syncs nothing', async (word) => {
     await processSales(deps(), claimed(word), conv(), now);
     expect(recordStop).toHaveBeenCalledWith(tx, ENTITY, '6281234567890', 'wamid.IN', now, 'SALES');
+    // SA-5: every live sequence of the chat ends with the STOP, in the same transaction.
+    expect(tx.waSequenceRun.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { conversationId: CONV, state: 'ACTIVE' }, data: expect.objectContaining({ state: 'STOPPED', stopReason: 'STOP' }) }));
     expect(sent().map((m) => m.text)).toEqual([C.stopped]);
     expect(tx.waSalesState.upsert).not.toHaveBeenCalled();
   });

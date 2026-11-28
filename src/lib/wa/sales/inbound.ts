@@ -8,6 +8,7 @@ import { ledgerOf, recordResume, recordStop } from '../optout-sync';
 import { deliver, queueOutbound, type Outbound } from '../send';
 import type { BotDeps, Claimed } from '../inbound';
 import { SALES_CONSENT_SOURCE, SALES_CONSENT_VERSION, SALES_COPY as C } from './copy';
+import { stopRuns } from './sequences';
 import { salesStep, type Answers, type Out, type SalesAction, type SalesState, type Step } from './flow';
 
 /**
@@ -67,6 +68,8 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
     // A chat with no prospect yet also forgets what it held (answers, both consents), in the same transaction: a STOP mid-flow must leave no name behind.
     await scope(async (tx) => {
       await recordStop(tx, entity, phone, ref, now, 'SALES');
+      // SA-5: STOP ends every automatic sequence of the chat, in the same transaction as the ledger rows.
+      await stopRuns(tx, conv.id, 'STOP', now);
       await tx.waSalesState.updateMany({
         where: { conversationId: conv.id, prospectId: null },
         data: { step: 'NEW', strikes: 0, name: null, city: null, capitalRange: null, locationOwnership: null, startPlan: null, consentDataAt: null, consentMarketingAt: null, lastRef: null, updatedAt: now },

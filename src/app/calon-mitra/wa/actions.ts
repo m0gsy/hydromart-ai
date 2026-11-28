@@ -15,7 +15,7 @@ import { prisma } from '@/lib/db';
 import { waOn } from '@/lib/wa/access';
 import { waConfig } from '@/lib/wa/config';
 import { close, markTemplate, release, reopen, replyText, setCap, setPaused, type Res, type Who } from '@/lib/wa/cs';
-import { passChat, sendTemplate, setAutomation, takeChat } from '@/lib/wa/sales/inbox';
+import { passChat, sendTemplate, setAutomation, setSequenceCap, setSequencePaused, stopAutomation, takeChat } from '@/lib/wa/sales/inbox';
 import type { WaDeps } from '@/lib/wa/send';
 
 const text = (form: FormData, key: string) => {
@@ -90,6 +90,10 @@ export async function automationAction(form: FormData) {
   await onChat(form, ({ deps, who }, id) => setAutomation(deps, who, id, text(form, 'aksi') !== 'lanjut'));
 }
 
+export async function stopRunsAction(form: FormData) {
+  await onChat(form, ({ deps, who }, id) => stopAutomation(deps, who, id));
+}
+
 // ---- the caps card on /calon-mitra/setelan (settings access) ---------------------------------------
 
 export async function capAction(form: FormData) {
@@ -108,6 +112,12 @@ export async function pauseAction(form: FormData) {
     'wae',
     true,
   );
+}
+export async function sequenceCapAction(form: FormData) {
+  await act(SETTINGS, ({ deps, who }) => setSequenceCap(deps, who, text(form, 'urutan'), text(form, 'batas')), '', 'wae', true);
+}
+export async function sequencePauseAction(form: FormData) {
+  await act(SETTINGS, ({ deps, who }) => setSequencePaused(deps, who, text(form, 'urutan'), text(form, 'aksi') !== 'lanjut'), '', 'wae', true);
 }
 export async function templateStatusAction(form: FormData) {
   await act(SETTINGS, ({ deps, who }) => markTemplate(deps, who, text(form, 'nama'), text(form, 'status')), '', 'wae', true);

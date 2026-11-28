@@ -8,6 +8,7 @@ import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type
 import { raiseHandoff } from './handoff';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
 import { CATEGORIES } from './sales/inbox-rules';
+import { pauseRuns } from './sales/sequences';
 import { templateOf, type WaTemplateName } from './templates';
 
 /**
@@ -296,6 +297,8 @@ async function send(d: Ready, who: Who, id: string, requestId: string, out: { ki
   await scope(d, async (tx) => {
     await tx.waConversation.updateMany({ where: { id, firstResponseAt: null }, data: { firstResponseAt: now } });
     await audit(tx, d, who, out.kind === 'TEXT' ? 'REPLY' : 'TEMPLATE', id, { messageId: queued.messageId });
+    // SA-5: a Sales reply pauses every active automatic run of the chat for 72 hours.
+    if (lineOf(d.cfg) === 'SALES') await pauseRuns(tx, id, now);
   });
   const delivery = await deliver(d, queued.messageId).catch((error: unknown) => {
     console.error('wa cs: delivery failed', (error as Error)?.name);

@@ -25,6 +25,14 @@ export function slotsOf(n: WeeklyNumbers): NumberSlots {
     kalah: slot(n.moves.lost, 'jumlah', 'calon mitra yang kalah'),
     tindak_lanjut_terlewat: slot(n.followUps.overdue, 'jumlah', 'tindak lanjut yang terlewat'),
     tanpa_tindak_lanjut: slot(n.followUps.openWithout, 'jumlah', 'calon mitra berjalan tanpa tindak lanjut terjadwal'),
+    ...(n.wa
+      ? {
+          wa_chat: slot(n.wa.chats, 'jumlah', 'chat WhatsApp nomor 3 yang dimulai'),
+          wa_calon_mitra: slot(n.wa.qualified, 'jumlah', 'calon mitra dari chat WhatsApp nomor 3'),
+          wa_template: slot(Object.values(n.wa.templates).reduce((t, v) => t + (v ?? 0), 0), 'jumlah', 'template otomatis yang terkirim'),
+          wa_stop: slot(n.wa.stops, 'jumlah', 'orang yang berhenti (STOP)'),
+        }
+      : {}),
     ...(n.cost.perLeadIdr === null ? {} : { biaya_per_calon_mitra: slot(n.cost.perLeadIdr, 'rupiah', 'biaya per calon mitra minggu ini') }),
   };
 }
@@ -39,6 +47,7 @@ export function templateNarrative(n: WeeklyNumbers): string {
     `Pekan yang baru selesai: ${f(s, 'calon_mitra_baru')} calon mitra baru (pekan sebelumnya ${f(s, 'calon_mitra_baru_sebelumnya')}).`,
     `Pindah ke Konsultasi ${f(s, 'ke_konsultasi')}, ke Prospektus ${f(s, 'ke_prospektus')}; menang ${f(s, 'menang')}, kalah ${f(s, 'kalah')}.`,
     `${f(s, 'tindak_lanjut_terlewat')} tindak lanjut terlewat dan ${f(s, 'tanpa_tindak_lanjut')} calon mitra berjalan belum punya tindak lanjut terjadwal.`,
+    ...(n.wa ? [`WhatsApp nomor 3: ${f(s, 'wa_chat')} chat dimulai, ${f(s, 'wa_calon_mitra')} calon mitra dari chat, ${f(s, 'wa_template')} template otomatis terkirim, ${f(s, 'wa_stop')} STOP.`] : []),
     cost,
   ].join(' ');
 }
