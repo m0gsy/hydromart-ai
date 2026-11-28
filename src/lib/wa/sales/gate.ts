@@ -1,4 +1,5 @@
 import type { Prisma, ProspectStage, WaSequence } from '@/generated/prisma/client';
+import { newestByPurpose } from '../optouts';
 
 /**
  * SA-5: the per-contact gate of every AUTOMATED message on number 3 (decision #29, owner confirmed 29 Nov 2026).
@@ -174,5 +175,21 @@ export async function recheck(tx: Tx, messageId: string, sequence: WaSequence, n
   if (reply && reply > now) return { cancel: 'RUN_PAUSED' };
   const cap = await tx.waSequenceCap.findUnique({ where: { line_sequence: { line: 'SALES', sequence } }, select: { paused: true } });
   if (cap?.paused) return { cancel: 'CAP_PAUSED' };
+  return inSendingHours(now) ? null : { defer: nextOpening(now) };
+}
+
+/**
+ * Right before the HTTP call, for a message of the SALES line whose `sequence` is NOT one of the four real sequences (the quote
+ * link now, invoice reminders and upsell later): no run to ask, but the same rest. cancel = STOP in the ledger as the message's
+ * category needs it (a template: its own purpose; text: either), or paused automation; defer = outside the sending hours.
+ */
+export async function recheckOther(tx: Tx, messageId: string, now: Date): Promise<{ cancel: 'STOPPED' | 'AUTOMATION_PAUSED' } | { defer: Date } | null> {
+  const msg = await tx.waMessage.findUnique({ where: { id: messageId }, select: { kind: true, category: true, conversation: { select: { contact: { select: { phone: true } }, salesState: { select: { automationPaused: true } } } } } });
+  if (!msg) return null;
+  const rows = await tx.waOptout.findMany({ where: { phone: msg.conversation.contact.phone }, select: { seq: true, purpose: true, granted: true } });
+  const ledger = newestByPurpose(rows.map((r) => ({ seq: Number(r.seq), purpose: r.purpose, granted: r.granted })));
+  const purpose = msg.kind === 'TEMPLATE' ? (msg.category === 'MARKETING' ? 'MARKETING' : 'UTILITY') : null;
+  if (purpose ? ledger[purpose] === false : ledger.UTILITY === false || ledger.MARKETING === false) return { cancel: 'STOPPED' };
+  if (msg.conversation.salesState?.automationPaused) return { cancel: 'AUTOMATION_PAUSED' };
   return inSendingHours(now) ? null : { defer: nextOpening(now) };
 }

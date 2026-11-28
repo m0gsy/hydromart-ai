@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decide, frequencyWait, inSendingHours, nextOpening, recheck, type Facts } from './gate';
+import { decide, frequencyWait, inSendingHours, nextOpening, recheck, recheckOther, type Facts } from './gate';
 
 const wib = (s: string) => new Date(`${s.replace(' ', 'T')}:00+07:00`);
 // 2026-11-30 is a Monday, 2026-12-05 a Saturday, 2026-12-06 a Sunday.
@@ -140,5 +140,29 @@ describe('recheck (right before the HTTP call)', () => {
     expect(await recheck(mk(), 'm', 'FOLLOWUP', wib('2026-12-02 20:00'))).toEqual({ defer: wib('2026-12-03 08:00') });
     expect(await recheck(mk(), 'm', 'FOLLOWUP', wib('2026-12-06 11:00'))).toEqual({ defer: wib('2026-12-07 08:00') });
     expect(await recheck(mk(), 'm', 'FOLLOWUP', wib('2026-12-02 07:59'))).toEqual({ defer: wib('2026-12-02 08:00') });
+  });
+});
+
+describe('recheckOther (a SALES message with a sequence value that is not a real sequence, e.g. QUOTE)', () => {
+  const mk = (o: { kind?: string; category?: string; ledger?: { purpose: string; granted: boolean }[]; automation?: boolean } = {}) =>
+    ({
+      waMessage: { findUnique: async () => ({ kind: o.kind ?? 'TEMPLATE', category: o.category ?? 'MARKETING', conversation: { contact: { phone: '6281200000001' }, salesState: { automationPaused: o.automation ?? false } } }) },
+      waOptout: { findMany: async () => (o.ledger ?? []).map((r, i) => ({ seq: BigInt(i + 1), ...r })) },
+    }) as never;
+  const at = wib('2026-12-02 10:00');
+  it('lets a clean message go', async () => expect(await recheckOther(mk(), 'm', at)).toBeNull());
+  it('defers outside the sending hours: 21:00 and Sunday', async () => {
+    expect(await recheckOther(mk(), 'm', wib('2026-12-02 21:00'))).toEqual({ defer: wib('2026-12-03 08:00') });
+    expect(await recheckOther(mk(), 'm', wib('2026-12-06 11:00'))).toEqual({ defer: wib('2026-12-07 08:00') });
+  });
+  it('cancels with STOPPED when the ledger revoked the purpose after queueing, for a template and for text', async () => {
+    expect(await recheckOther(mk({ ledger: [{ purpose: 'MARKETING', granted: true }, { purpose: 'MARKETING', granted: false }] }), 'm', at)).toEqual({ cancel: 'STOPPED' });
+    expect(await recheckOther(mk({ kind: 'TEXT', category: 'SERVICE', ledger: [{ purpose: 'UTILITY', granted: false }] }), 'm', at)).toEqual({ cancel: 'STOPPED' });
+    // a MARKETING template is not stopped by a UTILITY-only revocation
+    expect(await recheckOther(mk({ ledger: [{ purpose: 'UTILITY', granted: false }] }), 'm', at)).toBeNull();
+  });
+  it('cancels when automation is paused, and stops before it defers', async () => {
+    expect(await recheckOther(mk({ automation: true }), 'm', at)).toEqual({ cancel: 'AUTOMATION_PAUSED' });
+    expect(await recheckOther(mk({ automation: true }), 'm', wib('2026-12-06 11:00'))).toEqual({ cancel: 'AUTOMATION_PAUSED' });
   });
 });

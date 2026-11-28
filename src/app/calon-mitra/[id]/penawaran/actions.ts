@@ -10,6 +10,8 @@ import { crmAccess } from '@/lib/crm/access';
 import type { Ctx } from '@/lib/crm/service';
 import { prisma } from '@/lib/db';
 import { createQuoteDraft, sendQuote, withdrawQuote, type QuoteResult } from '@/lib/docs/quotes';
+import { waConfig } from '@/lib/wa/config';
+import { sendQuoteWa } from '@/lib/wa/sales/docs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const text = (form: FormData, key: string) => {
@@ -47,6 +49,14 @@ export async function createQuoteAction(form: FormData): Promise<void> {
 }
 export async function sendQuoteAction(form: FormData): Promise<void> {
   await onQuote(form, (ctx, q) => sendQuote(ctx, q, Number(text(form, 'hari'))));
+}
+/** AI-24c: the link of a sent quote to number 3's chat. A wait comes back with `u`, the first moment it may go. */
+export async function sendQuoteWaAction(form: FormData): Promise<void> {
+  await onQuote(form, async (ctx, q) => {
+    const r = await sendQuoteWa({ db: prisma, cfg: waConfig(process.env, 'SALES') }, ctx, q);
+    if (r.ok) return { ok: true, done: 'WA_SENT', id: q };
+    return { ok: false, error: r.error, ...(r.until ? { on: r.until.toISOString() } : {}) };
+  });
 }
 export async function withdrawQuoteAction(form: FormData): Promise<void> {
   await onQuote(form, (ctx, q) => withdrawQuote(ctx, q, text(form, 'alasan')));

@@ -1,6 +1,5 @@
 /**
- * SA-1: the templates number 3 (the SALES line) may send. Nothing sends them yet (SA-5 sequences,
- * SA-6 booking); the texts are what the owner submits to Meta. A body never states a figure: the
+ * SA-1: the templates number 3 (the SALES line) may send. The sequences (SA-5) and the quote link (AI-24c) send them; the texts are what the owner submits to Meta. A body never states a figure: the
  * only digits come from a `{{n}}` parameter (a date or a time).
  */
 export const WA3_TEMPLATES = {
@@ -21,6 +20,13 @@ export const WA3_TEMPLATES = {
     category: 'MARKETING',
     bodyParams: 0,
     text: 'Halo, ini Hydromart. Sudah lama kita tidak membahas kemitraan. Kalau kamu masih mempertimbangkan, balas pesan ini. Balas STOP untuk berhenti.',
+  },
+  // AI-24c: the link of a sent quote, for a calon mitra who gave their Boleh. {{1}} = the link, {{2}} = the last valid day.
+  sales_penawaran: {
+    language: 'id',
+    category: 'MARKETING',
+    bodyParams: 2,
+    text: 'Halo, ini Hydromart. Penawaran kemitraan untuk kamu sudah siap dibuka di {{1}} . Berlaku sampai {{2}}. Balas STOP untuk berhenti.',
   },
   sales_jadwal_konfirmasi: {
     language: 'id',
