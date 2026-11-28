@@ -11,7 +11,7 @@
 // AI-7d: an access request the AI web raised itself (CI writes the row and its event into the
 // database before this runs): n8n sends the ids only, retries after a 503 and finishes on the 200.
 //
-// Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL, and for the access request ACCESS_EVENT_ID,
+// Env: AIWEB_URL, HD_EVENT_SECRET, MOCK_URL, N8N_URL and N8N_TOKEN (the WhatsApp order lookup, AI-10), and for the access request ACCESS_EVENT_ID,
 // ACCESS_REQUESTER_ID. Exit 0 when every check held.
 import { createHmac, randomUUID } from 'node:crypto';
 
@@ -119,6 +119,27 @@ check(
   JSON.stringify(leads.leadAttempts.filter((a) => a.eventId === LEAD_EVENT).map((a) => a.status)) === '[503,200]',
   'a 503 on a lead notice was retried with the same eventId and then went through',
 );
+
+// AI-10: the WhatsApp order lookup. The AI web calls n8n's webhook in the request and uses the answer: an
+// empty list stays an empty 200, an order comes through whole, and a 503 from hydromart-digital makes the
+// workflow fail (a 5xx), never an empty list (the bot must not say "no orders" then).
+if (process.env.N8N_URL && process.env.N8N_TOKEN) {
+  const lookup = (msisdn) =>
+    fetch(`${process.env.N8N_URL}/webhook/hd-wa-order-status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.N8N_TOKEN}` },
+      body: JSON.stringify({ msisdn }),
+    });
+  const none = await lookup('0800000000');
+  check(none.status === 200 && JSON.stringify(await none.json()) === JSON.stringify({ orders: [] }), 'the order lookup answers an empty list as it came');
+  const one = await lookup('0800000001');
+  const oneBody = await one.json();
+  check(one.status === 200 && oneBody.orders?.[0]?.orderNumber === 'HM-20261125-000123', 'the order lookup answers the order list as it came');
+  const down = await lookup('0800000503');
+  check(down.status >= 500, `a 503 from hydromart-digital makes the lookup fail (${down.status}), not an empty list`);
+  const looked = (await calls()).orderLookups;
+  check(looked.every((l) => l.workflow === 'hd-wa-order-status') && looked.filter((l) => l.status === 503).length === 2, 'the lookup named its workflow and tried the 503 twice (one retry)');
+}
 
 // AI-9: hydromart-digital counts each person's queue and sends; n8n sends the day and nothing else.
 const wibDate = (at) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(at);

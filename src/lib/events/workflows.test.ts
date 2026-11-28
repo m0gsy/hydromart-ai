@@ -13,8 +13,12 @@ const paths = readdirSync(dir)
   .map((n) => `/webhook/${n.parameters.path}`)
   .sort();
 
+// Webhooks the AI web calls itself, in the request, not as an event it recorded (AI-10: the WhatsApp order lookup).
+const NON_EVENT_PATHS = ['/webhook/hd-wa-order-status'];
+
 describe('the event gate and the n8n workflows', () => {
   it('meet: one webhook for every event the gate forwards, and none for any other', () => {
-    expect(paths).toEqual(KNOWN_EVENTS.map(webhookPath).sort());
+    expect(paths.filter((p) => !NON_EVENT_PATHS.includes(p))).toEqual(KNOWN_EVENTS.map(webhookPath).sort());
+    expect(paths).toEqual(expect.arrayContaining(NON_EVENT_PATHS));
   });
 });

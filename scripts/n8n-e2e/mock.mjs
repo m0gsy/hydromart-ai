@@ -16,6 +16,9 @@
 //   POST /crm/api/v1/notifications/external/ai-lead-notice
 //                                          AI-14: a lead of the public form (kind NEW, REMIND or ESCALATE), ids and the
 //                                          place only; the first try of each eventId answers 503
+//   POST /order/api/v1/machine/orders/by-phone
+//                                          AI-10 / HD-18: the orders of one number as the machine route answers them:
+//                                          0800000000 has none (200, empty), 0800000503 answers 503, any other gets one order
 //   POST /alert                            the alert webhook the AI web posts to
 //   GET  /calls                            what arrived, for the driver to check
 //
@@ -25,7 +28,7 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], orderLookups: [], alerts: [] };
 
 // The driver flips which reminder kind answers truncated: true (none at first): POST /mode.
 let truncatedKind = null;
@@ -144,6 +147,33 @@ createServer(async (req, res) => {
     calls.leadAttempts.push({ eventId: body.eventId, status: 200 });
     calls.leadNotices.push({ workflow: req.headers['x-workflow'] ?? null, body });
     return send(res, 200, { recipients: 1, notified: 1, whatsapp: 'pending' });
+  }
+  if (req.method === 'POST' && req.url === '/order/api/v1/machine/orders/by-phone') {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    // As HD-18: only {msisdn}. The number is never kept here, only that a lookup came, from which workflow, and how it was answered.
+    if (!body || Object.keys(body).join() !== 'msisdn' || typeof body.msisdn !== 'string' || body.msisdn.length > 32) return send(res, 400, { message: 'VALIDATION_ERROR' });
+    calls.orderLookups.push({ workflow: req.headers['x-workflow'] ?? null, status: body.msisdn === '0800000503' ? 503 : 200 });
+    if (body.msisdn === '0800000503') return send(res, 503, { message: 'simulated outage' });
+    if (body.msisdn === '0800000000') return send(res, 200, { orders: [] });
+    return send(res, 200, {
+      orders: [
+        {
+          orderNumber: 'HM-20261125-000123',
+          createdAt: '2026-11-25 09:41',
+          items: [{ name: 'Galon 19L', quantity: 2 }],
+          total: 38000,
+          paymentStatus: 'PENDING',
+          paymentMethod: 'QRIS',
+          status: 'PREPARING',
+          depot: 'Depot Pekayon',
+          deliveryWindow: '09:00-12:00',
+          scheduledFor: '2026-11-26 09:00',
+        },
+      ],
+    });
   }
   if (req.method === 'POST' && req.url === '/mode') {
     truncatedKind = body?.truncatedKind ?? null;

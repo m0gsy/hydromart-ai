@@ -251,6 +251,7 @@ jobs:
           if ! AIWEB_URL=http://localhost:3000 MOCK_URL=http://localhost:9911 HD_EVENT_SECRET="$E2E_HD_EVENT_SECRET" \
             LEAD_EVENT_ID="ai-lead:$lead_id" LEAD_OVERDUE_EVENT_ID="ai-lead-overdue:$lead_id:ESCALATE" \
             ACCESS_EVENT_ID="ai-access-request:$access_id" ACCESS_REQUESTER_ID="$requester_id" \
+            N8N_URL=http://localhost:5678 N8N_TOKEN="$E2E_N8N_TOKEN" \
             node scripts/n8n-e2e/driver.mjs; then
             docker logs --tail 80 n8n; docker logs --tail 80 ai; cat /tmp/mock.log; exit 1
           fi
