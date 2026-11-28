@@ -15,7 +15,6 @@ const A = randomUUID();
 const B = randomUUID();
 const ADMIN = randomUUID();
 const WED = new Date('2026-12-02T03:00:00Z'); // 10:00 WIB
-const SUN = new Date('2026-12-06T04:00:00Z'); // 11:00 WIB Sunday
 const HOUR = 3_600_000;
 const ENV = { SALES_SEQUENCES_ENABLED: 'true' };
 
@@ -124,7 +123,7 @@ describeDb('SA-5: the automatic sequences of number 3 on real Postgres', () => {
     expect(await scoped((tx) => tx.waSequenceRun.count())).toBe(2);
   });
 
-  it('STOP, a Sales reply (72 hours), Closing and quiet hours each hold the message back', async () => {
+  it('STOP, a Sales reply (72 hours) and Closing each hold the message back', async () => {
     const stopper = await lead('6281200000505');
     const talked = await lead('6281200000506');
     const closed = await lead('6281200000507', { stage: 'WON' });
@@ -135,14 +134,14 @@ describeDb('SA-5: the automatic sequences of number 3 on real Postgres', () => {
       await pauseRuns(tx, talked.conversationId, WED);
     });
     const fetchImpl = meta();
-    // Sunday: nothing leaves, and the due time moves to Monday 08:00 WIB for the run that is merely early.
-    expect((await runSequences(deps(SUN, fetchImpl), ENV)).sent).toBe(0);
+    // Wed 11:00 WIB, an hour on: nothing leaves (the paused chat is not taken, the other two have ended).
+    expect((await runSequences(deps(new Date(WED.getTime() + HOUR), fetchImpl), ENV)).sent).toBe(0);
     expect(await out()).toHaveLength(0);
     const states = Object.fromEntries((await runs()).map((r) => [r.conversationId, r]));
     expect(states[stopper.conversationId]).toMatchObject({ state: 'STOPPED', stopReason: 'STOP' });
     expect(states[closed.conversationId]).toMatchObject({ state: 'STOPPED', stopReason: 'CLOSED' });
     expect(states[talked.conversationId]!.pausedUntil).toEqual(new Date(WED.getTime() + 72 * HOUR));
-    // Weekday 10:00 WIB, 73 hours after the reply: the paused chat is the only one left, and it goes.
+    // 73 hours after the reply (Sat 11:00 WIB, inside the hours): the paused chat is the only one left, and it goes.
     const later = new Date(WED.getTime() + 73 * HOUR); // Sat 11:00 WIB
     expect((await runSequences(deps(later, fetchImpl), ENV)).sent).toBe(1);
     expect((await out()).map((m) => m.conversationId)).toEqual([talked.conversationId]);

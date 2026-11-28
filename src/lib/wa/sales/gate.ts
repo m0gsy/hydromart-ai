@@ -97,15 +97,28 @@ export function decide(f: Facts): Verdict {
   // Free text in an open window needs only the data consent (the person just wrote); a marketing template needs their own Boleh.
   if (f.marketing && f.ledger.MARKETING !== true) return { go: false, stop: 'NO_OPTIN' };
   if (f.unansweredTemplates >= NO_REPLY_AFTER) return { go: false, stop: 'NO_REPLY' };
-  const later = (why: WaitReason, until: Date): Verdict => ({ go: false, wait: until, why });
-  if (!f.cap) return later('NO_CAP', new Date(f.now.getTime() + RETRY_MS));
-  if (f.cap.paused) return later('CAP_PAUSED', new Date(f.now.getTime() + RETRY_MS));
-  if (f.usedThisMonth >= f.cap.monthlyMessages) return later('CAP_FULL', new Date(f.now.getTime() + RETRY_MS));
-  if (f.automationPaused) return later('AUTOMATION_PAUSED', new Date(f.now.getTime() + RETRY_MS));
-  if (f.run.pausedUntil && f.run.pausedUntil > f.now) return later('RUN_PAUSED', f.run.pausedUntil);
-  if (!inSendingHours(f.now)) return later('QUIET_HOURS', nextOpening(f.now));
-  const freq = frequencyWait(f.sentAt, f.now);
-  if (freq) return later(freq.code, nextOpening(freq.until));
+  // Every wait must clear, so the run waits until the LATEST of them: first the hard ones (cap, paused automation, the pause
+  // after a reply), then the next sending hour, then the frequency limits (re-read at that time), each moving the time on.
+  let at = f.now;
+  let why: WaitReason | null = null;
+  const push = (reason: WaitReason, until: Date) => {
+    if (until > at) {
+      at = until;
+      why = reason;
+    }
+  };
+  const retry = new Date(f.now.getTime() + RETRY_MS);
+  if (!f.cap) push('NO_CAP', retry);
+  else if (f.cap.paused) push('CAP_PAUSED', retry);
+  else if (f.usedThisMonth >= f.cap.monthlyMessages) push('CAP_FULL', retry);
+  if (f.automationPaused) push('AUTOMATION_PAUSED', retry);
+  if (f.run.pausedUntil) push('RUN_PAUSED', f.run.pausedUntil);
+  for (let i = 0; i < 3; i++) {
+    push('QUIET_HOURS', nextOpening(at));
+    const freq = frequencyWait(f.sentAt, at);
+    if (freq) push(freq.code, freq.until);
+  }
+  if (why) return { go: false, wait: at, why };
   return { go: true };
 }
 

@@ -109,7 +109,7 @@ describe('the gate', () => {
     const now = wib('2026-12-02 10:00');
     expect(decide(base({ now, sentAt: [wib('2026-12-02 09:00')] }))).toEqual({ go: false, wait: wib('2026-12-03 09:00'), why: 'DAY' });
     // the limit lifts at 21:30 (outside the hours): the next opening is 08:00 the day after
-    expect(decide(base({ now: wib('2026-12-02 10:00'), sentAt: [wib('2026-12-01 21:30')] }))).toEqual({ go: false, wait: wib('2026-12-03 08:00'), why: 'DAY' });
+    expect(decide(base({ now: wib('2026-12-02 10:00'), sentAt: [wib('2026-12-01 21:30')] }))).toEqual({ go: false, wait: wib('2026-12-03 08:00'), why: 'QUIET_HOURS' });
     expect(decide(base({ now: wib('2026-12-02 19:00'), sentAt: [wib('2026-12-01 18:30')] }))).toEqual({ go: true });
     expect(decide(base({ now: wib('2026-12-02 11:00'), sentAt: [wib('2026-12-01 21:30'), wib('2026-12-01 21:00'), wib('2026-12-01 20:30')] }))).toMatchObject({ go: false, why: 'WEEK' });
   });
