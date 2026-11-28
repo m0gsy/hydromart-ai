@@ -7,6 +7,7 @@ import { waConfig, type WaLine } from './config';
 import { pullPeer, pushDue } from './optout-sync';
 import { finishDue, purgeAbandoned } from './sales/inbound';
 import { sweepSalesChats } from './sales/inbox';
+import { runSequences } from './sales/sequences';
 import { sendDue } from './send';
 
 /**
@@ -44,6 +45,8 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     await job('inbound backlog', () => processBacklog({ db, cfg, n8n: n8nConfig(), now: at }));
     if (line === 'SALES') await job('lead hand-over', () => finishDue({ db, cfg, n8n: n8nConfig(), now: at }));
     if (line === 'SALES') await job('chat SLA', () => sweepSalesChats(db, cfg, at()));
+    // SA-5: the automatic sequences (a no-op unless SALES_SEQUENCES_ENABLED); before the send queue so what they queue goes out this tick.
+    if (line === 'SALES') await job('sequences', () => runSequences({ db, cfg, now: at }));
     await job('send queue', () => sendDue({ db, cfg, now: at }));
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();

@@ -34,6 +34,10 @@ export const SALES_COPY = {
   resumed: 'Oke, kami akan menghubungimu lagi soal kemitraan.',
   unsupported: 'Kami baru bisa membaca pesan teks. Tim Sales akan melihat pesanmu.',
   tooMany: 'Terlalu banyak pesan. Tim Sales akan membalas.',
+  // SA-5: the sequences' texts inside the 24-hour window (outside it the SALES templates go). No figure, no promise; each says how to stop.
+  nudge: 'Kamu belum selesai mengisi data. Balas pesan ini untuk melanjutkan, atau ketik MENU untuk mengulang. Balas STOP untuk berhenti.',
+  followUp: 'Halo, ini Hydromart. Kalau kamu masih tertarik dengan kemitraan waralaba, balas pesan ini dan tim Sales akan membantu. Balas STOP untuk berhenti.',
+  proposal: 'Halo, ini Hydromart. Prospektus kemitraan sudah kamu terima. Ada bagian yang ingin ditanyakan? Balas pesan ini, tim Sales siap membantu. Balas STOP untuk berhenti.',
 } as const;
 
 /**

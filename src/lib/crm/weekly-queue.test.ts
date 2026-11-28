@@ -24,6 +24,9 @@ describe('the weekly Sales report and the form queue (AI-14)', () => {
       prospectHistory: { groupBy: async () => [] },
       prospectFollowUp: { count: async () => 0 },
       prospect: { count: async () => 0, groupBy: async () => [] },
+      waConversation: { count: async () => 0 },
+      waMessage: { groupBy: async () => [] },
+      waOptout: { groupBy: async () => [] },
     };
     const db = { $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) };
     const n = await weeklyNumbers(db as never, '33333333-4444-4555-8666-777777777777', '2026-11-16', new Date('2026-11-23T01:00:00Z'));

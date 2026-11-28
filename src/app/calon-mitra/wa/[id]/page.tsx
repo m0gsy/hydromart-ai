@@ -16,7 +16,7 @@ import { windowLeft } from '@/lib/wa/window';
 
 import { Act, one, Pick, picOptions, Submit } from '../../ui';
 import { CrmFrame, openCrm, SubNav } from '../../ui';
-import { automationAction, closeAction, passAction, releaseAction, reopenAction, replyAction, takeAction, templateAction } from '../actions';
+import { automationAction, closeAction, passAction, releaseAction, reopenAction, replyAction, stopRunsAction, takeAction, templateAction } from '../actions';
 import { SalesStateChip, waGate, WaResult } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -83,6 +83,11 @@ export default async function SalesThreadPage({ params, searchParams }: { params
         <Chip kind={left ? 'complete' : 'hold'}>{left ? `Jendela terbuka, sisa ${left}` : 'Jendela 24 jam tutup: kirim template'}</Chip>
         {facts?.stopped ? <Chip kind="hold">STOP</Chip> : null}
         {facts?.automationPaused ? <Chip kind="note">Otomatisasi dijeda</Chip> : null}
+        {facts?.runs.map((r) => (
+          <Chip key={r.id} kind="note">
+            {r.label}
+          </Chip>
+        ))}
         {thread.assignedName ? <span className="text-text-2">Dipegang {thread.assignedName}</span> : null}
         {facts?.prospectId ? (
           <Link variant="action" href={`/calon-mitra/${facts.prospectId}`}>
@@ -138,6 +143,11 @@ export default async function SalesThreadPage({ params, searchParams }: { params
           {open ? (
             <Act action={automationAction} hidden={{ id, aksi: facts?.automationPaused ? 'lanjut' : 'jeda' }} className="flex">
               <Submit tone="secondary">{facts?.automationPaused ? 'Lanjutkan otomatisasi' : 'Jeda otomatisasi'}</Submit>
+            </Act>
+          ) : null}
+          {open && facts && facts.runs.length > 0 ? (
+            <Act action={stopRunsAction} hidden={{ id }} className="flex">
+              <Submit tone="secondary">Hentikan otomatisasi</Submit>
             </Act>
           ) : null}
           {open && (thread.assignedTo === null || thread.assignedTo === session.sub) ? (

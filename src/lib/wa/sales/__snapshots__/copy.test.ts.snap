@@ -27,6 +27,7 @@ exports[`the copy the owner reads > is exactly this (a change here is a change t
     "declined": "Baik, tidak ada data yang kami simpan. Kamu bisa menulis lagi kapan saja.",
     "doneInHours": "Terima kasih, datamu sudah kami catat. Tim Sales Hydromart akan membalas sebentar lagi di sini.",
     "doneOutside": "Terima kasih, datamu sudah kami catat. Tim Sales membalas di jam kerja, Senin sampai Sabtu pukul 08.00 sampai 17.00 WIB.",
+    "followUp": "Halo, ini Hydromart. Kalau kamu masih tertarik dengan kemitraan waralaba, balas pesan ini dan tim Sales akan membantu. Balas STOP untuk berhenti.",
     "greeting": "Halo, ini WhatsApp resmi Hydromart untuk calon mitra waralaba. Supaya Sales bisa membantu, kami perlu menyimpan namamu, kotamu, dan jawabanmu di sini untuk menghubungimu soal kemitraan, sesuai Kebijakan Privasi Hydromart. Pilih Lanjut jika setuju. Kamu bisa menarik persetujuan kapan saja dengan membalas STOP.",
     "greetingButtons": {
       "go": "Lanjut",
@@ -37,6 +38,8 @@ exports[`the copy the owner reads > is exactly this (a change here is a change t
       "yes": "Boleh",
     },
     "notUnderstood": "Maaf, aku belum paham. Pilih salah satu pilihan di atas, atau ketik MENU untuk mengulang.",
+    "nudge": "Kamu belum selesai mengisi data. Balas pesan ini untuk melanjutkan, atau ketik MENU untuk mengulang. Balas STOP untuk berhenti.",
+    "proposal": "Halo, ini Hydromart. Prospektus kemitraan sudah kamu terima. Ada bagian yang ingin ditanyakan? Balas pesan ini, tim Sales siap membantu. Balas STOP untuk berhenti.",
     "resumed": "Oke, kami akan menghubungimu lagi soal kemitraan.",
     "secondStrike": "Kami sambungkan ke tim Sales supaya kamu dibantu langsung.",
     "stopped": "Kamu tidak akan menerima pesan lanjutan dari Hydromart lagi. Kalau berubah pikiran, ketik MULAI.",

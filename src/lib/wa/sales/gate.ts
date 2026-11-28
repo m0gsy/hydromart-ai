@@ -1,0 +1,155 @@
+import type { Prisma, ProspectStage, WaSequence } from '@/generated/prisma/client';
+
+/**
+ * SA-5: the per-contact gate of every AUTOMATED message on number 3 (decision #29, owner confirmed 29 Nov 2026).
+ * Built once: the sequences (sequences.ts) call it now, AI-24c / AI-25c / AI-28 call it for theirs. `decide` is
+ * pure (facts in, verdict out); the counters below read the facts. A message passes only when every rule
+ * holds, and every doubt is a refusal: a missing cap row, a paused run, a revoked ledger.
+ *
+ * Limits per contact: at most 1 automated message in 24 hours, 3 in 7 days, 6 in 30 days (rolling, counted from
+ * wa_messages.sequence, so what was queued counts the moment it is queued). Quiet hours: Monday to Saturday
+ * 08:00 up to (not including) 20:00 WIB, nothing on Sunday. Instant replies to an inbound message (no `sequence`) do not count.
+ */
+const WIB_MS = 7 * 3_600_000;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+export const OPEN_FROM_MINUTE = 8 * 60;
+export const OPEN_UNTIL_MINUTE = 20 * 60;
+/** A Sales reply pauses every active run of that chat for this long. */
+export const SALES_REPLY_PAUSE_MS = 72 * HOUR;
+/** A run waiting on a full or missing cap, or a pause it cannot see the end of, looks again after this. */
+export const RETRY_MS = 6 * HOUR;
+/** The stages in which nothing automatic is sent any more (Closing is WON). */
+export const CLOSED_STAGES: readonly ProspectStage[] = ['WON', 'LOST', 'ONBOARDING'];
+/** The two limits that count messages per contact, in the order they are checked. */
+export const LIMITS = [
+  { code: 'DAY', ms: DAY, max: 1 },
+  { code: 'WEEK', ms: 7 * DAY, max: 3 },
+  { code: 'MONTH', ms: 30 * DAY, max: 6 },
+] as const;
+/** Two automated templates in a row with no reply from the person end the sequence. */
+export const NO_REPLY_AFTER = 2;
+export const isSequence = (v: string): v is WaSequence => v === 'NUDGE' || v === 'FOLLOWUP' || v === 'PROPOSAL' || v === 'REENGAGE';
+
+/** Whether `at` is inside the sending hours (WIB has no daylight saving). */
+export function inSendingHours(at: Date): boolean {
+  const w = new Date(at.getTime() + WIB_MS);
+  const minute = w.getUTCHours() * 60 + w.getUTCMinutes();
+  return w.getUTCDay() !== 0 && minute >= OPEN_FROM_MINUTE && minute < OPEN_UNTIL_MINUTE;
+}
+
+/** `at` itself when it is inside the sending hours, else the next 08:00 WIB of a day that is not a Sunday. */
+export function nextOpening(at: Date): Date {
+  if (inSendingHours(at)) return at;
+  const w = new Date(at.getTime() + WIB_MS);
+  const midnight = Date.UTC(w.getUTCFullYear(), w.getUTCMonth(), w.getUTCDate()) - WIB_MS;
+  let open = midnight + OPEN_FROM_MINUTE * 60_000;
+  if (open <= at.getTime()) open += DAY;
+  while (new Date(open + WIB_MS).getUTCDay() === 0) open += DAY;
+  return new Date(open);
+}
+
+/** When the frequency limits next let a message through (null: now). `sent` are the contact's automated messages. */
+export function frequencyWait(sent: readonly Date[], now: Date): { code: (typeof LIMITS)[number]['code']; until: Date } | null {
+  let worst: { code: (typeof LIMITS)[number]['code']; until: Date } | null = null;
+  for (const { code, ms, max } of LIMITS) {
+    const inside = sent.map((d) => d.getTime()).filter((t) => t > now.getTime() - ms).sort((a, b) => a - b);
+    if (inside.length < max) continue;
+    // The message that must age out for one more to fit is the (count - max + 1)th oldest.
+    const until = new Date(inside[inside.length - max]! + ms);
+    if (!worst || until > worst.until) worst = { code, until };
+  }
+  return worst;
+}
+
+export type Facts = {
+  now: Date;
+  /** The message about to leave is a MARKETING template (needs the person's Boleh). */
+  marketing: boolean;
+  run: { state: 'ACTIVE' | 'DONE' | 'STOPPED'; pausedUntil: Date | null };
+  automationPaused: boolean;
+  stage: ProspectStage | null;
+  /** The prospect's phone row, or null when the chat has no prospect (yet). */
+  phoneWithdrawn: boolean;
+  /** Newest ledger row per purpose: true granted, false revoked, undefined never asked. */
+  ledger: { UTILITY?: boolean; MARKETING?: boolean };
+  /** The person said Lanjut (or a form consent exists): Sales may keep and use what they wrote. */
+  dataConsent: boolean;
+  /** Automated messages of this contact in the last 30 days. */
+  sentAt: readonly Date[];
+  /** Automated templates since the person last wrote. */
+  unansweredTemplates: number;
+  /** The sequence's cap row: null = none = nothing is sent. */
+  cap: { monthlyMessages: number; paused: boolean } | null;
+  usedThisMonth: number;
+};
+export type StopReason = 'NOT_ACTIVE' | 'STOP' | 'CLOSED' | 'CONSENT_WITHDRAWN' | 'NO_OPTIN' | 'NO_CONSENT' | 'NO_REPLY';
+export type WaitReason = 'NO_CAP' | 'CAP_PAUSED' | 'CAP_FULL' | 'AUTOMATION_PAUSED' | 'RUN_PAUSED' | 'QUIET_HOURS' | 'DAY' | 'WEEK' | 'MONTH';
+export type Verdict = { go: true } | { go: false; stop: StopReason } | { go: false; wait: Date; why: WaitReason };
+
+/** The one decision. Stops end a run for good; waits move its next due time. */
+export function decide(f: Facts): Verdict {
+  if (f.run.state !== 'ACTIVE') return { go: false, stop: 'NOT_ACTIVE' };
+  if (f.ledger.UTILITY === false || f.ledger.MARKETING === false) return { go: false, stop: 'STOP' };
+  if (f.stage && CLOSED_STAGES.includes(f.stage)) return { go: false, stop: 'CLOSED' };
+  if (f.phoneWithdrawn) return { go: false, stop: 'CONSENT_WITHDRAWN' };
+  if (!f.dataConsent) return { go: false, stop: 'NO_CONSENT' };
+  // Free text in an open window needs only the data consent (the person just wrote); a marketing template needs their own Boleh.
+  if (f.marketing && f.ledger.MARKETING !== true) return { go: false, stop: 'NO_OPTIN' };
+  if (f.unansweredTemplates >= NO_REPLY_AFTER) return { go: false, stop: 'NO_REPLY' };
+  const later = (why: WaitReason, until: Date): Verdict => ({ go: false, wait: until, why });
+  if (!f.cap) return later('NO_CAP', new Date(f.now.getTime() + RETRY_MS));
+  if (f.cap.paused) return later('CAP_PAUSED', new Date(f.now.getTime() + RETRY_MS));
+  if (f.usedThisMonth >= f.cap.monthlyMessages) return later('CAP_FULL', new Date(f.now.getTime() + RETRY_MS));
+  if (f.automationPaused) return later('AUTOMATION_PAUSED', new Date(f.now.getTime() + RETRY_MS));
+  if (f.run.pausedUntil && f.run.pausedUntil > f.now) return later('RUN_PAUSED', f.run.pausedUntil);
+  if (!inSendingHours(f.now)) return later('QUIET_HOURS', nextOpening(f.now));
+  const freq = frequencyWait(f.sentAt, f.now);
+  if (freq) return later(freq.code, nextOpening(freq.until));
+  return { go: true };
+}
+
+type Tx = Prisma.TransactionClient;
+const COUNTED = ['QUEUED', 'SENT', 'DELIVERED', 'READ'] as const;
+
+/** The counters: what this contact was sent automatically (any sequence, any later feature that sets `sequence`). */
+export async function automatedHistory(tx: Tx, contactId: string, now: Date): Promise<{ sentAt: Date[]; unansweredTemplates: number }> {
+  const since = new Date(now.getTime() - 30 * DAY);
+  const rows = await tx.waMessage.findMany({
+    where: { direction: 'OUT', sequence: { not: null }, status: { in: [...COUNTED] }, createdAt: { gt: since }, conversation: { contactId } },
+    select: { createdAt: true, kind: true },
+  });
+  const contact = await tx.waContact.findUnique({ where: { id: contactId }, select: { lastInboundAt: true } });
+  const heard = contact?.lastInboundAt ?? null;
+  return {
+    sentAt: rows.map((r) => r.createdAt),
+    unansweredTemplates: rows.filter((r) => r.kind === 'TEMPLATE' && (heard === null || r.createdAt > heard)).length,
+  };
+}
+
+/** Messages of one sequence counted in a month (a cancelled or failed one is not counted: its cap is given back). */
+export async function sequenceUsed(tx: Tx, sequence: string, month: string): Promise<number> {
+  return tx.waMessage.count({ where: { direction: 'OUT', sequence, monthKey: month, status: { in: [...COUNTED] } } });
+}
+
+/** One advisory lock per line and month: two ticks cannot both read "one slot left" (held until the transaction ends). */
+export async function lockMonth(tx: Tx, line: string, month: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`wa-seq:${line}:${month}`}))`;
+}
+
+/**
+ * Right before the HTTP call (deliver): has anything that makes the message wrong now happened since it was queued?
+ * Returns the cancel code or null. Quiet hours are not re-checked: the message was due and queued inside them, and a
+ * tick that crosses 20:00 between queue and send is a seconds-wide window (the owner's rule is about when we START).
+ */
+export async function recheck(tx: Tx, messageId: string, sequence: WaSequence): Promise<'RUN_STOPPED' | 'AUTOMATION_PAUSED' | 'CAP_PAUSED' | null> {
+  const msg = await tx.waMessage.findUnique({ where: { id: messageId }, select: { conversationId: true, conversation: { select: { salesState: { select: { automationPaused: true } } } } } });
+  if (!msg) return null;
+  if (msg.conversation.salesState?.automationPaused) return 'AUTOMATION_PAUSED';
+  const live = await tx.waSequenceRun.count({ where: { conversationId: msg.conversationId, sequence: sequence, state: 'ACTIVE' } });
+  // A run that ended DONE after its last message is fine; STOPPED is not (STOP, Closing, a withdrawal or Hentikan arrived).
+  const stopped = await tx.waSequenceRun.count({ where: { conversationId: msg.conversationId, sequence: sequence, state: 'STOPPED' } });
+  if (live === 0 && stopped > 0) return 'RUN_STOPPED';
+  const cap = await tx.waSequenceCap.findUnique({ where: { line_sequence: { line: 'SALES', sequence: sequence } }, select: { paused: true } });
+  return cap?.paused ? 'CAP_PAUSED' : null;
+}

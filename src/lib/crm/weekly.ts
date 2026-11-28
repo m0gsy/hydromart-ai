@@ -7,6 +7,7 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 
 import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
+import { waWeekly, type WaWeekly } from '@/lib/wa/sales/report';
 
 import { mondayOf, summary, type Summary } from './queries';
 
@@ -29,6 +30,8 @@ export type WeeklyNumbers = {
   /** The four weeks ending with this one, oldest first. */
   trend: { weekStart: string; leads: number; costIdr: number | null }[];
   quality: Summary['quality'];
+  /** SA-5: number 3's counts; absent when it did nothing that week (and for every report made before it existed). */
+  wa?: WaWeekly;
 };
 
 /** The Monday just ended, as seen from `now`: the only week a run may be made for. */
@@ -51,13 +54,14 @@ export async function weeklyNumbers(db: PrismaClient, legalEntityId: string, wee
   const stages: ProspectStage[] = ['CONSULTATION', 'PRESENTATION', 'WON', 'LOST'];
   const extra = await withLegalEntities(db, [legalEntityId], async (tx) => {
     const open = { stage: { notIn: CLOSED } };
-    const [moved, overdue, without, labelRows] = await Promise.all([
+    const [moved, overdue, without, labelRows, wa] = await Promise.all([
       tx.prospectHistory.groupBy({ by: ['toValue'], where: { kind: 'STAGE', at: { gte: from, lt: to }, toValue: { in: stages } }, _count: { _all: true } }),
       tx.prospectFollowUp.count({ where: { doneAt: null, dueAt: { lt: now }, prospect: open } }),
       tx.prospect.count({ where: { ...open, nextFollowUpAt: null } }),
       tx.prospect.groupBy({ by: ['scoreLabelOverride', 'scoreLabel'], where: open, _count: { _all: true } }),
+      waWeekly(tx, from, to, process.env.WA3_LEGAL_ENTITY_ID?.trim().toLowerCase() === legalEntityId.toLowerCase()),
     ]);
-    return { moved, overdue, without, labelRows };
+    return { moved, overdue, without, labelRows, wa };
   });
   const movedTo = (stage: ProspectStage) => extra.moved.find((m) => m.toValue === stage)?._count._all ?? 0;
   const labels: Partial<Record<ScoreLabel, number>> = {};
@@ -86,5 +90,6 @@ export async function weeklyNumbers(db: PrismaClient, legalEntityId: string, wee
       return { weekStart: start, leads: rows.reduce((n, w) => n + w.leads, 0), costIdr: sum(rows.map((w) => w.costIdr)) };
     }),
     quality: s.quality,
+    ...(extra.wa ? { wa: extra.wa } : {}),
   };
 }
