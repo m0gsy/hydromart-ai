@@ -12,6 +12,7 @@ const tx = vi.hoisted(() => ({
   prospectPhone: { findFirst: vi.fn() },
   prospect: { findUnique: vi.fn() },
   waAudit: { create: vi.fn() },
+  waSequenceCap: { upsert: vi.fn() },
 }));
 vi.mock('@/lib/legal-entity-scope', () => ({ withLegalEntities: (_db: unknown, _ids: unknown, work: (t: typeof tx) => unknown) => work(tx) }));
 const crm = vi.hoisted(() => ({ assignPic: vi.fn(), takeFromQueue: vi.fn() }));
@@ -20,7 +21,7 @@ const claim = vi.hoisted(() => vi.fn());
 vi.mock('../cs', async (orig) => ({ ...(await orig<typeof import('../cs')>()), claim }));
 
 import { waConfig } from '../config';
-import { passChat, takeChat } from './inbox';
+import { passChat, setSequenceCap, takeChat } from './inbox';
 
 const cfg = waConfig({ WA3_ENABLED: 'true', WA3_ACCESS_TOKEN: 'A'.repeat(40), WA3_APP_SECRET: 's'.repeat(40), WA3_VERIFY_TOKEN: 'v'.repeat(40), WA3_PHONE_NUMBER_ID: '888999000', WA3_WABA_ID: '300400500', WA3_GRAPH_VERSION: 'v21.0', WA3_LEGAL_ENTITY_ID: ENTITY }, 'SALES');
 if (!cfg.ready) throw new Error('config');
@@ -79,5 +80,18 @@ describe('passChat', () => {
     expect(await passChat(d, ctx, me, CHAT, OTHER, 'Rina')).toEqual({ ok: false, error: 'FAILED' });
     expect(tx.waConversation.updateMany).toHaveBeenLastCalledWith({ where: { id: CHAT, state: 'WITH_CS', assignedTo: OTHER }, data: { state: 'WAITING_CS', assignedTo: null, assignedName: null } });
     expect(tx.waAudit.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('setSequenceCap', () => {
+  const boss = { ...me, manage: true };
+  it('saves a whole number, and refuses anything else, an unknown sequence, or a person without settings access', async () => {
+    expect(await setSequenceCap(d, boss, 'FOLLOWUP', '120')).toEqual({ ok: true, done: 'CAP_SAVED' });
+    expect(tx.waSequenceCap.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ line: 'SALES', sequence: 'FOLLOWUP', monthlyMessages: 120 }) }));
+    tx.waSequenceCap.upsert.mockClear();
+    for (const bad of ['x', '', '-1', '1.5', '12345678']) expect(await setSequenceCap(d, boss, 'FOLLOWUP', bad)).toEqual({ ok: false, error: 'BAD_INPUT' });
+    expect(await setSequenceCap(d, boss, 'NOPE', '5')).toEqual({ ok: false, error: 'BAD_INPUT' });
+    expect(await setSequenceCap(d, me, 'FOLLOWUP', '5')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(tx.waSequenceCap.upsert).not.toHaveBeenCalled();
   });
 });

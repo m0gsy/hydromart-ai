@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createIntake } from '@/lib/leads/intake';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
+import { queueOutbound } from '@/lib/wa/send';
 import { pauseRuns, runSequences, stopRuns } from '@/lib/wa/sales/sequences';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -174,5 +175,51 @@ describeDb('SA-5: the automatic sequences of number 3 on real Postgres', () => {
     });
     expect((await runSequences(deps(WED), ENV)).sent).toBe(0);
     expect(await out()).toHaveLength(0);
+  });
+});
+
+describeDb('SA-5 review fixes on real Postgres', () => {
+  beforeAll(async () => {
+    db = await freshDatabase();
+  }, 180_000);
+  afterAll(async () => db?.drop());
+  beforeEach(async () => {
+    await db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts, wa_optouts, wa_caps, wa_cost_counters, wa_templates, wa_sequence_caps, prospects, crm_legal_entities, hd_events CASCADE');
+    await db.superuser.waTemplate.create({ data: { line: 'SALES', name: 'sales_ringan', language: 'id', category: 'MARKETING', bodyParams: 0, status: 'APPROVED' } });
+  });
+
+  it('queueing in the caller\'s transaction rolls back with it: a failure after queueing leaves no message and no step', async () => {
+    const l = await lead('6281200000701');
+    await caps();
+    const run = await scoped((tx) => tx.waSequenceRun.create({ data: { legalEntityId: A, conversationId: l.conversationId, prospectId: l.prospectId, sequence: 'FOLLOWUP', anchorAt: WED, nextDueAt: WED } }));
+    await expect(
+      scoped(async (tx) => {
+        const q = await queueOutbound(deps(WED), { conversationId: l.conversationId, sender: 'SYSTEM', sequence: 'FOLLOWUP', kind: 'TEMPLATE', template: 'sales_ringan' }, tx);
+        expect(q.ok).toBe(true);
+        await tx.waSequenceRun.update({ where: { id: run.id }, data: { step: 1 } });
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(await out()).toHaveLength(0);
+    expect((await runs())[0]!.step).toBe(0);
+  });
+
+  it('a Sales reply pauses a run that started after it, for 72 hours from the reply', async () => {
+    const l = await lead('6281200000702');
+    await caps();
+    const replied = new Date(WED.getTime() - HOUR);
+    await scoped((tx) => tx.waMessage.create({ data: { legalEntityId: A, conversationId: l.conversationId, direction: 'OUT', sender: 'CS', senderAccount: ADMIN, kind: 'TEXT', body: 'Halo', status: 'SENT', category: 'SERVICE', monthKey: '2026-12', sentAt: replied, createdAt: replied } }));
+    await scoped((tx) => tx.waSequenceRun.create({ data: { legalEntityId: A, conversationId: l.conversationId, prospectId: l.prospectId, sequence: 'REENGAGE', anchorAt: WED, nextDueAt: WED } }));
+    expect((await runSequences(deps(WED), ENV)).sent).toBe(0);
+    const [run] = await runs();
+    expect(run!.nextDueAt).toEqual(new Date(replied.getTime() + 72 * HOUR));
+    expect((await out()).filter((m) => m.sender !== 'CS')).toHaveLength(0);
+  });
+
+  it('a tick that finds the step already sent (due time moved on) sends nothing', async () => {
+    const l = await lead('6281200000703');
+    await caps();
+    await scoped((tx) => tx.waSequenceRun.create({ data: { legalEntityId: A, conversationId: l.conversationId, prospectId: l.prospectId, sequence: 'FOLLOWUP', anchorAt: WED, nextDueAt: new Date(WED.getTime() + 3 * HOUR), leasedUntil: null } }));
+    expect((await runSequences(deps(WED), ENV)).sent).toBe(0);
   });
 });

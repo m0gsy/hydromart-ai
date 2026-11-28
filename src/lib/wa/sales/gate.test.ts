@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decide, frequencyWait, inSendingHours, nextOpening, type Facts } from './gate';
+import { decide, frequencyWait, inSendingHours, nextOpening, recheck, type Facts } from './gate';
 
 const wib = (s: string) => new Date(`${s.replace(' ', 'T')}:00+07:00`);
 // 2026-11-30 is a Monday, 2026-12-05 a Saturday, 2026-12-06 a Sunday.
@@ -115,5 +115,30 @@ describe('the gate', () => {
   });
   it('checks stops before waits: a revoked person is stopped even in quiet hours or at a full cap', () => {
     expect(decide(base({ now: wib('2026-12-06 11:00'), usedThisMonth: 10, ledger: { MARKETING: false } }))).toEqual({ go: false, stop: 'STOP' });
+  });
+});
+
+describe('recheck (right before the HTTP call)', () => {
+  const NOW = wib('2026-12-02 10:00');
+  const mk = (over: { run?: { state: string; pausedUntil: Date | null } | null; automation?: boolean; reply?: Date | null; cap?: boolean } = {}) =>
+    ({
+      waMessage: { findUnique: async () => ({ conversationId: 'c', conversation: { salesState: { automationPaused: over.automation ?? false } } }) },
+      waSequenceRun: { findFirst: async () => (over.run === undefined ? { state: 'ACTIVE', pausedUntil: null } : over.run) },
+      waSequenceCap: { findUnique: async () => ({ paused: over.cap ?? false }) },
+      $queryRaw: async () => [{ at: over.reply ?? null }],
+    }) as never;
+  it('lets a clean message go', async () => expect(await recheck(mk(), 'm', 'FOLLOWUP', NOW)).toBeNull());
+  it('cancels for a stopped run, a paused run, a Sales reply inside 72 h, paused automation and a paused sequence', async () => {
+    expect(await recheck(mk({ run: { state: 'STOPPED', pausedUntil: null } }), 'm', 'FOLLOWUP', NOW)).toEqual({ cancel: 'RUN_STOPPED' });
+    expect(await recheck(mk({ run: { state: 'ACTIVE', pausedUntil: new Date(NOW.getTime() + 1000) } }), 'm', 'FOLLOWUP', NOW)).toEqual({ cancel: 'RUN_PAUSED' });
+    expect(await recheck(mk({ reply: new Date(NOW.getTime() - 71 * 3_600_000) }), 'm', 'FOLLOWUP', NOW)).toEqual({ cancel: 'RUN_PAUSED' });
+    expect(await recheck(mk({ reply: new Date(NOW.getTime() - 73 * 3_600_000) }), 'm', 'FOLLOWUP', NOW)).toBeNull();
+    expect(await recheck(mk({ automation: true }), 'm', 'FOLLOWUP', NOW)).toEqual({ cancel: 'AUTOMATION_PAUSED' });
+    expect(await recheck(mk({ cap: true }), 'm', 'FOLLOWUP', NOW)).toEqual({ cancel: 'CAP_PAUSED' });
+  });
+  it('defers (does not cancel) outside the sending hours, to the next opening', async () => {
+    expect(await recheck(mk(), 'm', 'FOLLOWUP', wib('2026-12-02 20:00'))).toEqual({ defer: wib('2026-12-03 08:00') });
+    expect(await recheck(mk(), 'm', 'FOLLOWUP', wib('2026-12-06 11:00'))).toEqual({ defer: wib('2026-12-07 08:00') });
+    expect(await recheck(mk(), 'm', 'FOLLOWUP', wib('2026-12-02 07:59'))).toEqual({ defer: wib('2026-12-02 08:00') });
   });
 });

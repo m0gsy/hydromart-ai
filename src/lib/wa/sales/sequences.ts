@@ -8,7 +8,7 @@ import { templateOf, type WaTemplateName } from '../templates';
 import { windowOpen } from '../window';
 import { weekdayName, wibClock, wibDate } from '@/lib/read/format';
 import { SALES_COPY as C } from './copy';
-import { automatedHistory, CLOSED_STAGES, decide, lockMonth, RETRY_MS, SALES_REPLY_PAUSE_MS, sequenceUsed } from './gate';
+import { automatedHistory, CLOSED_STAGES, decide, lockLine, RETRY_MS, salesPauseUntil, SALES_REPLY_PAUSE_MS, sequenceUsed } from './gate';
 
 /**
  * SA-5 (AI-22): the automatic sequences of number 3, run by the 30-second tick (no n8n: they need a row lease and an
@@ -226,7 +226,7 @@ async function runOne(d: Deps, id: string, now: Date): Promise<Outcome> {
   const month = monthKey(now);
   let toDeliver: string | null = null;
   const outcome = await withLegalEntities(d.db, [d.cfg.legalEntityId], async (tx): Promise<Outcome> => {
-    await lockMonth(tx, 'SALES', month);
+    await lockLine(tx, 'SALES');
     const run = await tx.waSequenceRun.findUnique({
       where: { id },
       include: { conversation: { select: { id: true, windowUntil: true, contact: { select: { id: true, phone: true } }, salesState: { select: { automationPaused: true, consentDataAt: true, prospectId: true } } } } },
@@ -236,6 +236,8 @@ async function runOne(d: Deps, id: string, now: Date): Promise<Outcome> {
     const settle = async (data: Prisma.WaSequenceRunUpdateInput): Promise<void> => {
       await tx.waSequenceRun.update({ where: { id }, data: { leasedUntil: null, ...data } });
     };
+    // Re-read under the lock: another tick may have sent this step and moved the due time since the lease was taken.
+    if (run.nextDueAt > now) return (await settle({}), 'WAITED');
     const end = async (state: 'DONE' | 'STOPPED', reason: string): Promise<Outcome> => {
       await settle({ state, stopReason: reason, endedAt: now });
       return 'ENDED';
@@ -259,7 +261,8 @@ async function runOne(d: Deps, id: string, now: Date): Promise<Outcome> {
     const verdict = decide({
       now,
       marketing: isMarketing(message),
-      run: { state: run.state, pausedUntil: run.pausedUntil },
+      // A Sales reply in the last 72 hours pauses every run of the chat, also one that started after the reply.
+      run: { state: run.state, pausedUntil: [run.pausedUntil, await salesPauseUntil(tx, chat.id)].reduce<Date | null>((a, b) => (a && (!b || a > b) ? a : b), null) },
       automationPaused: chat.salesState?.automationPaused ?? false,
       stage: prospect?.stage ?? null,
       phoneWithdrawn: phone !== null,
@@ -273,7 +276,8 @@ async function runOne(d: Deps, id: string, now: Date): Promise<Outcome> {
     if ('stop' in verdict) return end(verdict.stop === 'NO_REPLY' ? 'DONE' : 'STOPPED', verdict.stop);
     if ('wait' in verdict) return wait(verdict.wait);
 
-    const queued = await queueOutbound(d, { conversationId: chat.id, sender: 'SYSTEM', sequence: run.sequence, ...message });
+    // The caller's transaction: the queued row and the step below commit together or not at all (no double send after a crash).
+    const queued = await queueOutbound(d, { conversationId: chat.id, sender: 'SYSTEM', sequence: run.sequence, ...message }, tx);
     if (!queued.ok) {
       const r = queued.refusal;
       if (r === 'STOPPED' || r === 'PEER_STOP_UNKNOWN') return end('STOPPED', 'STOP');

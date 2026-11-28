@@ -132,24 +132,34 @@ export async function sequenceUsed(tx: Tx, sequence: string, month: string): Pro
   return tx.waMessage.count({ where: { direction: 'OUT', sequence, monthKey: month, status: { in: [...COUNTED] } } });
 }
 
-/** One advisory lock per line and month: two ticks cannot both read "one slot left" (held until the transaction ends). */
-export async function lockMonth(tx: Tx, line: string, month: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`wa-seq:${line}:${month}`}))`;
+/** One advisory lock per line (not per month, so a month boundary serializes too): two ticks cannot both read "one slot left" (held until the transaction ends). */
+export async function lockLine(tx: Tx, line: string): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`wa-seq:${line}`}))`;
+}
+
+/** A Sales (CS sender) message in the last 72 hours pauses every sequence of the chat, runs started after the reply included. Null: no pause. */
+export async function salesPauseUntil(tx: Tx, conversationId: string): Promise<Date | null> {
+  const last = await tx.$queryRaw<{ at: Date | null }[]>`SELECT max(coalesce("sent_at", "created_at")) AS "at" FROM "wa_messages" WHERE "conversation_id" = ${conversationId}::uuid AND "direction" = 'OUT' AND "sender" = 'CS' AND "status" IN ('QUEUED', 'SENT', 'DELIVERED', 'READ')`;
+  const at = last[0]?.at ?? null;
+  return at ? new Date(at.getTime() + SALES_REPLY_PAUSE_MS) : null;
 }
 
 /**
  * Right before the HTTP call (deliver): has anything that makes the message wrong now happened since it was queued?
- * Returns the cancel code or null. Quiet hours are not re-checked: the message was due and queued inside them, and a
- * tick that crosses 20:00 between queue and send is a seconds-wide window (the owner's rule is about when we START).
+ * cancel = the message must not go (the run was stopped or paused, automation paused, the sequence's kill switch);
+ * defer = outside the sending hours: keep it queued and try again at that time. null = go.
  */
-export async function recheck(tx: Tx, messageId: string, sequence: WaSequence): Promise<'RUN_STOPPED' | 'AUTOMATION_PAUSED' | 'CAP_PAUSED' | null> {
+export async function recheck(tx: Tx, messageId: string, sequence: WaSequence, now: Date): Promise<{ cancel: 'RUN_STOPPED' | 'RUN_PAUSED' | 'AUTOMATION_PAUSED' | 'CAP_PAUSED' } | { defer: Date } | null> {
   const msg = await tx.waMessage.findUnique({ where: { id: messageId }, select: { conversationId: true, conversation: { select: { salesState: { select: { automationPaused: true } } } } } });
   if (!msg) return null;
-  if (msg.conversation.salesState?.automationPaused) return 'AUTOMATION_PAUSED';
-  const live = await tx.waSequenceRun.count({ where: { conversationId: msg.conversationId, sequence: sequence, state: 'ACTIVE' } });
+  if (msg.conversation.salesState?.automationPaused) return { cancel: 'AUTOMATION_PAUSED' };
+  const run = await tx.waSequenceRun.findFirst({ where: { conversationId: msg.conversationId, sequence }, select: { state: true, pausedUntil: true } });
   // A run that ended DONE after its last message is fine; STOPPED is not (STOP, Closing, a withdrawal or Hentikan arrived).
-  const stopped = await tx.waSequenceRun.count({ where: { conversationId: msg.conversationId, sequence: sequence, state: 'STOPPED' } });
-  if (live === 0 && stopped > 0) return 'RUN_STOPPED';
-  const cap = await tx.waSequenceCap.findUnique({ where: { line_sequence: { line: 'SALES', sequence: sequence } }, select: { paused: true } });
-  return cap?.paused ? 'CAP_PAUSED' : null;
+  if (run?.state === 'STOPPED') return { cancel: 'RUN_STOPPED' };
+  if (run?.pausedUntil && run.pausedUntil > now) return { cancel: 'RUN_PAUSED' };
+  const reply = await salesPauseUntil(tx, msg.conversationId);
+  if (reply && reply > now) return { cancel: 'RUN_PAUSED' };
+  const cap = await tx.waSequenceCap.findUnique({ where: { line_sequence: { line: 'SALES', sequence } }, select: { paused: true } });
+  if (cap?.paused) return { cancel: 'CAP_PAUSED' };
+  return inSendingHours(now) ? null : { defer: nextOpening(now) };
 }

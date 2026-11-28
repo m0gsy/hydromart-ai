@@ -217,7 +217,7 @@ export async function passChat(d: WaDeps, ctx: Ctx, who: Who, id: string, pic: s
   if (!who.reply) return fail('NOT_ALLOWED');
   if (!UUID.test(pic) || isQueue(pic)) return fail('BAD_INPUT');
   const target = pic.toLowerCase();
-  const name = picName.replace(/[ -]/g, ' ').replace(/s+/g, ' ').trim().slice(0, 80) || null;
+  const name = picName.replace(/[ -]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || null;
   const chat = await scope(d, async (tx) => {
     const c = await tx.waConversation.findUnique({ where: { id }, select: { state: true, assignedTo: true, assignedName: true, contact: { select: { phone: true } } } });
     return c ? { ...c, prospectId: await prospectOfChat(tx, id, c.contact.phone) } : null;
@@ -296,7 +296,7 @@ export async function setSequenceCap(d: WaDeps, who: Who, sequence: string, mess
   if (!ready(d)) return fail('NOT_READY');
   if (!who.manage) return fail('NOT_ALLOWED');
   const key = SEQUENCE_KEYS.find((s) => s === sequence);
-  const monthlyMessages = /^d{1,6}$/.test(messages.trim()) ? Number(messages) : null;
+  const monthlyMessages = /^\d{1,6}$/.test(messages.trim()) ? Number(messages) : null;
   if (!key || monthlyMessages === null) return fail('BAD_INPUT');
   return scope(d, async (tx) => {
     const data = { monthlyMessages, updatedBy: who.id, updatedAt: nowOf(d) };

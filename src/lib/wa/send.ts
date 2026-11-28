@@ -56,7 +56,11 @@ async function templateBlock(tx: Tx, line: WaLine, phone: string, now: Date, max
   return templateRefusal({ newest: newestByPurpose(rows.map((r) => ({ seq: Number(r.seq), purpose: r.purpose, granted: r.granted }))), lastOkAt: line === 'CS' ? (sync?.lastOkAt ?? null) : now, now, maxAgeSeconds });
 }
 
-export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued> {
+/**
+ * `outer`: SA-5 passes the caller's transaction so the queued row commits or rolls back together with what the caller
+ * writes next (a sequence's step). It must already be scoped to the line's legal entity (withLegalEntities).
+ */
+export async function queueOutbound(deps: WaDeps, out: Outbound, outer?: Tx): Promise<Queued> {
   const { cfg } = deps;
   if (!cfg.ready) return { ok: false, refusal: 'OFF' };
   const now = deps.now?.() ?? new Date();
@@ -71,7 +75,8 @@ export async function queueOutbound(deps: WaDeps, out: Outbound): Promise<Queued
   }
   if (out.kind === 'INTERACTIVE' && interactiveError(out.interactive)) return { ok: false, refusal: 'INVALID' };
 
-  const result = await withLegalEntities(deps.db, [cfg.legalEntityId], async (tx): Promise<{ queued: Queued; marks: Marks | null }> => {
+  const inScope = <T>(work: (tx: Tx) => Promise<T>): Promise<T> => (outer ? work(outer) : withLegalEntities(deps.db, [cfg.legalEntityId], work));
+  const result = await inScope(async (tx): Promise<{ queued: Queued; marks: Marks | null }> => {
     const refuse = (refusal: Refusal) => ({ queued: { ok: false, refusal } as Queued, marks: null });
     const conv = await tx.waConversation.findUnique({ where: { id: out.conversationId }, select: { id: true, legalEntityId: true, contact: { select: { phone: true } } } });
     if (!conv) return refuse('NO_CONVERSATION');
@@ -171,12 +176,18 @@ export async function deliver(deps: WaDeps, messageId: string): Promise<Delivery
     if (!conv) return null;
     const blocked = claimed.kind === 'TEMPLATE' ? await templateBlock(tx, line, conv.contact.phone, now, cfg.peerMaxAgeSeconds) : null;
     // SA-5: an automated message is judged again right before it leaves (a pause, a stop or a kill switch since the queueing).
-    const halted = blocked ?? (claimed.sequence && isSequence(claimed.sequence) ? await recheck(tx, claimed.id, claimed.sequence) : null);
-    return { phone: conv.contact.phone, windowUntil: conv.windowUntil, blocked: halted };
+    const halt = blocked ? { cancel: blocked } : claimed.sequence && isSequence(claimed.sequence) ? await recheck(tx, claimed.id, claimed.sequence, now) : null;
+    return { phone: conv.contact.phone, windowUntil: conv.windowUntil, blocked: halt && 'cancel' in halt ? halt.cancel : null, defer: halt && 'defer' in halt ? halt.defer : null };
   });
   if (!ctx) {
     await settle('CANCELLED', { errorCode: 'NO_CONVERSATION' }, true);
     return 'CANCELLED';
+  }
+  if (ctx.defer) {
+    // Outside the sending hours: keep the row QUEUED, give the try back, and look again at the next opening (the sweep's lease filter).
+    const until = ctx.defer;
+    await scope((tx) => tx.$executeRaw`UPDATE "wa_messages" SET "claimed_at" = ${until}::timestamptz - interval '120 seconds', "attempts" = greatest("attempts" - 1, 0) WHERE "id" = ${claimed.id}::uuid`);
+    return 'RETRY';
   }
   const stopped = ctx.blocked ?? (claimed.kind !== 'TEMPLATE' && !windowOpen(ctx.windowUntil, now) ? 'WINDOW_CLOSED' : null);
   if (stopped) {
