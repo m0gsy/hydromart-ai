@@ -11,6 +11,7 @@ import { historyValue } from '@/lib/crm/history';
 import { picCandidates, picName } from '@/lib/crm/pics';
 import { getProspect } from '@/lib/crm/queries';
 import { lastRuns } from '@/lib/crm/simulation';
+import { quotesEnabled } from '@/lib/docs/config';
 import { dayLabel, longDate, wibClock, wibDate } from '@/lib/read/format';
 
 import {
@@ -300,6 +301,17 @@ export default async function DetailPage({
           </div>
         </Act>
       )}
+
+      {quotesEnabled() ? (
+        <>
+          <h2 className={H2}>Penawaran</h2>
+          <p className="mt-2">
+            <Link variant="action" arrow href={`/calon-mitra/${p.id}/penawaran`}>
+              Buka penawaran dan proposal
+            </Link>
+          </p>
+        </>
+      ) : null}
 
       <h2 className={H2}>Simulasi usaha</h2>
       <p className="mt-2">

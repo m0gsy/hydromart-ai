@@ -39,15 +39,21 @@ describe('dueAt for claims and posts (AI-30)', () => {
   });
 });
 
+describe('dueAt for a template (AI-24)', () => {
+  it('is 2 days after it was submitted', () => {
+    expect(dueAt('TEMPLAT', new Date('2026-12-01T03:00:00Z')).toISOString()).toBe('2026-12-03T03:00:00.000Z');
+  });
+});
+
 describe('escalation targets', () => {
   it('sends a playbook to SUPER_ADMIN and a target or flag to DIREKTUR', () => {
-    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR' });
+    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR' });
   });
 });
 
 describe('mayDecide for claims and posts', () => {
   it('needs aiTeamManage, whatever the role', () => {
-    for (const kind of ['CLAIM', 'CONTENT', 'SITUS'] as const) {
+    for (const kind of ['CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT'] as const) {
       expect(mayDecide(kind, access('DIREKTUR', true), 'FINANCE')).toBe(true);
       expect(mayDecide(kind, access('MARKETING', false), 'FINANCE')).toBe(false);
       expect(mayDecide(kind, access('FINANCE', false), 'FINANCE')).toBe(false);

@@ -1,0 +1,141 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+
+import { Chip, EmptyNote } from '@/components/data-state';
+import { Link } from '@/components/ui';
+import { getProspect } from '@/lib/crm/queries';
+import { lastRuns } from '@/lib/crm/simulation';
+import { prisma } from '@/lib/db';
+import { quotesEnabled } from '@/lib/docs/config';
+import { DOC_DONE, DOC_ERROR, KIND_TEXT, QUOTE_STATUS } from '@/lib/docs/labels';
+import { listQuotes } from '@/lib/docs/quotes';
+import { defaultValidDays, DOC_KINDS, NOTE_MAX, type SnapshotItem } from '@/lib/docs/rules';
+import { getDocSettings } from '@/lib/docs/settings';
+import { isUuid, longDate, wibClock, wibDate } from '@/lib/read/format';
+
+import { Preview } from '../../../dokumen/preview';
+import { Notice } from '../../../klaim/ui';
+import { Act, Area, blocked, CrmFrame, one, openCrm, Pick, Submit } from '../../ui';
+import { createQuoteAction, sendQuoteAction, withdrawQuoteAction } from './actions';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = { title: 'Penawaran' };
+
+const H2 = 'type-h2 mt-8 border-t border-ink pt-4';
+const DAYS = { '7': '7 hari', '14': '14 hari', '30': '30 hari' };
+const stamp = (d: Date) => `${longDate(wibDate(d))} ${wibClock(d)}`;
+const KINDS = Object.fromEntries(DOC_KINDS.map((k) => [k, KIND_TEXT[k]!]));
+
+/** AI-24a: the quotes and proposals of one calon mitra. Sending is a state change only here: the public link is AI-24b. */
+export default async function PenawaranPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  if (!quotesEnabled()) notFound();
+  const { id } = await params;
+  const q = (await searchParams) ?? {};
+  const { access } = await openCrm(`/calon-mitra/${isUuid(id) ? id : ''}/penawaran`);
+  const stop = blocked(access, false);
+  if (stop || access.kind !== 'full') {
+    return (
+      <CrmFrame access={access}>
+        <div className="mt-4">{stop}</div>
+      </CrmFrame>
+    );
+  }
+  const entityIds = access.legalEntities.map((e) => e.id);
+  const p = await getProspect(prisma, entityIds, id);
+  const back = (
+    <p className="mt-4">
+      <Link variant="action" href={`/calon-mitra/${id}`}>
+        Kembali ke calon mitra
+      </Link>
+    </p>
+  );
+  if (!p) {
+    return (
+      <CrmFrame access={access}>
+        {back}
+        <div className="mt-4">
+          <EmptyNote title="Calon mitra tidak ditemukan di badan hukum Anda" />
+        </div>
+      </CrmFrame>
+    );
+  }
+  const quotes = await listQuotes(prisma, entityIds, id);
+  const wanted = one(q.q);
+  const shown = (wanted && isUuid(wanted) ? quotes.find((x) => x.id === wanted) : undefined) ?? quotes[0] ?? null;
+  const active = p.handovers.find((h) => h.status === 'ACTIVE') ?? null;
+  const runs = await lastRuns(prisma, entityIds, id);
+  const settings = await getDocSettings(prisma, entityIds, p.legalEntityId);
+  const day = one(q.d);
+  const refusal = one(q.e);
+  const errors = {
+    ...DOC_ERROR,
+    CLAIM_ENDS_SOON: day && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(day) ? `Angka berakhir pada ${longDate(day)}, pilih masa berlaku yang lebih pendek.` : DOC_ERROR.CLAIM_ENDS_SOON,
+    LABEL_MISMATCH: `Angka mengikuti prospektus ${one(q.a) ?? '?'}, yang diserahkan ${one(q.b) ?? '?'}.`,
+  };
+  const items = shown ? (shown.snapshot as unknown as SnapshotItem[]) : [];
+  return (
+    <CrmFrame access={access}>
+      {back}
+      <h1 className="type-display mt-2">Penawaran dan proposal</h1>
+      <p className="mt-1 text-text-2">{`${p.fullName}. Angka diambil dari klaim yang disetujui hari ini dan dibekukan saat Kirim. Dokumen ini bukan perjanjian dan bukan permintaan pembayaran.`}</p>
+      <Notice e={refusal} ok={one(q.ok)} errors={errors} done={DOC_DONE} />
+      <p className="mt-3">{active ? `Prospektus aktif: ${active.versionLabel}, diserahkan ${longDate(active.handedOn)}.` : 'Belum ada prospektus aktif yang diserahkan. Catat penyerahan prospektus dulu.'}</p>
+
+      <h2 className={H2}>Buat penawaran</h2>
+      <Act action={createQuoteAction} hidden={{ id }}>
+        <Pick label="Jenis" name="kind" options={KINDS} defaultValue="QUOTE" />
+        <Pick label="Masa berlaku" name="hari" options={DAYS} defaultValue={String(defaultValidDays(settings.quoteValidDays))} />
+        <Pick
+          label="Simulasi yang dilampirkan (opsional)"
+          name="simulasi"
+          options={Object.fromEntries(runs.map((r) => [r.id, `${r.package === 'OWNER' ? 'Paket Owner' : 'Paket Grup'}, ${stamp(r.createdAt)}`]))}
+          empty="Tanpa simulasi"
+        />
+        <Area label={`Catatan Sales (opsional, paling banyak ${NOTE_MAX} karakter, tanpa angka)`} name="catatan" maxLength={NOTE_MAX} />
+        <div>
+          <Submit>Buat draf dari angka hari ini</Submit>
+        </div>
+      </Act>
+
+      <h2 className={H2}>Daftar</h2>
+      {quotes.length === 0 ? <p className="mt-2 text-text-2">Belum ada penawaran untuk calon mitra ini.</p> : null}
+      <ul className="mt-2 divide-y divide-rule border-y border-rule">
+        {quotes.map((x) => (
+          <li key={x.id} className="flex flex-wrap items-center gap-2 p-3">
+            <Link variant="action" href={`/calon-mitra/${id}/penawaran?q=${x.id}`}>{`${KIND_TEXT[x.kind]} templat ${x.templateNumber}, dibuat ${stamp(x.createdAt)}`}</Link>
+            <Chip kind={x.status === 'SENT' || x.status === 'ACCEPTED' ? 'complete' : x.status === 'WITHDRAWN' || x.status === 'EXPIRED' ? 'hold' : 'empty'}>{QUOTE_STATUS[x.status] ?? x.status}</Chip>
+          </li>
+        ))}
+      </ul>
+
+      {shown ? (
+        <>
+          <h2 className={H2}>{`${KIND_TEXT[shown.kind]}, ${QUOTE_STATUS[shown.status]}`}</h2>
+          <p className="mt-2 text-text-2">
+            {`Prospektus ${shown.prospectusVersionLabel}. Tanda tangan perjanjian paling cepat ${longDate(shown.earliestSignOn)}. Berlaku sampai ${longDate(shown.validUntil)}.`}
+            {shown.sentAt ? ` Terkirim ${stamp(shown.sentAt)}. Cap dokumen ${shown.snapshotSha256.slice(0, 12)}.` : ''}
+          </p>
+          {shown.note ? <p className="mt-1">{`Catatan: ${shown.note}`}</p> : null}
+          {shown.status === 'WITHDRAWN' && shown.withdrawReason ? <p className="mt-1">{`Ditarik: ${shown.withdrawReason}`}</p> : null}
+          {shown.status === 'ACCEPTED' && shown.acceptedAt && shown.acceptedName ? <p className="mt-1">{`Diterima ${longDate(wibDate(shown.acceptedAt))} oleh ${shown.acceptedName}.`}</p> : null}
+          <Preview items={items} label={shown.prospectusVersionLabel} />
+          {shown.status === 'DRAFT' ? (
+            <Act action={sendQuoteAction} hidden={{ id, q: shown.id }}>
+              <p className="text-text-2">Kirim memeriksa ulang klaim, prospektus aktif, dan kata, lalu membekukan isinya. Tautan publik menyusul di tahap berikutnya.</p>
+              <Pick label="Masa berlaku" name="hari" options={DAYS} defaultValue={String(defaultValidDays(settings.quoteValidDays))} />
+              <div>
+                <Submit>Kirim penawaran</Submit>
+              </div>
+            </Act>
+          ) : null}
+          {shown.status === 'DRAFT' || shown.status === 'SENT' || shown.status === 'ACCEPTED' ? (
+            <Act action={withdrawQuoteAction} hidden={{ id, q: shown.id }}>
+              <Area label="Alasan menarik (1 sampai 300 karakter)" name="alasan" required maxLength={300} />
+              <Submit tone="secondary">Tarik penawaran</Submit>
+            </Act>
+          ) : null}
+        </>
+      ) : null}
+    </CrmFrame>
+  );
+}
