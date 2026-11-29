@@ -2,6 +2,7 @@
 // prospect and its source are written together or not at all; a repeat phone never reaches it (first touch wins).
 import type { AttrChannel, Prisma, SourceBand } from '@/generated/prisma/client';
 
+import { rescoreProspect, scoreSettings } from '@/lib/crm/scoring';
 import { META_ID, refOf, tagOf } from './rules';
 
 export type Attribution = {
@@ -43,5 +44,6 @@ export async function recordAttribution(tx: Prisma.TransactionClient, legalEntit
       metaAdId: a.metaAdId && META_ID.test(a.metaAdId) ? a.metaAdId : null,
       sourceBand,
     },
-  });
+  });  // AI-17b: the prospect was scored before its source was known; a band that earns points rescores it (0 by default: nothing to do).
+  if ((await scoreSettings(tx, legalEntityId)).points.sumber[sourceBand] > 0) await rescoreProspect(tx, prospectId, new Date());
 }

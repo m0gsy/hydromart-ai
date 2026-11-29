@@ -97,10 +97,43 @@ describe('reading a stored table', () => {
     expect(read.modal.UNKNOWN).toBe(DEFAULT_POINTS.modal.UNKNOWN);
     expect(read.modal.R100_250M).toBe(DEFAULT_POINTS.modal.R100_250M);
     expect(read.lokasi).toEqual(DEFAULT_POINTS.lokasi);
-    expect(Object.keys(read)).toEqual(['modal', 'lokasi', 'keseriusan', 'waktu', 'respons']);
+    expect(Object.keys(read)).toEqual(['modal', 'lokasi', 'keseriusan', 'waktu', 'respons', 'sumber']);
   });
   it('does not share the defaults', () => {
     readPoints(null).modal.UNKNOWN = 20;
     expect(DEFAULT_POINTS.modal.UNKNOWN).toBe(0);
+  });
+});
+
+describe('the source factor (AI-17b)', () => {
+  const mid: ScoreInput = { ...worst, capitalRange: 'R250_500M' }; // 15
+  const withBand = (band: Partial<Points['sumber']>): Points => edited({ sumber: band });
+  it('is 0 points by default: no factor is recorded and no score moves', () => {
+    for (const sourceBand of ['DIRECT', 'AD', 'VIDEO', 'REFERRAL'] as const) {
+      expect(computeScore({ ...mid, sourceBand }, T)).toEqual(computeScore(mid, T));
+    }
+    expect(computeScore(mid, T).factors.map((f) => f.key)).not.toContain('sumber');
+  });
+  it('adds its points for the band, and only when above 0', () => {
+    const points = withBand({ AD: 8, REFERRAL: 10 });
+    expect(computeScore({ ...mid, sourceBand: 'AD' }, T, points)).toMatchObject({ value: 23 });
+    expect(computeScore({ ...mid, sourceBand: 'AD' }, T, points).factors.at(-1)).toEqual({ key: 'sumber', input: 'AD', points: 8 });
+    expect(computeScore({ ...mid, sourceBand: 'VIDEO' }, T, points).value).toBe(15);
+    expect(computeScore(mid, T, points).value).toBe(15); // no attribution = DIRECT
+    expect(computeScore(mid, T, withBand({ DIRECT: 5 })).value).toBe(20);
+  });
+  it('is clamped to 100', () => {
+    expect(computeScore({ ...best, sourceBand: 'REFERRAL' }, T, withBand({ REFERRAL: 10 })).value).toBe(100);
+  });
+  it('is limited to 10 points when saved', () => {
+    expect(parsePoints(withBand({ AD: 10 }))).not.toBeNull();
+    expect(parsePoints(withBand({ AD: 11 }))).toBeNull();
+  });
+  it('reads a table stored with five factors, as the defaults for the source', () => {
+    const five: Partial<Points> = structuredClone(DEFAULT_POINTS);
+    delete five.sumber;
+    expect(readPoints(five)).toEqual(DEFAULT_POINTS);
+    expect(parsePoints(five)).toEqual(DEFAULT_POINTS);
+    expect(readPoints({ ...five, sumber: { AD: 4, VIDEO: 11 } }).sumber).toEqual({ DIRECT: 0, AD: 4, VIDEO: 0, REFERRAL: 0 });
   });
 });

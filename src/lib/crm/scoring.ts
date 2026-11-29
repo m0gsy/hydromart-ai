@@ -52,9 +52,10 @@ export async function rescoreEntity(tx: Prisma.TransactionClient, legalEntityId:
     orderBy: { id: 'asc' },
     select: { id: true, capitalRange: true, locationOwnership: true, seriousness: true, startPlan: true, responsiveness: true, scoreValue: true, scoreLabel: true, scoreFactors: true },
   });
+  const bands = new Map((await tx.leadAttribution.findMany({ where: { legalEntityId }, select: { prospectId: true, sourceBand: true } })).map((a) => [a.prospectId, a.sourceBand]));
   const changed: { id: string; value: number; label: string; factors: string }[] = [];
   for (const r of rows) {
-    const next = computeScore(r, settings.thresholds, settings.points);
+    const next = computeScore({ ...r, sourceBand: bands.get(r.id) }, settings.thresholds, settings.points);
     if (r.scoreValue === next.value && r.scoreLabel === next.label && sameFactors(r.scoreFactors, next.factors)) continue;
     changed.push({ id: r.id, value: next.value, label: next.label, factors: JSON.stringify(next.factors) });
   }
@@ -70,7 +71,7 @@ export async function rescoreEntity(tx: Prisma.TransactionClient, legalEntityId:
 export const SCORE_TX = { timeout: 30_000, maxWait: 10_000 } as const;
 /** Rescores one prospect. */
 export async function rescoreProspect(tx: Prisma.TransactionClient, id: string, at: Date): Promise<void> {
-  const p = await tx.prospect.findUnique({ where: { id } });
+  const p = await tx.prospect.findUnique({ where: { id }, include: { attributions: { select: { sourceBand: true } } } });
   if (!p) return;
-  await tx.prospect.update({ where: { id }, data: scoreColumns(p, await scoreSettings(tx, p.legalEntityId), at) });
+  await tx.prospect.update({ where: { id }, data: scoreColumns({ ...p, sourceBand: p.attributions[0]?.sourceBand }, await scoreSettings(tx, p.legalEntityId), at) });
 }
