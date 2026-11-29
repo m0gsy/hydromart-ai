@@ -44,17 +44,21 @@ const lead = async (phone: string) => {
     { source: 'WA_NUMBER_3', consent: null, formConsentVersion: '2026-11-28', formConsentAt: heard, createNote: 'WhatsApp nomor 3', repeatNote: 'chat WhatsApp nomor 3' },
   );
   await scoped((tx) => tx.waSalesState.create({ data: { conversationId: conversation.id, legalEntityId: A, step: 'DONE', consentDataAt: heard, prospectId: r.prospectId } }));
+  // createIntake with consent null leaves the number WITHOUT the person's consent (sequences do not read it, a reminder does): give it, as a Lanjut or a form would.
+  await db.superuser.prospectPhone.updateMany({ where: { prospectId: r.prospectId! }, data: { consent: true, consentAt: heard, consentSource: 'FORM_PUBLIK', consentVersion: '2026-11-28' } });
   return { prospectId: r.prospectId!, phone };
 };
 /** An ISSUED invoice written the way the issue trigger leaves it (triggers off for the insert: the invoice rules are AI-25b's tests). */
+let seq = 6;
 const issued = async (prospectId: string, dueOn = '2026-12-16', status: 'ISSUED' | 'PAID' | 'VOID' = 'ISSUED') => {
   const id = randomUUID();
+  const number = `HKP/INV/2026/${String(++seq).padStart(5, '0')}`; // unique per entity: the first of a test is 00007
   const extra = status === 'PAID' ? ", paid_on = '2026-12-10', paid_amount_idr = 15000000, paid_ref = 'Mutasi 10/12', paid_marked_by = '" + ADMIN + "', paid_marked_at = now()" : status === 'VOID' ? ", void_reason = 'salah', voided_by = '" + ADMIN + "', voided_at = now()" : '';
   await db.superuser.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
     await tx.$executeRawUnsafe(
       `INSERT INTO invoices (id, legal_entity_id, prospect_id, kind, status, number, bill_to_name, bill_to_city, subtotal_idr, ppn_bp, ppn_idr, total_idr, prospectus_version_label, handover_id, issue_date, due_on, account_id, bank_name, account_number, account_holder, seller_name, snapshot_sha256, created_by, issued_by, issued_at)
-       VALUES ('${id}', '${A}', '${prospectId}', 'REGULAR', 'ISSUED', 'HKP/INV/2026/00007', 'Budi Santoso', 'Bekasi', 15000000, 0, 0, 15000000, 'v1', '${randomUUID()}', '2026-12-02', '${dueOn}', '${randomUUID()}', 'Bank Contoh', '1234567890', 'PT Hydromart Kelola Profesional', 'PT Hydromart Kelola Profesional', '${'a'.repeat(64)}', '${randomUUID()}', '${ADMIN}', now())`,
+       VALUES ('${id}', '${A}', '${prospectId}', 'REGULAR', 'ISSUED', '${number}', 'Budi Santoso', 'Bekasi', 15000000, 0, 0, 15000000, 'v1', '${randomUUID()}', '2026-12-02', '${dueOn}', '${randomUUID()}', 'Bank Contoh', '1234567890', 'PT Hydromart Kelola Profesional', 'PT Hydromart Kelola Profesional', '${'a'.repeat(64)}', '${randomUUID()}', '${ADMIN}', now())`,
     );
     if (status !== 'ISSUED') await tx.$executeRawUnsafe(`UPDATE invoices SET status = '${status}'${extra} WHERE id = '${id}'`);
   });
@@ -69,6 +73,7 @@ describeDb('AI-25c: invoice reminders on real Postgres', () => {
   }, 180_000);
   afterAll(async () => db?.drop());
   beforeEach(async () => {
+    seq = 6;
     await db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts, wa_optouts, wa_caps, wa_cost_counters, wa_templates, doc_reminders, prospects, crm_legal_entities, hd_events CASCADE');
     await db.superuser.waTemplate.create({ data: { line: 'SALES', name: 'sales_pengingat_tagihan', language: 'id', category: 'UTILITY', bodyParams: 3, status: 'APPROVED' } });
   });
