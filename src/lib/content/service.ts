@@ -11,15 +11,20 @@ import { breaksHouseRules } from '@/lib/agents/text';
 import { isDay, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 
 import type { ContentDone, ContentError } from './labels';
-import { checksPass, contentChecks, contentVersion, validOn, withBriefRule, type CitedClaim } from './rules';
+import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
+
+import { checksPass, contentChecks, contentVersion, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
 
 export type ContentResult = { ok: true; done: ContentDone; id: string } | { ok: false; error: ContentError };
 const fail = (error: ContentError): ContentResult => ({ ok: false, error });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const CHANNELS = ['INSTAGRAM', 'FACEBOOK', 'TIKTOK', 'WHATSAPP_STATUS', 'WEBSITE', 'LAINNYA'] as const;
-export const FORMATS = ['POSTINGAN', 'KARUSEL', 'ARTIKEL'] as const;
+export const CHANNELS = ['INSTAGRAM', 'FACEBOOK', 'TIKTOK', 'WHATSAPP_STATUS', 'WEBSITE', 'LAINNYA', 'YOUTUBE'] as const;
+export const FORMATS = ['POSTINGAN', 'KARUSEL', 'ARTIKEL', 'VIDEO'] as const;
 export const TOPICS = ['EDUKASI_AIR', 'LAYANAN_DEPOT', 'PROSES_KEMITRAAN', 'KABAR_HYDROMART'] as const;
+
+/** The script details of a VIDEO post (AI-18): the shot list and on-screen text are text, no file is kept. */
+export type VideoInput = { durationSec: number; aspect: string; shotList: string; onScreenText: string };
 
 export type ContentInput = {
   scheduledOn: string;
@@ -30,7 +35,11 @@ export type ContentInput = {
   body: string;
   visualBrief: string;
   claimIds: string[];
+  video?: VideoInput;
 };
+
+/** A video post or a YouTube post while the switch is blank: no step is allowed on it. */
+const videoOff = (i: { format?: unknown; channel?: unknown }): boolean => (i.format === 'VIDEO' || i.channel === 'YOUTUBE') && !videoEnabled();
 
 const has = (list: readonly string[], v: string) => list.includes(v);
 
@@ -38,29 +47,40 @@ function inputProblem(i: ContentInput): ContentError | null {
   if (!isDay(i.scheduledOn)) return 'BAD_DAY';
   if (!has(CHANNELS, i.channel) || !has(FORMATS, i.format) || !has(TOPICS, i.topic)) return 'BAD_FIELDS';
   if (i.title.length < 1 || i.title.length > 100 || i.body.length < 1 || i.body.length > 2000 || withBriefRule(i.visualBrief).length > 300 || breaksHouseRules(i.visualBrief)) return 'BAD_FIELDS';
+  if ((i.format === 'VIDEO' || i.channel === 'YOUTUBE') && !videoEnabled()) return 'BAD_FIELDS';
+  if (i.format === 'VIDEO') {
+    const v = i.video;
+    // The same limits as video_assets_shape: no web address, no handle, no run of 7 digits.
+    const plain = (t: string) => !/http|@|[0-9]{7}/i.test(t) && !breaksHouseRules(t);
+    if (!v || !Number.isInteger(v.durationSec) || v.durationSec < 5 || v.durationSec > 600 || !has(ASPECTS, v.aspect)) return 'BAD_VIDEO';
+    if (v.shotList.length < 1 || v.shotList.length > 1200 || v.onScreenText.length > 300 || !plain(v.shotList) || !plain(v.onScreenText)) return 'BAD_VIDEO';
+  }
   if (i.claimIds.length > 20 || i.claimIds.some((c) => !UUID.test(c))) return 'BAD_FIELDS';
   return null;
 }
 
 /** The first thing wrong with a post's wording, numbers or citations, as the code of the screen. */
-export function citationProblem(item: { title: string; body: string; scheduledOn: string; topic: string }, cited: readonly CitedClaim[]): ContentError | null {
+export function citationProblem(item: Parameters<typeof contentChecks>[0], cited: readonly CitedClaim[]): ContentError | null {
   const c = contentChecks(item, cited);
   if (checksPass(c)) return null;
   if (!c.wording) return 'BAD_WORDING';
   if (!c.claims) return cited.length === 0 ? 'NO_CLAIM' : 'CLAIM_NOT_VALID';
-  return 'STRAY_NUMBER';
+  if (!c.numbers) return 'STRAY_NUMBER';
+  return 'TOO_LONG';
 }
 
-const loadItem = (db: Pick<PrismaClient, 'contentItem'>, id: string) => db.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } } } });
+const loadItem = (db: Pick<PrismaClient, 'contentItem'>, id: string) => db.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } }, videoAsset: true } });
 const citedOf = (item: NonNullable<Awaited<ReturnType<typeof loadItem>>>): CitedClaim[] =>
   item.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo }));
+
+const videoData = (v: VideoInput) => ({ durationSec: v.durationSec, aspect: v.aspect as never, shotList: v.shotList, onScreenText: v.onScreenText });
 
 /** A new post written by a person, a draft. */
 export async function createContent(db: PrismaClient, who: Who, access: TeamAccess, input: ContentInput): Promise<ContentResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   const problem = inputProblem(input);
   if (problem) return fail(problem);
-  const row = await db.contentItem.create({
+  const row = await retryOnCodeClash(() => db.contentItem.create({
     data: {
       scheduledOn: input.scheduledOn,
       channel: input.channel as never,
@@ -73,8 +93,9 @@ export async function createContent(db: PrismaClient, who: Who, access: TeamAcce
       createdBy: who.sub,
       lastEditedBy: who.sub,
       claims: { create: [...new Set(input.claimIds)].map((claimId) => ({ claimId })) },
+      ...(input.format === 'VIDEO' && input.video ? { videoAsset: { create: videoData(input.video) } } : {}),
     },
-  });
+  }));
   return { ok: true, done: 'CREATED', id: row.id };
 }
 
@@ -84,19 +105,21 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
   const problem = inputProblem(input);
   if (problem) return fail(problem);
   if (!UUID.test(id)) return fail('NO_ITEM');
-  return db.$transaction(async (tx) => {
+  return retryOnCodeClash(() => db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
-    const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true } });
+    const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true, format: true } });
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
     await tx.contentItem.update({
       where: { id },
       data: { scheduledOn: input.scheduledOn, channel: input.channel as never, format: input.format as never, topic: input.topic as never, title: input.title, body: input.body, visualBrief: withBriefRule(input.visualBrief), lastEditedBy: who.sub },
     });
+    if (input.format === 'VIDEO' && input.video) await tx.videoAsset.upsert({ where: { contentId: id }, create: { contentId: id, ...videoData(input.video) }, update: videoData(input.video) });
+    else if (item.format === 'VIDEO') await tx.videoAsset.deleteMany({ where: { contentId: id } });
     await tx.contentClaim.deleteMany({ where: { contentId: id } });
     await tx.contentClaim.createMany({ data: [...new Set(input.claimIds)].map((claimId) => ({ contentId: id, claimId })) });
     return { ok: true, done: 'SAVED', id } as const;
-  });
+  }));
 }
 
 /** "Ajukan": the checks run, then the post is PENDING and appears in the inbox. */
@@ -108,7 +131,9 @@ export async function submitContent(db: PrismaClient, who: Who, access: TeamAcce
     const item = await loadItem(tx, id);
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
-    const problem = citationProblem(item, citedOf(item));
+    if (videoOff(item)) return fail('BAD_FIELDS');
+    if (item.format === 'VIDEO' && !item.videoAsset) return fail('BAD_VIDEO');
+    const problem = citationProblem(withVideo(item, item.videoAsset), citedOf(item));
     if (problem) return fail(problem);
     await tx.contentItem.update({ where: { id }, data: { status: 'PENDING', submittedAt: now, submittedBy: who.sub, decidedBy: null, decidedAt: null, rejectNote: null } });
     return { ok: true, done: 'SUBMITTED', id } as const;
@@ -129,8 +154,9 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
     if (decision === 'APPROVED') {
       // Never the one who wrote it, submitted it, or last edited it (an agent draft included).
       if ([item.createdBy, item.submittedBy, item.lastEditedBy].includes(who.sub)) return fail('SAME_PERSON');
-      if (contentVersion(item, citedOf(item)) !== version) return fail('STALE');
-      const problem = citationProblem(item, citedOf(item));
+      const checked = withVideo(item, item.videoAsset);
+      if (contentVersion(checked, citedOf(item)) !== version) return fail('STALE');
+      const problem = citationProblem(checked, citedOf(item));
       if (problem) return fail(problem);
     }
     await tx.contentItem.update({ where: { id }, data: { status: decision, decidedBy: who.sub, decidedAt: now, rejectNote: decision === 'REJECTED' ? note : null } });
@@ -151,7 +177,16 @@ export async function markTayang(db: PrismaClient, access: TeamAccess, id: strin
     const item = await loadItem(tx, id);
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'APPROVED') return fail('WRONG_STATE');
+    if (videoOff(item)) return fail('BAD_FIELDS');
     if (!citedOf(item).every((c) => validOn(c, day))) return fail('CLAIM_NOT_VALID');
+    if (item.format === 'VIDEO') {
+      // Public marketing like the site: a public address on a known site, and every claim that needs a legal opinion cleared that day
+      // (the database holds the same line in video_tayang_cleared).
+      if (!videoUrlOk(url)) return fail('BAD_URL');
+      const ids = item.claims.map(({ claim }) => claim.id);
+      const uncleared = await tx.$queryRaw<{ id: string }[]>`SELECT c.id FROM claims c WHERE c.id = ANY(${ids}::uuid[]) AND (c.category IN ('KEUANGAN', 'KEMITRAAN') OR c.figure_key IS NOT NULL) AND claim_legal_state(c.id, ${day}) <> 'CLEARED'`;
+      if (uncleared.length > 0) return fail('NOT_CLEARED');
+    }
     await tx.contentItem.update({ where: { id }, data: { status: 'TAYANG', tayangOn: day, tayangUrl: url || null } });
     return { ok: true, done: 'TAYANG', id } as const;
   });

@@ -12,7 +12,10 @@ export type ContentError =
   | 'SAME_PERSON'
   | 'NOTE_REQUIRED'
   | 'BAD_URL'
-  | 'STALE';
+  | 'STALE'
+  | 'BAD_VIDEO'
+  | 'TOO_LONG'
+  | 'NOT_CLEARED';
 export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
@@ -28,7 +31,10 @@ export const CONTENT_ERROR: Record<ContentError, string> = {
   SAME_PERSON: 'Naskah disetujui orang lain, bukan penulis, pengaju, atau penyunting terakhirnya.',
   STALE: 'Naskah atau klaim yang dikutipnya berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
   NOTE_REQUIRED: 'Tulis catatan penolakan (1 sampai 300 karakter).',
-  BAD_URL: 'Tautan harus dimulai dengan https:// dan paling banyak 300 karakter.',
+  BAD_URL: 'Tautan harus dimulai dengan https:// dan paling banyak 300 karakter. Untuk video: alamat publik di YouTube, TikTok, Instagram, atau Facebook.',
+  BAD_VIDEO: 'Detail video: durasi 5 sampai 600 detik, rasio dari daftar, daftar adegan 1 sampai 1200 karakter, teks layar paling banyak 300, tanpa alamat web, @, atau deretan 7 angka.',
+  TOO_LONG: 'Narasi terlalu panjang untuk durasi video (paling banyak 15 karakter per detik).',
+  NOT_CLEARED: 'Ada klaim yang dikutip yang wajib tinjauan hukum dan belum lolos pada hari unggah. Video baru bisa ditandai sudah diunggah setelah klaimnya lolos.',
 };
 
 export const CONTENT_DONE: Record<ContentDone, string> = {
@@ -48,6 +54,7 @@ export const CHANNEL_TEXT: Record<string, string> = {
   WHATSAPP_STATUS: 'Status WhatsApp',
   WEBSITE: 'Situs',
   LAINNYA: 'Lainnya',
+  YOUTUBE: 'YouTube (Shorts)',
 };
 export const TOPIC_TEXT: Record<string, string> = {
   EDUKASI_AIR: 'Edukasi air',
@@ -55,5 +62,5 @@ export const TOPIC_TEXT: Record<string, string> = {
   PROSES_KEMITRAAN: 'Proses kemitraan',
   KABAR_HYDROMART: 'Kabar Hydromart',
 };
-export const FORMAT_TEXT: Record<string, string> = { POSTINGAN: 'Postingan', KARUSEL: 'Karusel', ARTIKEL: 'Artikel' };
+export const FORMAT_TEXT: Record<string, string> = { POSTINGAN: 'Postingan', KARUSEL: 'Karusel', ARTIKEL: 'Artikel', VIDEO: 'Video' };
 export const AUTHOR_TEXT: Record<string, string> = { AGENT_TEMPLATE: 'Agen (templat)', AGENT_LLM: 'Agen (LLM)', PERSON: 'Orang' };

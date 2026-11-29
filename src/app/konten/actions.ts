@@ -4,6 +4,8 @@
 // Nothing here publishes: "Tandai sudah tayang" only records a post made by hand on the channel.
 import { decideContent, createContent, markTayang, submitContent, updateContent, type ContentInput } from '@/lib/content/service';
 import { prisma } from '@/lib/db';
+import { leadFormEntityId } from '@/lib/leads/config';
+import { createVideoDraft } from '@/lib/video/service';
 
 import { act, ID, text } from '../klaim/act';
 
@@ -16,11 +18,17 @@ const input = (form: FormData): ContentInput => ({
   body: text(form, 'isi'),
   visualBrief: text(form, 'brief'),
   claimIds: form.getAll('klaim').filter((v): v is string => typeof v === 'string'),
+  video: { durationSec: Number(text(form, 'durasi')), aspect: text(form, 'rasio'), shotList: text(form, 'adegan'), onScreenText: text(form, 'teks_layar') },
 });
 const pathOf = (id: string) => (ID.test(id) ? `/konten/${id}` : '/konten');
 
 export async function createContentAction(form: FormData) {
   await act('/konten/baru', '/konten', true, (who, a) => createContent(prisma, who, a, input(form)));
+}
+export async function draftVideoAction(form: FormData) {
+  await act('/konten/baru', '/konten', true, (who, a) =>
+    createVideoDraft(prisma, who, a, { scheduledOn: text(form, 'tanggal'), channel: text(form, 'kanal'), topic: text(form, 'topik'), durationSec: Number(text(form, 'durasi')), claimIds: form.getAll('klaim').filter((v): v is string => typeof v === 'string'), formOpen: Boolean(leadFormEntityId()) }),
+  );
 }
 export async function updateContentAction(form: FormData) {
   const id = text(form, 'id');

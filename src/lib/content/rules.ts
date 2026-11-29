@@ -61,8 +61,15 @@ export function numbersFromClaims(text: string, cited: readonly Pick<CitedClaim,
   return tokensWithDigit(text).every((t) => allowed.has(t));
 }
 
-export type ContentChecks = { claims: boolean; wording: boolean; numbers: boolean };
-export type ContentCheckInput = { title: string; body: string; scheduledOn: string; topic: string; visualBrief?: string | null };
+/** `fits` exists for a video only: the narration is short enough to be spoken in its duration. */
+export type ContentChecks = { claims: boolean; wording: boolean; numbers: boolean; fits?: boolean };
+/** `extraText` and `durationSec` are a video's shot list with its on-screen text, and its length (AI-18). */
+export type ContentCheckInput = { title: string; body: string; scheduledOn: string; topic: string; visualBrief?: string | null; extraText?: string | null; durationSec?: number | null };
+
+/** About 150 words a minute, 15 characters a second. */
+export const narrationFits = (body: string, durationSec: number): boolean => body.length <= durationSec * 15;
+/** The shot list's own "Adegan N:" numbers are scene numbers, not figures. */
+const withoutSceneNumbers = (text: string): string => text.replace(/^[ ]*Adegan[ ]+[0-9]+[ ]*:/gim, 'Adegan:');
 
 /** The brief without its fixed last line (which names the testimonials it bans), as the words to check. */
 const briefWords = (brief: string | null | undefined): string => (brief ?? '').replace(NO_AI_PEOPLE, '');
@@ -74,23 +81,24 @@ const briefWords = (brief: string | null | undefined): string => (brief ?? '').r
  * may cite nothing; any other needs at least one claim.
  */
 export function contentChecks(item: ContentCheckInput, cited: readonly CitedClaim[]): ContentChecks {
-  const text = `${item.title}\n${item.body}\n${briefWords(item.visualBrief)}`;
+  const text = `${item.title}\n${item.body}\n${briefWords(item.visualBrief)}${item.extraText ? `\n${withoutSceneNumbers(item.extraText)}` : ''}`;
   const newsWithoutNumber = item.topic === 'KABAR_HYDROMART' && !/\p{N}/u.test(text);
   return {
     claims: cited.every((c) => validOn(c, item.scheduledOn)) && (cited.length > 0 || newsWithoutNumber),
     wording: !breaksContentRules(text),
     numbers: numbersFromClaims(text, cited),
+    ...(item.durationSec == null ? {} : { fits: narrationFits(item.body, item.durationSec) }),
   };
 }
 
 /** What the approver saw: the post and the state of the claims it cites. Approval is refused when it changed since. */
 export const contentVersion = (item: ContentCheckInput & { channel: string; status: string; submittedAt: Date | null }, cited: readonly CitedClaim[]): string =>
   createHash('sha256')
-    .update(JSON.stringify([item.title, item.body, item.visualBrief ?? '', item.scheduledOn, item.channel, item.topic, item.status, item.submittedAt?.toISOString() ?? null, cited.map((c) => [c.id, c.status, c.validFrom, c.validTo]).sort()]))
+    .update(JSON.stringify([item.title, item.body, item.visualBrief ?? '', item.extraText ?? '', item.durationSec ?? null, item.scheduledOn, item.channel, item.topic, item.status, item.submittedAt?.toISOString() ?? null, cited.map((c) => [c.id, c.status, c.validFrom, c.validTo]).sort()]))
     .digest('hex')
     .slice(0, 16);
 
-export const checksPass = (c: ContentChecks): boolean => c.claims && c.wording && c.numbers;
+export const checksPass = (c: ContentChecks): boolean => c.claims && c.wording && c.numbers && c.fits !== false;
 
 /** The claim categories a topic may draw from (3.5). */
 export const TOPIC_CATEGORIES: Record<string, readonly string[]> = {
@@ -99,3 +107,7 @@ export const TOPIC_CATEGORIES: Record<string, readonly string[]> = {
   PROSES_KEMITRAAN: ['KEMITRAAN', 'KEUANGAN'],
   KABAR_HYDROMART: ['PRODUK', 'HARGA', 'KEMITRAAN', 'DUKUNGAN', 'KEUANGAN', 'LAINNYA'],
 };
+
+/** A video post's checked words: the item with its shot list and on-screen text, and its duration (AI-18). */
+export const withVideo = <T extends object>(item: T, asset: { shotList: string; onScreenText: string; durationSec: number } | null | undefined): T & Pick<ContentCheckInput, 'extraText' | 'durationSec'> =>
+  asset ? { ...item, extraText: `${asset.shotList}\n${asset.onScreenText}`, durationSec: asset.durationSec } : item;
