@@ -8,7 +8,7 @@ import { isDay, mayWriteClaim } from '@/lib/claims/rules';
 import { validOn } from '@/lib/content/rules';
 import { CHANNELS, TOPICS, type ContentResult } from '@/lib/content/service';
 
-import { videoEnabled } from './config';
+import { retryOnCodeClash, videoEnabled } from './config';
 import { videoTemplateDraft } from './copy';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,7 +23,7 @@ export async function createVideoDraft(db: PrismaClient, who: Who, access: TeamA
   const claims = await db.claim.findMany({ where: { id: { in: ids } }, orderBy: { createdAt: 'asc' } });
   if (claims.length !== ids.length || !claims.every((c) => validOn(c, i.scheduledOn))) return { ok: false, error: 'CLAIM_NOT_VALID' };
   const d = videoTemplateDraft(claims, i.durationSec, i.formOpen);
-  const row = await db.contentItem.create({
+  const row = await retryOnCodeClash(() => db.contentItem.create({
     data: {
       scheduledOn: i.scheduledOn,
       channel: i.channel as never,
@@ -38,6 +38,6 @@ export async function createVideoDraft(db: PrismaClient, who: Who, access: TeamA
       claims: { create: claims.map((c) => ({ claimId: c.id })) },
       videoAsset: { create: { durationSec: d.durationSec, aspect: 'VERTICAL', shotList: d.shotList, onScreenText: d.onScreenText } },
     },
-  });
+  }));
   return { ok: true, done: 'CREATED', id: row.id };
 }

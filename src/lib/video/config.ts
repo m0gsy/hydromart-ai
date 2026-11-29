@@ -25,3 +25,13 @@ export function videoLinks(code: string, env: Record<string, string | undefined>
     whatsapp: /^[0-9]{8,15}$/.test(wa) ? `https://wa.me/${wa}?text=${encodeURIComponent(`Halo, saya tertarik jadi calon mitra Hydromart. Kode: ${code}`).replace(/%20/g, '+')}` : null,
   };
 }
+
+/** The tracking code is random (6 characters, unique): on the rare unique-violation, run the write once more, which draws a new code. */
+export async function retryOnCodeClash<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if ((e as { code?: string }).code !== 'P2002') throw e;
+    return run();
+  }
+}

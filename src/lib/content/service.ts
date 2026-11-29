@@ -11,7 +11,7 @@ import { breaksHouseRules } from '@/lib/agents/text';
 import { isDay, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 
 import type { ContentDone, ContentError } from './labels';
-import { videoEnabled, videoUrlOk, ASPECTS } from '@/lib/video/config';
+import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
 
 import { checksPass, contentChecks, contentVersion, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
 
@@ -37,6 +37,9 @@ export type ContentInput = {
   claimIds: string[];
   video?: VideoInput;
 };
+
+/** A video post or a YouTube post while the switch is blank: no step is allowed on it. */
+const videoOff = (i: { format?: unknown; channel?: unknown }): boolean => (i.format === 'VIDEO' || i.channel === 'YOUTUBE') && !videoEnabled();
 
 const has = (list: readonly string[], v: string) => list.includes(v);
 
@@ -77,7 +80,7 @@ export async function createContent(db: PrismaClient, who: Who, access: TeamAcce
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   const problem = inputProblem(input);
   if (problem) return fail(problem);
-  const row = await db.contentItem.create({
+  const row = await retryOnCodeClash(() => db.contentItem.create({
     data: {
       scheduledOn: input.scheduledOn,
       channel: input.channel as never,
@@ -92,7 +95,7 @@ export async function createContent(db: PrismaClient, who: Who, access: TeamAcce
       claims: { create: [...new Set(input.claimIds)].map((claimId) => ({ claimId })) },
       ...(input.format === 'VIDEO' && input.video ? { videoAsset: { create: videoData(input.video) } } : {}),
     },
-  });
+  }));
   return { ok: true, done: 'CREATED', id: row.id };
 }
 
@@ -102,7 +105,7 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
   const problem = inputProblem(input);
   if (problem) return fail(problem);
   if (!UUID.test(id)) return fail('NO_ITEM');
-  return db.$transaction(async (tx) => {
+  return retryOnCodeClash(() => db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
     const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true, format: true } });
     if (!item) return fail('NO_ITEM');
@@ -116,7 +119,7 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
     await tx.contentClaim.deleteMany({ where: { contentId: id } });
     await tx.contentClaim.createMany({ data: [...new Set(input.claimIds)].map((claimId) => ({ contentId: id, claimId })) });
     return { ok: true, done: 'SAVED', id } as const;
-  });
+  }));
 }
 
 /** "Ajukan": the checks run, then the post is PENDING and appears in the inbox. */
@@ -128,6 +131,7 @@ export async function submitContent(db: PrismaClient, who: Who, access: TeamAcce
     const item = await loadItem(tx, id);
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
+    if (videoOff(item)) return fail('BAD_FIELDS');
     if (item.format === 'VIDEO' && !item.videoAsset) return fail('BAD_VIDEO');
     const problem = citationProblem(withVideo(item, item.videoAsset), citedOf(item));
     if (problem) return fail(problem);
@@ -173,6 +177,7 @@ export async function markTayang(db: PrismaClient, access: TeamAccess, id: strin
     const item = await loadItem(tx, id);
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'APPROVED') return fail('WRONG_STATE');
+    if (videoOff(item)) return fail('BAD_FIELDS');
     if (!citedOf(item).every((c) => validOn(c, day))) return fail('CLAIM_NOT_VALID');
     if (item.format === 'VIDEO') {
       // Public marketing like the site: a public address on a known site, and every claim that needs a legal opinion cleared that day

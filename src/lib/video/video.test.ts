@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { checksPass, contentChecks, narrationFits, withVideo, type CitedClaim } from '../content/rules';
 import { createContent, markTayang, submitContent, type ContentInput } from '../content/service';
-import { videoEnabled, videoLinks, videoUrlOk } from './config';
+import { retryOnCodeClash, videoEnabled, videoLinks, videoUrlOk } from './config';
 import { HOOK, videoTemplateDraft } from './copy';
 import { createVideoDraft } from './service';
 
@@ -168,6 +168,7 @@ describe('creating a video post', () => {
 
 describe('submitting a video post', () => {
   it('needs its asset, a narration that fits, and figures from the claims', async () => {
+    vi.stubEnv('VIDEO_ENABLED', 'true');
     const run = (row: Row) => submitContent(fakeDb(row).db, WRITER, marketing, ID(5), NOW);
     expect(await run(item({ videoAsset: null }))).toEqual({ ok: false, error: 'BAD_VIDEO' });
     expect(await run(item({ body: `Depot buka setiap hari pukul 07.00. ${'Air selalu bersih. '.repeat(4)}`, videoAsset: asset({ durationSec: 5 }) }))).toEqual({ ok: false, error: 'TOO_LONG' });
@@ -177,6 +178,7 @@ describe('submitting a video post', () => {
 });
 
 describe('marking a video uploaded', () => {
+  beforeEach(() => vi.stubEnv('VIDEO_ENABLED', 'true'));
   const approved = () => item({ status: 'APPROVED' });
   it('needs a public address on a known site', async () => {
     expect(await markTayang(fakeDb(approved()).db, marketing, ID(5), '2026-12-10', '')).toEqual({ ok: false, error: 'BAD_URL' });
@@ -212,5 +214,36 @@ describe('the video draft button', () => {
     expect(await createVideoDraft(ok.db, WRITER, marketing, { ...input, claimIds: [] })).toEqual({ ok: false, error: 'BAD_FIELDS' });
     expect(await createVideoDraft(ok.db, WRITER, marketing, { ...input, claimIds: [ID(7), ID(8)] })).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
     expect(await createVideoDraft(ok.db, WRITER, marketing, { ...input, scheduledOn: '2027-01-01' })).toMatchObject({ ok: true });
+  });
+});
+
+describe('the switch holds every step of a video post', () => {
+  it('refuses submit and mark-uploaded on a VIDEO or YouTube item while VIDEO_ENABLED is blank', async () => {
+    expect(await submitContent(fakeDb(item()).db, WRITER, marketing, ID(5), NOW)).toEqual({ ok: false, error: 'BAD_FIELDS' });
+    expect(await submitContent(fakeDb(item({ format: 'POSTINGAN', channel: 'YOUTUBE' })).db, WRITER, marketing, ID(5), NOW)).toEqual({ ok: false, error: 'BAD_FIELDS' });
+    expect(await markTayang(fakeDb(item({ status: 'APPROVED' })).db, marketing, ID(5), '2026-12-10', 'https://www.tiktok.com/@hm/video/1')).toEqual({ ok: false, error: 'BAD_FIELDS' });
+  });
+});
+
+describe('a tracking code clash', () => {
+  const clash = () => Object.assign(new Error('Unique constraint failed'), { code: 'P2002' });
+  it('runs the write once more on a unique violation, and not on any other error', async () => {
+    const run = vi.fn().mockRejectedValueOnce(clash()).mockResolvedValueOnce('ok');
+    expect(await retryOnCodeClash(run)).toBe('ok');
+    expect(run).toHaveBeenCalledTimes(2);
+    const other = vi.fn().mockRejectedValue(new Error('down'));
+    await expect(retryOnCodeClash(other)).rejects.toThrow('down');
+    expect(other).toHaveBeenCalledTimes(1);
+    const twice = vi.fn().mockRejectedValue(clash());
+    await expect(retryOnCodeClash(twice)).rejects.toThrow();
+    expect(twice).toHaveBeenCalledTimes(2);
+  });
+  it('creating a video post survives one clash', async () => {
+    vi.stubEnv('VIDEO_ENABLED', 'true');
+    const f = fakeDb(null);
+    const create = vi.fn().mockRejectedValueOnce(clash()).mockResolvedValueOnce({ id: ID(9) });
+    const db = { ...(f.db as object), contentItem: { create } } as never;
+    expect(await createContent(db, WRITER, marketing, post())).toMatchObject({ ok: true, done: 'CREATED', id: ID(9) });
+    expect(create).toHaveBeenCalledTimes(2);
   });
 });
