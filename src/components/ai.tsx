@@ -1,4 +1,4 @@
-// Kit Arah A's AI components. Whatever the AI produces is labelled as a suggestion; the
+// The Fresh Flow kit's AI components. Whatever the AI produces is labelled as a suggestion; the
 // decision stays with a person, and an AI answer cites its sources and does no arithmetic of
 // its own.
 import { Chip, DataState, NORMAL, type DataStatus } from './data-state';

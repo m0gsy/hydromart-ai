@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { wibDate } from '@/lib/read/format';
 
 import { blockRefs } from './blocks';
-import { cssHashOf, type Arah } from './css';
+import { CSS_HASH } from './css';
 import { loadClaims, loadPage, loadSitemap } from './data';
 import { siteIndexable, siteMode, siteUrl, type SiteMode } from './mode';
 import { PAGES, pageBySlug } from './pages';
@@ -29,8 +29,8 @@ export function aiOrigin(env: Record<string, string | undefined> = process.env):
 
 // Hashes, not unsafe-inline: the one inline style is the CSS in css.ts. The one script is a file of this origin
 // (script.ts), so script-src is 'self'; it may call this origin and the AI web, and nothing else.
-export const csp = (ai: string = aiOrigin(), arah: Arah = 'a'): string =>
-  `default-src 'none'; style-src ${cssHashOf(arah)}; script-src 'self'; img-src 'self' data:; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+export const csp = (ai: string = aiOrigin()): string =>
+  `default-src 'none'; style-src ${CSS_HASH}; script-src 'self'; img-src 'self' data:; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
 // The live site's pages change rarely and are cheap to render: five minutes fresh, a day stale while revalidating.
 const LIVE_CACHE = 'public, max-age=300, stale-while-revalidate=86400';
 
@@ -41,11 +41,11 @@ const off = (): Response => new Response('Not Found', { status: 404, headers: { 
 const matches = (header: string | null, etag: string): boolean =>
   header !== null && header.split(',').some((t) => t.trim() === '*' || t.trim().replace(/^W\//, '') === etag);
 
-function send(req: Request, mode: On, o: { status: number; type: string; body: string; cacheable: boolean; arah?: Arah }): Response {
+function send(req: Request, mode: On, o: { status: number; type: string; body: string; cacheable: boolean }): Response {
   const etag = `"${createHash('sha256').update(o.body).digest('hex').slice(0, 32)}"`;
   const headers: Record<string, string> = {
     'Content-Type': o.type,
-    'Content-Security-Policy': csp(aiOrigin(), o.arah),
+    'Content-Security-Policy': csp(),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -57,10 +57,7 @@ function send(req: Request, mode: On, o: { status: number; type: string; body: s
   return new Response(o.body, { status: o.status, headers });
 }
 
-/** ?arah=b picks direction B, in preview only: the live site ignores the parameter (the design gate G4 is the owner's pick). */
-export const arahOf = (req: Request, mode: On): Arah => (mode === 'preview' && new URL(req.url).searchParams.get('arah') === 'b' ? 'b' : 'a');
-
-function context(mode: On, page: PageData, claims: RenderCtx['claims'], script = true, arah: Arah = 'a'): RenderCtx {
+function context(mode: On, page: PageData, claims: RenderCtx['claims'], script = true): RenderCtx {
   const wa = process.env.LEAD_FORM_WA_NUMBER?.trim() ?? '';
   let privacyUrl: string | null = null;
   try {
@@ -81,7 +78,6 @@ function context(mode: On, page: PageData, claims: RenderCtx['claims'], script =
     contactEmail: process.env.SITE_CONTACT_EMAIL?.trim() || null,
     script,
     aiOrigin: aiOrigin(),
-    arah,
   };
 }
 
@@ -99,9 +95,8 @@ export async function pageResponse(req: Request, slug: string): Promise<Response
     const page = await loadPage(mode, slug);
     if (!page) return notice(req, mode, 404, 'Segera hadir', 'Halaman ini belum tersedia. Silakan kembali lagi nanti.');
     const refs = blockRefs(page.blocks);
-    const arah = arahOf(req, mode);
-    const ctx = context(mode, page, await loadClaims(mode, refs.claimIds, refs.figureKeys), true, arah);
-    return send(req, mode, { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: true, arah });
+    const ctx = context(mode, page, await loadClaims(mode, refs.claimIds, refs.figureKeys));
+    return send(req, mode, { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: true });
   } catch {
     return notice(req, mode, 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
   }

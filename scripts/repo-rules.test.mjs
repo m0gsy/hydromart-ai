@@ -6,7 +6,7 @@ import { scan } from './repo-rules.mjs';
 const rules = (path, text) => scan(path, text).map((v) => v.rule);
 
 describe('repo rules', () => {
-  it('passes Indonesian copy written with Arah A classes', () => {
+  it('passes Indonesian copy written with token classes', () => {
     const tsx = '<p className="type-body text-ink border-rule bg-paper">Calon mitra</p>';
     expect(rules('src/app/page.tsx', tsx)).toEqual([]);
   });
@@ -49,8 +49,8 @@ describe('repo rules', () => {
   });
 
   it('allows the token colours and refuses any other hex under src/', () => {
-    expect(rules('src/lib/chart.ts', "const actual = '#0B4F9C';")).toEqual([]);
-    expect(rules('src/lib/chart.ts', "const seq = '#a9c0e3';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const actual = '#0B4D57';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const seq = '#0c97ac';")).toEqual([]);
     expect(rules('src/lib/chart.ts', "const nobody = '#3b82f6';")).toEqual(['hex']);
   });
 

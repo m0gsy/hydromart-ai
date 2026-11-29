@@ -1,4 +1,4 @@
-// The kit's icons: 1.5 px strokes in the current text colour, always beside text (Arah A:
+// The kit's icons: 1.5 px strokes in the current text colour, always beside text (Fresh Flow:
 // "ikon + teks; tidak pernah warna saja"), so every one is hidden from assistive technology.
 type IconProps = { className?: string };
 

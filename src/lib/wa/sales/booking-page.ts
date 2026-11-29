@@ -16,7 +16,7 @@ import { SALES_SYSTEM_ACTOR } from './inbound';
  * the same 404, a switch that is off is a body-less 404. Per-IP limits, no-store, noindex. Every word is fixed.
  */
 const STYLE =
-  'body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#16181D;background:#FFFFFF}main{max-width:36rem;margin:0 auto}h1{font-size:1.4rem}h2{font-size:1rem;margin:1.5rem 0 .5rem}button{font:inherit;padding:.6rem 1rem;margin:0 .5rem .5rem 0;min-height:44px;border:2px solid #0B4F9C;background:#FFFFFF;color:#0B4F9C;border-radius:6px;cursor:pointer}button:focus-visible{outline:3px solid #0B4F9C;outline-offset:2px}.note{padding:.75rem 1rem;border:2px solid #16181D;border-radius:6px;background:#F4F5F7}';
+  'body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:24px;color:#16282e;background:#faf9f5}main{max-width:36rem;margin:0 auto}h1{font-size:1.4rem}h2{font-size:1rem;margin:1.5rem 0 .5rem}button{font:inherit;padding:.6rem 1rem;margin:0 .5rem .5rem 0;min-height:44px;border:2px solid #0b4d57;background:#FFFFFF;color:#0b4d57;border-radius:6px;cursor:pointer}button:focus-visible{outline:3px solid #0b4d57;outline-offset:2px}.note{padding:.75rem 1rem;border:2px solid #16282e;border-radius:6px;background:#ffffff}';
 export const CSP = `default-src 'none'; style-src 'sha256-${createHash('sha256').update(STYLE).digest('base64')}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
 const HEADERS = {
   'Content-Type': 'text/html; charset=utf-8',

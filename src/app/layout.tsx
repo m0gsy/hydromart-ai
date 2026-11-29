@@ -3,8 +3,8 @@ import { Source_Sans_3, Source_Serif_4 } from 'next/font/google';
 import { ClientProviders } from './providers';
 import './globals.css';
 
-// Arah A (Plan Eksekusi section 5): serif for headings and numbers, sans for everything
-// else. Both OFL, served from this app at build time, not from Google at run time.
+// Fresh Flow (Plan Eksekusi section 5): sans for headings and text, serif only in the video frames. Both
+// OFL, served from this app at build time, not from Google at run time.
 const serif = Source_Serif_4({
   subsets: ['latin'],
   style: ['normal', 'italic'],

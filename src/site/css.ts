@@ -1,15 +1,10 @@
-// AI-15: the one stylesheet of the public site, inlined in every page (no request, no flash). Colours come from a
-// direction's tokens (src/site/themes: A "Lembar Pagi" is today's look and the default; B "Fresh Flow" is a preview,
-// PR-S4). No image, no web font, no shadow, no gradient. The design pick keeps one direction and deletes the other.
+// AI-15: the one stylesheet of the public site, inlined in every page (no request, no flash). Colours come from the
+// Fresh Flow theme (src/site/theme.ts). No image, no web font, no shadow, no gradient.
 import { createHash } from 'node:crypto';
 
-import { A } from './themes/a';
-import { B } from './themes/b';
-import type { Theme } from './themes/types';
+import { THEME as t } from './theme';
 
-export type Arah = 'a' | 'b';
-
-const build = (t: Theme): string =>
+export const CSS: string =
   `
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -55,17 +50,5 @@ summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weig
 @media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 `.replace(/\n/g, '') + t.extra;
 
-export const THEMES: Record<Arah, Theme> = { a: A, b: B };
-const SHEETS: Record<Arah, string> = { a: build(A), b: build(B) };
-const HASHES: Record<Arah, string> = {
-  a: `'sha256-${createHash('sha256').update(SHEETS.a).digest('base64')}'`,
-  b: `'sha256-${createHash('sha256').update(SHEETS.b).digest('base64')}'`,
-};
-
-/** The stylesheet of a direction; A is the default and is byte for byte what the site shipped before the design gate. */
-export const cssOf = (arah: Arah = 'a'): string => SHEETS[arah];
 /** The CSP source for the inline style: a hash, so the policy needs no unsafe-inline. */
-export const cssHashOf = (arah: Arah = 'a'): string => HASHES[arah];
-
-export const CSS = SHEETS.a;
-export const CSS_HASH = HASHES.a;
+export const CSS_HASH = `'sha256-${createHash('sha256').update(CSS).digest('base64')}'`;

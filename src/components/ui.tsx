@@ -1,6 +1,6 @@
 'use client';
 
-// React Aria's interactive pieces in the Arah A look. Client components, so a server component
+// React Aria's interactive pieces in the Fresh Flow look. Client components, so a server component
 // can place them with string props; anything that reacts to a press lives in a client parent.
 //
 // Text here inherits the body type (preflight makes controls inherit the font). A type-*
