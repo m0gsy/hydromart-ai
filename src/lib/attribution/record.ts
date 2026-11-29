@@ -45,5 +45,5 @@ export async function recordAttribution(tx: Prisma.TransactionClient, legalEntit
       sourceBand,
     },
   });  // AI-17b: the prospect was scored before its source was known; a band that earns points rescores it (0 by default: nothing to do).
-  if ((await scoreSettings(tx, legalEntityId)).points.sumber[sourceBand] > 0) await rescoreProspect(tx, prospectId, new Date());
+  if ((await scoreSettings(tx, legalEntityId, true)).points.sumber[sourceBand] > 0) await rescoreProspect(tx, prospectId, new Date());
 }

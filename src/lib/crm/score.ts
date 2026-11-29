@@ -61,11 +61,12 @@ export function readPoints(stored: unknown): Points {
 
 /**
  * A table to be saved: every factor and every option present, each an integer 0 to its factor's maximum; otherwise null.
- * Extra keys are refused. A table stored before AI-17b has no `sumber`: it is saved with the defaults for it.
+ * Extra keys are refused, and `sumber` must be present: a stale five-factor form must not silently reset the source points.
+ * Older stored tables without `sumber` are read leniently by readPoints, never saved through here.
  */
 export function parsePoints(value: unknown): Points | null {
   if (!isObject(value)) return null;
-  const table = 'sumber' in value ? value : { ...value, sumber: DEFAULT_POINTS.sumber };
+  const table = value;
   if (Object.keys(table).length !== FACTOR_KEYS.length) return null;
   for (const key of FACTOR_KEYS) {
     const row = table[key];

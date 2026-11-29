@@ -11,7 +11,7 @@ function world(over: { code?: { id: string } | null; campaign?: { id: string } |
   const update = vi.fn();
   const findCode = vi.fn(async () => over.code ?? null);
   const findCampaign = vi.fn(async () => over.campaign ?? null);
-  const tx = { referralCode: { findFirst: findCode }, adCampaign: { findUnique: findCampaign }, leadAttribution: { create }, leadScoreSettings: { findUnique: async () => (over.points ? { hotMin: 70, warmMin: 40, points: over.points } : null) }, prospect: { findUnique, update } };
+  const tx = { referralCode: { findFirst: findCode }, adCampaign: { findUnique: findCampaign }, leadAttribution: { create }, $queryRaw: async () => [], leadScoreSettings: { findUnique: async () => (over.points ? { hotMin: 70, warmMin: 40, points: over.points } : null) }, prospect: { findUnique, update } };
   return { tx: tx as never, create, findCode, findCampaign, update };
 }
 const written = (w: ReturnType<typeof world>) => (w.create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;

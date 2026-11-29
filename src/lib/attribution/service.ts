@@ -2,6 +2,7 @@
 // Callers (the server actions) have already checked the person's access; the entities here are the ones that access names.
 import type { CampaignObjective, CampaignStatus, CodeHolderKind, PrismaClient } from '@/generated/prisma/client';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { rescoreEntity, rescoreProspect, RESCORE_BATCH, SCORE_TX, scoreSettings } from '@/lib/crm/scoring';
 
 import { campaignCodeError, MAX_IDR, MONTH, newRefCode } from './rules';
 import { CAMPAIGN_STATUS, HOLDER_KIND, OBJECTIVE } from './labels';
@@ -94,9 +95,19 @@ export async function createCampaign(db: PrismaClient, entityIds: readonly strin
   try {
     const row = await db.adCampaign.create({ data: { code: c, name, objective: input.objective, plannedStart: start, plannedEnd: end, budgetIdrPlanned: budget, note, createdBy: actor } });
     if (entityIds.length > 0) {
-      await withLegalEntities(db, entityIds, (tx) =>
-        tx.leadAttribution.updateMany({ where: { campaignId: null, srcCode: c, sourceBand: { in: ['DIRECT', 'AD'] } }, data: { campaignId: row.id, sourceBand: 'AD' } }),
-      );
+      await withLegalEntities(db, entityIds, async (tx) => {
+        const where = { campaignId: null, srcCode: c, sourceBand: { in: ['DIRECT' as const, 'AD' as const] } };
+        const hit = await tx.leadAttribution.findMany({ where, select: { prospectId: true, legalEntityId: true } });
+        await tx.leadAttribution.updateMany({ where: { ...where, prospectId: { in: hit.map((h) => h.prospectId) } }, data: { campaignId: row.id, sourceBand: 'AD' } });
+        // AI-17b: a repaired lead is AD now; rescore it when AD earns points (0 by default: nothing to do).
+        const at = new Date();
+        for (const entity of new Set(hit.map((h) => h.legalEntityId))) {
+          if ((await scoreSettings(tx, entity)).points.sumber.AD <= 0) continue;
+          const ids = hit.filter((h) => h.legalEntityId === entity).map((h) => h.prospectId);
+          if (ids.length > RESCORE_BATCH) await rescoreEntity(tx, entity, at);
+          else for (const id of ids) await rescoreProspect(tx, id, at);
+        }
+      }, SCORE_TX);
     }
     return { ok: true };
   } catch (e) {

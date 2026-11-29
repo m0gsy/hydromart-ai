@@ -129,11 +129,11 @@ describe('the source factor (AI-17b)', () => {
     expect(parsePoints(withBand({ AD: 10 }))).not.toBeNull();
     expect(parsePoints(withBand({ AD: 11 }))).toBeNull();
   });
-  it('reads a table stored with five factors, as the defaults for the source', () => {
+  it('reads a table stored with five factors, as the defaults for the source, but refuses to save one', () => {
     const five: Partial<Points> = structuredClone(DEFAULT_POINTS);
     delete five.sumber;
     expect(readPoints(five)).toEqual(DEFAULT_POINTS);
-    expect(parsePoints(five)).toEqual(DEFAULT_POINTS);
+    expect(parsePoints(five)).toBeNull(); // saving needs the source table
     expect(readPoints({ ...five, sumber: { AD: 4, VIDEO: 11 } }).sumber).toEqual({ DIRECT: 0, AD: 4, VIDEO: 0, REFERRAL: 0 });
   });
 });
