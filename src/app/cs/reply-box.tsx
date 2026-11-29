@@ -21,8 +21,8 @@ function Send() {
  * The reply box: canned replies fill the text (never send), Kirim is disabled while the form posts, and the
  * `requestId` is made by the page, so a double click that still got through is sent once by the server.
  */
-export function ReplyBox({ action, id, requestId, canned, max }: { action: (form: FormData) => Promise<void>; id: string; requestId: string; canned: readonly string[]; max: number }) {
-  const [value, setValue] = useState('');
+export function ReplyBox({ action, id, requestId, canned, max, initial = '' }: { action: (form: FormData) => Promise<void>; id: string; requestId: string; canned: readonly string[]; max: number; initial?: string }) {
+  const [value, setValue] = useState(initial.slice(0, max));
   return (
     <form action={action} className="mt-3 flex max-w-2xl flex-col gap-3">
       <input type="hidden" name="id" value={id} />
