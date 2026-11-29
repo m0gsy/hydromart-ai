@@ -60,7 +60,9 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
     const [a, b] = await Promise.all([syncPosts(app, client, opts), syncPosts(app, client, opts)]);
     expect(calls.n).toBe(1);
     expect(a.posted + b.posted).toBe(1);
-    expect(a.skipped + b.skipped).toBe(1);
+    // Intent first: the loser either waits on the short claim lock (skipped) or finds the row already POSTING (nothing
+    // to do), so the invariant is one Google call and one post, not a skip count.
+    expect(a.skipped + b.skipped).toBeLessThanOrEqual(1);
     expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'POSTED', attempts: 1, searchUrl: 'https://g.co/p/1' });
     expect(await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: 'TAYANG', tayangOn: TODAY, tayangUrl: 'https://g.co/p/1' });
   });
