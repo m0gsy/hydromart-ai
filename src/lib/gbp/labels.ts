@@ -1,0 +1,19 @@
+// AI-20b: the words of the Google Business screens. A result travels in the query string as one of these codes.
+export const GBP_ERROR: Record<string, string> = {
+  NO_LOCATION: 'Pilih paling sedikit satu lokasi Google yang aktif dan terverifikasi.',
+  GBP_RULES: 'Untuk Google Bisnis: paling banyak 1400 karakter, tanpa nomor telepon atau email, tanpa alamat web, dan diakhiri kalimat ajakan tetap dari agen.',
+  GOOGLE_FAILED: 'Google menolak atau tidak menjawab. Coba lagi nanti atau periksa kunci GBP.',
+  NOT_VERIFIED: 'Lokasi yang belum terverifikasi di Google tidak bisa diaktifkan.',
+  NOT_READY: 'Kunci GBP belum lengkap.',
+  NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
+  NO_ITEM: 'Data tidak ditemukan.',
+  WRONG_STATE: 'Langkah itu tidak bisa dilakukan pada keadaan sekarang.',
+};
+export const GBP_DONE: Record<string, string> = {
+  LOADED: 'Lokasi dari Google sudah dimuat. Semuanya nonaktif sampai Anda mengaktifkannya.',
+  LOCATION_SAVED: 'Lokasi disimpan.',
+  PAUSED: 'Semua posting dan balasan dijeda.',
+  RELEASED: 'Jeda dilepas. Posting yang sudah disetujui berjalan di putaran berikutnya.',
+  RETRIED: 'Posting dijadwalkan ulang.',
+};
+export const PUBLICATION_TEXT: Record<string, string> = { QUEUED: 'Menunggu', POSTED: 'Terkirim', FAILED: 'Gagal', CANCELLED: 'Dibatalkan' };

@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { CONTENT_DONE, CONTENT_ERROR } from './labels';
-import { contentVersion } from './rules';
+import { contentVersion, ctaLine } from './rules';
 import { createContent, decideContent, markTayang, submitContent, updateContent, type ContentInput } from './service';
 
 const ver = (row: Row) => contentVersion(row as never, (row.claims as { claim: never }[]).map((c) => c.claim));
@@ -44,6 +44,8 @@ const item = (over: Record<string, unknown> = {}, claim = claimRow()) => ({
 });
 
 type Row = Record<string, unknown>;
+/** AI-20b: the locations that are active and verified, and the publications approval queued. */
+const gbp = { usable: [] as string[], queued: [] as Row[] };
 function fakeDb(rows: Row[]) {
   const byId = new Map(rows.map((r) => [r.id as string, r]));
   const logs: Row[] = [];
@@ -66,6 +68,8 @@ function fakeDb(rows: Row[]) {
     },
     contentClaim: { deleteMany: vi.fn(async () => ({ count: 0 })), createMany: vi.fn(async () => ({ count: 1 })) },
     agentWorkLog: { create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
+    gbpLocation: { count: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.filter((l) => gbp.usable.includes(l)).length) },
+    gbpPublication: { createMany: vi.fn(async ({ data }: { data: Row[] }) => gbp.queued.push(...data)) },
   };
   return { db: { ...tx, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } as never, byId, logs, created };
 }
@@ -186,6 +190,52 @@ describe('marking a post tayang', () => {
     expect(await at(claimRow({ validTo: '2026-12-09' }))).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
     expect(await at(claimRow({ validFrom: '2026-12-11' }))).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
     expect(await at(claimRow())).toMatchObject({ ok: true });
+  });
+});
+
+describe('a Google Business post (AI-20b)', () => {
+  const BODY = `Depot buka pukul 07.00 setiap hari. ${ctaLine(true)}`;
+  const google = (over: Record<string, unknown> = {}) => item({ status: 'PENDING', channel: 'GOOGLE_BUSINESS', body: BODY, submittedAt: new Date('2026-12-01T01:00:00Z'), ...over });
+  const approve = (row: Row, places: string[]) => decideContent(fakeDb([row]).db, BOSS, direksi, ID(5), 'APPROVED', '', ver(row), NOW, places);
+  beforeEach(() => {
+    vi.stubEnv('GBP_ENABLED', 'true');
+    gbp.usable = [ID(8), ID(9)];
+    gbp.queued = [];
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('queues one publication per ticked active, verified location on approval', async () => {
+    expect(await approve(google(), [ID(8), ID(9), ID(8)])).toMatchObject({ ok: true, done: 'APPROVED' });
+    expect(gbp.queued).toEqual([{ contentItemId: ID(5), locationId: ID(8) }, { contentItemId: ID(5), locationId: ID(9) }]);
+  });
+
+  it('needs at least one location and refuses an inactive, unverified or unknown one, queuing nothing', async () => {
+    expect(await approve(google(), [])).toEqual({ ok: false, error: 'NO_LOCATION' });
+    expect(await approve(google(), [ID(8), ID(3)])).toEqual({ ok: false, error: 'NO_LOCATION' });
+    expect(gbp.queued).toEqual([]);
+  });
+
+  it('refuses text that breaks the Google rules at approval and at submit', async () => {
+    expect(await approve(google({ body: 'Depot buka pukul 07.00 setiap hari.' }), [ID(8)])).toEqual({ ok: false, error: 'GBP_RULES' });
+    expect(await submitContent(fakeDb([google({ status: 'DRAFT', body: 'Depot buka pukul 07.00 setiap hari.' })]).db, WRITER, marketing, ID(5), NOW)).toEqual({ ok: false, error: 'GBP_RULES' });
+    expect(await submitContent(fakeDb([google({ status: 'DRAFT' })]).db, WRITER, marketing, ID(5), NOW)).toMatchObject({ ok: true, done: 'SUBMITTED' });
+  });
+
+  it('still runs the unchanged content checks: a stray number blocks it', async () => {
+    expect(await approve(google({ body: `Depot buka pukul 09.00. ${ctaLine(true)}` }), [ID(8)])).toEqual({ ok: false, error: 'STRAY_NUMBER' });
+  });
+
+  it('does not queue anything for another channel, and the channel is refused while GBP_ENABLED is blank', async () => {
+    const row = item({ status: 'PENDING', submittedAt: new Date('2026-12-01T01:00:00Z') });
+    expect(await approve(row, [ID(8)])).toMatchObject({ ok: true });
+    expect(gbp.queued).toEqual([]);
+    vi.stubEnv('GBP_ENABLED', '');
+    expect(await createContent(fakeDb([]).db, WRITER, marketing, input({ channel: 'GOOGLE_BUSINESS' }))).toEqual({ ok: false, error: 'BAD_FIELDS' });
+    expect(await createContent(fakeDb([]).db, WRITER, marketing, input({ channel: 'INSTAGRAM' }))).toMatchObject({ ok: true });
+  });
+
+  it('goes live by the job only: no hand-marked "sudah tayang"', async () => {
+    expect(await markTayang(fakeDb([google({ status: 'APPROVED' })]).db, marketing, ID(5), '2026-12-10', '')).toEqual({ ok: false, error: 'WRONG_STATE' });
   });
 });
 

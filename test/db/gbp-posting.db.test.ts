@@ -1,0 +1,89 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+
+import type { PrismaClient } from '@/generated/prisma/client';
+import type { GbpClient } from '@/lib/gbp/client';
+import { syncPosts } from '@/lib/gbp/sync';
+import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
+
+// AI-20b on real Postgres, as the app's role: two runs at once post a queued publication exactly once
+// (FOR UPDATE SKIP LOCKED), the item turns TAYANG only when every location is POSTED, and a withdrawn claim
+// cancels the row. Google is a fake client. CI is the proof; rows take the DB clock for created_at.
+const WRITER = randomUUID();
+const EDITOR = randomUUID();
+const BOSS = randomUUID();
+const TODAY = '2026-12-10';
+const NOW = new Date('2026-12-10T03:00:00.000Z');
+const BODY = 'Depot buka pukul 07.00 setiap hari. Ingin jadi calon mitra Hydromart? Isi formulir di halaman /daftar-mitra.';
+const opts = { today: TODAY, ctaUrl: 'https://ai.example.test/daftar-mitra', now: NOW };
+
+describeDb('AI-20b: posting to Google on real Postgres', () => {
+  let db: FreshDatabase;
+  let app: PrismaClient;
+  beforeAll(async () => {
+    db = await freshDatabase();
+    app = db.app;
+  }, 180_000);
+  afterAll(async () => db?.drop());
+  beforeEach(async () => {
+    await db.superuser.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      for (const table of ['gbp_publications', 'gbp_locations', 'content_claims', 'content_items', 'claims']) await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
+    });
+  });
+
+  const fakeGoogle = () => {
+    const calls = { n: 0 };
+    const client = { createLocalPost: vi.fn(async () => (calls.n++, { ok: true, data: { name: `accounts/1/locations/2/localPosts/${calls.n}`, searchUrl: 'https://g.co/p/1' } })) } as unknown as GbpClient;
+    return { client, calls };
+  };
+  // An approved item with its locations, reached through the real path (a DRAFT first, then lawful updates).
+  async function approvedItem(places: number) {
+    const draftClaim = await app.claim.create({ data: { text: 'Depot buka setiap hari pukul 07.00.', category: 'PRODUK', sourceKind: 'DOKUMEN', sourceRef: 'SOP depot versi 2026-11', validFrom: '2026-12-01', createdBy: WRITER } });
+    const claim = await app.claim.update({ where: { id: draftClaim.id }, data: { status: 'APPROVED', approvedBy: BOSS, approvedAt: new Date() } });
+    const item = await app.contentItem.create({ data: { scheduledOn: '2026-12-09', channel: 'GOOGLE_BUSINESS', topic: 'LAYANAN_DEPOT', title: 'Jam buka', body: BODY, author: 'AGENT_TEMPLATE', claims: { create: [{ claimId: claim.id }] } } as never });
+    await app.contentItem.update({ where: { id: item.id }, data: { status: 'PENDING', submittedAt: new Date(), submittedBy: EDITOR } as never });
+    await app.contentItem.update({ where: { id: item.id }, data: { status: 'APPROVED', decidedBy: BOSS, decidedAt: new Date() } as never });
+    const pubs = [];
+    for (let i = 0; i < places; i++) {
+      const loc = await app.gbpLocation.create({ data: { googleName: `locations/${randomUUID().slice(0, 8)}`, title: `Depot ${i}`, verified: true, active: true } });
+      pubs.push(await app.gbpPublication.create({ data: { contentItemId: item.id, locationId: loc.id } }));
+    }
+    return { item, claim, pubs };
+  }
+
+  it('posts a queued publication once under two parallel runs, and the item goes TAYANG', async () => {
+    const { item, pubs } = await approvedItem(1);
+    const { client, calls } = fakeGoogle();
+    const [a, b] = await Promise.all([syncPosts(app, client, opts), syncPosts(app, client, opts)]);
+    expect(calls.n).toBe(1);
+    expect(a.posted + b.posted).toBe(1);
+    expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'POSTED', attempts: 1, searchUrl: 'https://g.co/p/1' });
+    expect(await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: 'TAYANG', tayangOn: TODAY, tayangUrl: 'https://g.co/p/1' });
+  });
+
+  it('keeps the item APPROVED until every location is posted', async () => {
+    const { item, pubs } = await approvedItem(2);
+    await app.gbpPublication.update({ where: { id: pubs[1]!.id }, data: { status: 'FAILED', errorCode: 'UNAVAILABLE' } });
+    await syncPosts(app, fakeGoogle().client, opts);
+    expect((await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('APPROVED');
+  });
+
+  it('cancels with CLAIM_CHANGED when the claim was withdrawn after approval, without calling Google', async () => {
+    const { claim, pubs } = await approvedItem(1);
+    await app.claim.update({ where: { id: claim.id }, data: { status: 'WITHDRAWN', withdrawnBy: BOSS, withdrawnAt: new Date(), withdrawReason: 'Salah' } });
+    const { client, calls } = fakeGoogle();
+    expect(await syncPosts(app, client, opts)).toMatchObject({ cancelled: 1, posted: 0 });
+    expect(calls.n).toBe(0);
+    expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'CANCELLED', errorCode: 'CLAIM_CHANGED' });
+  });
+
+  it('leaves a publication of an inactive location alone', async () => {
+    const { pubs } = await approvedItem(1);
+    await app.gbpLocation.update({ where: { id: pubs[0]!.locationId }, data: { active: false } });
+    const { client, calls } = fakeGoogle();
+    await syncPosts(app, client, opts);
+    expect(calls.n).toBe(0);
+    expect((await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).status).toBe('QUEUED');
+  });
+});
