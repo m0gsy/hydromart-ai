@@ -14,6 +14,9 @@ const expireQuotes = vi.fn(async () => 0);
 const purgeQuotes = vi.fn(async () => 0);
 vi.mock('@/lib/docs/public', () => ({ expireQuotes, purgeQuotes }));
 
+const purgeReminders = vi.fn(async () => 0);
+vi.mock('@/lib/docs/reminders', () => ({ purgeReminders }));
+
 const { sweeper } = await import('./sweeps');
 
 const db = {} as PrismaClient;
@@ -73,6 +76,18 @@ describe('sweeper', () => {
     expect((sendAlarm.mock.calls[0] as unknown as [string])[0]).toContain('quote expiry sweep failed');
     expect(purgeQuotes).toHaveBeenCalledTimes(1);
     expect(purgeExpired).toHaveBeenCalledTimes(1);
+  });
+
+  it('purges the billing reminders only once INVOICES_ENABLED is set, and alarms when that fails without skipping the other purge', async () => {
+    await sweeper(db, n8n)();
+    expect(purgeReminders).not.toHaveBeenCalled();
+    vi.stubEnv('INVOICES_ENABLED', 'true');
+    purgeReminders.mockRejectedValueOnce(Object.assign(new Error('boom'), { name: 'PrismaClientKnownRequestError' }));
+    await sweeper(db, n8n)();
+    vi.unstubAllEnvs();
+    expect(purgeReminders).toHaveBeenCalledTimes(1);
+    expect((sendAlarm.mock.calls[0] as unknown as [string])[0]).toContain('billing reminder retention purge failed');
+    expect(purgeExpired).toHaveBeenCalledTimes(2);
   });
 
   it('does nothing for quotes while both switches are blank', async () => {
