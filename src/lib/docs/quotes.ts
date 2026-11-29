@@ -78,6 +78,11 @@ export async function createQuoteDraft(ctx: Ctx, input: DraftInput, upsell = fal
     const p = await lockProspect(tx, input.prospectId);
     if (!p) return fail('NO_PROSPECT');
     if (upsell && (await whyNotEligible(tx, p.id, at))) return fail('NOT_ELIGIBLE');
+    // One open draft per partner: a second press (or a send that failed) reuses it. The prospect lock above makes two clicks end with one row.
+    if (upsell) {
+      const open = await tx.quote.findFirst({ where: { prospectId: p.id, kind: 'UPSELL', status: 'DRAFT' }, select: { id: true } });
+      if (open) return { ok: true, done: 'DRAFTED', id: open.id };
+    }
     const template = await tx.quoteTemplate.findFirst({ where: { kind, status: 'APPROVED' } });
     if (!template) return fail('NO_TEMPLATE');
     const sim = input.simulationId ? input.simulationId : null;

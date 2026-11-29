@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { eligiblePartners, exclusion, LATE_BILL_DAYS, whyNotEligible, type PartnerFacts } from './eligible';
+import { eligiblePartners, exclusion, LATE_BILL_DAYS, LIMIT, whyNotEligible, type PartnerFacts } from './eligible';
 
 const NOW = new Date('2026-12-02T03:00:00Z');
 const daysAgo = (n: number) => new Date(NOW.getTime() - n * 86_400_000);
@@ -63,8 +63,14 @@ const ENTITY = '3f1e2d4c-8b7a-4f60-9e21-5c4b3a291807';
 describe('the query', () => {
   it('lists only the eligible ones, from ONE query', async () => {
     const { db, tx } = dbWith([row(ok), row({ ...ok, id: 'b', hold: true }), row({ ...ok, id: 'c', marketing: null })]);
-    expect((await eligiblePartners(db, [ENTITY], NOW)).map((p) => p.id)).toEqual([ok.id]);
+    const r = await eligiblePartners(db, [ENTITY], NOW);
+    expect(r.partners.map((p) => p.id)).toEqual([ok.id]);
+    expect(r.capped).toBe(false);
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+  });
+  it('says so when the query hit its limit', async () => {
+    const rows = Array.from({ length: LIMIT }, (_, i) => row({ ...ok, id: `p${i}`, hold: true }));
+    expect((await eligiblePartners(dbWith(rows).db, [ENTITY], NOW)).capped).toBe(true);
   });
   it('asks about one prospect, and a prospect it does not return is not eligible', async () => {
     const one = dbWith([row({ ...ok, overdueInvoice: true })]);

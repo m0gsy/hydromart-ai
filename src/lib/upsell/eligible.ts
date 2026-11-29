@@ -13,7 +13,7 @@ export const OFFER_GAP_DAYS = 90;
 export const QUIET_DAYS = 180;
 /** A LATE partner-bill reminder counts as "still behind" for this long (HD gives no "paid" signal back, a paid bill stops being reminded). */
 export const LATE_BILL_DAYS = 45;
-const LIMIT = 500;
+export const LIMIT = 500;
 
 export type PartnerFacts = {
   id: string;
@@ -86,9 +86,9 @@ async function facts(tx: Prisma.TransactionClient, now: Date, only?: string, exc
 }
 
 /** Everyone who may be offered something now (the list of /calon-mitra/mitra-aktif). */
-export async function eligiblePartners(db: PrismaClient, entityIds: readonly string[], now: Date = new Date()): Promise<PartnerFacts[]> {
+export async function eligiblePartners(db: PrismaClient, entityIds: readonly string[], now: Date = new Date()): Promise<{ partners: PartnerFacts[]; /** The query hit LIMIT: more candidates exist than were read. */ capped: boolean }> {
   const all = await withLegalEntities(db, entityIds, (tx) => facts(tx, now));
-  return all.filter((f) => exclusion(f, now) === null);
+  return { partners: all.filter((f) => exclusion(f, now) === null), capped: all.length >= LIMIT };
 }
 
 /**

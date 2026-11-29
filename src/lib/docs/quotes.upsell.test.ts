@@ -4,7 +4,7 @@ const P = '6b6b6b6b-6b6b-4b6b-8b6b-6b6b6b6b6b6b';
 const Q = '7c7c7c7c-7c7c-4c7c-8c7c-7c7c7c7c7c7c';
 const ENTITY = '3f1e2d4c-8b7a-4f60-9e21-5c4b3a291807';
 const tx = vi.hoisted(() => ({
-  quote: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
+  quote: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn(), findFirst: vi.fn() },
   quoteTemplate: { findFirst: vi.fn() },
   $queryRaw: vi.fn(),
 }));
@@ -52,6 +52,13 @@ describe('UPSELL drafts (AI-28)', () => {
     tx.quoteTemplate.findFirst.mockResolvedValue(null);
     expect(await createQuoteDraft(ctx, { prospectId: P, kind: 'UPSELL' }, true)).toEqual({ ok: false, error: 'NO_TEMPLATE' });
     expect(tx.quoteTemplate.findFirst).toHaveBeenCalledWith({ where: { kind: 'UPSELL', status: 'APPROVED' } });
+  });
+  it('reuses the open UPSELL draft of the partner instead of making another (the prospect lock serialises two clicks)', async () => {
+    tx.quote.findFirst.mockResolvedValue({ id: Q });
+    expect(await createQuoteDraft(ctx, { prospectId: P, kind: 'UPSELL' }, true)).toEqual({ ok: true, done: 'DRAFTED', id: Q });
+    expect(tx.quote.findFirst).toHaveBeenCalledWith({ where: { prospectId: P, kind: 'UPSELL', status: 'DRAFT' }, select: { id: true } });
+    expect(tx.quote.create).not.toHaveBeenCalled();
+    expect(tx.quoteTemplate.findFirst).not.toHaveBeenCalled();
   });
   it('asks the eligibility again at send, and refuses when a hold or a late bill came since the draft', async () => {
     tx.quote.findUnique.mockImplementation(async (a: { select?: object }) => (a.select ? { prospectId: P } : { id: Q, kind: 'UPSELL', status: 'DRAFT', note: null, template: { status: 'APPROVED', blocks: [] } }));

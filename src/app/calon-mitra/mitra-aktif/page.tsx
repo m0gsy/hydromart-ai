@@ -31,7 +31,7 @@ export default async function MitraAktifPage({ searchParams }: { searchParams?: 
       </CrmFrame>
     );
   }
-  const partners = await eligiblePartners(prisma, access.legalEntities.map((e) => e.id));
+  const { partners, capped } = await eligiblePartners(prisma, access.legalEntities.map((e) => e.id));
   const template = await prisma.quoteTemplate.findFirst({ where: { kind: 'UPSELL', status: 'APPROVED' }, select: { title: true } });
   return (
     <CrmFrame access={access}>
@@ -42,6 +42,7 @@ export default async function MitraAktifPage({ searchParams }: { searchParams?: 
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={DOC_ERROR} done={DOC_DONE} />
       <p className="mt-3">{template ? `Tawaran yang disetujui: ${template.title}.` : 'Belum ada templat tawaran yang disetujui, jadi belum ada yang bisa dikirim. Tulis dan setujui di Templat dokumen.'}</p>
+      {capped ? <p className="mt-3">Daftar dibatasi 500 mitra; persempit dengan filter.</p> : null}
       {access.kind === 'aggregate' ? <p className="mt-3">{`${partners.length} mitra aktif bisa ditawari. Nama hanya untuk akses penuh.`}</p> : null}
       {partners.length === 0 ? (
         <div className="mt-4">

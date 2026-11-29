@@ -43,7 +43,7 @@ describeDb('AI-28: eligible active partners on real Postgres', () => {
     if (over.marketing !== null) await db.superuser.waOptout.create({ data: { legalEntityId: entity, phone, purpose: 'MARKETING', granted: over.marketing ?? true, source: 'BUTTON', recordedAt: daysAgo(95) } });
     return { id: r.prospectId, depotId, phone };
   }
-  const ids = async (entity = A) => (await eligiblePartners(app, [entity], NOW)).map((p) => p.id);
+  const ids = async (entity = A) => (await eligiblePartners(app, [entity], NOW)).partners.map((p) => p.id);
 
   it('lists a partner who ticks every box, and only inside the caller entity', async () => {
     const p = await partner();
@@ -70,6 +70,46 @@ describeDb('AI-28: eligible active partners on real Postgres', () => {
     await db.superuser.financeFlag.create({ data: { depotId: flag.depotId, rule: 'LARGE_SHORTFALL', period: '2026-11', severity: 'HIGH', detail: {} } });
     await db.superuser.docReminder.create({ data: { legalEntityId: A, source: 'PARTNER_BILL', refId: randomUUID(), kind: 'LATE7', dueDay: '2026-11-20', prospectId: late.id, status: 'SENT' } });
     expect(await ids()).toEqual([]);
+  });
+  /** A SENT quote with every clock pinned (rows would take the DB clock). Triggers are off for the insert only. */
+  async function offer(prospectId: string, sentDaysAgo: number, opens: number) {
+    const tpl = await db.superuser.quoteTemplate.create({ data: { kind: 'UPSELL', number: ++n + 1000, title: 'Tambah depot', blocks: [], createdBy: ANNA, lastEditedBy: ANNA } });
+    const at = daysAgo(sentDaysAgo);
+    return db.superuser.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      return tx.quote.create({ data: { prospectId, legalEntityId: A, kind: 'UPSELL', status: 'SENT', templateId: tpl.id, templateNumber: tpl.number, prospectusVersionLabel: 'v1', handoverId: randomUUID(), snapshot: [], claimIds: [], snapshotSha256: 'a'.repeat(64), earliestSignOn: '2026-01-01', validUntil: '2099-01-01', sentAt: at, createdAt: at, createdBy: ANNA, openCount: opens, firstOpenedAt: opens ? at : null, lastOpenedAt: opens ? at : null } });
+    });
+  }
+  it('allows one offer per 90 days (lastOfferAt), counting from the day it was sent', async () => {
+    const recent = await partner();
+    const old = await partner();
+    await offer(recent.id, 89, 1);
+    await offer(old.id, 91, 1);
+    expect(await ids()).toEqual([old.id]);
+  });
+  it('keeps quiet for 180 days after two offers that were never opened, not after one', async () => {
+    const two = await partner();
+    const one = await partner();
+    await offer(two.id, 200, 0);
+    await offer(two.id, 120, 0);
+    await offer(one.id, 120, 0);
+    expect(await ids()).toEqual([one.id]);
+  });
+  it('drops a partner with an ISSUED invoice past its due day', async () => {
+    const late = await partner();
+    const fine = await partner();
+    await db.superuser.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      await tx.invoice.create({ data: { legalEntityId: A, prospectId: late.id, kind: 'BOOKING_FEE', status: 'ISSUED', billToName: 'Mitra', billToCity: 'Bogor', prospectusVersionLabel: 'v1', handoverId: randomUUID(), dueOn: '2026-01-01', issueDate: '2025-12-20', createdBy: ANNA, createdAt: daysAgo(300) } });
+    });
+    expect(await ids()).toEqual([fine.id]);
+  });
+  it('does not count the sent quote against itself in the send-time re-check', async () => {
+    const p = await partner();
+    const q = await offer(p.id, 1, 0);
+    const why = (except?: string) => withLegalEntities(app, [A], (tx) => whyNotEligible(tx, p.id, NOW, except));
+    expect(await why()).toBe('RECENT_OFFER');
+    expect(await why(q.id)).toBeNull();
   });
   it('whyNotEligible answers for one prospect inside a transaction', async () => {
     const p = await partner();
