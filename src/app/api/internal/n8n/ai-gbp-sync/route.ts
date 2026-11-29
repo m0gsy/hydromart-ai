@@ -19,14 +19,15 @@ const slot = (at: number): string => {
 
 /**
  * AI-20: n8n's half-hourly job for Google Business. Body `{eventId: "ai-gbp-sync:<WIB date>T<HH>:<00|30>"}` (this
- * half hour or the one before). Blank GBP_ENABLED is 404; missing keys 503 with the key NAMES; paused
+ * half hour or the one before). Blank GBP_ENABLED answers 200 `{off: true}` (the workflow runs
+ * every 30 min from the first deploy: a 404 would ring the failure alarm until Google is set up); missing keys 503 with the key NAMES; paused
  * (gbp_state, starts true) or the Reputasi kill switch answers `skipped`. Today: posts. Answers counts only.
  */
 export async function POST(request: Request) {
   const cfg = gbpConfig();
-  if (!cfg.enabled) return json(404);
   const call = await readN8nCall(request);
   if (call instanceof Response) return call;
+  if (!cfg.enabled) return json(200, { off: true });
   if (!cfg.ready) return json(503, { missing: cfg.missing });
   const now = new Date();
   if (call.body.eventId !== slot(now.getTime()) && call.body.eventId !== slot(now.getTime() - HALF_HOUR)) return json(400);

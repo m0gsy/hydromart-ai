@@ -26,7 +26,7 @@ tetap ke halaman formulir. Web AI menjawab n8n dengan hitungan saja (terkirim, g
 
 ## Jadwal
 
-Setiap 30 menit. Web AI menjawab 404 selama GBP_ENABLED kosong dan 503 (dengan NAMA kunci yang
+Setiap 30 menit. Web AI menjawab 200 `{off: true}` selama GBP_ENABLED kosong dan 503 (dengan NAMA kunci yang
 belum diisi) bila kunci belum lengkap; workflow ini sebaiknya baru dipakai setelah pemilik mengisi
 kunci, karena sebelum itu setiap putaran gagal dan membunyikan alarm. Selama jeda (gbp_state, awalnya
 aktif) atau agen Reputasi dihentikan, putaran dilewati. Kalau gagal, n8n mencoba lagi dua kali

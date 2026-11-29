@@ -35,10 +35,12 @@ beforeEach(() => {
 });
 
 describe('the n8n route for Google Business posting', () => {
-  it('is 404 while GBP_ENABLED is blank, before anything else', async () => {
+  it('answers off to n8n while GBP_ENABLED is blank, and 401 without the token', async () => {
     setEnv({});
-    expect((await post(GOOD())).status).toBe(404);
-    expect((await post(GOOD(), null)).status).toBe(404);
+    const r = await post(GOOD());
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ off: true });
+    expect((await post(GOOD(), null)).status).toBe(401);
     expect(syncPosts).not.toHaveBeenCalled();
   });
 
