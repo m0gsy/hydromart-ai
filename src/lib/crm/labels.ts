@@ -114,6 +114,7 @@ export const REFUSAL: Record<string, string> = {
   ENTITY_NOT_ALLOWED: 'Badan hukum itu tidak termasuk izin Anda.',
   PROSPECT_CLOSED: 'Calon mitra ini sudah Menang, Kalah, atau Onboarding, jadi prospektusnya tidak diubah lagi.',
   PROSPECT_SIGNED: 'Calon mitra yang sudah menandatangani perjanjian tidak bisa dihapus.',
+  HAS_INVOICE: 'Calon mitra yang sudah punya invoice tidak bisa dihapus: catatan keuangan disimpan 10 tahun. Cabut persetujuan nomor WhatsApp-nya bila perlu.',
   PROSPECTUS_EXISTS: 'Prospektus sudah dicatat. Untuk mengubahnya, ajukan koreksi.',
   CORRECTION_PENDING: 'Sudah ada koreksi yang menunggu persetujuan orang lain.',
   NO_ACTIVE_PROSPECTUS: 'Belum ada prospektus yang dicatat.',

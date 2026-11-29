@@ -11,7 +11,7 @@ import { historyValue } from '@/lib/crm/history';
 import { picCandidates, picName } from '@/lib/crm/pics';
 import { getProspect } from '@/lib/crm/queries';
 import { lastRuns } from '@/lib/crm/simulation';
-import { quotesEnabled } from '@/lib/docs/config';
+import { invoicesEnabled, quotesEnabled } from '@/lib/docs/config';
 import { dayLabel, longDate, wibClock, wibDate } from '@/lib/read/format';
 
 import {
@@ -308,6 +308,17 @@ export default async function DetailPage({
           <p className="mt-2">
             <Link variant="action" arrow href={`/calon-mitra/${p.id}/penawaran`}>
               Buka penawaran dan proposal
+            </Link>
+          </p>
+        </>
+      ) : null}
+
+      {invoicesEnabled() ? (
+        <>
+          <h2 className={H2}>Invoice</h2>
+          <p className="mt-2">
+            <Link variant="action" arrow href={`/calon-mitra/${p.id}/invoice`}>
+              Buka invoice
             </Link>
           </p>
         </>

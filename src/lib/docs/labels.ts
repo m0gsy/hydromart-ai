@@ -37,8 +37,20 @@ export type DocError =
   | 'NO_ACCOUNT'
   | 'BAD_ACCOUNT'
   | 'HOLDER_MISMATCH'
-  | 'OPEN_ACCOUNT';
-export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS' | 'WA_SENT' | 'ACCOUNT_SAVED' | 'ACCOUNT_SUBMITTED' | 'ACCOUNT_APPROVED' | 'ACCOUNT_REJECTED' | 'ACCOUNT_RETIRED';
+  | 'OPEN_ACCOUNT'
+  | 'NO_INVOICE'
+  | 'BAD_INVOICE_KIND'
+  | 'INVOICE_STAGE'
+  | 'NO_BOOKING_CLAIM'
+  | 'NO_FEE_CLAIM'
+  | 'BAD_AMOUNT'
+  | 'TOO_EARLY'
+  | 'NO_OFFICIAL_ACCOUNT'
+  | 'NO_PREFIX'
+  | 'TAX_REF_REQUIRED'
+  | 'BAD_PAYMENT'
+  | 'BAD_TOTALS';
+export type DocDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'RETIRED' | 'DRAFTED' | 'SENT' | 'WITHDRAWN' | 'SETTINGS' | 'WA_SENT' | 'ACCOUNT_SAVED' | 'ACCOUNT_SUBMITTED' | 'ACCOUNT_APPROVED' | 'ACCOUNT_REJECTED' | 'ACCOUNT_RETIRED' | 'INVOICE_DRAFTED' | 'INVOICE_ISSUED' | 'INVOICE_PAID' | 'INVOICE_VOID' | 'INVOICE_DISCARDED';
 
 export const DOC_ERROR: Record<DocError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -67,7 +79,7 @@ export const DOC_ERROR: Record<DocError, string> = {
   LABEL_MISMATCH: 'Angka dalam templat mengikuti prospektus yang berbeda dari yang diserahkan ke calon mitra ini.',
   CLAIM_ENDS_SOON: 'Ada angka yang berakhir terlalu dekat dengan masa berlaku. Pilih masa berlaku yang lebih pendek.',
   NO_SIMULATION: 'Simulasi yang dipilih tidak ditemukan untuk calon mitra ini.',
-  BAD_SETTINGS: 'Masa berlaku penawaran 7 sampai 30 hari, jatuh tempo invoice 3 sampai 30 hari, PPN 0 sampai 20 persen.',
+  BAD_SETTINGS: 'Masa berlaku penawaran 7 sampai 30 hari, jatuh tempo invoice 3 sampai 30 hari, PPN 0 sampai 20 persen, awalan nomor invoice 3 sampai 5 huruf kapital.',
   WA_OFF: 'Pengiriman lewat WhatsApp belum dibuka, atau tautan publik belum siap.',
   WA_NO_CHAT: 'Calon mitra belum pernah menulis ke nomor 3 atau nomornya belum diizinkan, jadi belum ada percakapan untuk dikirimi.',
   WA_NO_OPTIN: 'Calon mitra belum menekan "Boleh" untuk pesan pemasaran, atau persetujuan data belum ada. Salin tautannya dan kirim sendiri.',
@@ -79,6 +91,18 @@ export const DOC_ERROR: Record<DocError, string> = {
   BAD_ACCOUNT: 'Isi tidak valid: nama bank 2 sampai 60 karakter, nomor rekening 5 sampai 30 angka, bukti 3 sampai 200 karakter, tanggal berlaku YYYY-MM-DD, sidik jari bukti (bila diisi) 64 karakter heksadesimal.',
   HOLDER_MISMATCH: 'Nama pemilik rekening harus sama dengan nama badan hukum (PT). Rekening pribadi tidak boleh didaftarkan.',
   OPEN_ACCOUNT: 'Badan hukum ini masih punya versi rekening yang belum selesai. Selesaikan atau buang dulu.',
+  NO_INVOICE: 'Invoice tidak ditemukan.',
+  BAD_INVOICE_KIND: 'Jenis invoice tidak dikenal.',
+  INVOICE_STAGE: 'Invoice hanya untuk calon mitra yang sudah Negosiasi atau lebih jauh, dan belum Batal.',
+  NO_BOOKING_CLAIM: 'Biaya pendaftaran belum bisa ditagih: perlu klaim resmi biaya.booking dan biaya.booking.pengembalian yang disetujui, lolos tinjauan hukum, dan berlaku hari ini.',
+  NO_FEE_CLAIM: 'Pilih satu klaim biaya atau lebih. Hanya klaim Keuangan dari prospektus yang boleh jadi baris invoice, dan bukan klaim biaya pendaftaran.',
+  BAD_AMOUNT: 'Klaim biaya itu tidak memuat tepat satu angka rupiah, jadi tidak bisa jadi baris invoice.',
+  TOO_EARLY: 'Invoice biasa baru boleh diterbitkan 14 hari setelah prospektus diserahkan. Biaya pendaftaran boleh lebih awal.',
+  NO_OFFICIAL_ACCOUNT: 'Belum ada rekening resmi yang disetujui untuk badan hukum ini. Invoice tidak bisa diterbitkan.',
+  NO_PREFIX: 'Awalan nomor invoice (3 sampai 5 huruf kapital) belum diisi di Setelan dokumen.',
+  TAX_REF_REQUIRED: 'PT PKP dengan PPN wajib mengisi nomor seri faktur pajak dari akuntan.',
+  BAD_PAYMENT: 'Isi tanggal bayar (tidak lewat hari ini), jumlah (harus sama dengan total), dan referensi mutasi bank (3 sampai 200 karakter).',
+  BAD_TOTALS: 'Total invoice tidak cocok dengan barisnya atau setelan PPN berubah. Buang draf ini dan buat lagi.',
 };
 
 export const DOC_DONE: Record<DocDone, string> = {
@@ -98,6 +122,11 @@ export const DOC_DONE: Record<DocDone, string> = {
   ACCOUNT_APPROVED: 'Rekening disetujui dan jadi rekening resmi. Versi sebelumnya dipensiunkan. Bandingkan dengan surat bank.',
   ACCOUNT_REJECTED: 'Rekening dikembalikan ke draf.',
   ACCOUNT_RETIRED: 'Rekening dipensiunkan.',
+  INVOICE_DRAFTED: 'Draf invoice dibuat dari klaim hari ini. Keuangan yang menerbitkannya.',
+  INVOICE_ISSUED: 'Invoice diterbitkan dan bernomor. Isinya dibekukan.',
+  INVOICE_PAID: 'Invoice ditandai lunas.',
+  INVOICE_VOID: 'Invoice dibatalkan. Nomornya tetap tercatat.',
+  INVOICE_DISCARDED: 'Draf invoice dibuang.',
 };
 
 export const KIND_TEXT: Record<string, string> = { QUOTE: 'Penawaran', PROPOSAL: 'Proposal kemitraan', UPSELL: 'Tawaran tambahan' };
@@ -105,3 +134,6 @@ export const TEMPLATE_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING:
 export const QUOTE_STATUS: Record<string, string> = { DRAFT: 'Draf', SENT: 'Terkirim', ACCEPTED: 'Diterima', EXPIRED: 'Kedaluwarsa', WITHDRAWN: 'Ditarik' };
 
 export const ACCOUNT_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Resmi', RETIRED: 'Dipensiunkan' };
+
+export const INVOICE_STATUS: Record<string, string> = { DRAFT: 'Draf', ISSUED: 'Diterbitkan', PAID: 'Lunas', VOID: 'Dibatalkan' };
+export const INVOICE_KIND_TEXT: Record<string, string> = { BOOKING_FEE: 'Biaya pendaftaran', REGULAR: 'Invoice biasa' };

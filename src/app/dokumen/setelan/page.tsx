@@ -32,7 +32,7 @@ export default async function SetelanDokumenPage({ searchParams }: { searchParam
   return (
     <CrmFrame access={access}>
       <h1 className="type-display mt-4">Setelan dokumen</h1>
-      <p className="mt-2 max-w-3xl text-text-2">Masa berlaku penawaran dipakai sekarang. Jatuh tempo invoice, PPN, dan identitas pajak dibaca oleh invoice di tahap berikutnya. PPN dalam basis poin (1100 = 11 persen). Hanya SUPER_ADMIN dan Keuangan yang mengubah.</p>
+      <p className="mt-2 max-w-3xl text-text-2">Masa berlaku penawaran dipakai sekarang. Jatuh tempo invoice, PPN, awalan nomor invoice, dan identitas pajak dibaca oleh invoice. PPN dalam basis poin (1100 = 11 persen). Hanya SUPER_ADMIN dan Keuangan yang mengubah.</p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={DOC_ERROR} done={DOC_DONE} />
       {rows.map(({ e, s }) => (
         <section key={e.id} className="mt-6 border-t border-ink pt-4">
@@ -47,6 +47,7 @@ export default async function SetelanDokumenPage({ searchParams }: { searchParam
                 <span>PT ini Pengusaha Kena Pajak (PKP)</span>
               </label>
               <Field label="NPWP" name="npwp" maxLength={40} defaultValue={s.npwp} />
+              <Field label="Awalan nomor invoice (3 sampai 5 huruf kapital, mis. HKP)" name="awalan" maxLength={5} defaultValue={s.invoicePrefix} />
               <Area label="Alamat badan hukum" name="alamat" maxLength={300} defaultValue={s.legalAddress} />
               <div>
                 <Submit>Simpan</Submit>

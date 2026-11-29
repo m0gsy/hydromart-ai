@@ -36,4 +36,15 @@ describe('document links', () => {
     expect(linkUrl(ID, 1, { DOC_LINK_SECRET: A, AI_WEB_URL: 'https://ai.example.test/x' })).toMatch(/^https:\/\/ai\.example\.test\/dok\/p\/[0-9a-f-]{36}\.[A-Za-z0-9_-]{32}$/);
     expect(linkUrl(ID, 1, { DOC_LINK_SECRET: A })).toBeNull();
   });
+  it('keeps a quote token and an invoice token apart (AI-25b)', () => {
+    const env = { DOC_LINK_SECRET: A };
+    const q = parseToken(signToken(ID, 1, env))!;
+    const inv = parseToken(signToken(ID, 1, env, 'i'))!;
+    expect(inv.sig).not.toBe(q.sig);
+    expect(sigMatches(ID, 1, inv.sig, env, 'i')).toBe(true);
+    expect(sigMatches(ID, 1, inv.sig, env)).toBe(false);
+    expect(sigMatches(ID, 1, q.sig, env, 'i')).toBe(false);
+    expect(sigMatches(ID, 2, inv.sig, env, 'i')).toBe(false);
+    expect(linkUrl(ID, 1, { ...env, AI_WEB_URL: 'https://ai.example.test' }, 'i')).toMatch(/^https:\/\/ai\.example\.test\/dok\/i\/[0-9a-f-]{36}\.[A-Za-z0-9_-]{32}$/);
+  });
 });

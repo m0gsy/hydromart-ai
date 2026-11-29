@@ -27,6 +27,7 @@ export async function saveDocSettingsAction(form: FormData): Promise<void> {
     isPkp: form.get('pkp') === 'on',
     npwp: text(form, 'npwp'),
     legalAddress: text(form, 'alamat'),
+    invoicePrefix: text(form, 'awalan'),
   });
   redirect(r.ok ? `${path}?ok=SETTINGS` : `${path}?e=${r.error}`);
 }

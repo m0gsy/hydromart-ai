@@ -349,6 +349,7 @@ model Prospect {
   simulations ProspectSimulation[]
   quotes    Quote[]
   bookings  SalesBooking[]
+  invoices  Invoice[]
   slaMarks  LeadSlaMark[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
@@ -1016,6 +1017,7 @@ model Claim {
   legalItems        LegalReviewItem[]
   siteVersions      SiteVersionClaim[]
   quoteTemplates    QuoteTemplateClaim[]
+  invoiceLines      InvoiceLine[]
 
   @@index([status, category])
   @@map("claims")
@@ -1722,6 +1724,8 @@ model DocSettings {
   isPkp          Boolean  @default(false) @map("is_pkp")
   npwp           String?
   legalAddress   String?  @map("legal_address")
+  /// AI-25b: 3 to 5 capitals, the first part of an invoice number (HKP/INV/2026/00001).
+  invoicePrefix  String?  @map("invoice_prefix")
   updatedBy      String   @map("updated_by") @db.Uuid
   updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
 
@@ -1952,4 +1956,112 @@ model OfficialAccount {
   createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("official_accounts")
+}
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  VOID
+}
+
+enum InvoiceKind {
+  BOOKING_FEE
+  REGULAR
+}
+
+enum InvoiceLineRole {
+  AMOUNT
+  TERMS
+}
+
+/// AI-25b: the last invoice number of a legal entity in a WIB year. Written only by invoice_take_number() (the app role has no write grant).
+model InvoiceCounter {
+  legalEntityId String @map("legal_entity_id") @db.Uuid
+  year          Int
+  lastSeq       Int    @map("last_seq")
+
+  @@id([legalEntityId, year])
+  @@map("invoice_counters")
+}
+
+/// AI-25b: an invoice for a calon mitra (row level security, kept 10 years, never purged). A DRAFT has no number; a trigger
+/// takes it when the row becomes ISSUED. BOOKING_FEE (only the booking-fee claims, allowed before the 14 days) or REGULAR
+/// (only 14 days after the prospectus handover): the database checks both. Not a faktur pajak.
+model Invoice {
+  id                     String        @id @default(uuid()) @db.Uuid
+  legalEntityId          String        @map("legal_entity_id") @db.Uuid
+  prospectId             String        @map("prospect_id") @db.Uuid
+  kind                   InvoiceKind
+  status                 InvoiceStatus @default(DRAFT)
+  number                 String?
+  billToName             String        @map("bill_to_name")
+  billToCity             String        @map("bill_to_city")
+  subtotalIdr            BigInt        @default(0) @map("subtotal_idr")
+  ppnBp                  Int           @default(0) @map("ppn_bp")
+  ppnIdr                 BigInt        @default(0) @map("ppn_idr")
+  totalIdr               BigInt        @default(0) @map("total_idr")
+  taxInvoiceRef          String?       @map("tax_invoice_ref")
+  prospectusVersionLabel String        @map("prospectus_version_label")
+  /// No foreign key: the issue trigger reads the handover, and a record of what was shown must not block anything.
+  handoverId             String        @map("handover_id") @db.Uuid
+  /// WIB days, YYYY-MM-DD.
+  issueDate              String?       @map("issue_date") @db.Char(10)
+  dueOn                  String?       @map("due_on") @db.Char(10)
+  /// The account printed on the invoice: a snapshot the trigger checks against the APPROVED account of the entity.
+  accountId              String?       @map("account_id") @db.Uuid
+  bankName               String?       @map("bank_name")
+  accountNumber          String?       @map("account_number")
+  accountHolder          String?       @map("account_holder")
+  sellerName             String?       @map("seller_name")
+  sellerNpwp             String?       @map("seller_npwp")
+  sellerAddress          String?       @map("seller_address")
+  snapshotSha256         String?       @map("snapshot_sha256") @db.Char(64)
+  linkVersion            Int           @default(1) @map("link_version")
+  memo                   String?
+  createdBy              String        @map("created_by") @db.Uuid
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  issuedBy               String?       @map("issued_by") @db.Uuid
+  issuedAt               DateTime?     @map("issued_at") @db.Timestamptz(3)
+  /// SUPER_ADMIN may issue what they drafted; the flag says so on the row.
+  issuedAsAdmin          Boolean       @default(false) @map("issued_as_admin")
+  paidOn                 String?       @map("paid_on") @db.Char(10)
+  paidAmountIdr          BigInt?       @map("paid_amount_idr")
+  paidRef                String?       @map("paid_ref")
+  paidMarkedBy           String?       @map("paid_marked_by") @db.Uuid
+  paidMarkedAt           DateTime?     @map("paid_marked_at") @db.Timestamptz(3)
+  voidReason             String?       @map("void_reason")
+  voidedBy               String?       @map("voided_by") @db.Uuid
+  voidedAt               DateTime?     @map("voided_at") @db.Timestamptz(3)
+
+  prospect Prospect      @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Restrict)
+  lines    InvoiceLine[]
+
+  @@unique([id, legalEntityId])
+  @@unique([legalEntityId, number])
+  @@index([prospectId, createdAt])
+  @@map("invoices")
+}
+
+/// AMOUNT lines carry a number that stands in a cleared claim; TERMS lines carry only a claim's sentence (the refund wording of a booking fee).
+model InvoiceLine {
+  id            String          @id @default(uuid()) @db.Uuid
+  invoiceId     String          @map("invoice_id") @db.Uuid
+  legalEntityId String          @map("legal_entity_id") @db.Uuid
+  position      Int
+  role          InvoiceLineRole
+  claimId       String          @map("claim_id") @db.Uuid
+  figureKey     String?         @map("figure_key")
+  label         String
+  claimText     String          @map("claim_text")
+  sourceLabel   String          @map("source_label")
+  qty           Int
+  unitIdr       BigInt          @map("unit_idr")
+  amountIdr     BigInt          @map("amount_idr")
+
+  invoice Invoice @relation(fields: [invoiceId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  claim   Claim   @relation(fields: [claimId], references: [id], onDelete: Restrict)
+
+  @@unique([invoiceId, position])
+  @@map("invoice_lines")
 }
