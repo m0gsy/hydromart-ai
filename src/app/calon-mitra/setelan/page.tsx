@@ -1,8 +1,9 @@
 import type { Metadata } from 'next';
 
+import { BAND } from '@/lib/attribution/labels';
 import { prisma } from '@/lib/db';
 import { CAPITAL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, START_PLAN } from '@/lib/crm/labels';
-import { FACTOR_KEYS, FACTOR_NAME, MAX_POINTS, type FactorKey } from '@/lib/crm/score';
+import { FACTOR_KEYS, FACTOR_NAME, maxPoints, MAX_POINTS, MAX_SOURCE_POINTS, type FactorKey } from '@/lib/crm/score';
 import { fetchLegacy, IMPORT_CAP, previewLegacy } from '@/lib/crm/legacy';
 import { getScoreSettings } from '@/lib/crm/settings';
 
@@ -19,6 +20,7 @@ const OPTION_LABELS: Record<FactorKey, Record<string, string>> = {
   keseriusan: SERIOUSNESS,
   waktu: START_PLAN,
   respons: RESPONSIVENESS,
+  sumber: BAND, // the band names of the attribution screens
 };
 
 /** AI-13b/c: the Hot/Warm thresholds and the points of every factor option (settings access only), and the weekly lead-source costs. */
@@ -73,7 +75,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
 
       <h2 className="type-h2 mt-8 border-t border-ink pt-4">Poin skor</h2>
       <p className="mt-1 text-text-2">
-        Skor adalah jumlah poin dari lima faktor, paling tinggi {MAX_POINTS} poin tiap faktor. Setiap pilihan bernilai bilangan bulat 0 sampai {MAX_POINTS}. Menyimpan
+        Skor adalah jumlah poin dari lima faktor, paling tinggi {MAX_POINTS} poin tiap faktor, ditambah poin Sumber prospek (paling tinggi {MAX_SOURCE_POINTS}, bawaannya 0). Skor paling tinggi 100. Setiap pilihan bernilai bilangan bulat 0 sampai batas faktornya. Menyimpan
         menghitung ulang skor semua calon mitra di badan hukum itu.
       </p>
       {settings.map(([e, s]) => (
@@ -86,7 +88,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
                   <fieldset key={key} className="grid grid-cols-1 gap-3 @min-[40rem]:grid-cols-3">
                     <legend className="type-label mb-1 text-ink">{FACTOR_NAME[key]}</legend>
                     {Object.entries(OPTION_LABELS[key]).map(([option, label]) => (
-                      <Field key={option} label={label} name={`p_${key}_${option}`} type="number" required min={0} max={MAX_POINTS} defaultValue={(s.points[key] as Record<string, number>)[option]} />
+                      <Field key={option} label={label} name={`p_${key}_${option}`} type="number" required min={0} max={maxPoints(key)} defaultValue={(s.points[key] as Record<string, number>)[option]} />
                     ))}
                   </fieldset>
                 ))}

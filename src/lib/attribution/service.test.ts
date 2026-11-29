@@ -3,12 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { createCampaign, issueCode, removeCode, saveSpend, setCodeStatus } from './service';
 
 const tx = {
-  prospect: { findUnique: vi.fn() },
+  prospect: { findUnique: vi.fn(), update: vi.fn() },
+  leadScoreSettings: { findUnique: vi.fn() },
   referralCode: { findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn() },
   adCampaign: { findUnique: vi.fn() },
   adSpend: { upsert: vi.fn() },
   adSpendEvent: { create: vi.fn() },
-  leadAttribution: { updateMany: vi.fn() },
+  leadAttribution: { updateMany: vi.fn(), findMany: vi.fn(async (): Promise<unknown[]> => []) },
 };
 const db = { adCampaign: { create: vi.fn(), updateMany: vi.fn() }, $transaction: async (work: (t: unknown) => unknown) => work({ ...tx, $executeRaw: vi.fn() }) };
 const E = '33333333-4444-4555-8666-777777777777';
@@ -29,7 +30,21 @@ describe('createCampaign', () => {
     db.adCampaign.create.mockResolvedValue({ id: K });
     expect(await createCampaign(db as never, [E], ME, { ...base, code: 'META-Nov' })).toEqual({ ok: true });
     expect(db.adCampaign.create).toHaveBeenCalledWith({ data: expect.objectContaining({ code: 'meta-nov', createdBy: ME }) });
-    expect(tx.leadAttribution.updateMany).toHaveBeenCalledWith({ where: { campaignId: null, srcCode: 'meta-nov', sourceBand: { in: ['DIRECT', 'AD'] } }, data: { campaignId: K, sourceBand: 'AD' } });
+    expect(tx.leadAttribution.updateMany).toHaveBeenCalledWith({ where: expect.objectContaining({ campaignId: null, srcCode: 'meta-nov', sourceBand: { in: ['DIRECT', 'AD'] } }), data: { campaignId: K, sourceBand: 'AD' } });
+  });
+  it('rescores the repaired leads only when AD earns points (AI-17b)', async () => {
+    const P1 = '00000000-0000-4000-8000-000000000001';
+    db.adCampaign.create.mockResolvedValue({ id: K });
+    tx.leadAttribution.findMany.mockResolvedValue([{ prospectId: P1, legalEntityId: E }]);
+    tx.prospect.findUnique.mockResolvedValue({ id: P1, legalEntityId: E, capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', seriousness: 'NOT_ASSESSED', startPlan: 'UNDECIDED', responsiveness: 'NOT_ASSESSED', attributions: [{ sourceBand: 'AD' }] });
+    tx.prospect.update.mockClear();
+    tx.leadScoreSettings.findUnique.mockResolvedValue(null);
+    await createCampaign(db as never, [E], ME, base);
+    expect(tx.prospect.update).not.toHaveBeenCalled();
+    tx.leadScoreSettings.findUnique.mockResolvedValue({ hotMin: 70, warmMin: 40, points: { sumber: { AD: 6 } } });
+    await createCampaign(db as never, [E], ME, base);
+    expect(tx.prospect.update).toHaveBeenCalledTimes(1);
+    expect(tx.prospect.update.mock.calls[0]![0]).toMatchObject({ where: { id: P1 }, data: { scoreValue: 6 } });
   });
   it('says CODE_TAKEN on a clash', async () => {
     db.adCampaign.create.mockRejectedValue({ code: 'P2002' });

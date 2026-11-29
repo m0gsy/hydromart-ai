@@ -5,16 +5,26 @@ import { recordAttribution } from './record';
 const ENTITY = '33333333-4444-4555-8666-777777777777';
 const P = '00000000-0000-4000-8000-000000000001';
 
-function world(over: { code?: { id: string } | null; campaign?: { id: string } | null } = {}) {
+function world(over: { code?: { id: string } | null; campaign?: { id: string } | null; points?: unknown } = {}) {
   const create = vi.fn();
+  const findUnique = vi.fn(async () => ({ id: P, legalEntityId: ENTITY, capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', seriousness: 'NOT_ASSESSED', startPlan: 'UNDECIDED', responsiveness: 'NOT_ASSESSED', attributions: [{ sourceBand: 'AD' }] }));
+  const update = vi.fn();
   const findCode = vi.fn(async () => over.code ?? null);
   const findCampaign = vi.fn(async () => over.campaign ?? null);
-  const tx = { referralCode: { findFirst: findCode }, adCampaign: { findUnique: findCampaign }, leadAttribution: { create } };
-  return { tx: tx as never, create, findCode, findCampaign };
+  const tx = { referralCode: { findFirst: findCode }, adCampaign: { findUnique: findCampaign }, leadAttribution: { create }, $queryRaw: async () => [], leadScoreSettings: { findUnique: async () => (over.points ? { hotMin: 70, warmMin: 40, points: over.points } : null) }, prospect: { findUnique, update } };
+  return { tx: tx as never, create, findCode, findCampaign, update };
 }
 const written = (w: ReturnType<typeof world>) => (w.create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
 
 describe('recordAttribution', () => {
+  it('rescores the prospect only when its band earns points (AI-17b)', async () => {
+    const off = world({ campaign: { id: 'k1' } });
+    await recordAttribution(off.tx, ENTITY, P, { channel: 'FORM', srcCode: 'meta-nov' });
+    expect(off.update).not.toHaveBeenCalled();
+    const on = world({ campaign: { id: 'k1' }, points: { sumber: { AD: 7 } } });
+    await recordAttribution(on.tx, ENTITY, P, { channel: 'FORM', srcCode: 'meta-nov' });
+    expect(on.update.mock.calls[0]![0]).toMatchObject({ data: { scoreValue: 7 } });
+  });
   it('a referral code of this entity wins over a campaign: band REFERRAL', async () => {
     const w = world({ code: { id: 'c1' }, campaign: { id: 'k1' } });
     await recordAttribution(w.tx, ENTITY, P, { channel: 'FORM', srcCode: 'meta-nov', ref: 'REF-ab2cde' });

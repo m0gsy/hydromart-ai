@@ -447,10 +447,12 @@ describe('the score', () => {
 });
 
 describe('the settings', () => {
-  it('shows every option of the five factors with its points, an input each for settings access, and the reset', async () => {
+  it('shows every option of the six factors with its points, an input each for settings access, and the reset', async () => {
     access.mockResolvedValue({ ...FULL, settings: true });
     await show(SetelanPage({ searchParams: q() }));
-    expect(document.querySelectorAll('input[name^="p_"]')).toHaveLength(6 + 4 + 4 + 5 + 4);
+    expect(document.querySelectorAll('input[name^="p_"]')).toHaveLength(6 + 4 + 4 + 5 + 4 + 4);
+    expect(document.querySelector('input[name="p_sumber_AD"]')?.getAttribute('value')).toBe('0');
+    expect(document.querySelector('input[name="p_sumber_AD"]')?.getAttribute('max')).toBe('10');
     expect(document.querySelector('input[name="p_modal_OVER_1B"]')?.getAttribute('value')).toBe('20');
     expect(document.querySelector('input[name="p_lokasi_RENTED"]')?.getAttribute('value')).toBe('12');
     expect(document.body.textContent).toContain('Kembalikan ke bawaan');
