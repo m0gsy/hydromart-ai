@@ -73,11 +73,12 @@ describeDb('AI-28: eligible active partners on real Postgres', () => {
   });
   /** A SENT quote with every clock pinned (rows would take the DB clock). Triggers are off for the insert only. */
   async function offer(prospectId: string, sentDaysAgo: number, opens: number) {
-    const tpl = await db.superuser.quoteTemplate.create({ data: { kind: 'UPSELL', number: ++n + 1000, title: 'Tambah depot', blocks: [], createdBy: ANNA, lastEditedBy: ANNA } });
+    // One open template per kind (quote_templates_one_open): made once, reused by every fixture.
+    const tpl = (await db.superuser.quoteTemplate.findFirst({ where: { kind: 'UPSELL' } })) ?? (await db.superuser.quoteTemplate.create({ data: { kind: 'UPSELL', number: 1, title: 'Tambah depot', blocks: [], createdBy: ANNA, lastEditedBy: ANNA } }));
     const at = daysAgo(sentDaysAgo);
     return db.superuser.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-      return tx.quote.create({ data: { prospectId, legalEntityId: A, kind: 'UPSELL', status: 'SENT', templateId: tpl.id, templateNumber: tpl.number, prospectusVersionLabel: 'v1', handoverId: randomUUID(), snapshot: [], claimIds: [], snapshotSha256: 'a'.repeat(64), earliestSignOn: '2026-01-01', validUntil: '2099-01-01', sentAt: at, createdAt: at, createdBy: ANNA, openCount: opens, firstOpenedAt: opens ? at : null, lastOpenedAt: opens ? at : null } });
+      return tx.quote.create({ data: { prospectId, legalEntityId: A, kind: 'UPSELL', status: 'SENT', sentBy: ANNA, templateId: tpl.id, templateNumber: tpl.number, prospectusVersionLabel: 'v1', handoverId: randomUUID(), snapshot: [], claimIds: [], snapshotSha256: 'a'.repeat(64), earliestSignOn: '2026-01-01', validUntil: '2099-01-01', sentAt: at, createdAt: at, createdBy: ANNA, openCount: opens, firstOpenedAt: opens ? at : null, lastOpenedAt: opens ? at : null } });
     });
   }
   it('allows one offer per 90 days (lastOfferAt), counting from the day it was sent', async () => {
@@ -100,7 +101,7 @@ describeDb('AI-28: eligible active partners on real Postgres', () => {
     const fine = await partner();
     await db.superuser.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-      await tx.invoice.create({ data: { legalEntityId: A, prospectId: late.id, kind: 'BOOKING_FEE', status: 'ISSUED', billToName: 'Mitra', billToCity: 'Bogor', prospectusVersionLabel: 'v1', handoverId: randomUUID(), dueOn: '2026-01-01', issueDate: '2025-12-20', createdBy: ANNA, createdAt: daysAgo(300) } });
+      await tx.invoice.create({ data: { legalEntityId: A, prospectId: late.id, kind: 'BOOKING_FEE', status: 'ISSUED', number: 'HKP/INV/2025/00001', billToName: 'Mitra', billToCity: 'Bogor', subtotalIdr: 100000n, totalIdr: 100000n, prospectusVersionLabel: 'v1', handoverId: randomUUID(), dueOn: '2026-01-01', issueDate: '2025-12-20', issuedBy: randomUUID(), issuedAt: daysAgo(300), accountId: randomUUID(), bankName: 'BCA', accountNumber: '1234567890', accountHolder: 'PT Hydromart', sellerName: 'PT Hydromart', snapshotSha256: 'b'.repeat(64), createdBy: ANNA, createdAt: daysAgo(300) } });
     });
     expect(await ids()).toEqual([fine.id]);
   });
