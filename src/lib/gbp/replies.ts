@@ -1,0 +1,164 @@
+/**
+ * AI-20c: what a person does to a reply (change it, submit it, approve or reject it, try a failed one again) and
+ * the job that posts approved replies. Approval is a second person's: never who submitted the reply nor who last
+ * edited it (the database holds the same rule as a CHECK), and only for the review text they saw (`reviewVersion`).
+ * There is no "post now" and no approval by rating. Editing a posted reply makes a new approval.
+ *
+ * Posting is claim, call, guarded write, as for a post: (a) a short transaction locks the row (FOR UPDATE SKIP
+ * LOCKED) and marks it POSTING with the time and one try used, (b) Google is called, (c) a second short
+ * transaction writes the answer to the row that this claim still owns. A reply that crashed between (b) and (c)
+ * stays POSTING; after 15 minutes it becomes FAILED/AMBIGUOUS and is never sent again on its own. Nothing here
+ * logs a review text, a reply or a token.
+ */
+import type { PrismaClient } from '@/generated/prisma/client';
+import type { Who } from '@/lib/agents/control';
+import type { TeamAccess } from '@/lib/agents/rules';
+import { logWork } from '@/lib/agents/spend';
+import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+
+import type { GbpClient } from './client';
+import { replyTextOk, reviewVersion } from './reply';
+
+export type ReplyResult = { ok: true; done: string; id: string } | { ok: false; error: string };
+const fail = (error: string): ReplyResult => ({ ok: false, error });
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const lock = (tx: Pick<PrismaClient, '$queryRaw'>, id: string) => tx.$queryRaw`SELECT id FROM gbp_replies WHERE id = ${id}::uuid FOR UPDATE`;
+const load = (tx: Pick<PrismaClient, 'gbpReply'>, id: string) => tx.gbpReply.findUnique({ where: { id }, include: { review: true } });
+
+export const MAX_TRIES = 3;
+export const STALE_MS = 15 * 60_000;
+
+/** "Ubah": a draft, a rejected or a failed reply, or a posted one (a new approval), becomes the person's own words. */
+export async function editReply(db: PrismaClient, who: Who, access: TeamAccess, id: string, bodyRaw: string): Promise<ReplyResult> {
+  if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  const body = bodyRaw.trim();
+  if (!replyTextOk(body)) return fail('REPLY_RULES');
+  return db.$transaction(async (tx) => {
+    await lock(tx, id);
+    const r = await load(tx, id);
+    if (!r) return fail('NO_ITEM');
+    if (!['DRAFT', 'REJECTED', 'FAILED', 'POSTED'].includes(r.status) || r.review.repliedExternally) return fail('WRONG_STATE');
+    await tx.gbpReply.update({ where: { id }, data: { body, author: 'PERSON', model: null, status: 'DRAFT', lastEditedBy: who.sub, submittedBy: null, decidedBy: null, decidedAt: null, postedAt: null, startedAt: null, errorCode: null, attempts: 0 } });
+    return { ok: true, done: 'REPLY_SAVED', id } as const;
+  });
+}
+
+/** "Ajukan": the text rules run, then the reply is PENDING for the review text as it is now. */
+export async function submitReply(db: PrismaClient, who: Who, access: TeamAccess, id: string): Promise<ReplyResult> {
+  if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  return db.$transaction(async (tx) => {
+    await lock(tx, id);
+    const r = await load(tx, id);
+    if (!r) return fail('NO_ITEM');
+    if ((r.status !== 'DRAFT' && r.status !== 'REJECTED') || r.review.repliedExternally) return fail('WRONG_STATE');
+    if (!replyTextOk(r.body)) return fail('REPLY_RULES');
+    await tx.gbpReply.update({ where: { id }, data: { status: 'PENDING', submittedBy: who.sub, reviewVersion: reviewVersion(r.review.comment, r.review.googleUpdatedAt), decidedBy: null, decidedAt: null } });
+    return { ok: true, done: 'REPLY_SUBMITTED', id } as const;
+  });
+}
+
+/** Approve or reject: aiTeamManage, a second person, and for the review text the approver saw (`version`). */
+export async function decideReply(db: PrismaClient, who: Who, access: TeamAccess, id: string, decision: 'APPROVED' | 'REJECTED', version: string, now: Date = new Date()): Promise<ReplyResult> {
+  if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  return db.$transaction(async (tx) => {
+    await lock(tx, id);
+    const r = await load(tx, id);
+    if (!r) return fail('NO_ITEM');
+    if (r.status !== 'PENDING') return fail('WRONG_STATE');
+    if ([r.submittedBy, r.lastEditedBy].includes(who.sub)) return fail('SAME_PERSON');
+    if (decision === 'APPROVED') {
+      const current = reviewVersion(r.review.comment, r.review.googleUpdatedAt);
+      if (r.review.repliedExternally) return fail('WRONG_STATE');
+      if (version !== r.reviewVersion || version !== current) return fail('STALE');
+      if (!replyTextOk(r.body)) return fail('REPLY_RULES');
+    }
+    await tx.gbpReply.update({ where: { id }, data: { status: decision, decidedBy: who.sub, decidedAt: now } });
+    await logWork(tx, { agentId: 'reputasi', kind: decision === 'APPROVED' ? 'GBP_REPLY_APPROVED' : 'GBP_REPLY_REJECTED', summary: `reply=${id}`, outcome: 'DONE', at: now });
+    return { ok: true, done: decision === 'APPROVED' ? 'REPLY_APPROVED' : 'REPLY_REJECTED', id } as const;
+  });
+}
+
+/** "Coba lagi": a FAILED reply goes back to APPROVED with no tries used. One that may be live (AMBIGUOUS) needs a person to have looked. */
+export async function retryReply(db: PrismaClient, access: TeamAccess, id: string, checked = false): Promise<ReplyResult> {
+  if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  const where = { id, status: 'FAILED' as const, ...(checked ? {} : { NOT: { errorCode: 'AMBIGUOUS' } }) };
+  const { count } = await db.gbpReply.updateMany({ where, data: { status: 'APPROVED', attempts: 0, errorCode: null, startedAt: null } });
+  if (count === 1) return { ok: true, done: 'REPLY_RETRIED', id };
+  const unchecked = !checked && (await db.gbpReply.count({ where: { id, status: 'FAILED', errorCode: 'AMBIGUOUS' } })) === 1;
+  return fail(unchecked ? 'NEED_CHECK' : 'WRONG_STATE');
+}
+
+export type ReplyCounts = { posted: number; failed: number; retry: number; reset: number; ambiguous: number; late: number; skipped: number };
+type Outcome = keyof ReplyCounts;
+type Taken = { id: string; googleName: string; body: string; attempts: number; claimedAt: Date; first: Date | null };
+type Claimed = { done: { outcome: Outcome; code?: string } } | Taken;
+
+/** (a) Claim: lock the row, check it again, mark it POSTING. A review that changed since approval sends the reply back to DRAFT. */
+async function claim(db: PrismaClient, id: string): Promise<Claimed> {
+  return db.$transaction(async (tx): Promise<Claimed> => {
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM gbp_replies WHERE id = ${id}::uuid AND status = 'APPROVED' FOR UPDATE SKIP LOCKED`;
+    if (locked.length === 0) return { done: { outcome: 'skipped' } };
+    const r = await load(tx, id);
+    const loc = r ? await tx.gbpLocation.findUnique({ where: { id: r.review.locationId } }) : null;
+    if (!r || !loc?.active || !loc.verified || r.review.repliedExternally) return { done: { outcome: 'skipped' } };
+    if (r.reviewVersion !== reviewVersion(r.review.comment, r.review.googleUpdatedAt)) {
+      await tx.gbpReply.update({ where: { id }, data: { status: 'DRAFT', decidedBy: null, decidedAt: null } });
+      return { done: { outcome: 'reset' } };
+    }
+    if (!replyTextOk(r.body)) {
+      await tx.gbpReply.update({ where: { id }, data: { status: 'FAILED', errorCode: 'REPLY_RULES' } });
+      return { done: { outcome: 'failed', code: 'REPLY_RULES' } };
+    }
+    const claimedAt = new Date();
+    await tx.gbpReply.update({ where: { id }, data: { status: 'POSTING', attempts: r.attempts + 1, startedAt: claimedAt, errorCode: null } });
+    return { id, googleName: r.review.googleName, body: r.body, attempts: r.attempts + 1, claimedAt, first: r.firstPostedAt };
+  });
+}
+
+/** (c) Write what Google answered, only to the row this claim still owns. 429 is a definite "not sent"; 4xx permanent; no answer or 5xx AMBIGUOUS. */
+async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpClient['putReply']>>, now: Date): Promise<{ outcome: Outcome; code?: string }> {
+  const mine = { id: c.id, status: 'POSTING' as const, startedAt: c.claimedAt };
+  if (!res.ok) {
+    const retry = res.status === 429 && c.attempts < MAX_TRIES;
+    const ambiguous = !res.permanent && res.status !== 429;
+    const code = ambiguous ? 'AMBIGUOUS' : res.code;
+    const { count } = await db.gbpReply.updateMany({ where: mine, data: { status: retry ? 'APPROVED' : 'FAILED', errorCode: code } });
+    if (count === 0) return { outcome: 'late', code };
+    return { outcome: retry ? 'retry' : ambiguous ? 'ambiguous' : 'failed', code };
+  }
+  const data = { status: 'POSTED' as const, postedAt: now, firstPostedAt: c.first ?? now, errorCode: null };
+  let { count } = await db.gbpReply.updateMany({ where: mine, data });
+  // A 2xx that comes back after the sweep made the row AMBIGUOUS resolves it: the reply exists now.
+  if (count === 0) ({ count } = await db.gbpReply.updateMany({ where: { ...mine, status: 'FAILED', errorCode: 'AMBIGUOUS' }, data }));
+  return { outcome: count === 0 ? 'late' : 'posted' };
+}
+
+/** Posts every APPROVED reply (active verified location, review not answered elsewhere); counts only. `go` is asked before each row. */
+export async function postReplies(db: PrismaClient, client: GbpClient, opts: { now: Date; go?: () => Promise<boolean> }): Promise<ReplyCounts & { lastError: string | null }> {
+  const counts: ReplyCounts = { posted: 0, failed: 0, retry: 0, reset: 0, ambiguous: 0, late: 0, skipped: 0 };
+  let lastError: string | null = null;
+  const stale = await db.gbpReply.updateMany({ where: { status: 'POSTING', startedAt: { lt: new Date(opts.now.getTime() - STALE_MS) } }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS' } });
+  counts.ambiguous += stale.count;
+  const rows = await db.gbpReply.findMany({ where: { status: 'APPROVED', review: { repliedExternally: false, location: { active: true, verified: true } } }, select: { id: true }, orderBy: { createdAt: 'asc' }, take: 50 });
+  for (const { id } of rows) {
+    if (opts.go && !(await opts.go())) break;
+    const c = await claim(db, id);
+    let r: { outcome: Outcome; code?: string };
+    if ('done' in c) r = c.done;
+    else {
+      // A thrown error is an answer we cannot read: the same AMBIGUOUS path, and the batch goes on.
+      const res = await client.putReply(c.googleName, c.body).catch((): { ok: false; permanent: boolean; status: number; code: string } => ({ ok: false, permanent: false, status: 0, code: 'NETWORK' }));
+      r = await finish(db, c, res, opts.now);
+    }
+    counts[r.outcome]++;
+    if (r.outcome === 'failed' || r.outcome === 'retry' || r.outcome === 'ambiguous') lastError = r.code ?? null;
+  }
+  if (rows.length > 0 || stale.count > 0) {
+    await logWork(db, { agentId: 'reputasi', kind: 'GBP_REPLIES', summary: `posted=${counts.posted} failed=${counts.failed} retry=${counts.retry} reset=${counts.reset} ambiguous=${counts.ambiguous} late=${counts.late}`, outcome: 'DONE', at: opts.now });
+  }
+  return { ...counts, lastError };
+}

@@ -9,6 +9,9 @@ export const GBP_ERROR: Record<string, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
   NO_ITEM: 'Data tidak ditemukan.',
   WRONG_STATE: 'Langkah itu tidak bisa dilakukan pada keadaan sekarang.',
+  REPLY_RULES: 'Balasan paling banyak 1000 karakter, tanpa nomor telepon atau email, tanpa alamat web, dan tanpa kata yang dilarang aturan konten.',
+  SAME_PERSON: 'Balasan disetujui orang lain: bukan yang mengajukan atau yang terakhir mengubahnya.',
+  STALE: 'Ulasan atau balasan berubah sejak Anda membukanya. Baca lagi sebelum menyetujui.',
 };
 export const GBP_DONE: Record<string, string> = {
   LOADED: 'Lokasi dari Google sudah dimuat. Semuanya nonaktif sampai Anda mengaktifkannya.',
@@ -16,5 +19,11 @@ export const GBP_DONE: Record<string, string> = {
   PAUSED: 'Semua posting dan balasan dijeda.',
   RELEASED: 'Jeda dilepas. Posting yang sudah disetujui berjalan di putaran berikutnya.',
   RETRIED: 'Posting dijadwalkan ulang.',
+  REPLY_SAVED: 'Balasan disimpan sebagai draf. Ajukan agar orang lain dapat menyetujuinya.',
+  REPLY_SUBMITTED: 'Balasan diajukan. Orang lain dengan hak aiTeamManage yang menyetujuinya.',
+  REPLY_APPROVED: 'Balasan disetujui. Balasan terkirim di putaran berikutnya, bila posting tidak sedang dijeda.',
+  REPLY_REJECTED: 'Balasan ditolak.',
+  REPLY_RETRIED: 'Balasan dijadwalkan ulang.',
 };
+export const REPLY_TEXT: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Diajukan', APPROVED: 'Disetujui', POSTING: 'Sedang dikirim', REJECTED: 'Ditolak', POSTED: 'Terkirim', FAILED: 'Gagal' };
 export const PUBLICATION_TEXT: Record<string, string> = { QUEUED: 'Menunggu', POSTING: 'Sedang diposting', POSTED: 'Terkirim', FAILED: 'Gagal', CANCELLED: 'Dibatalkan' };

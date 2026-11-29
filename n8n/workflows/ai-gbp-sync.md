@@ -22,7 +22,7 @@ Tidak ada: workflow ini tidak mengirim lonceng, push, email, atau WhatsApp.
 ## Template
 
 Tidak ada pesan; isi postingan adalah naskah yang disetujui apa adanya, ditambah satu tautan ajakan
-tetap ke halaman formulir. Web AI menjawab n8n dengan hitungan saja (terkirim, gagal, dibatalkan).
+tetap ke halaman formulir. Web AI menjawab n8n dengan hitungan saja (posting, ulasan baru, balasan terkirim, gagal, dibatalkan); teks ulasan tidak pernah ikut dijawab atau dicatat.
 
 ## Jadwal
 

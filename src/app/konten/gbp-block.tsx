@@ -2,6 +2,7 @@
 // Key NAMES only, never a value. Loading locations, switching one on and releasing the pause need aiTeamManage
 // (checked again by the server action); anyone on the team may pause.
 import { mayDecideClaim } from '@/lib/claims/rules';
+import { Link } from '@/components/ui';
 import { prisma } from '@/lib/db';
 import { gbpConfig } from '@/lib/gbp/config';
 import type { TeamAccess } from '@/lib/agents/rules';
@@ -27,6 +28,9 @@ export async function GbpBlock({ access }: { access: TeamAccess }) {
       {cfg.ready ? null : <p className="mt-2">Kunci yang belum diisi: {cfg.missing.join(', ')}.</p>}
       <p className="mt-2 max-w-3xl text-text-2">Posting dan balasan berhenti selama dijeda. Yang melepas jeda adalah pemegang hak aiTeamManage.</p>
       <div className="mt-3 flex flex-wrap gap-4">
+        <Link variant="action" arrow href="/reputasi">
+          Ulasan dan balasan
+        </Link>
         {cfg.ready && manage ? (
           <Act action={loadLocationsAction} className="flex">
             <Submit tone="secondary">Muat lokasi dari Google</Submit>

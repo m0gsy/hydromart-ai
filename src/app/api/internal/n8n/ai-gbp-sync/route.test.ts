@@ -9,7 +9,14 @@ vi.mock('@/lib/db', () => ({ prisma: { gbpState: { findUnique: () => findState()
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
 vi.mock('@/lib/gbp/client', () => ({ createGbpClient: vi.fn(() => ({})) }));
 vi.mock('@/lib/gbp/sync', () => ({ syncPosts: vi.fn(async () => ({ posted: 1, failed: 0, cancelled: 0, retry: 0, skipped: 0, lastError: null })) }));
+vi.mock('@/lib/gbp/reviews', () => ({
+  syncReviews: vi.fn(async () => ({ fetched: 2, created: 1, drafts: 1, lastError: null })),
+  retainReviews: vi.fn(async () => ({ nulled: 0, deleted: 0 })),
+}));
+vi.mock('@/lib/gbp/replies', () => ({ postReplies: vi.fn(async () => ({ posted: 1, failed: 0, lastError: null })) }));
 import { createGbpClient } from '@/lib/gbp/client';
+import { postReplies } from '@/lib/gbp/replies';
+import { retainReviews, syncReviews } from '@/lib/gbp/reviews';
 import { syncPosts } from '@/lib/gbp/sync';
 import { isSwitchedOff } from '@/lib/llm-guard';
 import { wibDate } from '@/lib/read/format';
@@ -77,14 +84,37 @@ describe('the n8n route for Google Business posting', () => {
     expect(await (await post(GOOD())).json()).toEqual({ skipped: 'stopped' });
     expect(isSwitchedOff).toHaveBeenCalledWith(expect.anything(), 'agent:reputasi');
     expect(syncPosts).not.toHaveBeenCalled();
+    expect(syncReviews).not.toHaveBeenCalled();
+    expect(postReplies).not.toHaveBeenCalled();
     expect(createGbpClient).not.toHaveBeenCalled();
   });
 
   it('posts and answers counts only, noting the sync in the state row', async () => {
     const res = await post(GOOD());
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ posts: { posted: 1, failed: 0, cancelled: 0, retry: 0, skipped: 0 } });
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ posts: { posted: 1, failed: 0, cancelled: 0, retry: 0, skipped: 0 }, reviews: { fetched: 2, created: 1, drafts: 1 }, replies: { posted: 1, failed: 0 } });
+    expect(JSON.stringify(body)).not.toContain('lastError');
+    expect(vi.mocked(syncPosts).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(syncReviews).mock.invocationCallOrder[0]!);
+    expect(vi.mocked(syncReviews).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(postReplies).mock.invocationCallOrder[0]!);
     expect(updateState).toHaveBeenCalledWith({ where: { id: 1 }, data: { lastSyncOkAt: expect.any(Date), lastError: null } });
+  });
+
+  it('runs the retention only after 03:00 WIB, and writes the first error of the run to the state row', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-10T19:10:00Z')); // 02:10 WIB on the 11th
+      expect((await post(GOOD())).status).toBe(200);
+      expect(retainReviews).not.toHaveBeenCalled();
+      vi.setSystemTime(new Date('2026-12-10T20:10:00Z')); // 03:10 WIB
+      vi.mocked(syncReviews).mockResolvedValueOnce({ fetched: 0, failed: 1, lastError: 'PERMISSION_DENIED' } as never);
+      const res = await post(GOOD());
+      expect(await res.json()).toMatchObject({ retention: { nulled: 0, deleted: 0 } });
+      expect(retainReviews).toHaveBeenCalledTimes(1);
+      expect(updateState).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { lastSyncOkAt: expect.any(Date), lastError: 'PERMISSION_DENIED' } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('answers 503 and logs the error name only when the run throws', async () => {

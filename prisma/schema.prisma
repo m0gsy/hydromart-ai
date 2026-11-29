@@ -1176,6 +1176,7 @@ enum GbpReplyStatus {
   DRAFT
   PENDING
   APPROVED
+  POSTING
   REJECTED
   POSTED
   FAILED
@@ -1254,6 +1255,10 @@ model GbpReply {
   attempts      Int            @default(0)
   createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   postedAt      DateTime?      @map("posted_at") @db.Timestamptz(3)
+  startedAt     DateTime?      @map("started_at") @db.Timestamptz(3)
+  /// The first time a reply of this review reached Google; kept when a posted reply is edited.
+  firstPostedAt DateTime?      @map("first_posted_at") @db.Timestamptz(3)
+  errorCode     String?        @map("error_code")
 
   review GbpReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
 
