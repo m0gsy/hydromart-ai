@@ -51,9 +51,9 @@ export function nextOpening(at: Date): Date {
 }
 
 /** When the frequency limits next let a message through (null: now). `sent` are the contact's automated messages. */
-export function frequencyWait(sent: readonly Date[], now: Date): { code: (typeof LIMITS)[number]['code']; until: Date } | null {
+export function frequencyWait(sent: readonly Date[], now: Date, limits: readonly (typeof LIMITS)[number][] = LIMITS): { code: (typeof LIMITS)[number]['code']; until: Date } | null {
   let worst: { code: (typeof LIMITS)[number]['code']; until: Date } | null = null;
-  for (const { code, ms, max } of LIMITS) {
+  for (const { code, ms, max } of limits) {
     const inside = sent.map((d) => d.getTime()).filter((t) => t > now.getTime() - ms).sort((a, b) => a - b);
     if (inside.length < max) continue;
     // The message that must age out for one more to fit is the (count - max + 1)th oldest.
@@ -83,6 +83,8 @@ export type Facts = {
   /** The sequence's cap row: null = none = nothing is sent. */
   cap: { monthlyMessages: number; paused: boolean } | null;
   usedThisMonth: number;
+  /** AI-25c (D8): a billing reminder is exempt from the 3/7 d and 6/30 d limits, never from quiet hours, 1/24 h, STOP or the cap. */
+  billing?: boolean;
 };
 export type StopReason = 'NOT_ACTIVE' | 'STOP' | 'CLOSED' | 'CONSENT_WITHDRAWN' | 'NO_OPTIN' | 'NO_CONSENT' | 'NO_REPLY';
 export type WaitReason = 'NO_CAP' | 'CAP_PAUSED' | 'CAP_FULL' | 'AUTOMATION_PAUSED' | 'RUN_PAUSED' | 'QUIET_HOURS' | 'DAY' | 'WEEK' | 'MONTH';
@@ -116,7 +118,7 @@ export function decide(f: Facts): Verdict {
   if (f.run.pausedUntil) push('RUN_PAUSED', f.run.pausedUntil);
   for (let i = 0; i < 3; i++) {
     push('QUIET_HOURS', nextOpening(at));
-    const freq = frequencyWait(f.sentAt, at);
+    const freq = frequencyWait(f.sentAt, at, f.billing ? LIMITS.filter((l) => l.code === 'DAY') : LIMITS);
     if (freq) push(freq.code, freq.until);
   }
   if (why) return { go: false, wait: at, why };

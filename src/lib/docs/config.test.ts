@@ -21,6 +21,11 @@ describe('docsConfig', () => {
     expect(docsConfig({ DOC_LINKS_MODE: 'on', DOC_LINK_SECRET: SECRET })).toMatchObject({ links: true, missing: [] });
     expect(docsConfig({ DOC_LINK_SECRET: SECRET })).toMatchObject({ links: false, missing: [] });
   });
+  it('needs INVOICES_ENABLED as well for the invoice reminders', () => {
+    expect(docsConfig({ INVOICE_REMINDERS_ENABLED: 'true' }).invoiceReminders).toBe(false);
+    expect(docsConfig({ INVOICES_ENABLED: 'true' }).invoiceReminders).toBe(false);
+    expect(docsConfig({ INVOICES_ENABLED: 'true', INVOICE_REMINDERS_ENABLED: 'true' }).invoiceReminders).toBe(true);
+  });
   it('needs the quotes (and WA3) for the WhatsApp button, and the links for the upsell', () => {
     expect(docsConfig({ QUOTE_WA_ENABLED: 'true', WA3_ENABLED: 'true' }).quoteWa).toBe(false);
     expect(docsConfig({ QUOTES_ENABLED: 'true', QUOTE_WA_ENABLED: 'true' }).quoteWa).toBe(false);

@@ -1,0 +1,53 @@
+// AI-25c: the pure rules of the billing reminders (no clock, no database), so they are tested on their own.
+import { addDays } from '@/lib/read/format';
+
+export type InvoiceKind = 'BEFORE3' | 'DUE' | 'LATE3' | 'LATE7';
+/** The WIB day offsets from the due day: D-3, D, D+3, D+7. Four at most, then a person takes over. */
+const OFFSETS: Record<InvoiceKind, number> = { BEFORE3: -3, DUE: 0, LATE3: 3, LATE7: 7 };
+export const INVOICE_KINDS = Object.keys(OFFSETS) as InvoiceKind[];
+/** A kind still runs this many days after its own day (a Sunday, or a day the run was down); older is MISSED, never a burst. */
+export const CATCH_UP_DAYS = 2;
+
+export type Planned = { kind: InvoiceKind; day: string; /** Too late to send: only a MISSED row is written. */ missed: boolean };
+
+export const isSunday = (day: string): boolean => new Date(`${day}T00:00:00Z`).getUTCDay() === 0;
+
+/**
+ * What `today` (a WIB day) owes for an invoice due on `dueOn`: every kind whose day has come (today >= day), live when its day is
+ * within the catch-up window (day >= today - 2), else missed. Nothing on a Sunday. Kinds before `issueDay` are not owed: nobody is
+ * reminded of an invoice that did not exist yet.
+ */
+export function planKinds(dueOn: string, today: string, issueDay = ''): Planned[] {
+  if (isSunday(today)) return [];
+  const out: Planned[] = [];
+  for (const kind of INVOICE_KINDS) {
+    const day = addDays(dueOn, OFFSETS[kind]);
+    if (today < day || day < issueDay) continue;
+    out.push({ kind, day, missed: day < addDays(today, -CATCH_UP_DAYS) });
+  }
+  return out;
+}
+
+export type Reason = 'NO_CONSENT' | 'STOPPED' | 'PAID' | 'VOID' | 'MISSED' | 'QUIET' | 'GATE' | 'NO_CONTACT' | 'OFF';
+
+/** The code of a gate stop (gate.ts `StopReason`) as a reminder reason. */
+export function reasonOfStop(stop: string): Reason {
+  if (stop === 'NO_CONSENT' || stop === 'CONSENT_WITHDRAWN') return 'NO_CONSENT';
+  if (stop === 'STOP' || stop === 'CLOSED') return 'STOPPED';
+  return 'GATE';
+}
+
+export type ReminderFlag = 'MANUAL' | 'CONTACT';
+/**
+ * What Finance sees next to an issued invoice, from its reminder rows: "Hubungi manual" when no one could be written to (no
+ * consented number, no chat, withdrawn), "Perlu ditindak manual" when all four kinds have had their turn and it is still unpaid.
+ */
+export function flagsOf(status: string, rows: readonly { kind: string; reason: string | null }[]): ReminderFlag[] {
+  if (status !== 'ISSUED') return [];
+  const flags: ReminderFlag[] = [];
+  if (rows.some((r) => r.reason === 'NO_CONTACT' || r.reason === 'NO_CONSENT')) flags.push('CONTACT');
+  if (rows.some((r) => r.kind === 'LATE7')) flags.push('MANUAL');
+  return flags;
+}
+
+export const FLAG_TEXT: Record<ReminderFlag, string> = { CONTACT: 'Hubungi manual', MANUAL: 'Perlu ditindak manual' };

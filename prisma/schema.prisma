@@ -2492,3 +2492,46 @@ model AssistSuggestion {
   @@index([draftId])
   @@map("assist_suggestions")
 }
+
+enum DocReminderSource {
+  INVOICE
+  PARTNER_BILL
+}
+
+enum DocReminderKind {
+  BEFORE3
+  DUE
+  LATE1
+  LATE3
+  LATE7
+}
+
+enum DocReminderStatus {
+  PENDING
+  SENT
+  SKIPPED
+  FAILED
+}
+
+/// AI-25c: one billing reminder of one document, written once (UNIQUE source + ref + kind makes the daily run idempotent, also
+/// under two runs at once). INVOICE kinds: BEFORE3, DUE, LATE3, LATE7; PARTNER_BILL (AI-25d): BEFORE3, LATE1, LATE7. `reason` is a CODE
+/// only (NO_CONSENT, STOPPED, PAID, VOID, MISSED, QUIET, GATE, NO_CONTACT, OFF), never text. Row level security per legal entity; kept 24 months.
+model DocReminder {
+  id            String            @id @default(uuid()) @db.Uuid
+  legalEntityId String            @map("legal_entity_id") @db.Uuid
+  source        DocReminderSource
+  /// The invoice (or partner bill) id; no foreign key, the reminder is a record of what was tried.
+  refId         String            @map("ref_id") @db.Uuid
+  kind          DocReminderKind
+  /// The WIB day the kind was meant to go.
+  dueDay        String            @map("due_day") @db.Char(10)
+  prospectId    String?           @map("prospect_id") @db.Uuid
+  status        DocReminderStatus @default(PENDING)
+  reason        String?
+  waMessageId   String?           @map("wa_message_id") @db.Uuid
+  at            DateTime          @default(now()) @db.Timestamptz(3)
+
+  @@unique([source, refId, kind])
+  @@index([legalEntityId, at])
+  @@map("doc_reminders")
+}

@@ -36,7 +36,7 @@ export function docsConfig(env: Env = process.env): DocsConfig {
     missing,
     quoteWa: quotes && on(env.QUOTE_WA_ENABLED) && on(env.WA3_ENABLED),
     invoices: on(env.INVOICES_ENABLED),
-    invoiceReminders: on(env.INVOICE_REMINDERS_ENABLED),
+    invoiceReminders: on(env.INVOICES_ENABLED) && on(env.INVOICE_REMINDERS_ENABLED),
     partnerReminders: on(env.PARTNER_REMINDERS_ENABLED),
     upsell: quotes && on(env.UPSELL_ENABLED) && linksOn,
   };

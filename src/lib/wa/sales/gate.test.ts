@@ -113,6 +113,14 @@ describe('the gate', () => {
     expect(decide(base({ now: wib('2026-12-02 19:00'), sentAt: [wib('2026-12-01 18:30')] }))).toEqual({ go: true });
     expect(decide(base({ now: wib('2026-12-02 11:00'), sentAt: [wib('2026-12-01 21:30'), wib('2026-12-01 21:00'), wib('2026-12-01 20:30')] }))).toMatchObject({ go: false, wait: wib('2026-12-09 08:00') });
   });
+  it('billing reminders keep the 1/24 h limit but not the 3/7 d and 6/30 d ones (D8)', () => {
+    const now = wib('2026-12-02 11:00');
+    const three = [wib('2026-12-01 09:00'), wib('2026-11-30 09:00'), wib('2026-11-28 09:00')];
+    expect(decide(base({ now, sentAt: three })).go).toBe(false);
+    expect(decide(base({ now, sentAt: three, billing: true }))).toEqual({ go: true });
+    expect(decide(base({ now, sentAt: [wib('2026-12-02 09:00')], billing: true }))).toEqual({ go: false, wait: wib('2026-12-03 09:00'), why: 'DAY' });
+    expect(decide(base({ now: wib('2026-12-06 11:00'), billing: true }))).toMatchObject({ go: false, why: 'QUIET_HOURS' });
+  });
   it('checks stops before waits: a revoked person is stopped even in quiet hours or at a full cap', () => {
     expect(decide(base({ now: wib('2026-12-06 11:00'), usedThisMonth: 10, ledger: { MARKETING: false } }))).toEqual({ go: false, stop: 'STOP' });
   });
