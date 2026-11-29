@@ -142,7 +142,7 @@ describe('the route', () => {
     expect(await res.text()).toContain(`<style>${cssOf('b')}</style>`);
   });
 
-  it.each(['', '?arah=a', '?arah=x', '?arah=B'])('preview with %j serves A', async (q) => {
+  it.each(['', '?arah=a', '?arah=x', '?arah=B', '?arah=bb', '?arah=', '?arah=%3Cscript%3E'])('preview with %j serves A', async (q) => {
     const m = await load();
     const res = await get('preview', q, m);
     expect(res.headers.get('content-security-policy')).toContain(`style-src ${cssHashOf('a')};`);
@@ -154,5 +154,24 @@ describe('the route', () => {
     const res = await get('live', '?arah=b', m);
     expect(res.headers.get('content-security-policy')).toContain(`style-src ${cssHashOf('a')};`);
     expect(await res.text()).toContain(`<style>${CSS}</style>`);
+  });
+});
+
+describe('the cache tag', () => {
+  it('differs between A and B in preview', async () => {
+    vi.resetModules();
+    vi.doMock('../data', () => ({
+      loadPage: async () => ({ slug: 'beranda', title: 'Beranda', metaTitle: 'Hydromart', metaDescription: 'Deskripsi.', blocks: BODY }),
+      loadClaims: async () => [],
+      loadSitemap: async () => [],
+    }));
+    const m = await import('../respond');
+    vi.stubEnv('SITE_MODE', 'preview');
+    const tag = async (q: string) => (await m.pageResponse(new Request(`http://localhost:3000/situs${q}`), 'beranda')).headers.get('etag');
+    const [a, b] = [await tag(''), await tag('?arah=b')];
+    expect(a).toBeTruthy();
+    expect(b).toBeTruthy();
+    expect(a).not.toBe(b);
+    vi.unstubAllEnvs();
   });
 });

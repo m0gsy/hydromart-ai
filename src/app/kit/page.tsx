@@ -104,7 +104,7 @@ export default function KitPage({ searchParams }: { searchParams?: Promise<Recor
     <ArahScope arah={arah}>
     <main className="@container mx-auto flex max-w-[100rem] flex-col gap-12 px-4 py-8 @min-[48rem]:px-8">
       <header className="flex flex-col gap-3">
-        <p className="type-kicker text-label">Kit desain arah A · Lembar Pagi</p>
+        <p className="type-kicker text-label">Kit desain: dua arah untuk dipilih</p>
         <h1 className="type-h2 @min-[48rem]:type-display">Komponen dan layar kunci web AI HYDROMART</h1>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Chip kind="plain">Contoh tampilan, data rekaan</Chip>

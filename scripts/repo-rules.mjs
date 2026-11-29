@@ -14,6 +14,7 @@ const tokens = JSON.parse(
 const tokensB = JSON.parse(
   readFileSync(new URL('../src/styles/hydromart-arah-b-tokens.json', import.meta.url), 'utf8'),
 );
+// G4 cleanup: remove the losing direction's colours together with its theme file.
 // Every colour Arah A defines, and Arah B while the design gate (AI-15 S4) is open. A hex literal under src/ that is not
 // one of these is a colour nobody chose.
 const PALETTE = new Set(
