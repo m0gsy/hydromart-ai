@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { claimUsage } from './usage';
 import { figureFor, liveClaims } from './read';
@@ -101,3 +101,22 @@ describe('claimUsage', () => {
     expect(await claimUsage({ contentClaim: { findMany: async () => [] } } as never, 'c1')).toEqual([]);
   });
 });
+
+describe('claimUsage for ads (AI-30c)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const ad = (status: string, claim: { status: string; validTo: string | null }) => ({ claim, variant: { id: 'v1', campaignId: 'k1', headline: 'Jadi calon mitra', status, planStart: '2026-12-10' } });
+  const fake = (rows: unknown[]) => ({ contentClaim: { findMany: async () => [] }, adVariantClaim: { findMany: async () => rows } }) as never;
+
+  it('lists nothing and does not query while ADS_ENABLED is blank', async () => {
+    expect(await claimUsage({ contentClaim: { findMany: async () => [] } } as never, 'c1')).toEqual([]);
+  });
+
+  it('lists a live ad, and tells to stop it in Meta when its claim was withdrawn or has run out', async () => {
+    vi.stubEnv('ADS_ENABLED', 'true');
+    expect((await claimUsage(fake([ad('LIVE', { status: 'APPROVED', validTo: null })]), 'c1'))[0]).toMatchObject({ surface: 'IKLAN', label: 'Jadi calon mitra', href: '/iklan/k1/varian/v1', live: true });
+    expect((await claimUsage(fake([ad('LIVE', { status: 'WITHDRAWN', validTo: null })]), 'c1'))[0]!.label).toBe('Hentikan iklan ini di Meta: Jadi calon mitra');
+    expect((await claimUsage(fake([ad('LIVE', { status: 'APPROVED', validTo: '2020-01-01' })]), 'c1'))[0]!.label).toMatch(/^Hentikan iklan ini di Meta/);
+    expect((await claimUsage(fake([ad('ENDED', { status: 'WITHDRAWN', validTo: null })]), 'c1'))[0]).toMatchObject({ label: 'Jadi calon mitra', live: false });
+  });
+});
+

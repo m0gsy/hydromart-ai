@@ -1012,6 +1012,7 @@ model Claim {
 
   events  ClaimEvent[]
   content ContentClaim[]
+  adVariants AdVariantClaim[]
   prospectusVersion ProspectusVersion? @relation(fields: [prospectusVersionId], references: [id])
   replaces          Claim?             @relation("Replacement", fields: [replacesId], references: [id])
   replacedBy        Claim[]            @relation("Replacement")
@@ -1076,6 +1077,7 @@ model LegalReview {
   recordedAt   DateTime @default(now()) @map("recorded_at") @db.Timestamptz(3)
 
   items LegalReviewItem[]
+  adGate AdGate[]
 
   @@map("legal_reviews")
 }
@@ -1126,6 +1128,7 @@ model ContentItem {
 
   claims     ContentClaim[]
   videoAsset VideoAsset?
+  adVariants AdVariant[]
 
   @@index([scheduledOn])
   @@index([status])
@@ -2129,6 +2132,7 @@ model AdCampaign {
   attributions LeadAttribution[]
   spend        AdSpend[]
   spendEvents  AdSpendEvent[]
+  variants     AdVariant[]
 
   @@map("ad_campaigns")
 }
@@ -2164,6 +2168,7 @@ model LeadAttribution {
   utmContent     String?     @map("utm_content")
   campaignId     String?     @map("campaign_id") @db.Uuid
   referralCodeId String?     @map("referral_code_id") @db.Uuid
+  variantId      String?     @map("variant_id") @db.Uuid
   metaFormId     String?     @map("meta_form_id")
   metaAdId       String?     @map("meta_ad_id")
   sourceBand     SourceBand  @map("source_band")
@@ -2172,9 +2177,11 @@ model LeadAttribution {
   prospect     Prospect      @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
   campaign     AdCampaign?   @relation(fields: [campaignId], references: [id])
   referralCode ReferralCode? @relation(fields: [referralCodeId], references: [id], onDelete: SetNull)
+  variant      AdVariant?    @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([legalEntityId, createdAt])
   @@index([campaignId])
+  @@index([variantId])
   @@map("lead_attributions")
 }
 
@@ -2209,4 +2216,117 @@ model AdSpendEvent {
   campaign AdCampaign @relation(fields: [campaignId], references: [id])
 
   @@map("ad_spend_events")
+}
+
+enum AdFormat {
+  GAMBAR
+  KARUSEL
+  VIDEO
+}
+
+enum AdCta {
+  DAFTAR
+  HUBUNGI_KAMI
+  KIRIM_PESAN_WHATSAPP
+  PELAJARI_SELENGKAPNYA
+}
+
+enum AdDestination {
+  FORMULIR
+  WHATSAPP
+  FORMULIR_META
+}
+
+enum AdStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  LIVE
+  ENDED
+}
+
+/// AI-30c: one ad's words, in Meta's visible limits (headline 40, primary text 500, description 30). Prepared and approved by people,
+/// shown in Meta by hand: LIVE and ENDED only record that. The database refuses LIVE unless the ad gate is open.
+model AdVariant {
+  id             String        @id @default(uuid()) @db.Uuid
+  campaignId     String        @map("campaign_id") @db.Uuid
+  code           String        @unique
+  format         AdFormat      @default(GAMBAR)
+  headline       String
+  primaryText    String        @map("primary_text")
+  description    String        @default("")
+  cta            AdCta
+  destination    AdDestination
+  metaFormId     String?       @map("meta_form_id")
+  videoContentId String?       @map("video_content_id") @db.Uuid
+  visualBrief    String        @default("") @map("visual_brief")
+  planStart      String        @map("plan_start") @db.Char(10)
+  planEnd        String        @map("plan_end") @db.Char(10)
+  status         AdStatus      @default(DRAFT)
+  author         ContentAuthor
+  model          String?
+  /// Null for an agent draft.
+  createdBy      String?       @map("created_by") @db.Uuid
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  submittedAt    DateTime?     @map("submitted_at") @db.Timestamptz(3)
+  submittedBy    String?       @map("submitted_by") @db.Uuid
+  lastEditedBy   String?       @map("last_edited_by") @db.Uuid
+  decidedBy      String?       @map("decided_by") @db.Uuid
+  decidedAt      DateTime?     @map("decided_at") @db.Timestamptz(3)
+  rejectNote     String?       @map("reject_note")
+  liveOn         String?       @map("live_on") @db.Char(10)
+  liveBy         String?       @map("live_by") @db.Uuid
+  metaAdId       String?       @map("meta_ad_id")
+  endedOn        String?       @map("ended_on") @db.Char(10)
+  endedBy        String?       @map("ended_by") @db.Uuid
+
+  campaign     AdCampaign        @relation(fields: [campaignId], references: [id])
+  videoContent ContentItem?      @relation(fields: [videoContentId], references: [id])
+  claims       AdVariantClaim[]
+  attributions LeadAttribution[]
+
+  @@index([campaignId])
+  @@index([status])
+  @@map("ad_variants")
+}
+
+model AdVariantClaim {
+  variantId String @map("variant_id") @db.Uuid
+  claimId   String @map("claim_id") @db.Uuid
+
+  variant AdVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  claim   Claim     @relation(fields: [claimId], references: [id])
+
+  @@id([variantId, claimId])
+  @@index([claimId])
+  @@map("ad_variant_claims")
+}
+
+/// The one row (id 1): the recorded outside legal opinion that covers ads, and the verified Meta business account. Entered by a manager.
+model AdGate {
+  id               Int          @id @default(1)
+  legalReviewId    String?      @map("legal_review_id") @db.Uuid
+  legalConfirmedBy String?      @map("legal_confirmed_by") @db.Uuid
+  legalConfirmedAt DateTime?    @map("legal_confirmed_at") @db.Timestamptz(3)
+  metaAccountRef   String?      @map("meta_account_ref")
+  metaVerifiedOn   String?      @map("meta_verified_on") @db.Char(10)
+  metaConfirmedBy  String?      @map("meta_confirmed_by") @db.Uuid
+  metaConfirmedAt  DateTime?    @map("meta_confirmed_at") @db.Timestamptz(3)
+
+  legalReview LegalReview? @relation(fields: [legalReviewId], references: [id])
+
+  @@map("ad_gate")
+}
+
+/// Who set or cleared what in the gate. Append only.
+model AdGateEvent {
+  id     String   @id @default(uuid()) @db.Uuid
+  kind   String
+  by     String   @db.Uuid
+  at     DateTime @default(now()) @db.Timestamptz(3)
+  detail String?
+
+  @@index([at])
+  @@map("ad_gate_events")
 }

@@ -47,11 +47,11 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
   });
 
-  it('seeds the twelve agents of the Plan, four built, and the caps of D14', async () => {
+  it('seeds the twelve agents of the Plan, four built, and a cap for each built one and for Iklan', async () => {
     const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
     expect(agents).toHaveLength(12);
     expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten']);
-    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual([375_000n * RP, 375_000n * RP, 375_000n * RP, 375_000n * RP]);
+    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(5).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan has one, its seed is held in ai30c-ads.db.test.ts)
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
   });
 

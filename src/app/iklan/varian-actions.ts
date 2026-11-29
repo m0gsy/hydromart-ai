@@ -1,0 +1,79 @@
+'use server';
+
+// AI-30c: the writes of the ad variants and the ad gate; each hands the decision to src/lib/ads/service.ts. Nothing here publishes:
+// "Tandai tayang" and "Tandai selesai" only record a human act in Meta. Off (nothing happens) until ADS_ENABLED.
+import { redirect } from 'next/navigation';
+
+import { adsOn } from '@/lib/ads/rules';
+import { createVariant, decideVariant, markEnded, markLive, saveGate, submitVariant, updateVariant, type AdInput, type GateInput } from '@/lib/ads/service';
+import { prisma } from '@/lib/db';
+
+import { act, ID, text } from '../klaim/act';
+
+const on = () => {
+  if (!adsOn()) redirect('/');
+};
+const input = (form: FormData): AdInput => ({
+  campaignId: text(form, 'kampanye'),
+  format: text(form, 'format'),
+  headline: text(form, 'judul'),
+  primaryText: text(form, 'teks'),
+  description: text(form, 'deskripsi'),
+  cta: text(form, 'ajakan'),
+  destination: text(form, 'tujuan'),
+  metaFormId: text(form, 'formMeta'),
+  visualBrief: text(form, 'brief'),
+  planStart: text(form, 'mulai'),
+  planEnd: text(form, 'selesai'),
+  claimIds: form.getAll('klaim').filter((v): v is string => typeof v === 'string'),
+});
+const base = (campaign: string) => (ID.test(campaign) ? `/iklan/${campaign}/varian` : '/iklan');
+const pathOf = (form: FormData) => {
+  const campaign = text(form, 'kampanye');
+  const id = text(form, 'id');
+  return ID.test(campaign) && ID.test(id) ? `/iklan/${campaign}/varian/${id}` : '/iklan';
+};
+
+export async function createVariantAction(form: FormData) {
+  on();
+  const campaign = text(form, 'kampanye');
+  await act(`${base(campaign)}/baru`, base(campaign), true, (who, a) => createVariant(prisma, who, a, input(form)));
+}
+export async function updateVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => updateVariant(prisma, who, a, text(form, 'id'), input(form)));
+}
+export async function submitVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => submitVariant(prisma, who, a, text(form, 'id')));
+}
+export async function approveVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => decideVariant(prisma, who, a, text(form, 'id'), 'APPROVED', '', text(form, 'v')));
+}
+export async function rejectVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => decideVariant(prisma, who, a, text(form, 'id'), 'REJECTED', text(form, 'catatan'), ''));
+}
+export async function liveVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => markLive(prisma, who, a, text(form, 'id'), text(form, 'hari'), text(form, 'idMeta')));
+}
+export async function endVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => markEnded(prisma, who, a, text(form, 'id'), text(form, 'hari')));
+}
+
+export async function saveGateAction(form: FormData) {
+  on();
+  const kind = text(form, 'aksi');
+  const gate: GateInput | null =
+    kind === 'LEGAL_SET'
+      ? { kind, reviewId: text(form, 'tinjauan') }
+      : kind === 'META_SET'
+        ? { kind, accountRef: text(form, 'akun'), verifiedOn: text(form, 'hari') }
+        : kind === 'LEGAL_CLEARED' || kind === 'META_CLEARED'
+          ? { kind }
+          : null;
+  await act('/iklan/gerbang', '/iklan', false, (who, a) => (gate ? saveGate(prisma, who, a, gate) : Promise.resolve({ ok: false, error: 'NOT_ALLOWED' } as const)));
+}

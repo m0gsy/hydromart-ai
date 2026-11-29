@@ -5,6 +5,7 @@ import type { RuleCheck } from '@/components/approval';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { RULE } from '@/lib/agents/labels';
 import type { TeamAccess } from '@/lib/agents/rules';
+import { adChecks, adsOn, destinationUsable } from '@/lib/ads/rules';
 import { claimTextClean } from '@/lib/claims/rules';
 import { contentChecks, withVideo } from '@/lib/content/rules';
 import { templateChecks } from '@/lib/docs/rules';
@@ -158,6 +159,31 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         dueAt: dueAt('REKENING', at),
         href: `/dokumen/rekening/${r.id}`,
         depotId: null,
+      });
+    }
+  }
+  if (kinds.includes('IKLAN') && adsOn()) {
+    for (const p of await db.adVariant.findMany({ where: { status: 'PENDING' }, include: { claims: { include: { claim: true } } } })) {
+      const cited = p.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo }));
+      const r = adChecks(p, cited, destinationUsable(p.destination, p.metaFormId));
+      const at = p.submittedAt ?? p.createdAt;
+      out.push({
+        kind: 'IKLAN',
+        id: p.id,
+        title: `Iklan ${p.code}, mulai ${p.planStart}: ${p.headline}`,
+        createdAt: at,
+        dueAt: dueAt('IKLAN', at, p.planStart),
+        href: `/iklan/${p.campaignId}/varian/${p.id}`,
+        depotId: null,
+        auto: [
+          { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku dari hari mulai sampai hari akhir iklan', automatic: true },
+          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang atau janji dan desakan yang tidak bersumber', automatic: true },
+          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+          { result: r.limits ? 'pass' : 'fail', text: 'Judul paling banyak 40, teks utama 500, deskripsi 30 karakter', automatic: true },
+          { result: r.brief ? 'pass' : 'fail', text: 'Brief visual berakhir dengan aturan foto asli tanpa orang buatan AI', automatic: true },
+          { result: r.destination ? 'pass' : 'fail', text: 'Tujuan iklan (formulir, WhatsApp 3, atau formulir Meta) bisa dipakai sekarang', automatic: true },
+          { result: 'manual', text: 'Pendapat hukum dan akun bisnis Meta dicek terpisah di Gerbang iklan; iklan baru bisa ditandai tayang setelah keduanya terbuka' },
+        ],
       });
     }
   }
