@@ -47,9 +47,9 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
   });
 
-  it('seeds the twelve agents of the Plan, four built, and a cap for each built one and for Iklan', async () => {
+  it('seeds the thirteen agents (the twelve of the Plan and Reputasi), four built, and a cap for each built one and for Iklan', async () => {
     const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
-    expect(agents).toHaveLength(12);
+    expect(agents).toHaveLength(13);
     expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten']);
     expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(5).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan has one, its seed is held in ai30c-ads.db.test.ts)
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
@@ -114,7 +114,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     it('stops every agent on its own switch and leaves scope all, so Tanya AI keeps running', async () => {
       expect(await stopAll(app, who, DIREKSI, 'darurat')).toEqual({ ok: true, done: 'STOPPED_ALL' });
       expect(await app.killSwitch.count({ where: { scope: 'all' } })).toBe(0);
-      expect(await app.killSwitch.count({ where: { engaged: true, scope: { startsWith: 'agent:' } } })).toBe(12);
+      expect(await app.killSwitch.count({ where: { engaged: true, scope: { startsWith: 'agent:' } } })).toBe(13);
       expect(await isSwitchedOff(app, 'ask')).toBe(false);
       expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(true);
       expect(await app.hdEvent.findMany()).toMatchObject([{ data: { kind: 'STOPPED_ALL' } }]);

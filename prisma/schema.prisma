@@ -946,6 +946,7 @@ enum ContentChannel {
   WEBSITE
   LAINNYA
   YOUTUBE
+  GOOGLE_BUSINESS
 }
 
 enum ContentFormat {
@@ -1129,6 +1130,7 @@ model ContentItem {
   claims     ContentClaim[]
   videoAsset VideoAsset?
   adVariants AdVariant[]
+  gbpPublications GbpPublication[]
 
   @@index([scheduledOn])
   @@index([status])
@@ -1160,6 +1162,111 @@ model ContentClaim {
 
   @@id([contentId, claimId])
   @@map("content_claims")
+}
+
+enum GbpPublicationStatus {
+  QUEUED
+  POSTED
+  FAILED
+  CANCELLED
+}
+
+enum GbpReplyStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  REJECTED
+  POSTED
+  FAILED
+}
+
+/// AI-20: a Google Business Profile location. Brand data, no legal-entity isolation. Nothing posts to an inactive one.
+model GbpLocation {
+  id         String   @id @default(uuid()) @db.Uuid
+  googleName String   @unique @map("google_name")
+  title      String
+  verified   Boolean  @default(false)
+  active     Boolean  @default(false)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  publications GbpPublication[]
+  reviews      GbpReview[]
+
+  @@map("gbp_locations")
+}
+
+/// One content item at one location; UNIQUE so a double run cannot post twice.
+model GbpPublication {
+  id             String               @id @default(uuid()) @db.Uuid
+  contentItemId  String               @map("content_item_id") @db.Uuid
+  locationId     String               @map("location_id") @db.Uuid
+  status         GbpPublicationStatus @default(QUEUED)
+  attempts       Int                  @default(0)
+  googlePostName String?              @map("google_post_name")
+  searchUrl      String?              @map("search_url")
+  errorCode      String?              @map("error_code")
+  postedAt       DateTime?            @map("posted_at") @db.Timestamptz(3)
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  contentItem ContentItem @relation(fields: [contentItemId], references: [id])
+  location    GbpLocation @relation(fields: [locationId], references: [id])
+
+  @@unique([contentItemId, locationId], map: "gbp_publications_item_location_key")
+  @@index([status])
+  @@map("gbp_publications")
+}
+
+/// A review as read from Google: rating, text and times only. The reviewer's name and photo are never read.
+model GbpReview {
+  id                String   @id @default(uuid()) @db.Uuid
+  locationId        String   @map("location_id") @db.Uuid
+  googleName        String   @unique @map("google_name")
+  rating            Int      @db.SmallInt
+  comment           String?
+  createdOn         DateTime @map("created_on") @db.Timestamptz(3)
+  googleUpdatedAt   DateTime @map("google_updated_at") @db.Timestamptz(3)
+  repliedExternally Boolean  @default(false) @map("replied_externally")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  location GbpLocation @relation(fields: [locationId], references: [id])
+  reply    GbpReply?
+
+  @@index([locationId, createdOn])
+  @@map("gbp_reviews")
+}
+
+/// The reply to one review. The approver is never who submitted it nor who last edited it (CHECK).
+model GbpReply {
+  id            String         @id @default(uuid()) @db.Uuid
+  reviewId      String         @unique @map("review_id") @db.Uuid
+  body          String
+  author        ContentAuthor
+  model         String?
+  status        GbpReplyStatus @default(DRAFT)
+  submittedBy   String?        @map("submitted_by") @db.Uuid
+  lastEditedBy  String?        @map("last_edited_by") @db.Uuid
+  decidedBy     String?        @map("decided_by") @db.Uuid
+  decidedAt     DateTime?      @map("decided_at") @db.Timestamptz(3)
+  /// sha256 of the review text and googleUpdatedAt the approver saw.
+  reviewVersion String?        @map("review_version") @db.Char(64)
+  attempts      Int            @default(0)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  postedAt      DateTime?      @map("posted_at") @db.Timestamptz(3)
+
+  review GbpReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("gbp_replies")
+}
+
+/// The single row (id 1). `paused` starts true: nothing posts until a person releases it.
+model GbpState {
+  id           Int       @id @default(1) @db.SmallInt
+  paused       Boolean   @default(true)
+  lastSyncOkAt DateTime? @map("last_sync_ok_at") @db.Timestamptz(3)
+  lastError    String?   @map("last_error")
+
+  @@map("gbp_state")
 }
 
 enum CompetitorKind {
