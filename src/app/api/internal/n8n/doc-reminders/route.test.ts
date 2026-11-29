@@ -4,6 +4,8 @@ const TOKEN = 't'.repeat(40);
 vi.mock('@/lib/events/config', () => ({ n8nConfig: vi.fn(() => ({ origin: 'http://n8n:5678', token: 't'.repeat(40) })) }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/docs/reminders', () => ({ runInvoiceReminders: vi.fn() }));
+vi.mock('@/lib/docs/partner-reminders', () => ({ runPartnerReminders: vi.fn() }));
+import { runPartnerReminders } from '@/lib/docs/partner-reminders';
 import { runInvoiceReminders } from '@/lib/docs/reminders';
 import { n8nConfig } from '@/lib/events/config';
 import { wibDate } from '@/lib/read/format';
@@ -18,6 +20,8 @@ describe('POST /api/internal/n8n/doc-reminders', () => {
   beforeEach(() => {
     vi.mocked(runInvoiceReminders).mockReset();
     vi.mocked(runInvoiceReminders).mockResolvedValue(counts);
+    vi.mocked(runPartnerReminders).mockReset();
+    vi.mocked(runPartnerReminders).mockResolvedValue(null);
   });
 
   it('refuses a call without the n8n token, or with a wrong one', async () => {
@@ -68,5 +72,18 @@ describe('POST /api/internal/n8n/doc-reminders', () => {
     const res = await post(good());
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ errors: 2 });
+  });
+
+  it('adds the partner counts (AI-25d), and HD trouble there is never a 503', async () => {
+    const partner = { ...counts, hd: 'NOT_GRANTED', bills: 0, matched: 0, unmatched: 0 };
+    vi.mocked(runPartnerReminders).mockResolvedValue(partner as never);
+    expect(await (await post(good())).json()).toEqual({ ...counts, partner });
+    vi.mocked(runPartnerReminders).mockRejectedValue(new Error('hd'));
+    const res = await post(good());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ partner: { hd: 'UNAVAILABLE' } });
+    vi.mocked(runInvoiceReminders).mockResolvedValue(null);
+    vi.mocked(runPartnerReminders).mockResolvedValue(partner as never);
+    expect(await (await post(good())).json()).toEqual({ off: true, partner });
   });
 });

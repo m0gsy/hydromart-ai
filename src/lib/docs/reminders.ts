@@ -21,10 +21,10 @@ export const REMINDER_SEQUENCE = 'INVOICE_REMINDER';
 const TEMPLATE = 'sales_pengingat_tagihan';
 const BATCH = 200;
 type Env = Record<string, string | undefined>;
-type Status = 'SENT' | 'SKIPPED' | 'FAILED';
+export type Status = 'SENT' | 'SKIPPED' | 'FAILED';
 
 export type Counts = { day: string; planned: number; sent: number; skipped: number; missed: number; waited: number; errors: number; failed: number };
-const zero = (day: string): Counts => ({ day, planned: 0, sent: 0, skipped: 0, missed: 0, waited: 0, errors: 0, failed: 0 });
+export const zero = (day: string): Counts => ({ day, planned: 0, sent: 0, skipped: 0, missed: 0, waited: 0, errors: 0, failed: 0 });
 
 /** The one run. null = off (the switch, or number 3 not ready): nothing planned, no row written, no message. Counts only, no names or numbers. */
 export async function runInvoiceReminders(d: WaDeps, env: Env = process.env): Promise<Counts | null> {
@@ -66,7 +66,7 @@ export async function runInvoiceReminders(d: WaDeps, env: Env = process.env): Pr
   return counts;
 }
 
-type Tx = Parameters<Parameters<typeof withLegalEntities>[2]>[0];
+export type Tx = Parameters<Parameters<typeof withLegalEntities>[2]>[0];
 
 async function one(d: WaDeps, entity: string, tx: Tx, id: string, today: string, now: Date, counts: Counts, toDeliver: string[]): Promise<void> {
   await lockLine(tx, 'SALES');
@@ -88,6 +88,7 @@ async function one(d: WaDeps, entity: string, tx: Tx, id: string, today: string,
     counts[reason === 'MISSED' ? 'missed' : 'skipped'] += 1;
   };
 
+  const params = [inv.number ?? '', idr(Number(inv.totalIdr)).slice(2), longDate(inv.dueOn)];
   for (const k of owed) {
     if (inv.status !== 'ISSUED') {
       await skip(k, inv.status === 'PAID' ? 'PAID' : 'VOID');
@@ -105,58 +106,65 @@ async function one(d: WaDeps, entity: string, tx: Tx, id: string, today: string,
       await skip(k, 'STOPPED');
       continue;
     }
-    // The number the person consented to (a withdrawn one is no consent); the chat is the one they began (nobody is written to first).
-    const phone = await tx.prospectPhone.findFirst({ where: { prospectId: p.id, consent: true, withdrawnAt: null }, orderBy: { isPrimary: 'desc' }, select: { e164: true } });
-    if (!phone) {
-      await skip(k, (await tx.prospectPhone.count({ where: { prospectId: p.id, withdrawnAt: { not: null } } })) > 0 ? 'NO_CONSENT' : 'NO_CONTACT');
-      continue;
-    }
-    const digits = phone.e164.replace(/^\+/, '');
-    const chat = await tx.waConversation.findFirst({ where: { contact: { phone: digits } }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, contact: { select: { id: true } }, salesState: { select: { automationPaused: true, consentDataAt: true } } } });
-    if (!chat) {
-      await skip(k, 'NO_CONTACT');
-      continue;
-    }
-    const hist = await automatedHistory(tx, chat.contact.id, now);
-    const verdict = decide({
-      now,
-      marketing: false,
-      // ponytail: no sequence cap row (the (SALES, UTILITY) wa_caps row in queueOutbound is the monthly cap) and no "two unanswered" rule: a billing reminder is a fixed schedule of at most 4 that the debtor expects.
-      // A Sales reply in the last 72 h pauses it (a wait, no row; the next run retries inside the catch-up window). A MARKETING-only STOP also stops it (stricter, safe).
-      // If delivery fails after commit the row stays SENT while the wa_message ends FAILED/CANCELLED (never a double send).
-      run: { state: 'ACTIVE', pausedUntil: await salesPauseUntil(tx, chat.id) },
-      automationPaused: chat.salesState?.automationPaused ?? false,
-      // Only LOST ends a reminder (checked above): a calon mitra who signed (WON, ONBOARDING) still owes the invoice.
-      stage: null,
-      phoneWithdrawn: false,
-      ledger: await ledgerOf(tx, digits),
-      dataConsent: chat.salesState?.consentDataAt != null,
-      sentAt: hist.sentAt,
-      unansweredTemplates: 0,
-      cap: { monthlyMessages: 1, paused: false },
-      usedThisMonth: 0,
-      billing: true,
-    });
-    if ('stop' in verdict) {
-      await skip(k, reasonOfStop(verdict.stop));
-      continue;
-    }
-    if ('wait' in verdict) {
-      counts.waited += 1;
-      continue;
-    }
-    const params = [inv.number ?? '', idr(Number(inv.totalIdr)).slice(2), longDate(inv.dueOn)];
-    const queued = await queueOutbound({ ...d, now: () => now }, { conversationId: chat.id, sender: 'SYSTEM', sequence: REMINDER_SEQUENCE, kind: 'TEMPLATE', template: TEMPLATE, params }, tx);
-    if (queued.ok) {
-      await write(k, 'SENT', null, queued.messageId);
-      counts.sent += 1;
-      toDeliver.push(queued.messageId);
-    } else if (queued.refusal === 'STOPPED' || queued.refusal === 'PEER_STOP_UNKNOWN') await skip(k, 'STOPPED');
-    else if (queued.refusal === 'CAP' || queued.refusal === 'PAUSED' || queued.refusal === 'TEMPLATE_NOT_APPROVED' || queued.refusal === 'WINDOW_CLOSED') counts.waited += 1;
-    else {
-      await write(k, 'FAILED', 'GATE');
-      counts.errors += 1;
-    }
+    await sendKind(d, tx, p, k, now, params, counts, toDeliver, write, skip);
+  }
+}
+
+export type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
+type Write = (k: Planned, status: Status, reason: Reason | null, waMessageId?: string | null) => Promise<unknown>;
+
+/** One kind of one document to one locked prospect: the phone, the chat, the one gate, the queued template. Shared by invoices and partner bills. */
+export async function sendKind(d: WaDeps, tx: Tx, p: Prospect, k: Planned, now: Date, params: string[], counts: Counts, toDeliver: string[], write: Write, skip: (k: Planned, reason: Reason) => Promise<void>): Promise<void> {
+  // The number the person consented to (a withdrawn one is no consent); the chat is the one they began (nobody is written to first).
+  const phone = await tx.prospectPhone.findFirst({ where: { prospectId: p.id, consent: true, withdrawnAt: null }, orderBy: { isPrimary: 'desc' }, select: { e164: true } });
+  if (!phone) {
+    await skip(k, (await tx.prospectPhone.count({ where: { prospectId: p.id, withdrawnAt: { not: null } } })) > 0 ? 'NO_CONSENT' : 'NO_CONTACT');
+    return;
+  }
+  const digits = phone.e164.replace(/^\+/, '');
+  const chat = await tx.waConversation.findFirst({ where: { contact: { phone: digits } }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, contact: { select: { id: true } }, salesState: { select: { automationPaused: true, consentDataAt: true } } } });
+  if (!chat) {
+    await skip(k, 'NO_CONTACT');
+    return;
+  }
+  const hist = await automatedHistory(tx, chat.contact.id, now);
+  const verdict = decide({
+    now,
+    marketing: false,
+    // ponytail: no sequence cap row (the (SALES, UTILITY) wa_caps row in queueOutbound is the monthly cap) and no "two unanswered" rule: a billing reminder is a fixed schedule of at most 4 that the debtor expects.
+    // A Sales reply in the last 72 h pauses it (a wait, no row; the next run retries inside the catch-up window). A MARKETING-only STOP also stops it (stricter, safe).
+    // If delivery fails after commit the row stays SENT while the wa_message ends FAILED/CANCELLED (never a double send).
+    run: { state: 'ACTIVE', pausedUntil: await salesPauseUntil(tx, chat.id) },
+    automationPaused: chat.salesState?.automationPaused ?? false,
+    // Only LOST ends a reminder (checked above): a calon mitra who signed (WON, ONBOARDING) still owes the invoice.
+    stage: null,
+    phoneWithdrawn: false,
+    ledger: await ledgerOf(tx, digits),
+    dataConsent: chat.salesState?.consentDataAt != null,
+    sentAt: hist.sentAt,
+    unansweredTemplates: 0,
+    cap: { monthlyMessages: 1, paused: false },
+    usedThisMonth: 0,
+    billing: true,
+  });
+  if ('stop' in verdict) {
+    await skip(k, reasonOfStop(verdict.stop));
+    return;
+  }
+  if ('wait' in verdict) {
+    counts.waited += 1;
+    return;
+  }
+  const queued = await queueOutbound({ ...d, now: () => now }, { conversationId: chat.id, sender: 'SYSTEM', sequence: REMINDER_SEQUENCE, kind: 'TEMPLATE', template: TEMPLATE, params }, tx);
+  if (queued.ok) {
+    await write(k, 'SENT', null, queued.messageId);
+    counts.sent += 1;
+    toDeliver.push(queued.messageId);
+  } else if (queued.refusal === 'STOPPED' || queued.refusal === 'PEER_STOP_UNKNOWN') await skip(k, 'STOPPED');
+  else if (queued.refusal === 'CAP' || queued.refusal === 'PAUSED' || queued.refusal === 'TEMPLATE_NOT_APPROVED' || queued.refusal === 'WINDOW_CLOSED') counts.waited += 1;
+  else {
+    await write(k, 'FAILED', 'GATE');
+    counts.errors += 1;
   }
 }
 
