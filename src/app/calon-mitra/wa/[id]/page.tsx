@@ -180,7 +180,7 @@ export default async function SalesThreadPage({ params, searchParams }: { params
         {thread.state === 'CLOSED' && !canReopen ? <p className="mt-2 text-text-2">Percakapan ditutup lebih dari {REOPEN_DAYS} hari lalu. Pesan baru dari calon mitra membuka percakapan baru.</p> : null}
       </section>
 
-      {assistReady() ? <AssistPanel {...assistant} /> : null}
+      {assistReady() && (mine || access.settings) ? <AssistPanel {...assistant} /> : null}
 
       {mine ? (
         <section className="mt-6 border-t border-ink pt-4" aria-label="Balas">

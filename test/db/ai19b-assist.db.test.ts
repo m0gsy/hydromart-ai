@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 
+import { takeSlot } from '@/app/asisten/draf-limits';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
@@ -83,5 +84,32 @@ describeDb('AI-19 PR-B: the assist drafts on real Postgres', () => {
   it('refuses the purge function to a role without a grant on the table', async () => {
     const rows = await db.app.$queryRaw<{ ok: boolean }[]>`SELECT has_function_privilege('public', 'assist_purge_expired(uuid)', 'EXECUTE') AS ok`;
     expect(rows[0]!.ok).toBe(false);
+  });
+
+  it('counts every attempt, failed ones too: 1 per chat per 20 s, 30 per person per hour, and two at once take exactly one slot', async () => {
+    const person = randomUUID();
+    const c = await chat(A, '6281200000006');
+    const take = (conversationId: string) => takeSlot(db.app, { entityId: A, personId: person, conversationId, kind: 'FAQ' });
+    // Two concurrent calls on one chat: the lock serialises count-and-record, so exactly one gets the slot.
+    const both = await Promise.all([take(c.id), take(c.id)]);
+    expect(both.filter((r) => 'attemptId' in r)).toHaveLength(1);
+    expect(both.filter((r) => 'limit' in r)).toEqual([{ limit: 'LIMIT_CHAT' }]);
+    // The attempt ends as a failure and still counts.
+    const taken = both.find((r) => 'attemptId' in r) as { attemptId: string };
+    await scoped((tx) => tx.assistAttempt.update({ where: { id: taken.attemptId }, data: { outcome: 'NUMBER' } }));
+    expect(await take(c.id)).toEqual({ limit: 'LIMIT_CHAT' });
+    // Other chats are free of the 20 s rule; the 30th attempt of the hour is the last.
+    for (let i = 0; i < 29; i++) expect(await take((await chat(A, `628120${100000 + i}`)).id)).toHaveProperty('attemptId');
+    expect(await take((await chat(A, '6281200009999')).id)).toEqual({ limit: 'LIMIT_PERSON' });
+    expect(await db.superuser.assistAttempt.count({ where: { requestedBy: person } })).toBe(30);
+  });
+
+  it('purges attempts after 24 hours, with the drafts', async () => {
+    const person = randomUUID();
+    const c = await chat(A, '6281200000007');
+    const a = (await takeSlot(db.app, { entityId: A, personId: person, conversationId: c.id, kind: 'SUMMARY' })) as { attemptId: string };
+    await db.superuser.$executeRawUnsafe(`UPDATE assist_attempts SET created_at = now() - interval '24.5 hours' WHERE id = '${a.attemptId}'`);
+    await purge();
+    expect(await db.superuser.assistAttempt.count({ where: { requestedBy: person } })).toBe(0);
   });
 });

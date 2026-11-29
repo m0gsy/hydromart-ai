@@ -24,7 +24,8 @@ import type { WaDeps } from '@/lib/wa/send';
 import { siteUrl } from '@/site/mode';
 
 import { liveFacts } from './draf-facts';
-import { type AssistCode, isKind, LIMIT_CHAT_SECONDS, LIMIT_PER_PERSON_HOUR } from './draf-rules';
+import { takeSlot } from './draf-limits';
+import { type AssistCode, isKind } from './draf-rules';
 
 const text = (form: FormData, key: string) => {
   const v = form.get(key);
@@ -32,7 +33,7 @@ const text = (form: FormData, key: string) => {
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-type Door = { audience: Audience; id: string; path: string; deps: WaDeps & { cfg: { ready: true; legalEntityId: string } }; who: Who; role: string };
+type Door = { manager: boolean; audience: Audience; id: string; path: string; deps: WaDeps & { cfg: { ready: true; legalEntityId: string } }; who: Who; role: string };
 
 /** The same checks as the line's own reply action: a 404 while the assist gate or the line is off, then the person's access, asked again. */
 async function door(form: FormData): Promise<Door> {
@@ -46,20 +47,23 @@ async function door(form: FormData): Promise<Door> {
   const cfg = waConfig(process.env, audience);
   let who: Who;
   let role = 'SALES';
+  let manager = false;
   if (audience === 'CS') {
     const access = await csAccess(session.token);
     if (access.kind !== 'ok' || !access.reply) redirect(`${path}?ai=NOT_ALLOWED`);
     who = { id: access.accountId, name: access.name, reply: access.reply, manage: access.manage };
     role = access.role;
+    manager = access.manage;
   } else {
     const access = await crmAccess(session.token);
     if (access.kind !== 'full') redirect(`${path}?ai=NOT_ALLOWED`);
     if (cfg.ready && !access.legalEntities.some((e) => e.id === cfg.legalEntityId)) redirect(`${path}?ai=NOT_ALLOWED`);
     who = { id: session.sub, name: `Sales ${shortId(session.sub)}`, reply: true, manage: false };
+    manager = access.settings;
   }
   if (!cfg.ready) redirect(`${path}?ai=NOT_READY`);
   if (!UUID.test(id)) redirect(`${path}?ai=NOT_FOUND`);
-  return { audience, id, path, deps: { db: prisma, cfg }, who, role };
+  return { manager, audience, id, path, deps: { db: prisma, cfg }, who, role };
 }
 
 const back = (path: string, code: AssistCode): never => redirect(`${path}?ai=${code}`);
@@ -73,16 +77,14 @@ export async function assistAction(form: FormData) {
   // The caller must pass openThread for this conversation, on this line's entity: a chat of the other line is not found.
   const thread = await openThread(d.deps, d.who, d.id);
   if (!thread) return back(d.path, 'NOT_FOUND');
+  // Only the person holding the chat, or a manager of the line, may send its text to the vendor.
+  if (!(thread.state === 'WITH_CS' && thread.assignedTo === d.who.id) && !d.manager) return back(d.path, 'NOT_ALLOWED');
   const now = Date.now();
-  const [byPerson, byChat] = await withLegalEntities(prisma, [entityId], (tx) =>
-    Promise.all([
-      tx.assistDraft.count({ where: { requestedBy: d.who.id, createdAt: { gte: new Date(now - 3_600_000) } } }),
-      tx.assistDraft.count({ where: { conversationId: d.id, createdAt: { gte: new Date(now - LIMIT_CHAT_SECONDS * 1000) } } }),
-    ]),
-  );
-  // ponytail: only stored drafts are counted, so a call that fails a check is not; the agent cap stops a loop of those.
-  if (byPerson >= LIMIT_PER_PERSON_HOUR) return back(d.path, 'LIMIT_PERSON');
-  if (byChat >= 1) return back(d.path, 'LIMIT_CHAT');
+  // Every attempt is recorded before the vendor call and counted, failed ones included (draf-limits.ts).
+  const slot = await takeSlot(prisma, { entityId, personId: d.who.id, conversationId: d.id, kind, now });
+  if ('limit' in slot) return back(d.path, slot.limit);
+  const attempt = slot.attemptId;
+  const settle = (outcome: string) => withLegalEntities(prisma, [entityId], (tx) => tx.assistAttempt.update({ where: { id: attempt }, data: { outcome } }));
 
   const today = wibDate(now);
   const claims = await liveFacts(today);
@@ -100,8 +102,14 @@ export async function assistAction(form: FormData) {
     entityId,
     actor: { id: d.who.id, role: d.role },
     siteHosts: site ? [new URL(site).host] : [],
+  }).catch(async (error: unknown) => {
+    await settle('ERROR');
+    throw error;
   });
-  if (!result.ok) return back(d.path, result.reason);
+  if (!result.ok) {
+    await settle(result.reason);
+    return back(d.path, result.reason);
+  }
   await withLegalEntities(prisma, [entityId], (tx) =>
     tx.assistDraft.create({
       data: {
@@ -116,6 +124,7 @@ export async function assistAction(form: FormData) {
       },
     }),
   );
+  await settle('DONE');
   return back(d.path, 'DONE');
 }
 

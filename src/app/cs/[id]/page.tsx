@@ -145,7 +145,7 @@ export default async function CsThreadPage({ params, searchParams }: { params: P
         {thread.state === 'CLOSED' && !canReopen ? <p className="mt-2 text-text-2">Percakapan ditutup lebih dari {REOPEN_DAYS} hari lalu. Pesan baru dari pelanggan membuka percakapan baru.</p> : null}
       </section>
 
-      {access.reply && assistReady() ? <AssistPanel {...assistant} /> : null}
+      {access.reply && (mine || access.manage) && assistReady() ? <AssistPanel {...assistant} /> : null}
 
       {mine && access.reply ? (
         <section className="mt-6 border-t border-ink pt-4" aria-label="Balas">

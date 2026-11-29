@@ -194,6 +194,8 @@ describe('AI-19b: the summary and the reply draft', () => {
     expect(checkSummary(`${NOTE} [ALAMAT]`, hosts)).toEqual({ ok: false, reason: 'PLACEHOLDER' });
     expect(checkSummary(`${NOTE} [NAMA] ikut.`, hosts)).toMatchObject({ ok: true });
     expect(checkSummary(`${NOTE} ${'a '.repeat(300)}`, hosts)).toEqual({ ok: false, reason: 'LENGTH' });
+    expect(checkSummary(`${NOTE} Pasti kami bantu.`, hosts)).toEqual({ ok: false, reason: 'PROMISE' });
+    expect(checkSummary(`${NOTE} Hasilnya sepuluh persen.`, hosts)).toEqual({ ok: false, reason: 'ROI' });
     expect(checkSummary(`Calon ${'inves' + 'tor'} bertanya.`, hosts)).toEqual({ ok: false, reason: 'WORDING' });
   });
 

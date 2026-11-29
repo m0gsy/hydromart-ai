@@ -16,7 +16,7 @@ vi.mock('next/navigation', () => ({
 }));
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: ME, role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
 vi.mock('@/lib/db', () => ({ prisma: { tag: 'db' } }));
-const tx = vi.hoisted(() => ({ assistDraft: { count: vi.fn(), create: vi.fn(), updateMany: vi.fn() } }));
+const tx = vi.hoisted(() => ({ $executeRaw: vi.fn(), assistDraft: { create: vi.fn(), updateMany: vi.fn() }, assistAttempt: { count: vi.fn(), create: vi.fn(), update: vi.fn() } }));
 vi.mock('@/lib/legal-entity-scope', () => ({ withLegalEntities: (_db: unknown, _ids: string[], work: (t: typeof tx) => unknown) => work(tx) }));
 const crm = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/crm/access', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/access')>()), crmAccess: (...a: unknown[]) => crm(...a) }));
@@ -57,8 +57,9 @@ beforeEach(() => {
   for (const [k, v] of Object.entries(READY)) vi.stubEnv(k, v);
   crm.mockResolvedValue(full);
   cs.mockResolvedValue({ kind: 'ok', read: true, reply: true, manage: false, accountId: ME, role: 'CUSTOMER_SERVICE', name: 'Rina CS' });
-  openThread.mockResolvedValue({ profileName: 'Budi', messages: [message({})] });
-  tx.assistDraft.count.mockResolvedValue(0);
+  openThread.mockResolvedValue({ profileName: 'Budi', state: 'WITH_CS', assignedTo: ME, messages: [message({})] });
+  tx.assistAttempt.count.mockResolvedValue(0);
+  tx.assistAttempt.create.mockResolvedValue({ id: 'attempt-1' });
   run.mockResolvedValue({ ok: true, text: 'Halo [NAMA].', citedClaimIds: ['c1'], model: 'claude-haiku-5-5', costMicroIdr: 1n });
 });
 
@@ -115,18 +116,20 @@ describe('a draft request', () => {
     expect(run).not.toHaveBeenCalled();
   });
   it('stops at 30 drafts per person per hour and at one per conversation per 20 seconds, before any call', async () => {
-    tx.assistDraft.count.mockResolvedValueOnce(30).mockResolvedValueOnce(0);
+    tx.assistAttempt.count.mockResolvedValueOnce(30).mockResolvedValueOnce(0);
     expect(await go(actions.assistAction(sales()))).toBe(`/calon-mitra/wa/${CHAT}?ai=LIMIT_PERSON`);
-    tx.assistDraft.count.mockResolvedValueOnce(29).mockResolvedValueOnce(1);
+    tx.assistAttempt.count.mockResolvedValueOnce(29).mockResolvedValueOnce(1);
     expect(await go(actions.assistAction(sales()))).toBe(`/calon-mitra/wa/${CHAT}?ai=LIMIT_CHAT`);
     expect(run).not.toHaveBeenCalled();
-    const [byPerson, byChat] = tx.assistDraft.count.mock.calls.slice(-2).map((c) => c[0].where);
+    const [byPerson, byChat] = tx.assistAttempt.count.mock.calls.slice(-2).map((c) => c[0].where);
     expect(byPerson).toMatchObject({ requestedBy: ME });
     expect(byChat).toMatchObject({ conversationId: CHAT });
   });
   it('hands the door only text of this chat with the names to hide, stores the draft with its placeholders and sends nothing', async () => {
     openThread.mockResolvedValue({
       profileName: 'Budi',
+      state: 'WITH_CS',
+      assignedTo: ME,
       messages: [message({ body: 'Halo' }), message({ sender: 'SYSTEM', body: 'sistem' }), message({ kind: 'UNSUPPORTED', body: null }), message({ kind: 'INTERACTIVE', body: null }), message({ sender: 'CS', direction: 'OUT', body: 'Selamat siang' })],
     });
     expect(await go(actions.assistAction(sales({ kind: 'REPLY' })))).toBe(`/calon-mitra/wa/${CHAT}?ai=DONE`);
@@ -140,6 +143,29 @@ describe('a draft request', () => {
     expect(await go(actions.assistAction(form({ id: CHAT, audience: 'CS', kind: 'FAQ' })))).toBe(`/cs/${CHAT}?ai=DONE`);
     expect(run.mock.calls[0]![1]).toMatchObject({ audience: 'CS', actor: { id: ME, role: 'CUSTOMER_SERVICE' } });
     expect(tx.assistDraft.create.mock.calls[0]![0].data).toMatchObject({ channel: 'WA2', kind: 'FAQ' });
+  });
+  it('records every attempt before the call under the person lock, and settles it with the outcome, failed ones included', async () => {
+    run.mockResolvedValueOnce({ ok: false, reason: 'NUMBER' });
+    await go(actions.assistAction(sales()));
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.assistAttempt.create.mock.calls[0]![0].data).toEqual({ legalEntityId: ENTITY, conversationId: CHAT, requestedBy: ME, kind: 'FAQ' });
+    expect(tx.assistAttempt.update).toHaveBeenCalledWith({ where: { id: 'attempt-1' }, data: { outcome: 'NUMBER' } });
+    run.mockRejectedValueOnce(new Error('boom'));
+    await go(actions.assistAction(sales()));
+    expect(tx.assistAttempt.update).toHaveBeenLastCalledWith({ where: { id: 'attempt-1' }, data: { outcome: 'ERROR' } });
+    await go(actions.assistAction(sales()));
+    expect(tx.assistAttempt.update).toHaveBeenLastCalledWith({ where: { id: 'attempt-1' }, data: { outcome: 'DONE' } });
+  });
+  it('sends the text of a chat only for the person holding it or a manager of the line', async () => {
+    openThread.mockResolvedValue({ profileName: 'Budi', state: 'WITH_CS', assignedTo: 'someone-else', messages: [message({})] });
+    expect(await go(actions.assistAction(sales()))).toBe(`/calon-mitra/wa/${CHAT}?ai=NOT_ALLOWED`);
+    expect(await go(actions.assistAction(form({ id: CHAT, audience: 'CS', kind: 'FAQ' })))).toBe(`/cs/${CHAT}?ai=NOT_ALLOWED`);
+    expect(run).not.toHaveBeenCalled();
+    expect(tx.assistAttempt.create).not.toHaveBeenCalled();
+    cs.mockResolvedValue({ kind: 'ok', read: true, reply: true, manage: true, accountId: ME, role: 'HEAD_OFFICE', name: 'Kepala' });
+    expect(await go(actions.assistAction(form({ id: CHAT, audience: 'CS', kind: 'FAQ' })))).toBe(`/cs/${CHAT}?ai=DONE`);
+    crm.mockResolvedValue({ ...full, settings: true });
+    expect(await go(actions.assistAction(sales()))).toBe(`/calon-mitra/wa/${CHAT}?ai=DONE`);
   });
   it('stores nothing when the door refuses: no claim match, no data permission, a failed check', async () => {
     for (const reason of ['NO_MATCH', 'PERSONAL_DATA', 'NUMBER', 'CAPPED_AGENT']) {

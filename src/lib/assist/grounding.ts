@@ -133,5 +133,8 @@ export function checkSummary(raw: string, siteHosts: readonly string[]): { ok: t
   const hosts = siteHosts.map((h) => h.toLowerCase().replace(/^www[.]/, ''));
   if ((text.match(URL_LIKE) ?? []).some((u) => !hosts.includes(hostOf(u)))) return { ok: false, reason: 'URL' };
   if ((text.match(BRACKET) ?? []).some((b) => b !== '[NAMA]')) return { ok: false, reason: 'PLACEHOLDER' };
+  const lower = text.normalize('NFKC').toLowerCase();
+  if (PROMISE.some((p) => lower.includes(p))) return { ok: false, reason: 'PROMISE' };
+  if (ROI.test(lower)) return { ok: false, reason: 'ROI' };
   return { ok: true, text };
 }
