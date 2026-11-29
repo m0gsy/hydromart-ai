@@ -31,8 +31,12 @@ function fake(pubs: Row[], item: Row = {}) {
         return { ...p, location: { googleName: 'locations/55', active: true, verified: true, ...p.location }, contentItem: items.get(p.contentItemId) };
       },
       update: async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(byId(where.id), data),
-      updateMany: async ({ where, data }: { where: { startedAt: { lt: Date } }; data: Row }) => {
-        const hit = pubs.filter((p) => p.status === 'POSTING' && p.startedAt < where.startedAt.lt);
+      updateMany: async ({ where, data }: { where: Row; data: Row }) => {
+        const same = (x: unknown, y: unknown) => (x instanceof Date && y instanceof Date ? x.getTime() === y.getTime() : x === y);
+        const hit = pubs.filter(
+          (p) => (where.id === undefined || p.id === where.id) && (where.status === undefined || p.status === where.status) && (where.errorCode === undefined || p.errorCode === where.errorCode) &&
+            (where.startedAt === undefined || (where.startedAt.lt ? p.startedAt < where.startedAt.lt : same(p.startedAt, where.startedAt))),
+        );
         hit.forEach((p) => Object.assign(p, data));
         return { count: hit.length };
       },
@@ -73,7 +77,7 @@ describe('posting a queued publication', () => {
     const r = await syncPosts(db, okClient(calls), opts);
     expect(r).toMatchObject({ posted: 2, failed: 0, cancelled: 0, ambiguous: 0 });
     expect(items.get(ID(5))).toMatchObject({ status: 'TAYANG', tayangOn: TODAY, tayangUrl: 'https://g.co/p/9' });
-    expect(logs).toEqual([expect.objectContaining({ agentId: 'reputasi', kind: 'GBP_SYNC', summary: 'posted=2 failed=0 cancelled=0 retry=0 ambiguous=0' })]);
+    expect(logs).toEqual([expect.objectContaining({ agentId: 'reputasi', kind: 'GBP_SYNC', summary: 'posted=2 failed=0 cancelled=0 retry=0 ambiguous=0 late=0' })]);
   });
 
   it('claims the row (POSTING, one try, the time) before Google is called', async () => {
@@ -81,7 +85,7 @@ describe('posting a queued publication', () => {
     const seen: Row[] = [];
     const client = { createLocalPost: vi.fn(async () => (seen.push({ ...pubs[0] }), { ok: true, data: { name: 'n', searchUrl: null } })) } as never;
     await syncPosts(fake(pubs).db, client, opts);
-    expect(seen[0]).toMatchObject({ status: 'POSTING', attempts: 1, startedAt: NOW });
+    expect(seen[0]).toMatchObject({ status: 'POSTING', attempts: 1, startedAt: expect.any(Date) });
   });
 
   it('keeps the item APPROVED while another location is not posted', async () => {
@@ -184,6 +188,42 @@ describe('posting a queued publication', () => {
     await syncPosts(fake(pubs).db, okClient(calls), { ...opts, go });
     expect(calls.n).toBe(1);
     expect(pubs[1]!.status).toBe('QUEUED');
+  });
+
+  it('treats a thrown error as AMBIGUOUS for that row and goes on with the next', async () => {
+    const pubs = [pub(1), pub(2, { location: { googleName: 'locations/56' } })];
+    const client = { createLocalPost: vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue({ ok: true, data: { name: 'n', searchUrl: null } }) } as never;
+    expect(await syncPosts(fake(pubs).db, client, opts)).toMatchObject({ ambiguous: 1, posted: 1 });
+    expect(pubs[0]).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+  });
+
+  describe('an answer that comes back after the sweep', () => {
+    const sweptThen = (pubs: Row[], after: (row: Row) => void, answer: object) =>
+      ({ createLocalPost: vi.fn(async () => (Object.assign(pubs[0]!, { status: 'FAILED', errorCode: 'AMBIGUOUS' }), after(pubs[0]!), answer)) }) as never;
+    const good = { ok: true, data: { name: 'n', searchUrl: 'https://g.co/p/1' } };
+
+    it('a 2xx resolves the AMBIGUOUS row to POSTED and finishes the item', async () => {
+      const pubs = [pub(1)];
+      const { db, items } = fake(pubs);
+      expect(await syncPosts(db, sweptThen(pubs, () => undefined, good), opts)).toMatchObject({ posted: 1, late: 0 });
+      expect(pubs[0]).toMatchObject({ status: 'POSTED', errorCode: null });
+      expect(items.get(ID(5))!.status).toBe('TAYANG');
+    });
+
+    it('after Coba lagi re-queued it, the old answer writes nothing (late) and no TAYANG', async () => {
+      const pubs = [pub(1)];
+      const { db, items } = fake(pubs);
+      const requeue = (row: Row) => Object.assign(row, { status: 'QUEUED', errorCode: null, attempts: 0, startedAt: null });
+      expect(await syncPosts(db, sweptThen(pubs, requeue, good), opts)).toMatchObject({ late: 1, posted: 0 });
+      expect(pubs[0]).toMatchObject({ status: 'QUEUED', attempts: 0 });
+      expect(items.get(ID(5))!.status).toBe('APPROVED');
+    });
+
+    it('a late 429 leaves the row AMBIGUOUS', async () => {
+      const pubs = [pub(1)];
+      expect(await syncPosts(fake(pubs).db, sweptThen(pubs, () => undefined, { ok: false, permanent: false, status: 429, code: 'RESOURCE_EXHAUSTED' }), opts)).toMatchObject({ late: 1, retry: 0 });
+      expect(pubs[0]).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+    });
   });
 
   it('logs nothing at all, not even a token or the post text, on any path', async () => {

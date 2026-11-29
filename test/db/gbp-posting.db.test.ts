@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { GbpClient } from '@/lib/gbp/client';
@@ -112,5 +112,39 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
     expect((await app.gbpPublication.findUniqueOrThrow({ where: { id: amb!.id } })).status).toBe('FAILED');
     expect(await retryPublication(app, writer, itemId, amb!.id, true)).toMatchObject({ ok: true, done: 'RETRIED' });
     expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: amb!.id } })).toMatchObject({ status: 'QUEUED', attempts: 0, errorCode: null });
+  });
+
+  describe('an answer that comes back after the sweep', () => {
+    // Google answers only after the row was swept to AMBIGUOUS (and maybe re-queued by a person).
+    const lateClient = (id: string, itemId: string, answer: object, requeue = false) =>
+      ({
+        createLocalPost: vi.fn(async () => {
+          await app.gbpPublication.update({ where: { id }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS' } });
+          if (requeue) await retryPublication(app, writer, itemId, id, true);
+          return answer;
+        }),
+      }) as unknown as GbpClient;
+    const good = { ok: true, data: { name: 'accounts/1/locations/2/localPosts/7', searchUrl: 'https://g.co/p/7' } };
+
+    it('a 2xx resolves the AMBIGUOUS row to POSTED and the item to TAYANG', async () => {
+      const { item, pubs } = await approvedItem(1);
+      expect(await syncPosts(app, lateClient(pubs[0]!.id, item.id, good), opts)).toMatchObject({ posted: 1, late: 0 });
+      expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'POSTED', errorCode: null, googlePostName: 'accounts/1/locations/2/localPosts/7' });
+      expect((await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('TAYANG');
+    });
+
+    it('after Coba lagi re-queued it, the old answer writes nothing: late, still QUEUED, no TAYANG', async () => {
+      const { item, pubs } = await approvedItem(1);
+      expect(await syncPosts(app, lateClient(pubs[0]!.id, item.id, good, true), opts)).toMatchObject({ late: 1, posted: 0 });
+      expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'QUEUED', attempts: 0, startedAt: null });
+      expect((await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).status).toBe('APPROVED');
+    });
+
+    it('a late 429 leaves the row AMBIGUOUS', async () => {
+      const { item, pubs } = await approvedItem(1);
+      const r = await syncPosts(app, lateClient(pubs[0]!.id, item.id, { ok: false, permanent: false, status: 429, code: 'RESOURCE_EXHAUSTED' }), opts);
+      expect(r).toMatchObject({ late: 1, retry: 0 });
+      expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+    });
   });
 });
