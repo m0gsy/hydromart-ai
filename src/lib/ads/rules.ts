@@ -1,0 +1,88 @@
+// AI-30c: the ad rules in one place, used by the ad screens, the approval inbox and the service. Pure: no database.
+// An ad follows the content rules (claims verbatim, every number from a cited claim, house wording) plus the ad wording below.
+import { createHash } from 'node:crypto';
+
+import { breaksContentRules, NO_AI_PEOPLE, numbersFromClaims, validOn, type CitedClaim } from '@/lib/content/rules';
+import { formAllowed, metaLeadsConfig } from '@/lib/leads/meta-config';
+import { leadFormEntityId } from '@/lib/leads/config';
+import { waConfig } from '@/lib/wa/config';
+
+/** Blank = off: the variants, the gate screen and the IKLAN inbox kind answer 404 / stay empty (the way META_LEADS_ENABLED works). */
+export const adsOn = (): boolean => ['true', '1'].includes((process.env.ADS_ENABLED ?? '').trim().toLowerCase());
+
+/** Meta's own visible limits. */
+export const LIMITS = { headline: 40, primaryText: 500, description: 30, visualBrief: 300, claims: 3, perCampaign: 20 } as const;
+export const FORMATS = ['GAMBAR', 'KARUSEL', 'VIDEO'] as const;
+export const CTAS = ['DAFTAR', 'HUBUNGI_KAMI', 'KIRIM_PESAN_WHATSAPP', 'PELAJARI_SELENGKAPNYA'] as const;
+export const DESTINATIONS = ['FORMULIR', 'WHATSAPP', 'FORMULIR_META'] as const;
+
+// Scarcity and urgency are claims that need a source, and there is none. Assembled from parts, spaces stand for any run of
+// whitespace, so a no-break space does not hide a phrase (the text is read in NFKC first).
+const AD_PHRASES = ['tanpa modal', 'cepat kaya', 'dijamin laku', 'hanya hari ini', 'kuota terbatas'];
+const AD_WORDING = new RegExp(`\\b(?:${AD_PHRASES.map((p) => p.replace(/ /g, '\\s+')).join('|')}|tinggal(?:\\s+\\S+){0,3}\\s+slot)\\b`, 'i');
+
+/** The content rules (house wording, promises, testimonials) and the ad wording together. */
+export const breaksAdRules = (text: string): boolean => breaksContentRules(text) || AD_WORDING.test(text.normalize('NFKC'));
+
+/** The brief ends with the fixed no-AI-people line. */
+export const withBriefRule = (brief: string): string => {
+  const b = brief.trim();
+  return b.endsWith(NO_AI_PEOPLE) ? b : `${b} ${NO_AI_PEOPLE}`.trim();
+};
+
+export type AdCheckInput = {
+  headline: string;
+  primaryText: string;
+  description: string;
+  visualBrief: string;
+  planStart: string;
+  planEnd: string;
+};
+export type AdChecks = { claims: boolean; wording: boolean; numbers: boolean; limits: boolean; brief: boolean; destination: boolean };
+
+/** The brief without its fixed last line (which names the testimonials it bans), as the words to check. */
+const briefWords = (brief: string): string => brief.replace(NO_AI_PEOPLE, '');
+
+/**
+ * The automatic checks of an ad, recomputed whenever they are needed (on submit, on approve, every time the inbox is read):
+ * every cited claim approved and valid from the first to the last planned day, no forbidden wording, every number from a
+ * cited claim, the limits 40/500/30, the brief ending in the no-AI-people line, and a destination that is usable now.
+ * The legal opinion is NOT a check here: it is a hard stop at LIVE (the database).
+ */
+export function adChecks(v: AdCheckInput, cited: readonly CitedClaim[], destinationOk: boolean): AdChecks {
+  const text = `${v.headline}\n${v.primaryText}\n${v.description}\n${briefWords(v.visualBrief)}`;
+  return {
+    claims: cited.length > 0 && cited.length <= LIMITS.claims && cited.every((c) => validOn(c, v.planStart) && validOn(c, v.planEnd)),
+    wording: !breaksAdRules(text),
+    numbers: numbersFromClaims(`${v.headline}\n${v.primaryText}\n${v.description}`, cited),
+    limits: v.headline.length >= 1 && v.headline.length <= LIMITS.headline && v.primaryText.length >= 1 && v.primaryText.length <= LIMITS.primaryText && v.description.length <= LIMITS.description,
+    brief: v.visualBrief.endsWith(NO_AI_PEOPLE),
+    destination: destinationOk,
+  };
+}
+export const adChecksPass = (c: AdChecks): boolean => Object.values(c).every(Boolean);
+
+/** What the approver saw: the ad and the state of the claims it cites. Approval is refused when it changed since. */
+export const adVersion = (v: AdCheckInput & { cta: string; destination: string; metaFormId: string | null; status: string; submittedAt: Date | null }, cited: readonly CitedClaim[]): string =>
+  createHash('sha256')
+    .update(JSON.stringify([v.headline, v.primaryText, v.description, v.visualBrief, v.planStart, v.planEnd, v.cta, v.destination, v.metaFormId, v.status, v.submittedAt?.toISOString() ?? null, cited.map((c) => [c.id, c.status, c.validFrom, c.validTo]).sort()]))
+    .digest('hex')
+    .slice(0, 16);
+
+/**
+ * Whether the place the ad points to works now: the lead form needs its legal entity set, WhatsApp number 3 needs to be ready,
+ * a Meta form must be in META_LEADS_FORM_IDS with the confirmed (pinned) consent version.
+ */
+export function destinationUsable(destination: string, metaFormId: string | null, env: Record<string, string | undefined> = process.env): boolean {
+  if (destination === 'FORMULIR') return leadFormEntityId(env) !== null;
+  if (destination === 'WHATSAPP') return waConfig(env, 'SALES').ready;
+  if (destination === 'FORMULIR_META') {
+    const cfg = metaLeadsConfig(env);
+    return cfg.ready && metaFormId !== null && formAllowed(cfg, metaFormId);
+  }
+  return false;
+}
+
+/** The opinion in the gate is usable on a day: recorded, and its valid-until day (if any) not passed. */
+export const gateLegalOpen = (g: { legalReviewId: string | null }, validUntil: string | null, day: string): boolean => g.legalReviewId !== null && (validUntil === null || validUntil >= day);
+export const gateMetaOpen = (g: { metaAccountRef: string | null }): boolean => g.metaAccountRef !== null;

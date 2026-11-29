@@ -45,15 +45,26 @@ describe('dueAt for a template (AI-24)', () => {
   });
 });
 
+describe('dueAt for an ad variant (AI-30c)', () => {
+  it('is 2 days after it was submitted, or noon WIB the day before its first planned day, whichever is earlier', () => {
+    expect(dueAt('IKLAN', new Date('2026-12-01T03:00:00Z'), '2026-12-20').toISOString()).toBe('2026-12-03T03:00:00.000Z');
+    expect(dueAt('IKLAN', new Date('2026-12-01T03:00:00Z'), '2026-12-02').toISOString()).toBe('2026-12-01T05:00:00.000Z');
+  });
+
+  it('keeps the checklist manual line for the Meta policy', () => {
+    expect(checksFor('IKLAN', null).at(-1)).toEqual({ result: 'manual', text: 'Teks sudah dibaca dan sesuai kebijakan iklan Meta' });
+  });
+});
+
 describe('escalation targets', () => {
   it('sends a playbook to SUPER_ADMIN and a target or flag to DIREKTUR', () => {
-    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR', REKENING: 'DIREKTUR' });
+    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR', REKENING: 'DIREKTUR', IKLAN: 'DIREKTUR' });
   });
 });
 
 describe('mayDecide for claims and posts', () => {
   it('needs aiTeamManage, whatever the role', () => {
-    for (const kind of ['CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT', 'REKENING'] as const) {
+    for (const kind of ['CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT', 'REKENING', 'IKLAN'] as const) {
       expect(mayDecide(kind, access('DIREKTUR', true), 'FINANCE')).toBe(true);
       expect(mayDecide(kind, access('MARKETING', false), 'FINANCE')).toBe(false);
       expect(mayDecide(kind, access('FINANCE', false), 'FINANCE')).toBe(false);

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { canApprove } from '@/components/approval';
 
@@ -12,7 +12,7 @@ const OLD = new Date('2026-11-20T00:00:00Z');
 type ClaimRow = { id: string; text: string; submittedAt: Date };
 type PostRow = { id: string; channel: string; scheduledOn: string; title: string; body: string; topic: string; submittedAt: Date; createdAt: Date; claims: { claim: { id: string; text: string; status: string; validFrom: string; validTo: string | null } }[] };
 
-function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; accounts?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; accounts?: unknown[]; ads?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -34,6 +34,7 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
     sitePageVersion: { findMany: vi.fn(async () => over.versions ?? []) },
     quoteTemplate: { findMany: vi.fn(async () => over.templates ?? []) },
     $queryRaw: vi.fn(async () => over.accounts ?? []),
+    adVariant: { findMany: vi.fn(async () => over.ads ?? []) },
     approvalEscalation: { findMany: vi.fn(async () => over.escalations ?? []), createMany },
     depotHoldState: { findUnique: vi.fn(async () => (over.hold ? { status: over.hold } : null)) },
   };
@@ -234,6 +235,51 @@ describe('a pending official account (AI-25a)', () => {
     expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), NOW, [ID(6)])).some((i) => i.kind === 'REKENING')).toBe(false);
     expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('DIREKTUR', true), NOW)).some((i) => i.kind === 'REKENING')).toBe(false);
     expect((await loadInbox(fakeDb({ accounts: [account] }).db, me('FINANCE', false), NOW)).some((i) => i.kind === 'REKENING')).toBe(false);
+  });
+});
+
+describe('a pending ad variant (AI-30c)', () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const ad = (over: Record<string, unknown> = {}) => ({
+    id: ID(9),
+    code: 'a-k7m2xq',
+    campaignId: ID(5),
+    headline: 'Jadi calon mitra',
+    primaryText: 'Depot buka setiap hari pukul 07.00. Hubungi tim kemitraan Hydromart.',
+    description: '',
+    visualBrief: 'Foto depot. Gunakan foto asli dari tim; tanpa orang, depot, atau testimoni buatan AI.',
+    planStart: '2026-12-10',
+    planEnd: '2026-12-31',
+    destination: 'WHATSAPP',
+    metaFormId: null,
+    submittedAt: new Date('2026-12-01T03:00:00Z'),
+    createdAt: new Date('2026-12-01T00:00:00Z'),
+    claims: [{ claim: { id: ID(8), text: 'Depot buka setiap hari pukul 07.00.', status: 'APPROVED', validFrom: '2026-12-01', validTo: null } }],
+    ...over,
+  });
+
+  it('is absent while ADS_ENABLED is blank, and never queried', async () => {
+    const f = fakeDb({ ads: [ad()] });
+    expect((await loadInbox(f.db, me('DIREKTUR', true), NOW)).some((i) => i.kind === 'IKLAN')).toBe(false);
+    expect((f.db as unknown as { adVariant: { findMany: ReturnType<typeof vi.fn> } }).adVariant.findMany).not.toHaveBeenCalled();
+  });
+
+  it('lists for a manager with the ad checklist (destination fails with no number 3), links to the variant, and is hidden from Marketing', async () => {
+    vi.stubEnv('ADS_ENABLED', 'true');
+    const items = await loadInbox(fakeDb({ ads: [ad()] }).db, me('DIREKTUR', true), new Date('2026-12-02T00:00:00Z'));
+    const t = items.find((i) => i.kind === 'IKLAN')!;
+    expect(t).toMatchObject({ href: `/iklan/${ID(5)}/varian/${ID(9)}`, overdue: false });
+    expect(t.checks.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'pass', 'pass', 'fail', 'manual', 'manual']);
+    expect(canApprove(t.checks, new Set([6, 7]))).toBe(false);
+    expect((await loadInbox(fakeDb({ ads: [ad()] }).db, me('MARKETING', false), NOW)).some((i) => i.kind === 'IKLAN')).toBe(false);
+  });
+
+  it('fails the claim check when the cited claim was withdrawn, and is overdue 2 days after submission', async () => {
+    vi.stubEnv('ADS_ENABLED', 'true');
+    const gone = ad({ claims: [{ claim: { id: ID(8), text: 'Depot buka setiap hari pukul 07.00.', status: 'WITHDRAWN', validFrom: '2026-12-01', validTo: null } }] });
+    const t = (await loadInbox(fakeDb({ ads: [gone] }).db, me('DIREKTUR', true), new Date('2026-12-03T04:00:00Z'))).find((i) => i.kind === 'IKLAN')!;
+    expect(t.checks[0]).toMatchObject({ result: 'fail', automatic: true });
+    expect(t.overdue).toBe(true);
   });
 });
 
