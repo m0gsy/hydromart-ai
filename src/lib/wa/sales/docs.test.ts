@@ -10,6 +10,7 @@ const tx = vi.hoisted(() => ({
   quote: { findUnique: vi.fn(), update: vi.fn() },
   prospectPhone: { findFirst: vi.fn() },
   waConversation: { findFirst: vi.fn() },
+  waMessage: { count: vi.fn() },
   $queryRaw: vi.fn(),
 }));
 vi.mock('@/lib/legal-entity-scope', () => ({ withLegalEntities: (_db: unknown, _ids: unknown, work: (t: typeof tx) => unknown) => work(tx) }));
@@ -19,6 +20,8 @@ const send = vi.hoisted(() => ({ queueOutbound: vi.fn(), deliver: vi.fn() }));
 vi.mock('../send', () => send);
 const optout = vi.hoisted(() => ({ ledgerOf: vi.fn() }));
 vi.mock('../optout-sync', () => optout);
+const upsell = vi.hoisted(() => ({ whyNotEligible: vi.fn() }));
+vi.mock('@/lib/upsell/eligible', () => upsell);
 const gate = vi.hoisted(() => ({ automatedHistory: vi.fn(), lockLine: vi.fn() }));
 vi.mock('./gate', async (orig) => ({ ...(await orig<typeof import('./gate')>()), ...gate }));
 
@@ -45,6 +48,8 @@ beforeEach(() => {
   tx.quote.findUnique.mockImplementation(quoteRow({}));
   tx.prospectPhone.findFirst.mockResolvedValue({ e164: '+6281200000001' });
   tx.waConversation.findFirst.mockResolvedValue(chat(closed));
+  upsell.whyNotEligible.mockResolvedValue(null);
+  tx.waMessage.count.mockResolvedValue(0);
   optout.ledgerOf.mockResolvedValue({ UTILITY: true, MARKETING: true });
   gate.automatedHistory.mockResolvedValue({ sentAt: [], unansweredTemplates: 0 });
   send.queueOutbound.mockResolvedValue({ ok: true, messageId: 'm1' });
@@ -55,6 +60,37 @@ describe('quoteWaOff', () => {
   it('needs QUOTE_WA_ENABLED, QUOTES_ENABLED, WA3_ENABLED and a ready link mode', () => {
     expect(quoteWaOff(env)).toBeNull();
     for (const k of ['QUOTES_ENABLED', 'QUOTE_WA_ENABLED', 'WA3_ENABLED', 'DOC_LINKS_MODE', 'DOC_LINK_SECRET']) expect(quoteWaOff({ ...env, [k]: '' })).toBe('WA_OFF');
+  });
+});
+
+describe('sendQuoteWa for an UPSELL (AI-28)', () => {
+  const on = { ...env, UPSELL_ENABLED: 'true' };
+  beforeEach(() => {
+    tx.quote.findUnique.mockImplementation(quoteRow({ kind: 'UPSELL' }));
+    crm.lockProspect.mockResolvedValue({ id: P, legalEntityId: ENTITY, stage: 'ONBOARDING' });
+  });
+  it('sends sales_upsell, counted as the UPSELL sequence, for a partner in a stage the sequences close on', async () => {
+    expect(await sendQuoteWa(deps, ctx(), Q, on)).toEqual({ ok: true, via: 'TEMPLATE', messageId: 'm1' });
+    expect(send.queueOutbound.mock.calls[0]![1]).toMatchObject({ kind: 'TEMPLATE', template: 'sales_upsell', sequence: 'UPSELL' });
+    // the offer being sent must not count as the recent offer that blocks it
+    expect(upsell.whyNotEligible).toHaveBeenCalledWith(tx, P, noon, Q);
+  });
+  it('refuses a partner who is no longer eligible, and one the line has no room for this week', async () => {
+    upsell.whyNotEligible.mockResolvedValue('OVERDUE');
+    expect(await sendQuoteWa(deps, ctx(), Q, on)).toEqual({ ok: false, error: 'NOT_ELIGIBLE' });
+    upsell.whyNotEligible.mockResolvedValue(null);
+    tx.waMessage.count.mockResolvedValue(20);
+    expect(await sendQuoteWa(deps, ctx(), Q, on)).toEqual({ ok: false, error: 'WA_WAIT' });
+    expect(tx.waMessage.count).toHaveBeenCalledWith({ where: expect.objectContaining({ direction: 'OUT', sequence: 'UPSELL' }) });
+    tx.waMessage.count.mockResolvedValue(19);
+    expect(await sendQuoteWa(deps, ctx(), Q, on)).toMatchObject({ ok: true });
+    expect(send.queueOutbound).toHaveBeenCalledTimes(1);
+  });
+  it('refuses with UPSELL_ENABLED blank, and still applies the gate (no Boleh, no template)', async () => {
+    expect(await sendQuoteWa(deps, ctx(), Q, env)).toEqual({ ok: false, error: 'WA_OFF' });
+    optout.ledgerOf.mockResolvedValue({ UTILITY: true });
+    expect(await sendQuoteWa(deps, ctx(), Q, on)).toEqual({ ok: false, error: 'WA_NO_OPTIN' });
+    expect(send.queueOutbound).not.toHaveBeenCalled();
   });
 });
 

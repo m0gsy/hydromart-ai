@@ -5,14 +5,14 @@ import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { prisma } from '@/lib/db';
-import { quotesEnabled } from '@/lib/docs/config';
+import { docsConfig, quotesEnabled } from '@/lib/docs/config';
 import { DOC_DONE, DOC_ERROR, KIND_TEXT, TEMPLATE_STATUS } from '@/lib/docs/labels';
 import { DOC_KINDS } from '@/lib/docs/rules';
 
 import { Act, one, Submit } from '../../calon-mitra/ui';
 import { Notice } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
-import { startTemplateAction } from './actions';
+import { seedUpsellAction, startTemplateAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Templat dokumen' };
@@ -32,7 +32,9 @@ export default async function TemplatListPage({ searchParams }: { searchParams?:
       </TimFrame>
     );
   }
-  const templates = await prisma.quoteTemplate.findMany({ where: { kind: { in: [...DOC_KINDS] } }, orderBy: [{ kind: 'asc' }, { number: 'desc' }], select: { id: true, kind: true, number: true, status: true, title: true } });
+  // AI-28: the offers to active partners show only while UPSELL_ENABLED is set.
+  const kinds = docsConfig().upsell ? [...DOC_KINDS, 'UPSELL' as const] : [...DOC_KINDS];
+  const templates = await prisma.quoteTemplate.findMany({ where: { kind: { in: kinds } }, orderBy: [{ kind: 'asc' }, { number: 'desc' }], select: { id: true, kind: true, number: true, status: true, title: true } });
   return (
     <TimFrame section="Dokumen">
       <h1 className="type-display mt-4">Templat penawaran dan proposal</h1>
@@ -40,7 +42,7 @@ export default async function TemplatListPage({ searchParams }: { searchParams?:
         Templat adalah bank kalimat. Angka hanya lewat blok Klaim atau Angka resmi dari klaim yang disetujui. Satu orang menulis dan mengajukan, orang lain dengan hak aiTeamManage menyetujui. Hanya satu templat yang disetujui untuk tiap jenis.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={DOC_ERROR} done={DOC_DONE} />
-      {DOC_KINDS.map((kind) => {
+      {kinds.map((kind) => {
         const rows = templates.filter((t) => t.kind === kind);
         return (
           <section key={kind} className="mt-6 border-t border-ink pt-4">
@@ -54,7 +56,14 @@ export default async function TemplatListPage({ searchParams }: { searchParams?:
                 </li>
               ))}
             </ul>
-            {mayWriteClaim(access) && !rows.some((t) => OPEN.includes(t.status)) ? (
+            {kind === 'UPSELL' && rows.length === 0 && mayWriteClaim(access) ? (
+              <Act action={seedUpsellAction}>
+                <p className="text-text-2">Membuat dua draf judul saja: Tambah depot dan Paket tambahan. Isinya ditulis dari klaim yang disetujui, lalu satu disetujui orang lain. Hanya satu yang bisa disetujui sekaligus.</p>
+                <div>
+                  <Submit tone="secondary">Siapkan contoh</Submit>
+                </div>
+              </Act>
+            ) : mayWriteClaim(access) && !rows.some((t) => OPEN.includes(t.status)) ? (
               <Act action={startTemplateAction} hidden={{ kind }}>
                 <p className="text-text-2">Templat baru dimulai dari salinan templat terbaru jenis ini.</p>
                 <div>

@@ -35,6 +35,7 @@ export type DocError =
   | 'WA_REFUSED'
   | 'NO_ENTITY'
   | 'NO_ACCOUNT'
+  | 'NOT_ELIGIBLE'
   | 'BAD_ACCOUNT'
   | 'HOLDER_MISMATCH'
   | 'OPEN_ACCOUNT'
@@ -88,6 +89,7 @@ export const DOC_ERROR: Record<DocError, string> = {
   WA_REFUSED: 'Pesan ditolak: kuota nomor 3 habis, templat belum disetujui Meta, atau pengiriman dijeda.',
   NO_ENTITY: 'Badan hukum tidak ditemukan di akses Anda.',
   NO_ACCOUNT: 'Rekening tidak ditemukan.',
+  NOT_ELIGIBLE: 'Mitra ini belum bisa ditawari: depot belum 90 hari, belum menekan "Boleh", pernah STOP, sedang ditahan, ada tagihan tertunda, atau sudah ditawari dalam 90 hari.',
   BAD_ACCOUNT: 'Isi tidak valid: nama bank 2 sampai 60 karakter, nomor rekening 5 sampai 30 angka, bukti 3 sampai 200 karakter, tanggal berlaku YYYY-MM-DD, sidik jari bukti (bila diisi) 64 karakter heksadesimal.',
   HOLDER_MISMATCH: 'Nama pemilik rekening harus sama dengan nama badan hukum (PT). Rekening pribadi tidak boleh didaftarkan.',
   OPEN_ACCOUNT: 'Badan hukum ini masih punya versi rekening yang belum selesai. Selesaikan atau buang dulu.',
