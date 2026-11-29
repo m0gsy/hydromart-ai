@@ -61,6 +61,11 @@ describe('GET /iklan/[id]/paket', () => {
     expect((await get()).status).toBe(404);
   });
 
+  it('keeps only A-Z a-z 0-9 _ - in the quoted file name', async () => {
+    db.adCampaign.findUnique.mockResolvedValue({ id: KID, code: 'meta.des"x', name: 'n', objective: 'FORMULIR', plannedStart: null, plannedEnd: null, budgetIdrPlanned: null });
+    expect((await get()).headers.get('content-disposition')).toBe('attachment; filename="paket-iklan-meta-des-x.xlsx"');
+  });
+
   it('200 with the xlsx headers, asks only for approved and live variants, and the file holds the exact URL', async () => {
     const r = await get();
     expect(r.status).toBe(200);

@@ -15,6 +15,7 @@ import { duplicate, inputProblem, type AdInput } from './service';
 
 const AGENT = 'iklan';
 export const MAX_AT_ONCE = 5;
+const CAP_TRIGGER = /at most 20 variants/i;
 
 export type GenerateInput = { campaignId: string; claimIds: string[]; destination: string; cta: string; metaFormId: string; planStart: string; planEnd: string; count: number };
 export type GenerateDeps = {
@@ -48,6 +49,7 @@ export async function generateVariants(db: PrismaClient, access: TeamAccess, inp
   const playbook = deps.llm?.entityId ? await db.playbookVersion.findFirst({ where: { agentId: AGENT, approvedAt: { not: null } }, orderBy: { version: 'desc' } }) : null;
 
   const out = { made: 0, llm: 0, skipped: 0 };
+  let full = false; // the database's 20-per-campaign trigger said no (another run got there first)
   let cost = 0n;
   if (deps.llm && !deps.llm.entityId) await logWork(db, { agentId: AGENT, kind: 'AD_DRAFT', summary: `campaign=${campaign.id} why=NO_ENTITY`, outcome: 'FALLBACK_TEMPLATE', at: deps.now });
   for (let i = 0; i < n; i++) {
@@ -91,23 +93,26 @@ export async function generateVariants(db: PrismaClient, access: TeamAccess, inp
     };
     const same = { campaignId: campaign.id, headline: words.headline, primaryText: words.primaryText } as AdInput;
     let made = false;
-    for (let attempt = 0; attempt < 5 && !made; attempt++) {
+    for (let attempt = 0; attempt < 5 && !made && !full; attempt++) {
       if (await duplicate(db, same)) break;
       try {
         await db.adVariant.create({ data: { ...data, code: `a-${newRefCode()}` } });
         made = true;
       } catch (e) {
         // A clash on the code (31^6 codes) tries a new one; a clash on the words is the duplicate rule.
-        if ((e as { code?: string }).code !== 'P2002') throw e;
+        if (CAP_TRIGGER.test(String((e as Error).message))) full = true;
+        else if ((e as { code?: string }).code !== 'P2002') throw e;
       }
     }
+    if (full) break;
     if (!made) out.skipped += 1;
     else {
       out.made += 1;
       if (model) out.llm += 1;
     }
   }
-  await logWork(db, { agentId: AGENT, kind: 'AD_DRAFT', summary: `campaign=${campaign.id} asked=${n} made=${out.made} llm=${out.llm} skipped=${out.skipped}`, outcome: 'DONE', costMicroIdr: cost, at: deps.now });
+  await logWork(db, { agentId: AGENT, kind: 'AD_DRAFT', summary: `campaign=${campaign.id} asked=${n} made=${out.made} llm=${out.llm} skipped=${out.skipped}${full ? ' capped=1' : ''}`, outcome: 'DONE', costMicroIdr: cost, at: deps.now });
+  if (full) return fail('TOO_MANY'); // what was made so far stays, and the work log says how many
   if (out.made === 0) return fail('DUPLICATE');
   return { ok: true, done: 'GENERATED', id: campaign.id, ...out };
 }

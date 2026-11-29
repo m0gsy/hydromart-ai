@@ -42,6 +42,8 @@ describe('the status chip', () => {
   const base = { built: true, switchedOff: false, lock: null, bossRole: 'FINANCE', capped: false, keyReady: true };
   it('follows the order of the Plan', () => {
     expect(agentChip({ ...base, built: false, switchedOff: true })).toBe('BELUM_DIBANGUN');
+    expect(agentChip({ ...base, featureOff: true })).toBe('DIBANGUN_MATI');
+    expect(agentChip({ ...base, built: false, featureOff: true })).toBe('BELUM_DIBANGUN');
     expect(agentChip({ ...base, switchedOff: true, lock: { lockedByRole: 'FINANCE' } })).toBe('DIKUNCI_ATASAN');
     expect(agentChip({ ...base, switchedOff: true, lock: { lockedByRole: 'DIREKTUR' } })).toBe('DIHENTIKAN');
     expect(agentChip({ ...base, switchedOff: true })).toBe('DIHENTIKAN');

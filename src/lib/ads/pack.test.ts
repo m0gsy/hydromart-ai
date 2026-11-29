@@ -56,6 +56,11 @@ describe('the export pack', () => {
     expect(ad.getCell(13).value).toBe('00000000-0000-4000-8000-000000000001 (DOKUMEN: prospektus v3)');
   });
 
+  it('says AI_WEB_URL is not set instead of a relative link', async () => {
+    const wb = await load(data([variant()], { base: '' }));
+    expect(wb.getWorksheet('Iklan')!.getRow(2).getCell(9).value).toBe('AI_WEB_URL belum diisi');
+  });
+
   it('gives the Meta form id for a Meta form ad, the wa.me link for WhatsApp, and says when number 3 is not ready', async () => {
     const meta = await load(data([variant({ destination: 'FORMULIR_META', metaFormId: '123456789' })]));
     expect(meta.getWorksheet('Iklan')!.getRow(2).getCell(9).value).toBe('123456789');

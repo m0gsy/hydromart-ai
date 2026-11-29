@@ -26,7 +26,7 @@ export type PackData = {
 export const formUrl = (base: string, campaignCode: string, variantCode: string): string => `${base}/daftar-mitra?src=${campaignCode}&utm_content=${variantCode}&utm_medium=paid`;
 
 const destinationOf = (d: PackData, v: PackVariant): string =>
-  v.destination === 'FORMULIR' ? formUrl(d.base, d.campaign.code, v.code) : v.destination === 'FORMULIR_META' ? (v.metaFormId ?? '') : d.waNumber ? `https://wa.me/${d.waNumber}` : 'Nomor WhatsApp 3 belum siap';
+  v.destination === 'FORMULIR' ? (d.base ? formUrl(d.base, d.campaign.code, v.code) : 'AI_WEB_URL belum diisi') : v.destination === 'FORMULIR_META' ? (v.metaFormId ?? '') : d.waNumber ? `https://wa.me/${d.waNumber}` : 'Nomor WhatsApp 3 belum siap';
 
 const put = (ws: ExcelJS.Worksheet, values: (ExcelJS.CellValue | undefined)[]) => ws.addRow(values.map((x) => (typeof x === 'string' ? neutralise(x) : x)));
 const head = (ws: ExcelJS.Worksheet, cols: string[]) => {

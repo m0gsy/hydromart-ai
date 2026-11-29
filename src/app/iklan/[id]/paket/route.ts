@@ -39,7 +39,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     status: 200,
     headers: {
       'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      'content-disposition': `attachment; filename="paket-iklan-${campaign.code}.xlsx"`,
+      'content-disposition': `attachment; filename="paket-iklan-${campaign.code.replace(/[^A-Za-z0-9_-]/g, '-')}.xlsx"`,
       'cache-control': 'no-store',
     },
   });

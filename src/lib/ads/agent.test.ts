@@ -70,12 +70,26 @@ describe('the fixed template words', () => {
     const long = (n: number) => claim(n, `${'Kalimat panjang tentang mesin dan dukungan. '.repeat(4).trim()} ${n}`); // about 165 characters
     const w = templateWords('FORMULIR', 'DAFTAR', 0, [long(1), long(2), long(3), ])!;
     expect(w.primaryText.length).toBeLessThanOrEqual(500);
-    const fat = claim(4, 'x'.repeat(490));
-    expect(templateWords('FORMULIR', 'DAFTAR', 0, [fat])!.primaryText).toBe(fat.text); // hook and line dropped, the claim stays whole
+    const fat = claim(4, 'x'.repeat(440));
+    expect(templateWords('FORMULIR', 'DAFTAR', 0, [fat])!.primaryText).toBe(`${fat.text} Daftar sebagai calon mitra Hydromart.`); // the hook goes, the claim stays whole, calon mitra stays
+    expect(templateWords('FORMULIR', 'DAFTAR', 0, [claim(9, 'z'.repeat(480))])).toBeNull(); // nothing that keeps calon mitra fits
     expect(templateWords('FORMULIR', 'DAFTAR', 0, [claim(5, 'y'.repeat(501))])).toBeNull();
     const two = templateWords('FORMULIR', 'DAFTAR', 0, [claim(6, 'a'.repeat(200)), claim(7, 'b'.repeat(200)), claim(8, 'c'.repeat(200))])!;
     expect(two.used).toBe(2); // the third claim does not fit and is not cited
     expect(two.primaryText.includes('c'.repeat(200))).toBe(false);
+  });
+
+  it('keeps the words "calon mitra" in every objective x hook x call to action, trimmed or not', () => {
+    for (const objective of ['FORMULIR', 'LEAD_ADS', 'WHATSAPP']) {
+      for (let n = 0; n < 5; n++) {
+        for (const cta of ['DAFTAR', 'HUBUNGI_KAMI', 'KIRIM_PESAN_WHATSAPP', 'PELAJARI_SELENGKAPNYA']) {
+          for (const size of [10, 200, 330, 440]) {
+            const w = templateWords(objective, cta, n, [claim(1, 'k'.repeat(size))]);
+            if (w) expect(w.primaryText, `${objective} ${n} ${cta} ${size}`).toMatch(/calon mitra/i);
+          }
+        }
+      }
+    }
   });
 });
 
@@ -183,6 +197,18 @@ describe('generateVariants with a key (stand-in vendor)', () => {
     expect(await generateVariants(db, MARKETING, input({ count: 1 }), deps({ llm }))).toMatchObject({ ok: true, made: 1, llm: 0 });
     expect(created[0]).toMatchObject({ author: 'AGENT_TEMPLATE' });
     expect(logs[0]).toMatchObject({ outcome: 'FALLBACK_TEMPLATE', summary: `campaign=${CAMPAIGN} n=1 why=CAPPED` });
+  });
+
+  it('answers TOO_MANY when the database cap trigger fires mid-run (another run got there first), keeping what was made and logging it', async () => {
+    const f = fakeDb();
+    let calls = 0;
+    f.raw.adVariant.create.mockImplementation((async ({ data }: { data: Row }) => {
+      if (++calls === 2) throw new Error('at most 20 variants per campaign');
+      return f.created.push(data);
+    }) as never);
+    expect(await generateVariants(f.db, MARKETING, input({ count: 3 }), deps())).toEqual({ ok: false, error: 'TOO_MANY' });
+    expect(f.created).toHaveLength(1);
+    expect(f.logs.at(-1)).toMatchObject({ kind: 'AD_DRAFT', summary: `campaign=${CAMPAIGN} asked=3 made=1 llm=0 skipped=0 capped=1` });
   });
 
   it('runs on templates and says so once when a key is ready but no legal entity is set', async () => {

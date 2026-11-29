@@ -155,7 +155,14 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     });
 
     it('proposes the targets of a Monday once, and one click by a manager approves one', async () => {
-      expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 5 });
+      // Iklan is built but off while ADS_ENABLED is blank: no target for it; with the switch on it gets one.
+      expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 4 });
+      process.env.ADS_ENABLED = 'true';
+      try {
+        expect(await proposeWeeklyTargets(app, '2026-11-30')).toEqual({ proposed: 5 });
+      } finally {
+        delete process.env.ADS_ENABLED;
+      }
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 0 });
       const t = (await app.weeklyTarget.findMany())[0]!;
       expect(await approveTarget(app, who, HQ, t.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });

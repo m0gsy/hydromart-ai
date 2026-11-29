@@ -16,20 +16,21 @@ export type AdLlmDraft = { ok: true; words: AdWords; model: string; costMicroIdr
 
 // Three fixed hooks per objective; no digit, and always "calon mitra".
 const HOOKS: Record<string, readonly string[]> = {
-  FORMULIR: ['Tertarik menjadi calon mitra Hydromart?', 'Kenali kemitraan depot air minum Hydromart.', 'Untuk calon mitra yang ingin tahu lebih dulu.'],
-  LEAD_ADS: ['Calon mitra Hydromart, tinggalkan datamu di formulir.', 'Ingin tahu kemitraan Hydromart? Isi formulir singkat.', 'Tim kemitraan Hydromart siap menjawab calon mitra.'],
-  WHATSAPP: ['Calon mitra Hydromart, tanyakan langsung lewat WhatsApp.', 'Ada pertanyaan tentang kemitraan Hydromart?', 'Ngobrol dengan tim kemitraan Hydromart.'],
+  FORMULIR: ['Tertarik menjadi calon mitra Hydromart?', 'Kenali kemitraan depot air minum Hydromart, calon mitra.', 'Untuk calon mitra yang ingin tahu lebih dulu.'],
+  LEAD_ADS: ['Calon mitra Hydromart, tinggalkan datamu di formulir.', 'Calon mitra ingin tahu kemitraan Hydromart? Isi formulir singkat.', 'Tim kemitraan Hydromart siap menjawab calon mitra.'],
+  WHATSAPP: ['Calon mitra Hydromart, tanyakan langsung lewat WhatsApp.', 'Calon mitra punya pertanyaan tentang kemitraan Hydromart?', 'Calon mitra, ngobrol dengan tim kemitraan Hydromart.'],
 };
 // Headlines are never a claim (a claim does not fit 40 characters). Five, so five variants of one campaign differ.
 export const HEADLINES = ['Jadi calon mitra Hydromart', 'Kemitraan depot Hydromart', 'Pelajari kemitraan Hydromart', 'Calon mitra, kenali Hydromart', 'Hydromart mencari calon mitra'] as const;
 const CTA_LINE: Record<string, string> = {
   DAFTAR: 'Daftar sebagai calon mitra Hydromart.',
-  HUBUNGI_KAMI: 'Hubungi tim kemitraan Hydromart.',
-  KIRIM_PESAN_WHATSAPP: 'Kirim pesan WhatsApp ke tim kemitraan Hydromart.',
-  PELAJARI_SELENGKAPNYA: 'Pelajari kemitraan Hydromart selengkapnya.',
+  HUBUNGI_KAMI: 'Calon mitra, hubungi tim kemitraan Hydromart.',
+  KIRIM_PESAN_WHATSAPP: 'Calon mitra, kirim pesan WhatsApp ke tim kemitraan Hydromart.',
+  PELAJARI_SELENGKAPNYA: 'Calon mitra, pelajari kemitraan Hydromart selengkapnya.',
 };
 export const AD_BRIEF = 'Foto asli suasana depot atau tim kemitraan Hydromart.';
 const MARKERS = ['A', 'B', 'C'];
+const CALON_MITRA = /calon mitra/i;
 
 /** The hook of variant number `n` (0-based) of an objective. */
 export const hookOf = (objective: string, n: number): string => (HOOKS[objective] ?? HOOKS.FORMULIR!)[n % 3]!;
@@ -48,7 +49,8 @@ export function templateWords(objective: string, cta: string, n: number, claims:
   steps.push([1, false, true], [1, false, false]);
   for (const [k, h, l] of steps) {
     const primaryText = build(k, h, l);
-    if (primaryText.length <= LIMITS.primaryText) return { headline: HEADLINES[n % HEADLINES.length]!, primaryText, description: '', used: k };
+    // "calon mitra" must survive the trimming: a step without it is not an option.
+    if (primaryText.length <= LIMITS.primaryText && CALON_MITRA.test(primaryText)) return { headline: HEADLINES[n % HEADLINES.length]!, primaryText, description: '', used: k };
   }
   return null;
 }

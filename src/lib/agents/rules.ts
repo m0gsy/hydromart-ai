@@ -26,11 +26,12 @@ export function canSwitchOn(a: TeamAccess, agent: AgentRef, lock: Lock): boolean
 export const mayReplaceLock = (lock: Lock, agent: AgentRef, role: string): boolean =>
   !lock || lock.lockedByRole !== agent.bossRole || role === lock.lockedByRole;
 
-export type Chip = 'AKTIF' | 'DIHENTIKAN' | 'DIKUNCI_ATASAN' | 'PLAFON_TERCAPAI' | 'BELUM_AKTIF' | 'BELUM_DIBANGUN';
+export type Chip = 'AKTIF' | 'DIHENTIKAN' | 'DIKUNCI_ATASAN' | 'PLAFON_TERCAPAI' | 'BELUM_AKTIF' | 'BELUM_DIBANGUN' | 'DIBANGUN_MATI';
 
 /** The one status an agent shows, in this order of precedence. */
-export function agentChip(x: { built: boolean; switchedOff: boolean; lock: Lock; bossRole: string; capped: boolean; keyReady: boolean }): Chip {
+export function agentChip(x: { built: boolean; switchedOff: boolean; lock: Lock; bossRole: string; capped: boolean; keyReady: boolean; featureOff?: boolean }): Chip {
   if (!x.built) return 'BELUM_DIBANGUN';
+  if (x.featureOff) return 'DIBANGUN_MATI';
   if (x.switchedOff) return x.lock?.lockedByRole === x.bossRole ? 'DIKUNCI_ATASAN' : 'DIHENTIKAN';
   if (x.capped) return 'PLAFON_TERCAPAI';
   if (!x.keyReady) return 'BELUM_AKTIF';
@@ -44,6 +45,7 @@ export const CHIP_TEXT: Record<Chip, string> = {
   PLAFON_TERCAPAI: 'Plafon tercapai',
   BELUM_AKTIF: 'Belum aktif: kunci API belum dipasang',
   BELUM_DIBANGUN: 'Belum dibangun',
+  DIBANGUN_MATI: 'Dibangun, mati sampai ADS_ENABLED diisi',
 };
 
 /** The words every agent suggestion carries. */
