@@ -11,10 +11,13 @@ import { readFileSync } from 'node:fs';
 const tokens = JSON.parse(
   readFileSync(new URL('../src/styles/hydromart-arah-a-tokens.json', import.meta.url), 'utf8'),
 );
-// Every colour Arah A defines. A hex literal under src/ that is not one of these is a colour
-// nobody chose.
+const tokensB = JSON.parse(
+  readFileSync(new URL('../src/styles/hydromart-arah-b-tokens.json', import.meta.url), 'utf8'),
+);
+// Every colour Arah A defines, and Arah B while the design gate (AI-15 S4) is open. A hex literal under src/ that is not
+// one of these is a colour nobody chose.
 const PALETTE = new Set(
-  [...Object.values(tokens.color).map((c) => c.value), ...tokens.sequential].map((hex) =>
+  [...Object.values(tokens.color), ...Object.values(tokensB.color)].map((c) => c.value).concat(tokens.sequential).map((hex) =>
     hex.toLowerCase(),
   ),
 );

@@ -75,3 +75,40 @@ body {
   color: var(--hm-color-ink);
   background: var(--hm-color-surface);
 }
+
+/* AI-15 S4 design gate: direction B "Fresh Flow", previewed with ?arah=b (src/lib/arah.ts, src/components/arah.tsx).
+   It only re-points the tokens; no component changes. Values come from hydromart-arah-b-tokens.json. The winner
+   replaces the Arah A file and this block goes away (gate G4). */
+[data-arah='b'] {
+  --hm-color-ink: #16282e;
+  --hm-color-text-2: #64757c;
+  --hm-color-label: #64757c;
+  --hm-color-surface: #faf9f5;
+  --hm-color-paper: #ffffff;
+  --hm-color-rule: #e9e7df;
+  --hm-color-data: #0b4d57;
+  --hm-color-data-strong: #16282e;
+  --hm-color-info-bg: #e4f5f7;
+  --hm-color-attention-text: #b3261e;
+  --hm-color-attention-fill: #b97d10;
+  --hm-color-attention-bg: #faf1de;
+  --hm-color-band: #e4f5f7;
+  --hm-color-range: #e9e7df;
+  --hm-color-compare: #64757c;
+  --hm-color-annot: #64757c;
+  --hm-seq-1: #e4f5f7;
+  --hm-seq-2: #e4f5f7;
+  --hm-seq-3: #0c97ac;
+  --hm-seq-4: #0c97ac;
+  --hm-seq-5: #0a7f92;
+  --hm-seq-6: #0a7f92;
+  --hm-seq-7: #0b4d57;
+  --hm-radius: 12px;
+  --hm-type-display: 700 38px/1.1 var(--hm-font-sans);
+  --hm-type-h2-question: 700 24px/1.2 var(--hm-font-sans);
+  --hm-type-h3: 700 20px/1.25 var(--hm-font-sans);
+  --hm-type-kpi: 700 30px/1.15 var(--hm-font-sans);
+  --hm-type-kicker: 600 16px/1.3 var(--hm-font-sans);
+  background: var(--hm-color-surface);
+  color: var(--hm-color-ink);
+}

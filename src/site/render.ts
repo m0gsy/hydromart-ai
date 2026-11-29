@@ -7,7 +7,7 @@ import { FORM_CONSENT_TEXT, FORM_CONSENT_VERSION } from '@/lib/leads/consent-tex
 import { longDate } from '@/lib/read/format';
 
 import type { Block } from './blocks';
-import { CSS } from './css';
+import { cssOf, type Arah } from './css';
 import { basePath, type SiteMode } from './mode';
 import { PAGES } from './pages';
 import { SCRIPT_FILE } from './script';
@@ -42,6 +42,8 @@ export type RenderCtx = {
   script?: boolean;
   /** Origin of the AI web the script talks to (SITE_AI_ORIGIN); blank is the page's own origin (staging preview). */
   aiOrigin?: string;
+  /** Design direction (PR-S4); A when absent. Only the preview mode ever sets B. */
+  arah?: Arah;
 };
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -160,7 +162,7 @@ export const footer = (ctx: Pick<RenderCtx, 'privacyUrl' | 'contactEmail'>): str
     ctx.contactEmail && EMAIL.test(ctx.contactEmail) ? `<p>Kontak: <a href="mailto:${esc(ctx.contactEmail)}">${esc(ctx.contactEmail)}</a></p>` : ''
   }</div></footer>`;
 
-type Shell = { script?: { aiOrigin: string }; mode: SiteMode; slug: string; path: string; title: string; description: string; indexable: boolean; origin: string | null; body: string; footerCtx: Pick<RenderCtx, 'privacyUrl' | 'contactEmail'> };
+type Shell = { arah?: Arah; script?: { aiOrigin: string }; mode: SiteMode; slug: string; path: string; title: string; description: string; indexable: boolean; origin: string | null; body: string; footerCtx: Pick<RenderCtx, 'privacyUrl' | 'contactEmail'> };
 
 const script = (o: Shell): string => {
   const base = basePath(o.mode);
@@ -180,7 +182,7 @@ function shell(o: Shell): string {
     `<meta name="robots" content="${o.indexable ? 'index,follow' : 'noindex,nofollow'}">` +
     (url ? `<link rel="canonical" href="${esc(url)}"><meta property="og:url" content="${esc(url)}">` : '') +
     `<meta property="og:type" content="website"><meta property="og:locale" content="id_ID"><meta property="og:site_name" content="${BRAND}">` +
-    `<meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}">${ld}<style>${CSS}</style></head>` +
+    `<meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}">${ld}<style>${cssOf(o.arah)}</style></head>` +
     `<body><a class="lompat" href="#isi">Lewati ke isi</a>${header(o.mode, o.slug)}<main id="isi">${o.body}</main>${footer(o.footerCtx)}${script(o)}</body></html>`
   );
 }
@@ -198,6 +200,7 @@ export function renderPage(ctx: RenderCtx, path: string): string {
     origin: ctx.origin,
     body: `${preview}<h1>${esc(ctx.page.title)}</h1>${blocksHtml(ctx)}${ctx.page.slug === 'konsultasi' ? konsultasi(ctx) : ''}`,
     footerCtx: ctx,
+    arah: ctx.arah,
     script: ctx.script ? { aiOrigin: ctx.aiOrigin ?? '' } : undefined,
   });
 }
