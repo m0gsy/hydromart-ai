@@ -1,4 +1,4 @@
-// Video frames drawn to kit Arah A's video spec (Gaya subtitle video, Frame penutup video).
+// Video frames drawn to the Fresh Flow kit's video spec (Gaya subtitle video, Frame penutup video).
 // Every size is in em of one base set in container width units, so a thumbnail and a full
 // 1080 x 1920 frame keep the same proportions. Static assets: the seven data states do not
 // apply to them.

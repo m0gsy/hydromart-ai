@@ -1,4 +1,4 @@
-// Kit Arah A's cards and table. A widget's title is a business question; every number carries
+// The Fresh Flow kit's cards and table. A widget's title is a business question; every number carries
 // its unit, period, comparison, source and "data per" time.
 import { Bullet, Sparkline } from './charts';
 import { Chip, DataState, NORMAL, type ChipKind, type DataStatus } from './data-state';

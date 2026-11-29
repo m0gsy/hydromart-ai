@@ -1,4 +1,4 @@
-// Every component of kit Arah A in each of its seven states, with made-up data. Names are
+// Every component of the Fresh Flow kit in each of its seven states, with made-up data. Names are
 // fictional on purpose (Depot Contoh 01, Calon mitra A): a screenshot of this page must never
 // pass for a real depot, a real person or a real figure.
 import { AiAnswer, AiSuggestion, LeadCard, Ref, RegionList, type Region } from '@/components/ai';

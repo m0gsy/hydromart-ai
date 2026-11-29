@@ -1,21 +1,15 @@
 // @vitest-environment jsdom
-import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import axe from 'axe-core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import tokensB from '@/styles/hydromart-arah-b-tokens.json';
+import tokens from '@/styles/hydromart-tokens.json';
 
-import type { Block } from '../blocks';
-import { CSS, cssHashOf, cssOf, THEMES } from '../css';
-import { renderPage, type RenderCtx } from '../render';
-import { A } from './a';
-import { B, TEAL } from './b';
-
-// Today's stylesheet as it shipped before the design gate: the default must not move by one byte.
-const A_SHA = 'da5cf706d0b1fb892312430c2884122d26a704aefb62235c1253225c7e134aae';
-const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+import type { Block } from './blocks';
+import { CSS, CSS_HASH } from './css';
+import { renderPage, type RenderCtx } from './render';
+import { TEAL, THEME as B } from './theme';
 
 const lum = (hex: string) => {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -35,37 +29,21 @@ const BODY: Block[] = [
   { type: 'CTA', kind: 'PELUANG' },
 ];
 
-const globals = () => {
-  const css = readFileSync('src/app/globals.css', 'utf8');
-  return css.slice(css.indexOf('[data-arah='));
-};
+const globals = () => readFileSync('src/styles/hydromart-tokens.css', 'utf8');
 const hexes = (s: string) => (s.match(/#[0-9a-f]{6}\b/gi) ?? []).map((h) => h.toLowerCase());
 
-describe('the default direction is today, byte for byte', () => {
-  it('A is the stylesheet the site shipped', () => {
-    expect(sha(CSS)).toBe(A_SHA);
-    expect(cssOf()).toBe(CSS);
-    expect(cssOf('a')).toBe(CSS);
+describe('the stylesheet', () => {
+  it('is inlined in the page and hashed for the CSP', () => {
+    expect(renderPage(page(BODY), '/')).toContain(`<style>${CSS}</style>`);
+    expect(CSS_HASH).toMatch(/^'sha256-/);
+  });
+  it('stays within the 14 KB inline budget', () => {
+    expect(Buffer.byteLength(CSS)).toBeLessThanOrEqual(14 * 1024);
   });
 
-  it('a page with no direction is the page with direction A', () => {
-    const plain = renderPage(page(BODY), '/');
-    expect(renderPage({ ...page(BODY), arah: 'a' }, '/')).toBe(plain);
-    expect(plain).toContain(`<style>${CSS}</style>`);
-  });
-});
-
-describe('direction B', () => {
-  it('has its own stylesheet and hash, within the 14 KB inline budget', () => {
-    expect(cssOf('b')).not.toBe(CSS);
-    expect(cssHashOf('b')).not.toBe(cssHashOf('a'));
-    expect(Buffer.byteLength(cssOf('b'))).toBeLessThanOrEqual(14 * 1024);
-    expect(renderPage({ ...page(BODY), arah: 'b' }, '/')).toContain(`<style>${cssOf('b')}</style>`);
-  });
-
-  it('uses only colours of its token set, in the theme and in the app block of globals.css', () => {
-    const palette = new Set(Object.values(tokensB.color).map((c) => c.value.toLowerCase()));
-    for (const h of [...hexes(cssOf('b')), ...hexes(JSON.stringify(B)), TEAL]) expect(palette.has(h), h).toBe(true);
+  it('uses only colours of its token set, in the theme and in the app token file', () => {
+    const palette = new Set(Object.values(tokens.color).map((c) => c.value.toLowerCase()));
+    for (const h of [...hexes(CSS), ...hexes(JSON.stringify(B)), TEAL]) expect(palette.has(h), h).toBe(true);
     expect(hexes(globals()).length).toBeGreaterThan(15);
     for (const h of hexes(globals())) expect(palette.has(h), h).toBe(true);
   });
@@ -86,7 +64,7 @@ describe('direction B', () => {
     expect(Object.entries(B).filter(([k, v]) => ['ink', 'muted', 'link', 'hover', 'onBtn', 'warn'].includes(k) && v === TEAL)).toEqual([]);
   });
 
-  it('meets WCAG AA for the pairs the AI web screens draw under direction B', () => {
+  it('meets WCAG AA for the pairs the AI web screens draw ', () => {
     const v = (name: string) => new RegExp(`${name}: (#[0-9a-f]{6})`, 'i').exec(globals())![1]!;
     const [ink, t2, label, surface, paper, data, strong, info, attn, attnBg] = ['ink', 'text-2', 'label', 'surface', 'paper', 'data', 'data-strong', 'info-bg', 'attention-text', 'attention-bg'].map((n) => v(`--hm-color-${n}`)) as [string, string, string, string, string, string, string, string, string, string];
     const pairs: [string, string, string][] = [
@@ -97,22 +75,18 @@ describe('direction B', () => {
     for (const [name, fg, bg] of pairs) expect(contrast(fg, bg), name).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('A and B are two different complete themes', () => {
-    expect(Object.keys(THEMES.b).sort()).toEqual(Object.keys(A).sort());
-    expect(THEMES.a).toBe(A);
-  });
 });
 
-describe('both directions render an accessible Beranda', () => {
-  it.each(['a', 'b'] as const)('axe finds nothing in direction %s', async (arah) => {
-    const html = renderPage({ ...page(BODY), arah }, '/');
+describe('the Beranda is accessible', () => {
+  it('axe finds nothing', async () => {
+    const html = renderPage(page(BODY), '/');
     document.documentElement.innerHTML = html.replace(/^<!doctype html><html[^>]*>/i, '').replace(/<\/html>$/, '');
     document.documentElement.lang = 'id';
     // jsdom lays nothing out: contrast and target size are covered by the token tests above and Lighthouse in CI.
     const { violations } = await axe.run(document, { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
     expect(violations.map((x) => `${x.id}: ${x.help}`)).toEqual([]);
     expect(document.querySelectorAll('h1')).toHaveLength(1);
-    expect(document.querySelector('style')?.textContent).toBe(cssOf(arah));
+    expect(document.querySelector('style')?.textContent).toBe(CSS);
   });
 });
 
@@ -123,55 +97,42 @@ describe('the route', () => {
   });
   const load = async () => {
     vi.resetModules();
-    vi.doMock('../data', () => ({
+    vi.doMock('./data', () => ({
       loadPage: async () => ({ slug: 'beranda', title: 'Beranda', metaTitle: 'Hydromart', metaDescription: 'Deskripsi.', blocks: BODY }),
       loadClaims: async () => [],
       loadSitemap: async () => [],
     }));
-    return import('../respond');
+    return import('./respond');
   };
   const get = (mode: string, q: string, m: Awaited<ReturnType<typeof load>>) => {
     vi.stubEnv('SITE_MODE', mode);
     return m.pageResponse(new Request(`http://localhost:3000/situs${q}`), 'beranda');
   };
 
-  it('preview with ?arah=b serves B with the style hash of B in the CSP', async () => {
+  it.each(['preview', 'live'])('%s serves the one stylesheet with its hash in the CSP and ignores ?arah', async (mode) => {
     const m = await load();
-    const res = await get('preview', '?arah=b', m);
-    expect(res.headers.get('content-security-policy')).toContain(`style-src ${cssHashOf('b')};`);
-    expect(await res.text()).toContain(`<style>${cssOf('b')}</style>`);
-  });
-
-  it.each(['', '?arah=a', '?arah=x', '?arah=B', '?arah=bb', '?arah=', '?arah=%3Cscript%3E'])('preview with %j serves A', async (q) => {
-    const m = await load();
-    const res = await get('preview', q, m);
-    expect(res.headers.get('content-security-policy')).toContain(`style-src ${cssHashOf('a')};`);
-    expect(await res.text()).toContain(`<style>${CSS}</style>`);
-  });
-
-  it('the live site ignores ?arah=b', async () => {
-    const m = await load();
-    const res = await get('live', '?arah=b', m);
-    expect(res.headers.get('content-security-policy')).toContain(`style-src ${cssHashOf('a')};`);
-    expect(await res.text()).toContain(`<style>${CSS}</style>`);
+    for (const q of ['', '?arah=b', '?arah=a']) {
+      const res = await get(mode, q, m);
+      expect(res.headers.get('content-security-policy')).toContain(`style-src ${CSS_HASH};`);
+      expect(await res.text()).toContain(`<style>${CSS}</style>`);
+    }
   });
 });
 
 describe('the cache tag', () => {
-  it('differs between A and B in preview', async () => {
+  it('is the same with and without ?arah', async () => {
     vi.resetModules();
-    vi.doMock('../data', () => ({
+    vi.doMock('./data', () => ({
       loadPage: async () => ({ slug: 'beranda', title: 'Beranda', metaTitle: 'Hydromart', metaDescription: 'Deskripsi.', blocks: BODY }),
       loadClaims: async () => [],
       loadSitemap: async () => [],
     }));
-    const m = await import('../respond');
+    const m = await import('./respond');
     vi.stubEnv('SITE_MODE', 'preview');
     const tag = async (q: string) => (await m.pageResponse(new Request(`http://localhost:3000/situs${q}`), 'beranda')).headers.get('etag');
     const [a, b] = [await tag(''), await tag('?arah=b')];
     expect(a).toBeTruthy();
-    expect(b).toBeTruthy();
-    expect(a).not.toBe(b);
+    expect(b).toBe(a);
     vi.unstubAllEnvs();
   });
 });

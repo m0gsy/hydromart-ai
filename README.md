@@ -370,8 +370,10 @@ Three role assistants, `/asisten/supervisor`, `/asisten/keuangan` and `/asisten/
 
 ## Design
 
-Arah A "Lembar Pagi", designed by the owner in Claude Design. `src/styles/` holds the
-exported tokens unchanged; `src/app/globals.css` maps them onto Tailwind and removes
+"Fresh Flow" (teal on warm cream, the look of the Hydromart customer app), chosen by the owner at
+design gate G4 on 29 Nov 2026 over the first direction "Lembar Pagi", which was deleted. It is the one look of
+the AI web and of the public site. `src/styles/` holds the tokens (`hydromart-tokens.json` is the one
+palette); `src/app/globals.css` maps them onto Tailwind and removes
 everything else. The design PDFs stay with the owner and are never committed.
 
 The kit in code (AI-6) is in `src/components/`. Every data component takes a `DataStatus`

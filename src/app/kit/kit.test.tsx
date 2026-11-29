@@ -44,19 +44,6 @@ describe('/kit', () => {
   });
 });
 
-describe('/kit, the two directions (AI-15 S4)', () => {
-  it('shows A and B side by side with the same parts in each', () => {
-    const sides = [...document.querySelectorAll('[data-kit-arah]')];
-    expect(sides.map((s) => s.getAttribute('data-kit-arah'))).toEqual(['a', 'b']);
-    expect(sides.map((s) => s.hasAttribute('data-arah'))).toEqual([false, true]);
-    for (const s of sides) {
-      for (const part of ['Warna', 'Skala huruf', 'Tombol dan tautan', 'Kartu', 'Kolom papan calon mitra']) {
-        expect(s.querySelector(`section[aria-label^="${part}"]`), part).not.toBeNull();
-      }
-    }
-  });
-});
-
 describe('canApprove', () => {
   const pass: RuleCheck = { result: 'pass', text: 'a' };
   const manual: RuleCheck = { result: 'manual', text: 'b' };

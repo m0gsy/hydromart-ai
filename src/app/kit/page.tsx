@@ -1,18 +1,14 @@
 import type { Metadata } from 'next';
-import { use } from 'react';
 
-import { ArahScope } from '@/components/arah';
 import { Chip, STATES } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { ClosingFrame, Subtitle } from '@/components/video';
-import { arahOf } from '@/lib/arah';
-import tokens from '@/styles/hydromart-arah-a-tokens.json';
+import tokens from '@/styles/hydromart-tokens.json';
 
-import { ArahCompare } from './arah';
 import { AI_ROWS, DATA_ROWS, type KitRow } from './samples';
 import { DepotScreen, InboxScreen } from './screens';
 
-// AI-6: kit Arah A in code. Public on purpose: it reads no session and no data, only the
+// AI-6: the kit in code, in the look Fresh Flow. Public on purpose: it reads no session and no data, only the
 // made-up examples in this folder, so it is prerendered at build time. The whole app is
 // noindex (src/app/layout.tsx), this page included.
 export const metadata: Metadata = { title: 'Kit desain' };
@@ -31,8 +27,8 @@ const RULES = [
   'Setiap angka: satuan, periode, pembanding, sumber, data per.',
   'Hari belum tutup ditulis “belum lengkap”, tidak pernah 0.',
   'Warna yang harus dibedakan juga beda terang; biru dan oranye, bukan merah dan hijau.',
-  'Tanpa kapital semua; penanda pakai serif miring.',
-  'Tanpa bayangan, gradien, atau aksen garis kiri; radius 2 px.',
+  'Tanpa kapital semua; penanda pakai huruf sans semitebal.',
+  'Tanpa bayangan, gradien, atau aksen garis kiri; radius 12 px.',
   'Target sentuh minimal 44 px; tabel jadi kartu di bawah 640 px.',
   'Saran AI selalu berlabel “bukan keputusan”; keputusan tetap pada orang.',
 ];
@@ -97,14 +93,11 @@ function Preview({ label, phone = false, children }: { label: string; phone?: bo
   );
 }
 
-export default function KitPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
-  // ?arah=b shows the whole kit in direction B (AI-15 S4); a call without the prop (the test) is A.
-  const arah = arahOf((searchParams ? use(searchParams) : {}).arah);
+export default function KitPage() {
   return (
-    <ArahScope arah={arah}>
     <main className="@container mx-auto flex max-w-[100rem] flex-col gap-12 px-4 py-8 @min-[48rem]:px-8">
       <header className="flex flex-col gap-3">
-        <p className="type-kicker text-label">Kit desain: dua arah untuk dipilih</p>
+        <p className="type-kicker text-label">Kit desain Fresh Flow</p>
         <h1 className="type-h2 @min-[48rem]:type-display">Komponen dan layar kunci web AI HYDROMART</h1>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Chip kind="plain">Contoh tampilan, data rekaan</Chip>
@@ -116,7 +109,6 @@ export default function KitPage({ searchParams }: { searchParams?: Promise<Recor
           <ul className="flex flex-wrap gap-x-6">
             {[
               ['#keadaan', 'Tujuh keadaan'],
-              ['#arah', 'Dua arah desain'],
               ['#token', 'Token'],
               ['#komponen-data', 'Komponen data'],
               ['#komponen-ai', 'Komponen AI, wilayah, dan video'],
@@ -131,8 +123,6 @@ export default function KitPage({ searchParams }: { searchParams?: Promise<Recor
           </ul>
         </nav>
       </header>
-
-      <ArahCompare />
 
       <section id="keadaan" className="grid gap-8 border-t border-ink pt-4 @min-[64rem]:grid-cols-2">
         <div>
@@ -160,7 +150,7 @@ export default function KitPage({ searchParams }: { searchParams?: Promise<Recor
       <section id="token" className="flex flex-col gap-6 border-t border-ink pt-4">
         <h2 className="type-h2">Token</h2>
         <p>
-          Dari src/styles/hydromart-arah-a-tokens.json, ekspor Claude Design yang tidak diubah. Kontras terhadap putih dihitung
+          Dari src/styles/hydromart-tokens.json, palet tunggal tampilan Fresh Flow. Kontras terhadap putih dihitung
           dengan rumus WCAG 2.x.
         </p>
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
@@ -275,6 +265,5 @@ export default function KitPage({ searchParams }: { searchParams?: Promise<Recor
 
       <p className="type-caption text-label">Semua angka dan nama di halaman ini adalah data rekaan.</p>
     </main>
-    </ArahScope>
   );
 }

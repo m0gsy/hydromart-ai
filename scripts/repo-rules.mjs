@@ -9,18 +9,11 @@
 import { readFileSync } from 'node:fs';
 
 const tokens = JSON.parse(
-  readFileSync(new URL('../src/styles/hydromart-arah-a-tokens.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../src/styles/hydromart-tokens.json', import.meta.url), 'utf8'),
 );
-const tokensB = JSON.parse(
-  readFileSync(new URL('../src/styles/hydromart-arah-b-tokens.json', import.meta.url), 'utf8'),
-);
-// G4 cleanup: remove the losing direction's colours together with its theme file.
-// Every colour Arah A defines, and Arah B while the design gate (AI-15 S4) is open. A hex literal under src/ that is not
-// one of these is a colour nobody chose.
+// Every colour token Hydromart defines. A hex literal under src/ that is not one of these is a colour nobody chose.
 const PALETTE = new Set(
-  [...Object.values(tokens.color), ...Object.values(tokensB.color)].map((c) => c.value).concat(tokens.sequential).map((hex) =>
-    hex.toLowerCase(),
-  ),
+  Object.values(tokens.color).map((c) => c.value).concat(tokens.sequential).map((hex) => hex.toLowerCase()),
 );
 
 // hydromart-digital's shared HS256 signing key and its service key, which acts as
@@ -58,7 +51,7 @@ const TEXT_RULES = [
   { id: 'placeholder', re: /\blorem ipsum\b/i, why: 'teks isian' },
 ];
 
-/** Code and styles under src/: the Arah A look has no shadow, no gradient, tokens only. */
+/** Code and styles under src/: the Hydromart look has no shadow, no gradient, tokens only. */
 const STYLE_RULES = [
   {
     id: 'gradient',
@@ -75,12 +68,12 @@ const STYLE_RULES = [
     re: new RegExp(
       `\\b(?:bg|text|border|ring|fill|stroke|outline|decoration|accent|caret|divide|placeholder|from|via|to)(?:-[a-z]+)?-(?:${TAILWIND_COLOURS})(?:-\\d{2,3})?\\b`,
     ),
-    why: 'warna bawaan Tailwind; pakai token Arah A',
+    why: 'warna bawaan Tailwind; pakai token Hydromart',
   },
   {
     id: 'colour-fn',
     re: /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\(/,
-    why: 'warna di luar token Arah A',
+    why: 'warna di luar token Hydromart',
   },
 ];
 
@@ -125,7 +118,7 @@ export function scan(path, text) {
     if (!styled) return;
     for (const r of STYLE_RULES) if (r.re.test(line)) at(r.id, r.why);
     for (const [hex] of line.matchAll(HEX)) {
-      if (!PALETTE.has(hex.toLowerCase())) at('hex', `${hex} bukan warna token Arah A`);
+      if (!PALETTE.has(hex.toLowerCase())) at('hex', `${hex} bukan warna token Hydromart`);
     }
   });
   return found;

@@ -1,4 +1,4 @@
-// Kit Arah A's charts. Every one stands beside text that carries its numbers (a value, a
+// The Fresh Flow kit's charts. Every one stands beside text that carries its numbers (a value, a
 // summary sentence or a label per bar), so the drawing itself is hidden from assistive
 // technology; the heat grid, whose pattern no label says, names its peak instead.
 //

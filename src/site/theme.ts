@@ -1,12 +1,10 @@
-// AI-15 S4: direction B "Fresh Flow", the customer brand of hydromart.id's apps: teal on warm cream.
+// The public site's look, "Fresh Flow" (owner's pick at gate G4, 29 Nov 2026): the customer brand of hydromart.id's apps, teal on warm cream.
 // Teal #0c97ac is 3.3:1 on the cream, so it never carries text: only borders, the dot and the focus ring (3:1 for non-text).
 // Text is ink, muted (4.5:1 and up on cream and white) or deep teal; buttons are white on #0a7f92 (4.7:1).
 // Amber #b97d10 is 3.1:1 on its tint, so the note text is the danger red (5.8:1) on the amber tint.
 // Typographic and geometric only: the dot, the pill, the 16 px card. No shadow, no gradient, no image.
-import type { Theme } from './types';
-
 export const TEAL = '#0c97ac';
-export const B: Theme = {
+export const THEME = {
   ground: '#faf9f5', surface: '#ffffff', ink: '#16282e', muted: '#64757c', rule: '#e9e7df', paper: '#ffffff',
   link: '#0b4d57', hover: '#16282e', btn: '#0a7f92', btnHover: '#0b4d57', onBtn: '#ffffff', info: '#e4f5f7',
   warn: '#b3261e', warnBg: '#faf1de',
@@ -26,4 +24,4 @@ export const B: Theme = {
     `.isian input:not([type=checkbox]),.isian select{border-radius:.75rem;border-width:1px;background:#ffffff}` +
     `details{border:1px solid #e9e7df;border-radius:1rem;background:#ffffff;padding:.25rem 1rem;margin-bottom:.5rem}` +
     `.kaki{color:#16282e}`,
-};
+} as const;
