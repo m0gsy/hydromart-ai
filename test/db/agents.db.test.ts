@@ -114,7 +114,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     it('stops every agent on its own switch and leaves scope all, so Tanya AI keeps running', async () => {
       expect(await stopAll(app, who, DIREKSI, 'darurat')).toEqual({ ok: true, done: 'STOPPED_ALL' });
       expect(await app.killSwitch.count({ where: { scope: 'all' } })).toBe(0);
-      expect(await app.killSwitch.count({ where: { engaged: true, scope: { startsWith: 'agent:' } } })).toBe(12);
+      expect(await app.killSwitch.count({ where: { engaged: true, scope: { startsWith: 'agent:' } } })).toBe(13);
       expect(await isSwitchedOff(app, 'ask')).toBe(false);
       expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(true);
       expect(await app.hdEvent.findMany()).toMatchObject([{ data: { kind: 'STOPPED_ALL' } }]);
