@@ -82,6 +82,8 @@ export interface LlmRequest {
    * takes such a request.
    */
   personalData: boolean;
+  /** AI-19: the route must name this purpose itself; the `*` fallback does not serve it. */
+  exactRoute?: boolean;
   /**
    * Decision 8: the numbers the answer may cite, by placeholder. `ask` always holds to it, with
    * none when none are given: an answer about the data never writes a number itself.
@@ -291,7 +293,7 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
 
   let target: Target;
   try {
-    target = await resolveTarget(request.purpose, deps.routes ?? envRoutes(env), env);
+    target = await resolveTarget(request.purpose, deps.routes ?? envRoutes(env, request.exactRoute), env);
   } catch (error) {
     const detail = (error as Error).message;
     console.error(`llm: ${request.purpose} is not set up: ${detail}`);
