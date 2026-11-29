@@ -8,7 +8,7 @@
  * photo are not. API paths are from memory of Google's v4 / Business Information APIs: re-read at onboarding;
  * they are isolated here so that is the only place to change.
  */
-import { type FetchImpl, type GbpFailure, type GbpResult, failureOf, logFailure, send } from './result';
+import { type FetchImpl, type GbpFailure, type GbpResult, failureOf, logFailure, readJson, send } from './result';
 import type { TokenSource } from './token';
 
 const INFO_HOST = 'https://mybusinessbusinessinformation.googleapis.com/v1';
@@ -20,6 +20,10 @@ export type GbpLocationInfo = { name: string; title: string };
 export type GbpReviewInfo = { name: string; rating: number; comment: string | null; createTime: string; updateTime: string; hasReply: boolean };
 export type GbpPost = { summary: string; ctaUrl: string };
 
+/**
+ * The two writes (putReply, createLocalPost) must only be called after gbpConfig().ready, gbp_state.paused = false
+ * and the agent kill switch `agent:reputasi` are all checked (AI-20b and AI-20c); this adapter does not check them.
+ */
 export interface GbpClient {
   listLocations(): Promise<GbpResult<GbpLocationInfo[]>>;
   listReviews(location: string, pageToken?: string): Promise<GbpResult<{ reviews: GbpReviewInfo[]; nextPageToken?: string }>>;
@@ -59,7 +63,13 @@ export function createGbpClient(opts: { tokens: TokenSource; accountId: string; 
         return f;
       }
       try {
-        return { ok: true, data: read(await res.json().catch(() => ({}))) };
+        const body = await readJson(res).catch(() => ({ tooBig: false as const, json: undefined }));
+        if (body.tooBig) {
+          const big: GbpFailure = { ok: false, permanent: true, status: res.status, code: 'BAD_RESPONSE' };
+          logFailure(op, big);
+          return big;
+        }
+        return { ok: true, data: read(body.json ?? {}) };
       } catch {
         const f: GbpFailure = { ok: false, permanent: false, status: res.status, code: 'BAD_RESPONSE' };
         logFailure(op, f);

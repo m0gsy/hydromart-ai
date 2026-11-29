@@ -3,7 +3,7 @@
 -- Everything is OFF: gbp_state.paused starts TRUE, a location starts inactive, and no code calls Google until
 -- GBP_ENABLED and the keys are set on the box.
 -- Rollback (nothing else refers to it): DROP TABLE gbp_replies, gbp_reviews, gbp_publications, gbp_locations,
--- gbp_state; DROP TYPE "GbpPublicationStatus", "GbpReplyStatus".
+-- gbp_state; DROP FUNCTION gbp_reply_decided_locked; DROP TYPE "GbpPublicationStatus", "GbpReplyStatus".
 
 CREATE TYPE "GbpPublicationStatus" AS ENUM ('QUEUED', 'POSTED', 'FAILED', 'CANCELLED');
 CREATE TYPE "GbpReplyStatus" AS ENUM ('DRAFT', 'PENDING', 'APPROVED', 'REJECTED', 'POSTED', 'FAILED');
@@ -103,6 +103,18 @@ CREATE TABLE "gbp_replies" (
 CREATE UNIQUE INDEX "gbp_replies_review_id_key" ON "gbp_replies"("review_id");
 CREATE INDEX "gbp_replies_status_idx" ON "gbp_replies"("status");
 ALTER TABLE "gbp_replies" ADD CONSTRAINT "gbp_replies_review_id_fkey" FOREIGN KEY ("review_id") REFERENCES "gbp_reviews"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+-- Once decided, who submitted and who last edited are frozen, so the second-person CHECK cannot be sidestepped by
+-- rewriting them after the approval. Going back to DRAFT clears decided_by in the same update, which is allowed.
+CREATE FUNCTION "gbp_reply_decided_locked"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF OLD."decided_by" IS NOT NULL AND NEW."decided_by" IS NOT NULL
+     AND (NEW."submitted_by" IS DISTINCT FROM OLD."submitted_by" OR NEW."last_edited_by" IS DISTINCT FROM OLD."last_edited_by"
+          OR NEW."decided_by" IS DISTINCT FROM OLD."decided_by") THEN
+    RAISE EXCEPTION 'a decided reply keeps its submitter, editor and approver';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "gbp_reply_decided_locked" BEFORE UPDATE ON "gbp_replies" FOR EACH ROW EXECUTE FUNCTION "gbp_reply_decided_locked"();
 -- A new reply is always a draft: the checks above hold every later step (function from AI-30).
 CREATE TRIGGER "gbp_replies_new_is_draft" BEFORE INSERT ON "gbp_replies" FOR EACH ROW EXECUTE FUNCTION "new_row_is_draft"();
 

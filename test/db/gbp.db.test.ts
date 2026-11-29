@@ -116,6 +116,14 @@ describeDb('AI-20a: Google Business Profile on real Postgres', () => {
     expect(await app.gbpReply.update({ where: { id: p.id }, data: { status: 'DRAFT', decidedBy: null, decidedAt: null, postedAt: null } })).toMatchObject({ status: 'DRAFT' });
   });
 
+  it('a decided reply keeps its submitter, editor and approver, so the second-person rule cannot be sidestepped', async () => {
+    const p = await submitted();
+    await app.gbpReply.update({ where: { id: p.id }, data: { status: 'APPROVED', decidedBy: BOSS, decidedAt: WHEN } });
+    await expect(app.gbpReply.update({ where: { id: p.id }, data: { lastEditedBy: BOSS } })).rejects.toThrow(/keeps its submitter/);
+    await expect(app.gbpReply.update({ where: { id: p.id }, data: { submittedBy: randomUUID() } })).rejects.toThrow(/keeps its submitter/);
+    await expect(app.gbpReply.update({ where: { id: p.id }, data: { decidedBy: randomUUID() } })).rejects.toThrow(/keeps its submitter/);
+  });
+
   it('deleting a review takes its reply with it; a location with reviews cannot be deleted', async () => {
     const d = await draft();
     const r = await app.gbpReview.findUniqueOrThrow({ where: { id: d.reviewId } });

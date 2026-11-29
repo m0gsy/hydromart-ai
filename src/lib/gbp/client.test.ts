@@ -141,6 +141,22 @@ describe('gbp adapter', () => {
     expect(calls.filter((c) => !c.url.startsWith('https://oauth2.googleapis.com/')).every((c) => !c.url.includes(REFRESH))).toBe(true);
   });
 
+  it('an over-1 MB body is a permanent bad answer', async () => {
+    const { client } = setup([tokenOk, () => new Response('x'.repeat(1_000_001), { status: 200 })]);
+    expect(await client.listLocations()).toMatchObject({ ok: false, permanent: true, code: 'BAD_RESPONSE' });
+  });
+
+  it('latches a refused refresh token for 10 minutes, then asks again', async () => {
+    let now = 1_000_000;
+    const { client, calls } = setup([() => json(400, { error: 'invalid_grant' }), tokenOk, () => json(200, { locations: [] })], () => now);
+    expect(await client.listLocations()).toMatchObject({ ok: false, permanent: true, status: 400 });
+    expect(await client.listLocations()).toMatchObject({ ok: false, permanent: true, status: 400 });
+    expect(calls).toHaveLength(1);
+    now += 10 * 60_000 + 1;
+    expect(await client.listLocations()).toEqual({ ok: true, data: [] });
+    expect(calls).toHaveLength(3);
+  });
+
   it('a revoked refresh token (invalid_grant) is permanent and calls nothing else', async () => {
     const { client, calls } = setup([() => json(400, { error: 'invalid_grant' })]);
     expect(await client.listLocations()).toMatchObject({ ok: false, permanent: true, status: 400 });

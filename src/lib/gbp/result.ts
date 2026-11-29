@@ -33,11 +33,25 @@ export function retryAfterMs(res: Response): number | undefined {
   return Number.isFinite(s) && s > 0 ? Math.min(s, 3600) * 1000 : undefined;
 }
 
+export const MAX_BODY = 1_000_000;
+
+/** The body as text capped at 1 MB, then JSON: `tooBig` for a longer one, `json: undefined` when it does not parse. */
+export async function readJson(res: Response): Promise<{ tooBig: true } | { tooBig: false; json: unknown }> {
+  const text = await res.text();
+  if (text.length > MAX_BODY) return { tooBig: true };
+  try {
+    return { tooBig: false, json: JSON.parse(text) as unknown };
+  } catch {
+    return { tooBig: false, json: undefined };
+  }
+}
+
 /** Reads Google's error status string from a failed body; the body itself is dropped at once. */
 export async function failureOf(res: Response): Promise<GbpFailure> {
   let code: unknown;
   try {
-    code = ((await res.json()) as { error?: { status?: unknown } })?.error?.status;
+    const body = await readJson(res);
+    code = body.tooBig ? undefined : (body.json as { error?: { status?: unknown } } | undefined)?.error?.status;
   } catch {
     code = undefined;
   }
