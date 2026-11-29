@@ -22,8 +22,8 @@ export function planKinds(dueOn: string, today: string, issueDay = ''): Planned[
   const out: Planned[] = [];
   for (const kind of INVOICE_KINDS) {
     const day = addDays(dueOn, OFFSETS[kind]);
-    if (today < day || day < issueDay) continue;
-    out.push({ kind, day, missed: day < addDays(today, -CATCH_UP_DAYS) });
+    if (today < day) continue;
+    out.push({ kind, day, missed: day < issueDay || day < addDays(today, -CATCH_UP_DAYS) });
   }
   return out;
 }
@@ -42,11 +42,12 @@ export type ReminderFlag = 'MANUAL' | 'CONTACT';
  * What Finance sees next to an issued invoice, from its reminder rows: "Hubungi manual" when no one could be written to (no
  * consented number, no chat, withdrawn), "Perlu ditindak manual" when all four kinds have had their turn and it is still unpaid.
  */
-export function flagsOf(status: string, rows: readonly { kind: string; reason: string | null }[]): ReminderFlag[] {
+export function flagsOf(status: string, rows: readonly { kind: string; reason: string | null; status?: string }[]): ReminderFlag[] {
   if (status !== 'ISSUED') return [];
   const flags: ReminderFlag[] = [];
   if (rows.some((r) => r.reason === 'NO_CONTACT' || r.reason === 'NO_CONSENT')) flags.push('CONTACT');
-  if (rows.some((r) => r.kind === 'LATE7')) flags.push('MANUAL');
+  // A FAILED row is permanent (the unique index blocks a retry), so a person must see it.
+  if (rows.some((r) => r.kind === 'LATE7' || r.status === 'FAILED')) flags.push('MANUAL');
   return flags;
 }
 

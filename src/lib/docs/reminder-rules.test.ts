@@ -28,9 +28,11 @@ describe('planKinds', () => {
       expect(plan.length).toBeLessThanOrEqual(4);
     }
   });
-  it('does not owe a kind whose day came before the invoice was issued', () => {
-    expect(kinds('2026-12-16', '2026-12-15')).toEqual(['DUE']);
-    expect(kinds('2026-12-16', '2026-12-16')).toEqual(['DUE']);
+  it('only ever misses a kind dated before the invoice was issued, so a late-issued invoice still reaches LATE7', () => {
+    expect(kinds('2026-12-16', '2026-12-15')).toEqual(['BEFORE3!', 'DUE']);
+    expect(kinds('2026-12-16', '2026-12-16')).toEqual(['BEFORE3!', 'DUE']);
+    expect(kinds('2026-12-17', '2026-12-17')).toEqual(['BEFORE3!', 'DUE!']);
+    expect(kinds('2026-12-24', '2026-12-24')).toEqual(['BEFORE3!', 'DUE!', 'LATE3!', 'LATE7!']);
   });
 });
 
@@ -50,6 +52,7 @@ describe('flagsOf', () => {
     expect(flagsOf('ISSUED', [{ kind: 'BEFORE3', reason: 'NO_CONSENT' }, { kind: 'LATE7', reason: 'NO_CONSENT' }])).toEqual(['CONTACT', 'MANUAL']);
     expect(flagsOf('ISSUED', [{ kind: 'LATE7', reason: null }])).toEqual(['MANUAL']);
     expect(flagsOf('ISSUED', [{ kind: 'DUE', reason: 'MISSED' }])).toEqual([]);
+    expect(flagsOf('ISSUED', [{ kind: 'DUE', reason: 'GATE', status: 'FAILED' }])).toEqual(['MANUAL']);
     expect(flagsOf('PAID', [{ kind: 'LATE7', reason: 'PAID' }])).toEqual([]);
   });
 });

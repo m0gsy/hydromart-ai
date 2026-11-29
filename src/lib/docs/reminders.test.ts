@@ -19,7 +19,7 @@ const send = vi.hoisted(() => ({ queueOutbound: vi.fn(), deliver: vi.fn() }));
 vi.mock('@/lib/wa/send', () => send);
 const optout = vi.hoisted(() => ({ ledgerOf: vi.fn() }));
 vi.mock('@/lib/wa/optout-sync', () => optout);
-const gate = vi.hoisted(() => ({ automatedHistory: vi.fn(), lockLine: vi.fn() }));
+const gate = vi.hoisted(() => ({ automatedHistory: vi.fn(), lockLine: vi.fn(), salesPauseUntil: vi.fn() }));
 vi.mock('@/lib/wa/sales/gate', async (orig) => ({ ...(await orig<typeof import('@/lib/wa/sales/gate')>()), ...gate }));
 
 import { waConfig } from '@/lib/wa/config';
@@ -47,6 +47,7 @@ beforeEach(() => {
   tx.waConversation.findFirst.mockResolvedValue({ id: CHAT, contact: { id: 'c1' }, salesState: { automationPaused: false, consentDataAt: wed } });
   optout.ledgerOf.mockResolvedValue({ UTILITY: true });
   gate.automatedHistory.mockResolvedValue({ sentAt: [], unansweredTemplates: 0 });
+  gate.salesPauseUntil.mockResolvedValue(null);
   send.queueOutbound.mockResolvedValue({ ok: true, messageId: 'm1' });
   send.deliver.mockResolvedValue('SENT');
 });
@@ -114,6 +115,26 @@ describe('runInvoiceReminders', () => {
     expect(await run()).toMatchObject({ waited: 1, sent: 0 });
     expect(rows().filter((r) => r.kind === 'DUE')).toEqual([]);
     expect(send.queueOutbound).not.toHaveBeenCalled();
+  });
+
+  it('waits (no row) while a Sales person is handling the chat, and goes once the 72 h pause is over', async () => {
+    gate.salesPauseUntil.mockResolvedValue(new Date(wed.getTime() + 3_600_000));
+    expect(await run()).toMatchObject({ waited: 1, sent: 0 });
+    expect(rows().filter((r) => r.kind === 'DUE')).toEqual([]);
+    expect(send.queueOutbound).not.toHaveBeenCalled();
+    gate.salesPauseUntil.mockResolvedValue(new Date(wed.getTime() - 1000));
+    expect(await run()).toMatchObject({ sent: 1 });
+  });
+
+  it('writes MISSED for every kind dated before the issue day, so a late-issued invoice reaches LATE7', async () => {
+    tx.invoice.findUnique.mockResolvedValue(invoice({ dueOn: '2026-12-02', issueDate: '2026-12-16' }));
+    expect(await run()).toMatchObject({ planned: 4, missed: 4, sent: 0 });
+    expect(rows().map((r) => [r.kind, r.status, r.reason])).toEqual([
+      ['BEFORE3', 'SKIPPED', 'MISSED'],
+      ['DUE', 'SKIPPED', 'MISSED'],
+      ['LATE3', 'SKIPPED', 'MISSED'],
+      ['LATE7', 'SKIPPED', 'MISSED'],
+    ]);
   });
 
   it('is exempt from the 3/7 d limit: three messages this week do not hold it back', async () => {

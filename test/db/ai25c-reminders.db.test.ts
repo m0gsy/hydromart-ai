@@ -10,8 +10,9 @@ import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 // AI-25c on real Postgres: doc_reminders (FORCE RLS per legal entity, UNIQUE source + ref + kind, reason codes, the kind/source
 // check, 24-month purge) and the daily run (one reminder per kind even under two runs at once, through the one gate, stops read
 // inside the transaction). Meta is a fake. The run's clock is injected (Wed 16 Dec 2026, 10:00 WIB, the due day of the invoices
-// below); wa_messages.created_at and doc_reminders.at take the database clock, which is never before 2026 and so only ever lands
-// later than the injected clock (a message of this run counts for the 24 h limit of a later run on the same injected time).
+// below). wa_messages.created_at and doc_reminders.at take the DATABASE clock, which is NOT the injected one (it may be before or after it),
+// so no test compares them to it: every message a test needs in the past is written with an explicit created_at (the 3/7 d exemption test), and
+// no assertion depends on the created_at of a message a run sent itself (each contact gets at most one).
 const A = randomUUID();
 const B = randomUUID();
 const ADMIN = randomUUID();
@@ -69,6 +70,7 @@ describeDb('AI-25c: invoice reminders on real Postgres', () => {
   afterAll(async () => db?.drop());
   beforeEach(async () => {
     await db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts, wa_optouts, wa_caps, wa_cost_counters, wa_templates, doc_reminders, prospects, crm_legal_entities, hd_events CASCADE');
+    await db.superuser.waTemplate.create({ data: { line: 'SALES', name: 'sales_pengingat_tagihan', language: 'id', category: 'UTILITY', bodyParams: 3, status: 'APPROVED' } });
   });
 
   it('has FORCE RLS: another legal entity, or no scope at all, sees no reminder', async () => {

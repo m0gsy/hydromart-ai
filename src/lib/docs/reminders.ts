@@ -10,7 +10,7 @@ import { lockProspect } from '@/lib/crm/service';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, longDate, wibDate } from '@/lib/read/format';
 import { ledgerOf } from '@/lib/wa/optout-sync';
-import { automatedHistory, decide, lockLine } from '@/lib/wa/sales/gate';
+import { automatedHistory, decide, lockLine, salesPauseUntil } from '@/lib/wa/sales/gate';
 import { deliver, queueOutbound, type WaDeps } from '@/lib/wa/send';
 
 import { docsConfig } from './config';
@@ -121,8 +121,10 @@ async function one(d: WaDeps, entity: string, tx: Tx, id: string, today: string,
     const verdict = decide({
       now,
       marketing: false,
-      // ponytail: no run and no sequence cap row (the (SALES, UTILITY) wa_caps row in queueOutbound is the monthly cap), no "two unanswered" rule.
-      run: { state: 'ACTIVE', pausedUntil: null },
+      // ponytail: no sequence cap row (the (SALES, UTILITY) wa_caps row in queueOutbound is the monthly cap) and no "two unanswered" rule: a billing reminder is a fixed schedule of at most 4 that the debtor expects.
+      // A Sales reply in the last 72 h pauses it (a wait, no row; the next run retries inside the catch-up window). A MARKETING-only STOP also stops it (stricter, safe).
+      // If delivery fails after commit the row stays SENT while the wa_message ends FAILED/CANCELLED (never a double send).
+      run: { state: 'ACTIVE', pausedUntil: await salesPauseUntil(tx, chat.id) },
       automationPaused: chat.salesState?.automationPaused ?? false,
       // Only LOST ends a reminder (checked above): a calon mitra who signed (WON, ONBOARDING) still owes the invoice.
       stage: null,
@@ -163,7 +165,7 @@ export async function reminderFlags(db: PrismaClient, entityIds: readonly string
   const issued = invoices.filter((i) => i.status === 'ISSUED').map((i) => i.id);
   const out = new Map<string, ReminderFlag[]>();
   if (issued.length === 0) return out;
-  const rows = await withLegalEntities(db, entityIds, (tx) => tx.docReminder.findMany({ where: { source: 'INVOICE', refId: { in: issued } }, select: { refId: true, kind: true, reason: true } }));
+  const rows = await withLegalEntities(db, entityIds, (tx) => tx.docReminder.findMany({ where: { source: 'INVOICE', refId: { in: issued } }, select: { refId: true, kind: true, reason: true, status: true } }));
   for (const id of issued) {
     const flags = flagsOf('ISSUED', rows.filter((r) => r.refId === id));
     if (flags.length) out.set(id, flags);
