@@ -351,6 +351,7 @@ model Prospect {
   bookings  SalesBooking[]
   invoices  Invoice[]
   slaMarks  LeadSlaMark[]
+  attributions LeadAttribution[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
   @@unique([id, legalEntityId])
@@ -1476,6 +1477,8 @@ model WaSalesState {
   automationPaused   Boolean            @default(false) @map("automation_paused")
   /// The wamid the last step was applied for: a message re-run after a crash is not applied twice.
   lastRef            String?            @map("last_ref")
+  /// AI-17: the "Kode:" tag of the first message (a campaign or a referral code), until the prospect exists.
+  srcCode            String?            @map("src_code")
   updatedAt          DateTime           @default(now()) @map("updated_at") @db.Timestamptz(3)
 
   conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
@@ -2064,4 +2067,146 @@ model InvoiceLine {
 
   @@unique([invoiceId, position])
   @@map("invoice_lines")
+}
+
+// AI-17a: where a calon mitra came from. Enum values and checks live in 20261202100000_ai17_attribution.
+enum AttrChannel {
+  FORM
+  LEAD_ADS
+  WHATSAPP
+}
+
+enum SourceBand {
+  DIRECT
+  AD
+  VIDEO
+  REFERRAL
+}
+
+enum CampaignObjective {
+  FORMULIR
+  LEAD_ADS
+  WHATSAPP
+}
+
+enum CampaignStatus {
+  PLANNED
+  LIVE
+  ENDED
+}
+
+enum SpendSource {
+  MANUAL
+  META_API
+}
+
+enum CodeHolderKind {
+  PARTNER
+  STAFF
+  OTHER
+}
+
+enum CodeStatus {
+  ACTIVE
+  PAUSED
+  RETIRED
+}
+
+/// The brand's ad campaign registry (not per legal entity). `code` is what Meta's campaign name and `?src=` carry.
+model AdCampaign {
+  id               String            @id @default(uuid()) @db.Uuid
+  code             String            @unique
+  name             String
+  objective        CampaignObjective
+  status           CampaignStatus    @default(PLANNED)
+  plannedStart     String?           @map("planned_start") @db.Char(10)
+  plannedEnd       String?           @map("planned_end") @db.Char(10)
+  budgetIdrPlanned Int?              @map("budget_idr_planned")
+  note             String?
+  createdBy        String            @map("created_by") @db.Uuid
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  attributions LeadAttribution[]
+  spend        AdSpend[]
+  spendEvents  AdSpendEvent[]
+
+  @@map("ad_campaigns")
+}
+
+/// A calon mitra referral code: six unambiguous characters, issued by Marketing, no reward.
+model ReferralCode {
+  id               String         @id @default(uuid()) @db.Uuid
+  legalEntityId    String         @map("legal_entity_id") @db.Uuid
+  code             String         @db.Char(6)
+  holderKind       CodeHolderKind @map("holder_kind")
+  holderProspectId String?        @map("holder_prospect_id") @db.Uuid
+  holderLabel      String         @map("holder_label")
+  status           CodeStatus     @default(ACTIVE)
+  issuedBy         String         @map("issued_by") @db.Uuid
+  issuedAt         DateTime       @default(now()) @map("issued_at") @db.Timestamptz(3)
+  retiredAt        DateTime?      @map("retired_at") @db.Timestamptz(3)
+  note             String?
+
+  attributions LeadAttribution[]
+
+  @@unique([legalEntityId, code])
+  @@map("referral_codes")
+}
+
+/// One first-touch row per calon mitra, written in the creation transaction. Never edited afterwards.
+model LeadAttribution {
+  id             String      @id @default(uuid()) @db.Uuid
+  prospectId     String      @unique @map("prospect_id") @db.Uuid
+  legalEntityId  String      @map("legal_entity_id") @db.Uuid
+  channel        AttrChannel
+  srcCode        String?     @map("src_code")
+  utmCampaign    String?     @map("utm_campaign")
+  utmContent     String?     @map("utm_content")
+  campaignId     String?     @map("campaign_id") @db.Uuid
+  referralCodeId String?     @map("referral_code_id") @db.Uuid
+  metaFormId     String?     @map("meta_form_id")
+  metaAdId       String?     @map("meta_ad_id")
+  sourceBand     SourceBand  @map("source_band")
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  prospect     Prospect      @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  campaign     AdCampaign?   @relation(fields: [campaignId], references: [id])
+  referralCode ReferralCode? @relation(fields: [referralCodeId], references: [id], onDelete: SetNull)
+
+  @@index([legalEntityId, createdAt])
+  @@index([campaignId])
+  @@map("lead_attributions")
+}
+
+/// What a campaign cost in one month (WIB, YYYY-MM), typed by hand until an ads adapter writes `META_API` rows.
+model AdSpend {
+  id            String      @id @default(uuid()) @db.Uuid
+  legalEntityId String      @map("legal_entity_id") @db.Uuid
+  campaignId    String      @map("campaign_id") @db.Uuid
+  month         String      @db.Char(7)
+  amountIdr     Int         @map("amount_idr")
+  source        SpendSource @default(MANUAL)
+  enteredBy     String      @map("entered_by") @db.Uuid
+  enteredAt     DateTime    @default(now()) @map("entered_at") @db.Timestamptz(3)
+  note          String?
+
+  campaign AdCampaign @relation(fields: [campaignId], references: [id])
+
+  @@unique([campaignId, legalEntityId, month])
+  @@map("ad_spend")
+}
+
+/// Every amount ever saved for a campaign month. Append only.
+model AdSpendEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  legalEntityId String   @map("legal_entity_id") @db.Uuid
+  campaignId    String   @map("campaign_id") @db.Uuid
+  month         String   @db.Char(7)
+  amountIdr     Int      @map("amount_idr")
+  byAccount     String   @map("by_account") @db.Uuid
+  at            DateTime @default(now()) @db.Timestamptz(3)
+
+  campaign AdCampaign @relation(fields: [campaignId], references: [id])
+
+  @@map("ad_spend_events")
 }

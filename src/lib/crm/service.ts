@@ -140,6 +140,8 @@ export type NewProspect = {
   stageNote?: string;
   formConsentVersion?: string;
   formConsentAt?: Date;
+  /** AI-17: runs in the creation transaction after the prospect row exists (the first-touch attribution), so a crash leaves neither half. */
+  inTx?: (tx: Prisma.TransactionClient, prospectId: string) => Promise<void>;
 };
 
 /**
@@ -222,6 +224,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
       for (const [e164, phone] of phones) {
         if (phone.consent) await history(tx, p, 'CONSENT', ctx.actor, { from: 'NONE', to: 'GIVEN', note: e164 }, at);
       }
+      await input.inTx?.(tx, p.id);
       return { ok: true as const, prospectId: p.id };
     });
   } catch (error) {

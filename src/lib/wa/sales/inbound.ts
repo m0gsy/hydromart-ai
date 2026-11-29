@@ -1,4 +1,5 @@
 import type { Prisma, WaConversationState, WaSalesState } from '@/generated/prisma/client';
+import { attributionOn, kodeFromText } from '@/lib/attribution/rules';
 import { withdrawConsent } from '@/lib/crm/service';
 import { createIntake, type IntakeVia } from '@/lib/leads/intake';
 import { isQueue } from '@/lib/leads/queue';
@@ -140,6 +141,8 @@ async function advance(deps: BotDeps, conv: Conv, input: { text: string | null; 
     const row = await tx.waSalesState.findUniqueOrThrow({ where: { conversationId: conv.id } });
     if (row.lastRef === ref) return null;
     const result = salesStep(stateOf(row), input, now);
+    // AI-17: a `Kode:` tag in the very first message (a campaign or a referral code), kept until the prospect exists.
+    const kode = row.step === 'NEW' && attributionOn() ? kodeFromText(input.text) : null;
     const a = result.next.answers;
     const marketing = result.action.type === 'FINISH' && result.action.marketing;
     await tx.waSalesState.update({
@@ -155,6 +158,7 @@ async function advance(deps: BotDeps, conv: Conv, input: { text: string | null; 
         consentDataAt: result.next.consentAt,
         ...(marketing ? { consentMarketingAt: now } : {}),
         lastRef: ref,
+        ...(kode ? { srcCode: kode } : {}),
         updatedAt: now,
       },
     });
@@ -209,6 +213,7 @@ export async function finishProspect(deps: BotDeps, conversationId: string, now:
     formConsentAt: row.consentDataAt,
     createNote: 'WhatsApp nomor 3',
     repeatNote: 'chat WhatsApp nomor 3',
+    ...(attributionOn() ? { attribution: { channel: 'WHATSAPP' as const, srcCode: row.srcCode } } : {}),
   };
   const result = await createIntake(
     deps.db,
@@ -231,7 +236,7 @@ export async function finishProspect(deps: BotDeps, conversationId: string, now:
     // Only the pointer stays: the answers now live in the prospect.
     await tx.waSalesState.update({
       where: { conversationId },
-      data: { prospectId: result.prospectId, name: null, city: null, capitalRange: null, locationOwnership: null, startPlan: null, updatedAt: now },
+      data: { prospectId: result.prospectId, name: null, city: null, capitalRange: null, locationOwnership: null, startPlan: null, ...(attributionOn() ? { srcCode: null } : {}), updatedAt: now },
     });
     await tx.waConversation.updateMany({
       where: { id: conversationId, state: 'BOT' },

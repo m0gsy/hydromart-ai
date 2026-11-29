@@ -1,5 +1,6 @@
 import { after } from 'next/server';
 
+import { attributionOn, parseTracking } from '@/lib/attribution/rules';
 import { prisma } from '@/lib/db';
 import { forwardDue } from '@/lib/events/forward';
 import { n8nConfig } from '@/lib/events/config';
@@ -8,7 +9,7 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { sendAlarm } from '@/lib/alarm';
 import { corsFor, leadFormConfig } from '@/lib/leads/config';
-import { createIntake } from '@/lib/leads/intake';
+import { createIntake, formVia } from '@/lib/leads/intake';
 import { clientIp, holdUntil, ipWait, Limits } from '@/lib/leads/limits';
 import { parseLead } from '@/lib/leads/schema';
 import { checkToken } from '@/lib/leads/token';
@@ -97,7 +98,10 @@ export async function POST(request: Request) {
       }
       return reply(503, { code: 'BUSY', message: 'Formulir sedang ramai. Coba lagi besok.' }, cors);
     }
-    const result = await createIntake(prisma, config.legalEntityId, parsed.value);
+    // AI-17: with the switch blank this is the call it always was.
+    const result = attributionOn()
+      ? await createIntake(prisma, config.legalEntityId, parsed.value, undefined, formVia(parsed.value.src, { channel: 'FORM', srcCode: parsed.value.src, ...parseTracking(fields) }))
+      : await createIntake(prisma, config.legalEntityId, parsed.value);
     if (result.status === 'created') {
       const { eventId } = result;
       after(async () => {

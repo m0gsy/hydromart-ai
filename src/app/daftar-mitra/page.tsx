@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { attributionOn } from '@/lib/attribution/rules';
 import { leadFormConfig } from '@/lib/leads/config';
 import { issueToken } from '@/lib/leads/token';
 
@@ -37,7 +38,7 @@ export default function DaftarMitraPage() {
       <p className="type-kicker text-label">Kemitraan Hydromart</p>
       <h1 className="type-display mt-2">Daftar calon mitra.</h1>
       <p className="mt-4 text-text-2">Isi data singkat di bawah ini. Sales Hydromart akan menghubungi Anda untuk penjelasan lebih lanjut.</p>
-      <LeadForm token={issueToken(config.secret)} policyUrl={policyUrl()} />
+      <LeadForm token={issueToken(config.secret)} policyUrl={policyUrl()} {...(attributionOn() ? { attribution: true } : {})} />
     </main>
   );
 }

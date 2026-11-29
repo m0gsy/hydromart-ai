@@ -130,7 +130,7 @@ describe('processLead', () => {
   const update = vi.fn();
   const tx = { $queryRaw: vi.fn(async () => (claimedRow ? [claimedRow] : [])), metaLead: { update } };
   const run = (fetchImpl: typeof fetch, form = '70001') => {
-    claimedRow = { leadgen_id: '9001', form_id: form, attempts: 1, created_at: new Date(NOW.getTime() - 60_000) };
+    claimedRow = { leadgen_id: '9001', form_id: form, ad_id: '123456789', attempts: 1, created_at: new Date(NOW.getTime() - 60_000) };
     return processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl }, '9001');
   };
   const graph = (status = 200, json: unknown = { campaign_name: 'C1', form_id: '70001', field_data: fields }) => (async () => new Response(JSON.stringify(json), { status })) as unknown as typeof fetch;
@@ -160,6 +160,14 @@ describe('processLead', () => {
     expect(input).toMatchObject({ fullName: 'Budi Santoso', phone: '+6281234567890', src: 'c1' });
     expect(via).toMatchObject({ source: 'LEAD_ADS', consent: { source: 'LEAD_ADS', version: LEADADS_CONSENT_VERSION }, formConsentVersion: LEADADS_CONSENT_VERSION, createNote: 'iklan Meta; kode: c1' });
     expect(update).toHaveBeenCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'CREATED', prospectId: 'p1' }) });
+  });
+  it('hands the campaign slug and the ad ids to attribution only while ATTRIBUTION_ENABLED is set', async () => {
+    await run(graph());
+    expect(createIntake.mock.calls[0]![4]).not.toHaveProperty('attribution');
+    vi.stubEnv('ATTRIBUTION_ENABLED', 'true');
+    await run(graph());
+    expect(createIntake.mock.calls[1]![4]).toMatchObject({ createNote: 'iklan Meta; kode: c1', attribution: { channel: 'LEAD_ADS', srcCode: 'c1', metaFormId: '70001', metaAdId: '123456789' } });
+    vi.unstubAllEnvs();
   });
   it('settles a repeat phone as DUPLICATE', async () => {
     createIntake.mockResolvedValue({ status: 'repeat', prospectId: 'p0' });
