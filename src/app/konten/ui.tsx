@@ -1,6 +1,7 @@
 // AI-30: the fields of a post, empty for a new one and filled for a draft being edited.
 import { CHANNEL_TEXT, FORMAT_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
 import type { ContentInput } from '@/lib/content/service';
+import { gbpConfig } from '@/lib/gbp/config';
 import { ASPECT_TEXT, videoEnabled } from '@/lib/video/config';
 
 import { Area, Field, Pick } from '../calon-mitra/ui';
@@ -14,7 +15,7 @@ export function ContentFields({ v, claims, cited = [] }: { v?: Partial<ContentIn
   return (
     <>
       <Field label="Hari tayang" name="tanggal" type="date" required defaultValue={v?.scheduledOn} />
-      <Pick label="Kanal" name="kanal" options={video ? CHANNEL_TEXT : without(CHANNEL_TEXT, 'YOUTUBE')} defaultValue={v?.channel} />
+      <Pick label="Kanal" name="kanal" options={without(CHANNEL_TEXT, ...(video ? [] : ['YOUTUBE']), ...(gbpConfig().enabled ? [] : ['GOOGLE_BUSINESS']))}defaultValue={v?.channel} />
       <Pick label="Format" name="format" options={video ? FORMAT_TEXT : without(FORMAT_TEXT, 'VIDEO')} defaultValue={v?.format} />
       <Pick label="Topik" name="topik" options={TOPIC_TEXT} defaultValue={v?.topic} />
       <Field label="Judul (paling banyak 100 karakter)" name="judul" required maxLength={100} defaultValue={v?.title} />

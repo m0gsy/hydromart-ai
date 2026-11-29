@@ -6,6 +6,9 @@ import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, FORMAT_TEXT, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
 import { checksPass, contentChecks, contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
+import { gbpConfig } from '@/lib/gbp/config';
+import { GBP_DONE, GBP_ERROR, PUBLICATION_TEXT } from '@/lib/gbp/labels';
+import { gbpPostOk } from '@/lib/gbp/publish';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, videoLinks } from '@/lib/video/config';
 
@@ -13,6 +16,7 @@ import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
 import { approveContentAction, rejectContentAction, submitContentAction, tayangContentAction, updateContentAction } from '../actions';
+import { retryPublicationAction } from '../gbp-actions';
 import { ContentFields } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +41,15 @@ export default async function KontenDetailPage({ params, searchParams }: { param
   if (!UUID.test(id)) notFound();
   const item = await prisma.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } }, videoAsset: true } });
   if (!item) notFound();
+  const google = item.channel === 'GOOGLE_BUSINESS';
+  if (google && !gbpConfig().enabled) notFound();
+  const [places, publications] = google
+    ? await Promise.all([
+        item.status === 'PENDING' ? prisma.gbpLocation.findMany({ where: { active: true, verified: true }, orderBy: { title: 'asc' }, take: 100 }) : [],
+        prisma.gbpPublication.findMany({ where: { contentItemId: id }, include: { location: true }, orderBy: { createdAt: 'asc' } }),
+      ])
+    : [[], []];
+  const gbpOk = !google || gbpPostOk(item.body);
   const cited = item.claims.map(({ claim: c }) => c);
   const checked = withVideo(item, item.videoAsset);
   const checks = contentChecks(checked, cited);
@@ -58,7 +71,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
       <div className="mt-2">
         <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />
       </div>
-      <Notice e={one(q.e)} ok={one(q.ok)} errors={CONTENT_ERROR} done={CONTENT_DONE} />
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...CONTENT_ERROR, ...GBP_ERROR }} done={{ ...CONTENT_DONE, ...GBP_DONE }} />
       <p className="mt-4 text-text-2">
         Tayang {longDate(item.scheduledOn)} · {CHANNEL_TEXT[item.channel]} · {FORMAT_TEXT[item.format]} · {TOPIC_TEXT[item.topic]} · {AUTHOR_TEXT[item.author]}
         {item.model ? ` (${item.model})` : ''}
@@ -121,7 +134,36 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         <li>{checks.wording ? 'Lolos' : 'Belum lolos'}: tidak ada kata terlarang</li>
         <li>{checks.numbers ? 'Lolos' : 'Belum lolos'}: semua angka berasal dari klaim yang dikutip</li>
         {checks.fits === undefined ? null : <li>{checks.fits ? 'Lolos' : 'Belum lolos'}: narasi muat dalam durasi video</li>}
+        {google ? <li>{gbpOk ? 'Lolos' : 'Belum lolos'}: untuk Google Bisnis, paling banyak 1400 karakter, tanpa nomor telepon, email, atau alamat web, dan ditutup kalimat ajakan tetap</li> : null}
       </ul>
+      {google && publications.length > 0 ? (
+        <>
+          <h2 className={H2}>Google Bisnis</h2>
+          <ul className="mt-2 divide-y divide-rule border-y border-rule">
+            {publications.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                <span className={p.status === 'FAILED' ? 'text-attention-text' : ''}>
+                  {p.location.title || p.location.googleName}: {PUBLICATION_TEXT[p.status]}
+                  {p.errorCode ? ` (${p.errorCode})` : ''}
+                  {p.searchUrl ? (
+                    <>
+                      {' '}
+                      <Link variant="action" href={p.searchUrl}>
+                        Lihat postingan
+                      </Link>
+                    </>
+                  ) : null}
+                </span>
+                {p.status === 'FAILED' && mayWriteClaim(access) ? (
+                  <Act action={retryPublicationAction} hidden={{ id, pub: p.id }} className="flex">
+                    <Submit tone="secondary">Coba lagi</Submit>
+                  </Act>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
 
       <h2 className={H2}>Langkah</h2>
       {(item.status === 'DRAFT' || item.status === 'REJECTED') && mayWriteClaim(access) ? (
@@ -135,8 +177,20 @@ export default async function KontenDetailPage({ params, searchParams }: { param
           <p>Anda penulis naskah ini, jadi orang lain yang menyetujuinya.</p>
         ) : (
           <>
-            {checksPass(checks) ? (
+            {checksPass(checks) && gbpOk ? (
               <Act action={approveContentAction} hidden={{ id, v: contentVersion(checked, cited) }}>
+                {google ? (
+                  <fieldset className="flex flex-col gap-2">
+                    <legend className="type-label text-ink">Lokasi tujuan (aktif dan terverifikasi)</legend>
+                    {places.length === 0 ? <p>Belum ada lokasi aktif. Aktifkan di halaman kalender.</p> : null}
+                    {places.map((l) => (
+                      <label key={l.id} className="flex min-h-11 items-center gap-2">
+                        <input type="checkbox" name="lokasi" value={l.id} />
+                        <span>{l.title || l.googleName}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                ) : null}
                 <Submit>Setujui</Submit>
               </Act>
             ) : (
@@ -150,7 +204,8 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         )
       ) : null}
       {item.status === 'PENDING' && !mayDecideClaim(access) ? <p>Menunggu persetujuan pemegang hak aiTeamManage.</p> : null}
-      {item.status === 'APPROVED' && mayWriteClaim(access) ? (
+      {item.status === 'APPROVED' && google ? <p>Tayang otomatis ke lokasi yang dicentang saat jadwalnya tiba, bila posting tidak sedang dijeda.</p> : null}
+      {item.status === 'APPROVED' && !google && mayWriteClaim(access) ? (
         <Act action={tayangContentAction} hidden={{ id }}>
           <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.{asset ? ' Video wajib punya alamat publik (YouTube, TikTok, Instagram, atau Facebook), dan klaim yang wajib tinjauan hukum harus sudah lolos.' : ''}</p>
           <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={item.scheduledOn} />

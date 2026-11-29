@@ -6,6 +6,7 @@ import { keyReady } from '@/lib/agents/registry';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
+import { GBP_DONE, GBP_ERROR } from '@/lib/gbp/labels';
 import { leadFormEntityId } from '@/lib/leads/config';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
 import { videoEnabled } from '@/lib/video/config';
@@ -13,6 +14,7 @@ import { videoEnabled } from '@/lib/video/config';
 import { one, Pick } from '../calon-mitra/ui';
 import { Notice, StatusChip } from '../klaim/ui';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
+import { GbpBlock } from './gbp-block';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Kalender konten' };
@@ -41,6 +43,7 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
     keyReady('konten'),
   ]);
   const days = [...new Set(items.map((i) => i.scheduledOn))];
+  const gbp = await GbpBlock({ access });
   return (
     <TimFrame section="Konten">
       <h1 className="type-display mt-4">Kalender konten</h1>
@@ -57,7 +60,7 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
           <Note title="Agen memakai templat">Agen memakai templat: badan hukum untuk jejak jawaban AI belum diatur.</Note>
         </div>
       ) : null}
-      <Notice e={one(q.e)} ok={one(q.ok)} errors={CONTENT_ERROR} done={CONTENT_DONE} />
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...CONTENT_ERROR, ...GBP_ERROR }} done={{ ...CONTENT_DONE, ...GBP_DONE }} />
       <form method="get" className="mt-4 flex flex-wrap items-end gap-4">
         <Pick label="Status" name="status" options={STATUS_TEXT} defaultValue={status} empty="Semua" />
         <Pick label="Kanal" name="kanal" options={CHANNEL_TEXT} defaultValue={channel} empty="Semua" />
@@ -108,6 +111,7 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
           </section>
         ))
       )}
+      {gbp}
     </TimFrame>
   );
 }
