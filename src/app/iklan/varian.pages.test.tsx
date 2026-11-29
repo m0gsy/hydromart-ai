@@ -32,6 +32,7 @@ const db = vi.hoisted(() => ({
 vi.mock('@/lib/db', () => ({ prisma: db }));
 
 import GerbangPage from './gerbang/page';
+import VariasiAgenPage from './[id]/varian/agen/page';
 import VariasiBaruPage from './[id]/varian/baru/page';
 import VariasiPage from './[id]/varian/[vid]/page';
 
@@ -99,6 +100,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe('every ad screen is 404 while ADS_ENABLED is blank', () => {
   it.each([
     ['varian baru', () => VariasiBaruPage(params)],
+    ['varian agen', () => VariasiAgenPage(params)],
     ['varian', () => VariasiPage(params)],
     ['gerbang', () => GerbangPage({ searchParams: q() })],
   ])('%s', async (_name, page) => {
@@ -115,6 +117,18 @@ describe('/iklan/[id]/varian/baru', () => {
     expect((await axe.run(document.body, AXE)).violations).toEqual([]);
     team.mockResolvedValue(FINANCE);
     expect(await show(VariasiBaruPage(params))).toContain('hanya boleh membaca');
+  });
+});
+
+describe('/iklan/[id]/varian/agen', () => {
+  it('shows the ask form and the approved claims to Marketing, and is read-only for Finance', async () => {
+    const text = await show(VariasiAgenPage(params));
+    expect(text).toContain('Buat draf');
+    expect(text).toContain('Jumlah variasi');
+    expect(text).toContain('Depot buka setiap hari pukul 07.00.');
+    expect((await axe.run(document.body, AXE)).violations).toEqual([]);
+    team.mockResolvedValue(FINANCE);
+    expect(await show(VariasiAgenPage(params))).toContain('hanya boleh membaca');
   });
 });
 

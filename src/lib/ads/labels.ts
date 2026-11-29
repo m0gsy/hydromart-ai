@@ -22,8 +22,9 @@ export type AdError =
   | 'NO_REVIEW'
   | 'REVIEW_EXPIRED'
   | 'BAD_ACCOUNT'
-  | 'GATE_PERSON';
-export type AdDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'LIVE' | 'ENDED' | 'GATE_SAVED';
+  | 'GATE_PERSON'
+  | 'AGENT_STOPPED';
+export type AdDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'LIVE' | 'ENDED' | 'GATE_SAVED' | 'GENERATED';
 
 export const AD_ERROR: Record<AdError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -48,6 +49,7 @@ export const AD_ERROR: Record<AdError, string> = {
   NO_REVIEW: 'Tinjauan hukum itu tidak ditemukan.',
   REVIEW_EXPIRED: 'Tinjauan hukum itu sudah lewat masa berlakunya.',
   GATE_PERSON: 'Dua orang berbeda: yang mencatat pendapat hukum bukan yang mencatat akun Meta, dan keduanya tidak menandai iklan tayang.',
+  AGENT_STOPPED: 'Agen Iklan sedang dihentikan. Nyalakan dulu di Tim AI.',
   BAD_ACCOUNT: 'ID akun bisnis Meta berupa 5 sampai 30 angka, dan hari verifikasinya tanggal yang nyata dan bukan hari yang akan datang.',
 };
 
@@ -60,6 +62,7 @@ export const AD_DONE: Record<AdDone, string> = {
   LIVE: 'Variasi ditandai sudah tayang.',
   ENDED: 'Variasi ditandai selesai.',
   GATE_SAVED: 'Gerbang iklan disimpan.',
+  GENERATED: 'Variasi dibuat sebagai draf. Baca, sunting, lalu ajukan.',
 };
 
 export const AD_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', LIVE: 'Tayang', ENDED: 'Selesai' };

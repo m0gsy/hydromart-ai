@@ -2,12 +2,12 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-// AI-30: the claims registry and the content calendar are brand data. Nothing under them may reach
+// AI-30: the claims registry, the content calendar and the ad variants (src/lib/ads) are brand data. Nothing under them may reach
 // a calon mitra's or a customer's data (src/lib/crm), and the vendors' door is one name only:
 // `askLlm` of src/lib/llm/call (never runLlm, the ledgers, or a vendor module). Like
 // src/lib/crm/isolation.test.ts, every string literal of a file is read, so an alias, a ../ path or
 // an extension does not slip by.
-const DIRS = ['src/lib/claims', 'src/lib/content', 'src/app/klaim', 'src/app/konten', 'src/lib/site', 'src/app/kelola-situs'];
+const DIRS = ['src/lib/ads', 'src/lib/claims', 'src/lib/content', 'src/app/klaim', 'src/app/konten', 'src/lib/site', 'src/app/kelola-situs'];
 const literals = (text: string) => [...text.matchAll(/(["'`])([^"'`\n]{1,200})\1/g)].map((m) => m[2]!);
 
 function resolves(file: string, literal: string): string | undefined {
@@ -32,7 +32,7 @@ const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf8');
 
 describe('claims and content stay away from calon mitra data and from the vendors', () => {
   it('has files to look at', () => {
-    expect(files).toEqual(expect.arrayContaining(['src/lib/claims/service.ts', 'src/lib/content/plan.ts', 'src/lib/content/draft.ts', 'src/app/konten/page.tsx', 'src/app/klaim/page.tsx', 'src/lib/site/service.ts', 'src/app/kelola-situs/page.tsx']));
+    expect(files).toEqual(expect.arrayContaining(['src/lib/ads/service.ts', 'src/lib/ads/agent.ts', 'src/lib/ads/draft.ts', 'src/lib/claims/service.ts', 'src/lib/content/plan.ts', 'src/lib/content/draft.ts', 'src/app/konten/page.tsx', 'src/app/klaim/page.tsx', 'src/lib/site/service.ts', 'src/app/kelola-situs/page.tsx']));
   });
 
   it('imports nothing from src/lib/crm', () => {

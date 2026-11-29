@@ -4,9 +4,13 @@
 // "Tandai tayang" and "Tandai selesai" only record a human act in Meta. Off (nothing happens) until ADS_ENABLED.
 import { redirect } from 'next/navigation';
 
+import { keyReady } from '@/lib/agents/registry';
+import { generateVariants } from '@/lib/ads/agent';
 import { adsOn } from '@/lib/ads/rules';
 import { createVariant, decideVariant, markEnded, markLive, saveGate, submitVariant, updateVariant, type AdInput, type GateInput } from '@/lib/ads/service';
 import { prisma } from '@/lib/db';
+import { leadFormEntityId } from '@/lib/leads/config';
+import { isSwitchedOff } from '@/lib/llm-guard';
 
 import { act, ID, text } from '../klaim/act';
 
@@ -76,4 +80,19 @@ export async function saveGateAction(form: FormData) {
           ? { kind }
           : null;
   await act('/iklan/gerbang', '/iklan', false, (who, a) => (gate ? saveGate(prisma, who, a, gate) : Promise.resolve({ ok: false, error: 'NOT_ALLOWED' } as const)));
+}
+
+/** "Buat variasi": the Iklan agent drafts 1 to 5 variants of the campaign (templates without a key). Drafts only; nobody submits for you. */
+export async function generateVariantsAction(form: FormData) {
+  on();
+  const campaign = text(form, 'kampanye');
+  const path = ID.test(campaign) ? `/iklan/${campaign}/varian/agen` : '/iklan';
+  await act(path, '/iklan', false, async (_who, a) =>
+    generateVariants(
+      prisma,
+      a,
+      { campaignId: campaign, claimIds: form.getAll('klaim').filter((v): v is string => typeof v === 'string'), destination: text(form, 'tujuan'), cta: text(form, 'ajakan'), metaFormId: text(form, 'formMeta'), planStart: text(form, 'mulai'), planEnd: text(form, 'selesai'), count: Number(text(form, 'jumlah')) },
+      { now: new Date(), stopped: await isSwitchedOff(prisma, 'agent:iklan'), llm: (await keyReady('iklan')) ? { entityId: leadFormEntityId() } : null },
+    ),
+  );
 }
