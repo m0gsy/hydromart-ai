@@ -2,14 +2,16 @@
 // `replyFill` is what goes into the existing reply box after "Pakai" (a draft) or a claim picked by hand: it only fills, it never sends.
 import { claimsFor, type Audience, type ClaimFact } from '@/lib/assist/grounding';
 import { restoreName } from '@/lib/assist/mask';
+import { isQualifyValue } from '@/lib/assist/sales';
 import { assistReady } from '@/lib/assist/switches';
+import { CAPITAL, OWNERSHIP, SERIOUSNESS, START_PLAN } from '@/lib/crm/labels';
 import { prisma } from '@/lib/db';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { wibDate } from '@/lib/read/format';
 
 import { Act, Pick, Submit } from '../calon-mitra/ui';
 import { liveFacts } from './draf-facts';
-import { discardDraftAction, assistAction, useDraftAction } from './draf-actions';
+import { acceptSuggestionAction, discardDraftAction, assistAction, useDraftAction } from './draf-actions';
 import { codeText, KIND_LABEL, type Kind } from './draf-rules';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -18,6 +20,13 @@ type Q = Record<string, string | string[] | undefined>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 /** The claims the audience may quote, for the picker. */
+const FIELD: Record<string, [string, Record<string, string>]> = {
+  capitalRange: ['Kisaran modal', CAPITAL],
+  locationOwnership: ['Lokasi', OWNERSHIP],
+  startPlan: ['Rencana mulai', START_PLAN],
+  seriousness: ['Keseriusan', SERIOUSNESS],
+};
+
 const audienceClaims = async (audience: Audience): Promise<ClaimFact[]> => {
   const day = wibDate(Date.now());
   return claimsFor(audience, await liveFacts(day), day);
@@ -29,7 +38,7 @@ export async function replyFill(p: { audience: Audience; conversationId: string;
   const isi = one(p.q.isi);
   if (isi && UUID.test(isi)) {
     const draft = await withLegalEntities(prisma, [p.entityId], (tx) =>
-      tx.assistDraft.findFirst({ where: { id: isi, conversationId: p.conversationId, requestedBy: p.personId, discardedAt: null, kind: { in: ['FAQ', 'REPLY'] } }, select: { body: true } }),
+      tx.assistDraft.findFirst({ where: { id: isi, conversationId: p.conversationId, requestedBy: p.personId, discardedAt: null, kind: { in: ['FAQ', 'REPLY', 'PROPOSAL'] } }, select: { body: true } }),
     );
     return draft ? restoreName(draft.body, p.name) : undefined;
   }
@@ -41,15 +50,23 @@ export async function replyFill(p: { audience: Audience; conversationId: string;
 export async function AssistPanel({ audience, conversationId, entityId, personId, name, q, path, canDraft = true }: { audience: Audience; conversationId: string; entityId: string; personId: string; name: string; q: Q; path: string; canDraft?: boolean }) {
   if (!assistReady()) return null;
   const now = Date.now();
-  const [suggestion, summary] = await withLegalEntities(prisma, [entityId], (tx) =>
+  const [suggestion, summary, qualify, proposal] = await withLegalEntities(prisma, [entityId], (tx) =>
     Promise.all([
       tx.assistDraft.findFirst({
         where: { conversationId, requestedBy: personId, discardedAt: null, usedAt: null, kind: { in: ['FAQ', 'REPLY'] }, createdAt: { gte: new Date(now - DAY_MS) } },
         orderBy: { createdAt: 'desc' },
       }),
       tx.assistDraft.findFirst({ where: { conversationId, requestedBy: personId, discardedAt: null, kind: 'SUMMARY' }, orderBy: { createdAt: 'desc' } }),
+      // AI-27: the saran isian (with its still-open suggestions) and the ringkasan pengantar, the person's own.
+      tx.assistDraft.findFirst({
+        where: { conversationId, requestedBy: personId, discardedAt: null, kind: 'QUALIFY', createdAt: { gte: new Date(now - DAY_MS) } },
+        orderBy: { createdAt: 'desc' },
+        include: { suggestions: { orderBy: { createdAt: 'asc' } } },
+      }),
+      tx.assistDraft.findFirst({ where: { conversationId, requestedBy: personId, discardedAt: null, kind: 'PROPOSAL' }, orderBy: { createdAt: 'desc' } }),
     ]),
   );
+  const evidence = qualify ? await withLegalEntities(prisma, [entityId], (tx) => tx.waMessage.findMany({ where: { id: { in: qualify.suggestions.flatMap((s) => (s.evidenceMessageId ? [s.evidenceMessageId] : [])) } }, select: { id: true, body: true } })) : [];
   const cited = suggestion ? ((suggestion.citedClaimIds as string[]) ?? []) : [];
   const sources = cited.length > 0 ? await prisma.claim.findMany({ where: { id: { in: cited } }, select: { id: true, text: true } }) : [];
   const ai = one(q.ai);
@@ -66,7 +83,7 @@ export async function AssistPanel({ audience, conversationId, entityId, personId
       <p className="mt-2 whitespace-pre-wrap break-words">{restoreName(body, name)}</p>
       {children}
       <div className="mt-3 flex flex-wrap gap-3">
-        {kind !== 'SUMMARY' ? (
+        {kind === 'FAQ' || kind === 'REPLY' || kind === 'PROPOSAL' ? (
           <Act action={useDraftAction} hidden={{ id: conversationId, audience, draft: id }} className="flex">
             <Submit>Pakai</Submit>
           </Act>
@@ -84,7 +101,10 @@ export async function AssistPanel({ audience, conversationId, entityId, personId
         <div className="mt-2 flex flex-wrap items-end gap-4">
           {ask('FAQ', 'primary')}
           {audience === 'SALES' ? ask('REPLY') : null}
+          {audience === 'SALES' ? ask('DM') : null}
           {ask('SUMMARY')}
+          {audience === 'SALES' ? ask('QUALIFY') : null}
+          {audience === 'SALES' ? ask('PROPOSAL') : null}
         </div>
       ) : null}
       {note ? (
@@ -118,6 +138,33 @@ export async function AssistPanel({ audience, conversationId, entityId, personId
           )
         : null}
       {summary ? card(summary.id, summary.body, 'SUMMARY') : null}
+      {proposal ? card(proposal.id, proposal.body, 'PROPOSAL') : null}
+      {qualify && qualify.suggestions.length > 0 ? (
+        <article className="mt-4 max-w-2xl rounded-hm border border-data p-3" aria-label={KIND_LABEL.QUALIFY}>
+          <p className="type-caption text-label">Saran dari AI. Terima satu per satu setelah memeriksa; skor dan tahap tidak berubah.</p>
+          <ul className="mt-2 flex flex-col gap-3">
+            {qualify.suggestions.flatMap((s) => {
+              const [name, labels] = FIELD[s.field] ?? [];
+              if (!name || !labels || !isQualifyValue(s.field, s.value)) return [];
+              const said = evidence.find((e) => e.id === s.evidenceMessageId)?.body;
+              return [
+                <li key={s.id}>
+                  <p>
+                    {name}: {labels[s.value]}
+                  </p>
+                  {said ? <p className="type-caption text-label">{`Dari pesan: "${said.length > 120 ? `${said.slice(0, 119)}…` : said}"`}</p> : null}
+                  <Act action={acceptSuggestionAction} hidden={{ id: conversationId, audience, suggestion: s.id }} className="mt-1 flex">
+                    <Submit>Terima</Submit>
+                  </Act>
+                </li>,
+              ];
+            })}
+          </ul>
+          <Act action={discardDraftAction} hidden={{ id: conversationId, audience, draft: qualify.id }} className="mt-3 flex">
+            <Submit tone="secondary">Buang</Submit>
+          </Act>
+        </article>
+      ) : null}
     </section>
   );
 }
