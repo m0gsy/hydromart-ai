@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 
+import { BAND } from '@/lib/attribution/labels';
 import { prisma } from '@/lib/db';
 import { CAPITAL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, START_PLAN } from '@/lib/crm/labels';
 import { FACTOR_KEYS, FACTOR_NAME, maxPoints, MAX_POINTS, MAX_SOURCE_POINTS, type FactorKey } from '@/lib/crm/score';
@@ -19,7 +20,7 @@ const OPTION_LABELS: Record<FactorKey, Record<string, string>> = {
   keseriusan: SERIOUSNESS,
   waktu: START_PLAN,
   respons: RESPONSIVENESS,
-  sumber: { DIRECT: 'Langsung', AD: 'Iklan', VIDEO: 'Video', REFERRAL: 'Rujukan' },
+  sumber: BAND, // the band names of the attribution screens
 };
 
 /** AI-13b/c: the Hot/Warm thresholds and the points of every factor option (settings access only), and the weekly lead-source costs. */
