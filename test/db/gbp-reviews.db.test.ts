@@ -38,7 +38,7 @@ describeDb('AI-20c: reviews and replies on real Postgres', () => {
   beforeEach(async () => {
     await db.superuser.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-      for (const table of ['gbp_replies', 'gbp_reviews', 'gbp_locations', 'hd_events', 'agent_work_log']) await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
+      for (const table of ['gbp_replies', 'gbp_reviews', 'gbp_locations', 'hd_events', 'agent_work_logs']) await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
     });
   });
 
@@ -102,7 +102,7 @@ describeDb('AI-20c: reviews and replies on real Postgres', () => {
     const row = await app.gbpReply.findUniqueOrThrow({ where: { id }, include: { review: true } });
     await decideReply(app, { sub: BOSS, role: 'DIREKTUR' }, manage, id, 'APPROVED', reviewVersion(row.review.comment, row.review.googleUpdatedAt), NOW);
     const changed = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true, replyComment: 'Diubah pemilik di Google.' } })), putReply: vi.fn() } as unknown as GbpClient;
-    expect(await postReplies(app, changed, { clock: clockFrom(NOW) })).toMatchObject({ waiting: 1, posted: 0 });
+    expect(await postReplies(app, changed, { clock: clockFrom(NOW) })).toMatchObject({ failed: 1, posted: 0 });
     expect(changed.putReply).not.toHaveBeenCalled();
     expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'FAILED', attempts: 0, errorCode: EDITED_ON_GOOGLE });
     expect(await retryReply(app, write, id, false, changed)).toEqual({ ok: false, error: 'NEED_READ' });
