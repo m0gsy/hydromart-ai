@@ -119,7 +119,8 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(true);
       expect(await app.hdEvent.findMany()).toMatchObject([{ data: { kind: 'STOPPED_ALL' } }]);
       // Direksi is Kepala Tim's boss, so the stop there is a boss lock; Keuangan's boss is FINANCE.
-      const built = (await loadTeam(app, NOW, {})).rows.filter((r) => r.chip !== 'BELUM_DIBANGUN');
+      // Built but switched off by their feature switch (Iklan, the two assist agents) show DIBANGUN_MATI, not the stop.
+      const built = (await loadTeam(app, NOW, {})).rows.filter((r) => r.chip !== 'BELUM_DIBANGUN' && r.chip !== 'DIBANGUN_MATI');
       expect(Object.fromEntries(built.map((r) => [r.id, r.chip]))).toEqual({ 'kepala-tim': 'DIKUNCI_ATASAN', keuangan: 'DIHENTIKAN', 'riset-pasar': 'DIHENTIKAN', konten: 'DIHENTIKAN' });
     });
   });
