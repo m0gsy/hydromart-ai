@@ -1,8 +1,8 @@
 // AI-29: the team as the Tim AI screens show it: each agent with its status chip, cap and spend.
 import type { PrismaClient } from '@/generated/prisma/client';
-import { adsOn } from '@/lib/ads/rules';
 import { envRoutes, parseRoute, vendorKey } from '@/lib/llm/config';
 
+import { featureOff } from './feature';
 import { agentChip, fromMicro, type Chip, type Lock } from './rules';
 import { monthSpendByAgent } from './spend';
 
@@ -60,7 +60,7 @@ export async function loadTeam(db: PrismaClient, now: Date = new Date(), env: Re
           bossRole: a.bossRole,
           capped: cap !== undefined && spent >= cap.monthlyCapMicroIdr,
           keyReady: await keyReady(a.id, env),
-          featureOff: a.id === 'iklan' && !adsOn(),
+          featureOff: featureOff(a.id),
         }),
         lock: lock ? { lockedByRole: lock.lockedByRole } : null,
         capIdr: cap ? fromMicro(cap.monthlyCapMicroIdr) : null,
