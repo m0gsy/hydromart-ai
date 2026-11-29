@@ -4,9 +4,10 @@ import { notFound } from 'next/navigation';
 import { Link } from '@/components/ui';
 import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, FORMAT_TEXT, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
-import { checksPass, contentChecks, contentVersion } from '@/lib/content/rules';
+import { checksPass, contentChecks, contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
+import { ASPECT_TEXT, videoLinks } from '@/lib/video/config';
 
 import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
@@ -34,10 +35,13 @@ export default async function KontenDetailPage({ params, searchParams }: { param
     );
   }
   if (!UUID.test(id)) notFound();
-  const item = await prisma.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } } } });
+  const item = await prisma.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } }, videoAsset: true } });
   if (!item) notFound();
   const cited = item.claims.map(({ claim: c }) => c);
-  const checks = contentChecks(item, cited);
+  const checked = withVideo(item, item.videoAsset);
+  const checks = contentChecks(checked, cited);
+  const asset = item.videoAsset;
+  const links = asset ? videoLinks(asset.trackingCode) : null;
   const editable = mayWriteClaim(access) && (item.status === 'DRAFT' || item.status === 'REJECTED');
   const today = wibDate(Date.now());
   const pickable = editable
@@ -66,7 +70,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
           <h2 className={H2}>Ubah naskah</h2>
           <Act action={updateContentAction} hidden={{ id }}>
             <ContentFields
-              v={{ scheduledOn: item.scheduledOn, channel: item.channel, format: item.format, topic: item.topic, title: item.title, body: item.body, visualBrief: item.visualBrief }}
+              v={{ scheduledOn: item.scheduledOn, channel: item.channel, format: item.format, topic: item.topic, title: item.title, body: item.body, visualBrief: item.visualBrief, video: asset ? { durationSec: asset.durationSec, aspect: asset.aspect, shotList: asset.shotList, onScreenText: asset.onScreenText } : undefined }}
               claims={pickable}
               cited={cited.map((c) => c.id)}
             />
@@ -93,11 +97,30 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         </>
       )}
 
+      {asset && links ? (
+        <>
+          <h2 className={H2}>Video</h2>
+          <p className="mt-2">
+            {asset.durationSec} detik · {ASPECT_TEXT[asset.aspect]} · kode pelacak <strong>{asset.trackingCode}</strong>
+          </p>
+          <h3 className="type-label mt-2 text-ink">Daftar adegan</h3>
+          <p className="max-w-3xl whitespace-pre-wrap">{asset.shotList}</p>
+          <h3 className="type-label mt-2 text-ink">Teks di layar</h3>
+          <p className="max-w-3xl whitespace-pre-wrap">{asset.onScreenText || 'Tidak ada.'}</p>
+          <p className="mt-2 text-text-2">Taruh salah satu tautan ini di deskripsi, bio, atau komentar yang disematkan, supaya calon mitra dari video ini terhitung.</p>
+          <ul className="list-disc pl-6">
+            <li>Formulir: {links.form ?? 'AI_WEB_URL belum diatur'}</li>
+            <li>WhatsApp: {links.whatsapp ?? 'WA3_PUBLIC_E164 belum diatur'}</li>
+          </ul>
+        </>
+      ) : null}
+
       <h2 className={H2}>Pemeriksaan otomatis</h2>
       <ul className="mt-2 list-disc pl-6">
         <li>{checks.claims ? 'Lolos' : 'Belum lolos'}: semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang</li>
         <li>{checks.wording ? 'Lolos' : 'Belum lolos'}: tidak ada kata terlarang</li>
         <li>{checks.numbers ? 'Lolos' : 'Belum lolos'}: semua angka berasal dari klaim yang dikutip</li>
+        {checks.fits === undefined ? null : <li>{checks.fits ? 'Lolos' : 'Belum lolos'}: narasi muat dalam durasi video</li>}
       </ul>
 
       <h2 className={H2}>Langkah</h2>
@@ -113,7 +136,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         ) : (
           <>
             {checksPass(checks) ? (
-              <Act action={approveContentAction} hidden={{ id, v: contentVersion(item, cited) }}>
+              <Act action={approveContentAction} hidden={{ id, v: contentVersion(checked, cited) }}>
                 <Submit>Setujui</Submit>
               </Act>
             ) : (
@@ -129,10 +152,10 @@ export default async function KontenDetailPage({ params, searchParams }: { param
       {item.status === 'PENDING' && !mayDecideClaim(access) ? <p>Menunggu persetujuan pemegang hak aiTeamManage.</p> : null}
       {item.status === 'APPROVED' && mayWriteClaim(access) ? (
         <Act action={tayangContentAction} hidden={{ id }}>
-          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.</p>
+          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.{asset ? ' Video wajib punya alamat publik (YouTube, TikTok, Instagram, atau Facebook), dan klaim yang wajib tinjauan hukum harus sudah lolos.' : ''}</p>
           <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={item.scheduledOn} />
-          <Field label="Tautan postingan (opsional, https)" name="tautan" maxLength={300} />
-          <Submit>Tandai sudah tayang</Submit>
+          <Field label={asset ? 'Alamat publik video (https)' : 'Tautan postingan (opsional, https)'} name="tautan" required={Boolean(asset)} maxLength={300} />
+          <Submit>{asset ? 'Tandai sudah diunggah' : 'Tandai sudah tayang'}</Submit>
         </Act>
       ) : null}
       {item.status === 'TAYANG' ? (

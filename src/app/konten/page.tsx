@@ -8,6 +8,7 @@ import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, STATUS_TEXT, TO
 import { prisma } from '@/lib/db';
 import { leadFormEntityId } from '@/lib/leads/config';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
+import { videoEnabled } from '@/lib/video/config';
 
 import { one, Pick } from '../calon-mitra/ui';
 import { Notice, StatusChip } from '../klaim/ui';
@@ -68,6 +69,11 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
         {mayWriteClaim(access) ? (
           <Link variant="action" arrow href="/konten/baru">
             Tambah naskah
+          </Link>
+        ) : null}
+        {videoEnabled() ? (
+          <Link variant="action" arrow href="/video">
+            Pustaka video
           </Link>
         ) : null}
         <Link variant="action" arrow href="/klaim">

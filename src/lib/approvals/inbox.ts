@@ -6,7 +6,7 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { RULE } from '@/lib/agents/labels';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { claimTextClean } from '@/lib/claims/rules';
-import { contentChecks } from '@/lib/content/rules';
+import { contentChecks, withVideo } from '@/lib/content/rules';
 import { templateChecks } from '@/lib/docs/rules';
 import { siteChecks } from '@/lib/site/rules';
 import { parseBlocks } from '@/site/blocks';
@@ -73,9 +73,9 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
     }
   }
   if (kinds.includes('CONTENT')) {
-    for (const p of await db.contentItem.findMany({ where: { status: 'PENDING' }, include: { claims: { include: { claim: true } } } })) {
+    for (const p of await db.contentItem.findMany({ where: { status: 'PENDING' }, include: { claims: { include: { claim: true } }, videoAsset: true } })) {
       const cited = p.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo }));
-      const r = contentChecks(p, cited);
+      const r = contentChecks(withVideo(p, p.videoAsset), cited);
       const at = p.submittedAt ?? p.createdAt;
       out.push({
         kind: 'CONTENT',
@@ -89,6 +89,7 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
           { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true },
           { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
           { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+          ...(r.fits === undefined ? [] : [{ result: r.fits ? ('pass' as const) : ('fail' as const), text: 'Narasi muat dalam durasi video', automatic: true }]),
         ],
       });
     }
