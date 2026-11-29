@@ -104,8 +104,11 @@ describeDb('AI-20c: reviews and replies on real Postgres', () => {
     const changed = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true, replyComment: 'Diubah pemilik di Google.' } })), putReply: vi.fn() } as unknown as GbpClient;
     expect(await postReplies(app, changed, { clock: clockFrom(NOW) })).toMatchObject({ waiting: 1, posted: 0 });
     expect(changed.putReply).not.toHaveBeenCalled();
-    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'APPROVED', attempts: 0, errorCode: EDITED_ON_GOOGLE });
-    const same = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true, replyComment: first.body } })), putReply: vi.fn(async () => ({ ok: true, data: null })) } as unknown as GbpClient;
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'FAILED', attempts: 0, errorCode: EDITED_ON_GOOGLE });
+    expect(await retryReply(app, write, id, false, changed)).toEqual({ ok: false, error: 'NEED_READ' });
+    expect(await retryReply(app, write, id, true, changed)).toMatchObject({ ok: true });
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'APPROVED', lastPostedSha256: sha('Diubah pemilik di Google.') });
+    const same = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true, replyComment: 'Diubah pemilik di Google.' } })), putReply: vi.fn(async () => ({ ok: true, data: null })) } as unknown as GbpClient;
     expect((await postReplies(app, same, { clock: clockFrom(NOW) })).posted).toBe(1);
     expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'POSTED', errorCode: null, lastPostedSha256: sha('Terima kasih banyak atas ulasan Anda.') });
   });

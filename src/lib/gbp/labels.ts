@@ -5,6 +5,7 @@ export const GBP_ERROR: Record<string, string> = {
   GOOGLE_FAILED: 'Google menolak atau tidak menjawab. Coba lagi nanti atau periksa kunci GBP.',
   NOT_VERIFIED: 'Lokasi yang belum terverifikasi di Google tidak bisa diaktifkan.',
   NEED_CHECK: 'Periksa di Google dulu: posting ini mungkin sudah tayang. Centang konfirmasi bila memang belum ada.',
+  NEED_READ: 'Baca balasan di Google dulu, lalu centang konfirmasi bila Anda ingin menggantinya.',
   NOT_READY: 'Kunci GBP belum lengkap.',
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
   NO_ITEM: 'Data tidak ditemukan.',

@@ -6,8 +6,10 @@ import { redirect } from 'next/navigation';
 
 import { keyReady } from '@/lib/agents/registry';
 import { prisma } from '@/lib/db';
+import { createGbpClient } from '@/lib/gbp/client';
 import { gbpConfig } from '@/lib/gbp/config';
 import { decideReply, editReply, retryReply, submitReply } from '@/lib/gbp/replies';
+import { createTokenSource } from '@/lib/gbp/token';
 import { draftOnDemand } from '@/lib/gbp/reviews';
 import { leadFormEntityId } from '@/lib/leads/config';
 
@@ -31,7 +33,8 @@ export async function rejectReplyAction(form: FormData) {
   await run((who, a) => decideReply(prisma, who, a, text(form, 'id'), 'REJECTED', ''));
 }
 export async function retryReplyAction(form: FormData) {
-  await run((_who, a) => retryReply(prisma, a, text(form, 'id'), text(form, 'sudah') === 'ya'));
+  const cfg = gbpConfig();
+  await run((_who, a) => retryReply(prisma, a, text(form, 'id'), text(form, 'sudah') === 'ya', cfg.ready ? createGbpClient({ tokens: createTokenSource(cfg), accountId: cfg.accountId }) : undefined));
 }
 export async function draftReplyAction(form: FormData) {
   await run(async (_who, a) => draftOnDemand(prisma, a, text(form, 'id'), (await keyReady('reputasi')) ? { entityId: leadFormEntityId() } : null));

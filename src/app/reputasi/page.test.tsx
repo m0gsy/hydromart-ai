@@ -93,7 +93,9 @@ describe('/reputasi', () => {
   });
 
   it('says when the reply on Google was changed outside the system', async () => {
-    db.gbpReview.findMany.mockResolvedValue([review({ ...pending(OTHER), status: 'APPROVED', errorCode: 'EDITED_ON_GOOGLE' })]);
-    expect(await show()).toContain('Balasan di Google diubah di luar sistem: periksa sebelum mengganti');
+    db.gbpReview.findMany.mockResolvedValue([review({ ...pending(OTHER), status: 'FAILED', errorCode: 'EDITED_ON_GOOGLE' })]);
+    const text = await show();
+    expect(text).toContain('Balasan di Google diubah di luar sistem: periksa sebelum mengganti');
+    expect(text).toContain('Saya sudah membaca balasan di Google dan ingin menggantinya');
   });
 });

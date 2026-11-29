@@ -84,10 +84,23 @@ export async function decideReply(db: PrismaClient, who: Who, access: TeamAccess
   });
 }
 
-/** "Coba lagi": a FAILED reply goes back to APPROVED with no tries used. One that may be live (AMBIGUOUS) needs a person to have looked. */
-export async function retryReply(db: PrismaClient, access: TeamAccess, id: string, checked = false): Promise<ReplyResult> {
+/**
+ * "Coba lagi": a FAILED reply goes back to APPROVED with no tries used. One that may be live (AMBIGUOUS) needs a person
+ * to have looked. One whose reply on Google was changed outside the system (EDITED_ON_GOOGLE) needs the person to say
+ * they read it and want to replace it; the review is then read again and the hash of the text Google holds now becomes
+ * the one the next send compares with, so the send goes ahead unless the owner edits again in between.
+ */
+export async function retryReply(db: PrismaClient, access: TeamAccess, id: string, checked = false, client?: GbpClient): Promise<ReplyResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_ITEM');
+  const row = await db.gbpReply.findUnique({ where: { id }, include: { review: true } });
+  if (row?.status === 'FAILED' && row.errorCode === EDITED_ON_GOOGLE) {
+    if (!checked) return fail('NEED_READ');
+    const seen = client ? await client.getReview(row.review.googleName).catch(() => null) : null;
+    if (!seen?.ok) return fail('GOOGLE_FAILED');
+    const { count } = await db.gbpReply.updateMany({ where: { id, status: 'FAILED', errorCode: EDITED_ON_GOOGLE }, data: { status: 'APPROVED', attempts: 0, errorCode: null, startedAt: null, lastPostedSha256: sha(seen.data.replyComment ?? '') } });
+    return count === 1 ? { ok: true, done: 'REPLY_RETRIED', id } : fail('WRONG_STATE');
+  }
   const where = { id, status: 'FAILED' as const, ...(checked ? {} : { NOT: { errorCode: 'AMBIGUOUS' } }) };
   const { count } = await db.gbpReply.updateMany({ where, data: { status: 'APPROVED', attempts: 0, errorCode: null, startedAt: null } });
   if (count === 1) return { ok: true, done: 'REPLY_RETRIED', id };
@@ -124,15 +137,23 @@ async function claim(db: PrismaClient, id: string, clock: Clock): Promise<Claime
 
 /** The error code of a reply held back because the reply on Google is no longer the one we sent. */
 export const EDITED_ON_GOOGLE = 'EDITED_ON_GOOGLE';
-export const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
+/** Google may trim or normalise what it stores, so both sides are hashed through this: LF line ends, trimmed, NFC. */
+export const normalise = (text: string): string => text.replace(/\r\n/g, '\n').trim().normalize('NFC');
+export const sha = (text: string): string => createHash('sha256').update(normalise(text)).digest('hex');
 const owned = (c: Taken) => ({ id: c.id, status: 'POSTING' as const, startedAt: c.claimedAt });
 
-/** Nothing was sent: give the claim back (APPROVED, the try not used) so a later run looks again. */
-async function release(db: PrismaClient, c: Taken, why: 'external' | 'edited' | 'unread'): Promise<{ outcome: Outcome }> {
-  const { count } = await db.gbpReply.updateMany({ where: owned(c), data: { status: 'APPROVED', attempts: c.attempts - 1, startedAt: null, errorCode: why === 'edited' ? EDITED_ON_GOOGLE : null } });
+/**
+ * Nothing was sent. `unread` (429, 5xx, network) and `external` give the claim back as APPROVED with the try returned;
+ * a permanent read failure (the review is gone, or we may not read it) and an edit made on Google end the reply as
+ * FAILED with a code, so no run re-reads it forever.
+ */
+async function release(db: PrismaClient, c: Taken, why: 'external' | 'unread' | { failed: string }): Promise<{ outcome: Outcome; code?: string }> {
+  const failed = typeof why === 'object';
+  const data = failed ? { status: 'FAILED' as const, errorCode: why.failed, attempts: c.attempts - 1, startedAt: null } : { status: 'APPROVED' as const, attempts: c.attempts - 1, startedAt: null, errorCode: null };
+  const { count } = await db.gbpReply.updateMany({ where: owned(c), data });
   if (count === 0) return { outcome: 'late' };
   if (why === 'external') await db.gbpReview.updateMany({ where: { id: c.reviewId }, data: { repliedExternally: true } });
-  return { outcome: why === 'external' ? 'external' : 'waiting' };
+  return failed ? { outcome: 'failed', code: why.failed } : { outcome: why === 'external' ? 'external' : 'waiting' };
 }
 
 /** (c) Write what Google answered, only to the row this claim still owns. 429 is a definite "not sent"; 4xx permanent; no answer or 5xx AMBIGUOUS. */
@@ -158,7 +179,7 @@ async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpCli
  * before each row. `skipLocations` are the locations whose review walk failed in this run: nothing is posted there,
  * because an answer given on Google may be missing from what we hold. Right before each PUT the review is read from
  * Google again: one that already has a reply (the owner answered on Google, which does not change its update time)
- * is marked answered elsewhere, and a read that fails posts nothing and leaves the reply waiting. For a reply we
+ * is marked answered elsewhere, and a read that fails posts nothing (a retryable failure leaves the reply waiting, a permanent one ends it FAILED). For a reply we
  * sent before, the text Google holds must still hash to what we last sent, or nothing is posted (EDITED_ON_GOOGLE).
  */
 export async function postReplies(db: PrismaClient, client: GbpClient, opts: { clock?: Clock; go?: () => Promise<boolean>; skipLocations?: readonly string[] } = {}): Promise<ReplyCounts & { lastError: string | null }> {
@@ -176,10 +197,12 @@ export async function postReplies(db: PrismaClient, client: GbpClient, opts: { c
     if ('done' in c) r = c.done;
     else {
       const seen = await client.getReview(c.googleName).catch((): { ok: false } => ({ ok: false }));
-      // A reply we sent before is only replaced while the one on Google is still exactly what we sent.
-      const edited = seen.ok && c.first !== null && (seen.data.replyComment == null || sha(seen.data.replyComment) !== c.lastSha);
-      if (!seen.ok) r = await release(db, c, 'unread');
-      else if (edited) r = await release(db, c, 'edited');
+      // A reply we sent before is only replaced while the one on Google is still what we sent. A row posted before the
+      // hash existed (first set, hash null) counts as edited: right while nothing has been posted in production
+      // (the feature is off), so there is no backfill.
+      const edited = seen.ok && c.first !== null && sha(seen.data.replyComment ?? '') !== c.lastSha;
+      if (!seen.ok) r = await release(db, c, 'permanent' in seen && seen.permanent ? { failed: seen.status === 404 ? 'NOT_FOUND' : seen.status === 403 ? 'FORBIDDEN' : seen.code } : 'unread');
+      else if (edited) r = await release(db, c, { failed: EDITED_ON_GOOGLE });
       else if (c.first === null && seen.data.hasReply) r = await release(db, c, 'external');
       else {
         // A thrown error is an answer we cannot read: the same AMBIGUOUS path, and the batch goes on.

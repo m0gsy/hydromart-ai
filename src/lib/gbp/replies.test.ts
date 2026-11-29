@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GbpClient } from './client';
-import { decideReply, EDITED_ON_GOOGLE, editReply, MAX_TRIES, postReplies, retryReply, sha, STALE_MS, submitReply } from './replies';
+import { decideReply, EDITED_ON_GOOGLE, editReply, MAX_TRIES, normalise, postReplies, retryReply, sha, STALE_MS, submitReply } from './replies';
 import { replyTemplate, reviewVersion } from './reply';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -218,18 +218,65 @@ describe('posting an approved reply', () => {
       for (const text of ['Balasan yang diubah pemilik.', null]) {
         const f = fake([approved(3, before)]);
         const client = seeing(text);
-        expect(await postReplies(f.db, client, opts)).toMatchObject({ waiting: 1, posted: 0 });
+        expect(await postReplies(f.db, client, opts)).toMatchObject({ failed: 1, posted: 0, lastError: EDITED_ON_GOOGLE });
         expect(client.putReply).not.toHaveBeenCalled();
-        expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'APPROVED', attempts: 0, startedAt: null, errorCode: EDITED_ON_GOOGLE });
+        expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'FAILED', attempts: 0, startedAt: null, errorCode: EDITED_ON_GOOGLE });
+        expect((await postReplies(f.db, client, opts)).skipped + (await postReplies(f.db, client, opts)).failed).toBe(0); // not claimed and re-read every run
       }
     });
 
     it('is held back too when no hash of what we sent was kept', async () => {
       const f = fake([approved(3, { firstPostedAt: before.firstPostedAt })]);
       const client = seeing('Balasan lama kami.');
-      expect((await postReplies(f.db, client, opts)).waiting).toBe(1);
+      expect((await postReplies(f.db, client, opts)).failed).toBe(1);
       expect(client.putReply).not.toHaveBeenCalled();
     });
+
+    it('compares through one normaliser: CRLF, trailing spaces and NFD on Google still match what we sent', async () => {
+      const body = 'Terima kasih, Café kami selalu buka.\nSampai jumpa.';
+      for (const onGoogle of ['Terima kasih, Café kami selalu buka.\r\nSampai jumpa.  ', ' Terima kasih, Cafe\u0301 kami selalu buka.\nSampai jumpa.\n']) {
+        const f = fake([approved(3, { ...before, body, lastPostedSha256: sha(body) })]);
+        const client = seeing(onGoogle);
+        expect((await postReplies(f.db, client, opts)).posted).toBe(1);
+      }
+      expect(normalise('a\r\nb  ')).toBe('a\nb');
+      expect(sha('Cafe\u0301')).toBe(sha('Caf\u00e9'));
+    });
+
+    it('"Coba lagi" on an edited reply needs the confirmation, then reads Google again and re-queues on that text', async () => {
+      const f = fake([approved(3, { ...before, status: 'FAILED', errorCode: EDITED_ON_GOOGLE })]);
+      const client = seeing('Balasan yang diubah pemilik.');
+      expect(await retryReply(f.db, write, ID(3), false, client)).toEqual({ ok: false, error: 'NEED_READ' });
+      expect(await retryReply(f.db, write, ID(3), true)).toEqual({ ok: false, error: 'GOOGLE_FAILED' });
+      expect(await retryReply(f.db, write, ID(3), true, { getReview: vi.fn(async () => ({ ok: false, permanent: false, status: 503, code: 'UNAVAILABLE' })) } as never as GbpClient)).toEqual({ ok: false, error: 'GOOGLE_FAILED' });
+      expect(await retryReply(f.db, write, ID(3), true, client)).toEqual({ ok: true, done: 'REPLY_RETRIED', id: ID(3) });
+      expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'APPROVED', errorCode: null, attempts: 0, lastPostedSha256: sha('Balasan yang diubah pemilik.') });
+      expect((await postReplies(f.db, client, opts)).posted).toBe(1);
+      expect(client.putReply).toHaveBeenCalledTimes(1);
+    });
+
+    it('if the owner edits again between the confirmation and the send, it is held back again', async () => {
+      const f = fake([approved(3, { ...before, status: 'FAILED', errorCode: EDITED_ON_GOOGLE })]);
+      await retryReply(f.db, write, ID(3), true, seeing('Versi pertama pemilik.'));
+      const again = seeing('Versi kedua pemilik.');
+      expect((await postReplies(f.db, again, opts)).failed).toBe(1);
+      expect(again.putReply).not.toHaveBeenCalled();
+    });
+  });
+
+  it('a permanent read failure (review deleted, no access) ends the reply FAILED with a code and is not re-read; a retryable one waits', async () => {
+    for (const [status, code, want] of [[404, 'NOT_FOUND', 'NOT_FOUND'], [403, 'PERMISSION_DENIED', 'FORBIDDEN'], [400, 'INVALID_ARGUMENT', 'INVALID_ARGUMENT']] as const) {
+      const f = fake([approved()]);
+      const client = { getReview: vi.fn(async () => ({ ok: false, permanent: true, status, code })), putReply: vi.fn() } as never as GbpClient;
+      expect(await postReplies(f.db, client, opts)).toMatchObject({ failed: 1, lastError: want });
+      expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'FAILED', errorCode: want, attempts: 0 });
+      await postReplies(f.db, client, opts);
+      expect(client.getReview).toHaveBeenCalledTimes(1);
+      expect(client.putReply).not.toHaveBeenCalled();
+    }
+    const g = fake([approved()]);
+    const flaky = { getReview: vi.fn(async () => ({ ok: false, permanent: false, status: 503, code: 'UNAVAILABLE' })), putReply: vi.fn() } as never as GbpClient;
+    expect(await postReplies(g.db, flaky, opts)).toMatchObject({ waiting: 1, failed: 0 });
   });
 
   it('posts nothing for a location whose review walk failed in this run', async () => {
