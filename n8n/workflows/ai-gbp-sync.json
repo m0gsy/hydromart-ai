@@ -1,0 +1,87 @@
+{
+  "id": "aigbpsync0000001",
+  "name": "Google Bisnis: posting konten yang disetujui",
+  "nodes": [
+    {
+      "id": "5d2e8a17-3b46-4c9f-8e01-7a6c4b9d2f35",
+      "name": "Setiap 30 menit",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "c84f1a62-9d07-4e53-b2a8-1f30e6d5a974",
+      "name": "Posting ke Google lewat web AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "http://aiweb:3000/api/internal/n8n/ai-gbp-sync",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ eventId: 'ai-gbp-sync:' + $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') + 'T' + $now.setZone('Asia/Jakarta').toFormat('HH') + ':' + ($now.setZone('Asia/Jakarta').minute < 30 ? '00' : '30') }) }}",
+        "options": {
+          "timeout": 120000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "aiwebtoken000001",
+          "name": "Web AI (token bersama)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Setiap 30 menit": {
+      "main": [
+        [
+          {
+            "node": "Posting ke Google lewat web AI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "alarmonfailure01",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "executionTimeout": 120,
+    "timezone": "Asia/Jakarta"
+  },
+  "pinData": {}
+}

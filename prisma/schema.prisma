@@ -1166,6 +1166,7 @@ model ContentClaim {
 
 enum GbpPublicationStatus {
   QUEUED
+  POSTING
   POSTED
   FAILED
   CANCELLED
@@ -1202,6 +1203,7 @@ model GbpPublication {
   locationId     String               @map("location_id") @db.Uuid
   status         GbpPublicationStatus @default(QUEUED)
   attempts       Int                  @default(0)
+  startedAt      DateTime?            @map("started_at") @db.Timestamptz(3)
   googlePostName String?              @map("google_post_name")
   searchUrl      String?              @map("search_url")
   errorCode      String?              @map("error_code")

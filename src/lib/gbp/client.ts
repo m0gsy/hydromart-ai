@@ -16,7 +16,7 @@ const V4_HOST = 'https://mybusiness.googleapis.com/v4';
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const STARS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 
-export type GbpLocationInfo = { name: string; title: string };
+export type GbpLocationInfo = { name: string; title: string; verified: boolean };
 export type GbpReviewInfo = { name: string; rating: number; comment: string | null; createTime: string; updateTime: string; hasReply: boolean };
 export type GbpPost = { summary: string; ctaUrl: string };
 
@@ -84,12 +84,13 @@ export function createGbpClient(opts: { tokens: TokenSource; accountId: string; 
   return {
     listLocations() {
       if (!account) return Promise.resolve(bad('locations'));
-      const url = `${INFO_HOST}/accounts/${account}/locations?readMask=name,title&pageSize=100`;
+      const url = `${INFO_HOST}/accounts/${account}/locations?readMask=name,title,metadata&pageSize=100`;
       return call('locations', url, { method: 'GET' }, (j) => {
         const rows = (j as { locations?: unknown[] }).locations ?? [];
         return rows.flatMap((r) => {
-          const o = r as { name?: unknown; title?: unknown };
-          return locationId(str(o.name)) ? [{ name: str(o.name), title: str(o.title) }] : [];
+          const o = r as { name?: unknown; title?: unknown; metadata?: { hasVoiceOfMerchant?: unknown } };
+          // hasVoiceOfMerchant: the place is verified and the account controls it (re-read at onboarding).
+          return locationId(str(o.name)) ? [{ name: str(o.name), title: str(o.title), verified: o.metadata?.hasVoiceOfMerchant === true }] : [];
         });
       });
     },

@@ -1,4 +1,6 @@
 // AI-30: the words of the content calendar. A result travels in the query string as one of these codes.
+import { GBP_ERROR } from '@/lib/gbp/labels';
+
 export type ContentError =
   | 'NOT_ALLOWED'
   | 'NO_ITEM'
@@ -15,7 +17,9 @@ export type ContentError =
   | 'STALE'
   | 'BAD_VIDEO'
   | 'TOO_LONG'
-  | 'NOT_CLEARED';
+  | 'NOT_CLEARED'
+  | 'NO_LOCATION'
+  | 'GBP_RULES';
 export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
@@ -35,6 +39,8 @@ export const CONTENT_ERROR: Record<ContentError, string> = {
   BAD_VIDEO: 'Detail video: durasi 5 sampai 600 detik, rasio dari daftar, daftar adegan 1 sampai 1200 karakter, teks layar paling banyak 300, tanpa alamat web, @, atau deretan 7 angka.',
   TOO_LONG: 'Narasi terlalu panjang untuk durasi video (paling banyak 15 karakter per detik).',
   NOT_CLEARED: 'Ada klaim yang dikutip yang wajib tinjauan hukum dan belum lolos pada hari unggah. Video baru bisa ditandai sudah diunggah setelah klaimnya lolos.',
+  NO_LOCATION: GBP_ERROR.NO_LOCATION!,
+  GBP_RULES: GBP_ERROR.GBP_RULES!,
 };
 
 export const CONTENT_DONE: Record<ContentDone, string> = {

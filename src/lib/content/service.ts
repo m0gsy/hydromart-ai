@@ -9,6 +9,8 @@ import type { TeamAccess } from '@/lib/agents/rules';
 import { logWork } from '@/lib/agents/spend';
 import { breaksHouseRules } from '@/lib/agents/text';
 import { isDay, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { gbpConfig } from '@/lib/gbp/config';
+import { gbpPostOk, queuePublications } from '@/lib/gbp/publish';
 
 import type { ContentDone, ContentError } from './labels';
 import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
@@ -19,7 +21,7 @@ export type ContentResult = { ok: true; done: ContentDone; id: string } | { ok: 
 const fail = (error: ContentError): ContentResult => ({ ok: false, error });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export const CHANNELS = ['INSTAGRAM', 'FACEBOOK', 'TIKTOK', 'WHATSAPP_STATUS', 'WEBSITE', 'LAINNYA', 'YOUTUBE'] as const;
+export const CHANNELS = ['INSTAGRAM', 'FACEBOOK', 'TIKTOK', 'WHATSAPP_STATUS', 'WEBSITE', 'GOOGLE_BUSINESS', 'LAINNYA', 'YOUTUBE'] as const;
 export const FORMATS = ['POSTINGAN', 'KARUSEL', 'ARTIKEL', 'VIDEO'] as const;
 export const TOPICS = ['EDUKASI_AIR', 'LAYANAN_DEPOT', 'PROSES_KEMITRAAN', 'KABAR_HYDROMART'] as const;
 
@@ -48,6 +50,7 @@ function inputProblem(i: ContentInput): ContentError | null {
   if (!has(CHANNELS, i.channel) || !has(FORMATS, i.format) || !has(TOPICS, i.topic)) return 'BAD_FIELDS';
   if (i.title.length < 1 || i.title.length > 100 || i.body.length < 1 || i.body.length > 2000 || withBriefRule(i.visualBrief).length > 300 || breaksHouseRules(i.visualBrief)) return 'BAD_FIELDS';
   if ((i.format === 'VIDEO' || i.channel === 'YOUTUBE') && !videoEnabled()) return 'BAD_FIELDS';
+  if (i.channel === 'GOOGLE_BUSINESS' && !gbpConfig().enabled) return 'BAD_FIELDS';
   if (i.format === 'VIDEO') {
     const v = i.video;
     // The same limits as video_assets_shape: no web address, no handle, no run of 7 digits.
@@ -135,13 +138,14 @@ export async function submitContent(db: PrismaClient, who: Who, access: TeamAcce
     if (item.format === 'VIDEO' && !item.videoAsset) return fail('BAD_VIDEO');
     const problem = citationProblem(withVideo(item, item.videoAsset), citedOf(item));
     if (problem) return fail(problem);
+    if (item.channel === 'GOOGLE_BUSINESS' && (!gbpConfig().enabled || !gbpPostOk(item.body))) return fail('GBP_RULES');
     await tx.contentItem.update({ where: { id }, data: { status: 'PENDING', submittedAt: now, submittedBy: who.sub, decidedBy: null, decidedAt: null, rejectNote: null } });
     return { ok: true, done: 'SUBMITTED', id } as const;
   });
 }
 
 /** Approve or reject: aiTeamManage only, never the writer of a person's own draft. Approving checks everything again. */
-export async function decideContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, decision: 'APPROVED' | 'REJECTED', noteRaw: string, version: string, now: Date = new Date()): Promise<ContentResult> {
+export async function decideContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, decision: 'APPROVED' | 'REJECTED', noteRaw: string, version: string, now: Date = new Date(), locationIds: readonly string[] = []): Promise<ContentResult> {
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_ITEM');
   const note = noteRaw.trim();
@@ -159,7 +163,15 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
       const problem = citationProblem(checked, citedOf(item));
       if (problem) return fail(problem);
     }
+    // AI-20b: a Google Business post also needs its text rules and at least one active, verified location ticked.
+    const places = decision === 'APPROVED' && item.channel === 'GOOGLE_BUSINESS' ? [...new Set(locationIds)] : null;
+    if (places) {
+      if (!gbpConfig().enabled || !gbpPostOk(item.body)) return fail('GBP_RULES');
+      const ok = places.length > 0 && (await tx.gbpLocation.count({ where: { id: { in: places }, active: true, verified: true } })) === places.length;
+      if (!ok) return fail('NO_LOCATION');
+    }
     await tx.contentItem.update({ where: { id }, data: { status: decision, decidedBy: who.sub, decidedAt: now, rejectNote: decision === 'REJECTED' ? note : null } });
+    if (places) await queuePublications(tx, id, places);
     await logWork(tx, { agentId: 'konten', kind: decision === 'APPROVED' ? 'CONTENT_APPROVED' : 'CONTENT_REJECTED', summary: `content=${id}`, outcome: 'DONE', at: now });
     return { ok: true, done: decision, id } as const;
   });
@@ -176,7 +188,7 @@ export async function markTayang(db: PrismaClient, access: TeamAccess, id: strin
     await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
     const item = await loadItem(tx, id);
     if (!item) return fail('NO_ITEM');
-    if (item.status !== 'APPROVED') return fail('WRONG_STATE');
+    if (item.status !== 'APPROVED' || item.channel === 'GOOGLE_BUSINESS') return fail('WRONG_STATE'); // Google posts go live by the job only
     if (videoOff(item)) return fail('BAD_FIELDS');
     if (!citedOf(item).every((c) => validOn(c, day))) return fail('CLAIM_NOT_VALID');
     if (item.format === 'VIDEO') {

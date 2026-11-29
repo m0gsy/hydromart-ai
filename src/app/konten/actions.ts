@@ -40,7 +40,7 @@ export async function submitContentAction(form: FormData) {
 }
 export async function approveContentAction(form: FormData) {
   const id = text(form, 'id');
-  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'APPROVED', '', text(form, 'v')));
+  await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'APPROVED', '', text(form, 'v'), new Date(), form.getAll('lokasi').filter((v): v is string => typeof v === 'string' && ID.test(v))));
 }
 export async function rejectContentAction(form: FormData) {
   const id = text(form, 'id');

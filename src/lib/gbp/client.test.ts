@@ -51,11 +51,11 @@ describe('gbp adapter', () => {
   it('lists locations and posts and replies with the fixed shapes', async () => {
     const { client, calls } = setup([
       tokenOk,
-      () => json(200, { locations: [{ name: 'locations/55', title: 'Depot A' }, { name: '../evil', title: 'x' }] }),
+      () => json(200, { locations: [{ name: 'locations/55', title: 'Depot A', metadata: { hasVoiceOfMerchant: true } }, { name: '../evil', title: 'x' }] }),
       () => json(200, { name: 'accounts/1234/locations/55/localPosts/9', searchUrl: 'https://g.co/p/9' }),
       () => json(200, {}),
     ]);
-    expect(await client.listLocations()).toEqual({ ok: true, data: [{ name: 'locations/55', title: 'Depot A' }] });
+    expect(await client.listLocations()).toEqual({ ok: true, data: [{ name: 'locations/55', title: 'Depot A', verified: true }] });
     expect(await client.createLocalPost('locations/55', { summary: 'Halo', ctaUrl: 'https://example.test/x' })).toEqual({ ok: true, data: { name: 'accounts/1234/locations/55/localPosts/9', searchUrl: 'https://g.co/p/9' } });
     expect(JSON.parse(calls[2]!.init.body as string)).toEqual({ languageCode: 'id', topicType: 'STANDARD', summary: 'Halo', callToAction: { actionType: 'LEARN_MORE', url: 'https://example.test/x' } });
     expect(await client.putReply('accounts/1234/locations/55/reviews/r1', 'Terima kasih')).toEqual({ ok: true, data: null });
