@@ -19,8 +19,9 @@ describeDb('AI-27: the assist suggestions and the proposal summary on real Postg
   afterAll(async () => db?.drop());
 
   const ctx = (): Ctx => ({ db: db.app, legalEntityIds: [A], actor: ANNA });
+  let seq = 0;
   async function prospect() {
-    const r = await createProspect(ctx(), { legalEntityId: A, fullName: 'Calon Satu', city: 'Bogor', source: 'WA_NUMBER_3', phones: [{ number: '081100000099' }] });
+    const r = await createProspect(ctx(), { legalEntityId: A, fullName: 'Calon Satu', city: 'Bogor', source: 'WA_NUMBER_3', phones: [{ number: `0811000${10000 + ++seq}` }] });
     if (!('prospectId' in r)) throw new Error(JSON.stringify(r));
     return r.prospectId;
   }
@@ -72,7 +73,7 @@ describeDb('AI-27: the assist suggestions and the proposal summary on real Postg
     await expect(draft('FB')).resolves.toBeTruthy();
     await expect(draft('TG')).rejects.toThrow();
     const fk = await db.superuser.$queryRawUnsafe<{ rule: string; def: string }[]>(
-      `SELECT confdeltype AS rule, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'assist_drafts_quote_id_fkey'`,
+      `SELECT confdeltype::text AS rule, pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'assist_drafts_quote_id_fkey'`,
     );
     expect(fk).toHaveLength(1);
     expect(fk[0]!.rule).toBe('c');
@@ -83,9 +84,9 @@ describeDb('AI-27: the assist suggestions and the proposal summary on real Postg
     const B = randomUUID();
     await db.superuser.$executeRawUnsafe(`INSERT INTO crm_legal_entities (legal_entity_id) VALUES ('${B}') ON CONFLICT DO NOTHING`);
     const id = await prospect();
-    const template = await db.superuser.quoteTemplate.create({ data: { kind: 'PROPOSAL', number: 9027, status: 'APPROVED', title: 'T', blocks: [], createdBy: ANNA } });
+    const template = await db.superuser.quoteTemplate.create({ data: { kind: 'PROPOSAL', number: 9027, title: 'T', blocks: [], createdBy: ANNA, lastEditedBy: ANNA } });
     const quote = await db.superuser.quote.create({
-      data: { prospectId: id, legalEntityId: A, kind: 'PROPOSAL', status: 'SENT', templateId: template.id, templateNumber: 9027, prospectusVersionLabel: 'v1', handoverId: randomUUID(), snapshot: [], claimIds: [], snapshotSha256: 'a'.repeat(64), earliestSignOn: '2026-11-01', validUntil: '2026-12-01', createdBy: ANNA },
+      data: { prospectId: id, legalEntityId: A, kind: 'PROPOSAL', status: 'DRAFT', templateId: template.id, templateNumber: 9027, prospectusVersionLabel: 'v1', handoverId: randomUUID(), snapshot: [], claimIds: [], snapshotSha256: 'a'.repeat(64), earliestSignOn: '2026-11-01', validUntil: '2026-12-01', createdBy: ANNA },
     });
     const make = (entity: string, quoteId: string) =>
       withLegalEntities(db.app, [entity], (tx) => tx.assistDraft.create({ data: { legalEntityId: entity, kind: 'PROPOSAL', channel: 'WA3', body: 'Ringkasan.', citedClaimIds: [], model: 'm', requestedBy: ANNA, quoteId }, select: { id: true } }));
