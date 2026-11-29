@@ -5,6 +5,7 @@ import { Link } from '@/components/ui';
 import { loadInbox } from '@/lib/approvals/inbox';
 import { expiringClaims } from '@/lib/claims/read';
 import { mayWriteClaim } from '@/lib/claims/rules';
+import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import { dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
 
@@ -14,12 +15,12 @@ import { InboxItem, type InboxRow } from './item';
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Inbox' };
 
-const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen' } as const;
+const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen', REKENING: 'Rekening resmi' } as const;
 const when = (d: Date) => `${dayMonth(wibDate(d))}, ${wibClock(d)}`;
 
 /** AI-12b: everything waiting for the signed-in person's decision, with its due time and checks. */
 export default async function InboxPage() {
-  const { access } = await openTeam('/inbox');
+  const { session, access } = await openTeam('/inbox');
   const stop = gate(access);
   if (stop || access.kind !== 'ok') {
     return (
@@ -29,7 +30,9 @@ export default async function InboxPage() {
     );
   }
   const now = new Date();
-  const rows: InboxRow[] = (await loadInbox(prisma, access, now)).map((i) => ({
+  const crm = await crmAccess(session.token);
+  const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
+  const rows: InboxRow[] = (await loadInbox(prisma, access, now, entityIds)).map((i) => ({
     key: `${i.kind}:${i.id}`,
     kindLabel: KIND_LABEL[i.kind],
     title: i.title,

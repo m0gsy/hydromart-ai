@@ -30,7 +30,8 @@ export type OpenItem = {
 export type InboxItem = OpenItem & { overdue: boolean; escalatedTo: string | null; checks: RuleCheck[] };
 
 /** What is open now, for the given kinds. A playbook draft is open until approved or until a newer version of its agent exists. */
-export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]): Promise<OpenItem[]> {
+/** `entityIds` limits the per-entity kinds (REKENING) to the caller's legal entities; omitted (the escalation sweep) means all. */
+export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[], entityIds?: readonly string[]): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
   const agents = new Map((await db.agent.findMany({ select: { id: true, name: true } })).map((a) => [a.id, a.name]));
   const name = (id: string) => agents.get(id) ?? id;
@@ -142,15 +143,33 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
       });
     }
   }
+  if (kinds.includes('REKENING')) {
+    // AI-25a: official bank accounts waiting for a second person. The rows are per legal entity; the owner-run function
+    // reads them for every entity and hands back the bank and the dates only (the number is read on the decision page).
+    const rows = await db.$queryRaw<{ id: string; legal_entity_id: string; bank_name: string; submitted_at: Date | null; created_at: Date }[]>`SELECT * FROM official_accounts_pending()`;
+    for (const r of rows) {
+      if (entityIds && !entityIds.includes(r.legal_entity_id)) continue;
+      const at = r.submitted_at ?? r.created_at;
+      out.push({
+        kind: 'REKENING',
+        id: r.id,
+        title: `Rekening resmi ${r.bank_name}`,
+        createdAt: at,
+        dueAt: dueAt('REKENING', at),
+        href: `/dokumen/rekening/${r.id}`,
+        depotId: null,
+      });
+    }
+  }
   const when = (i: OpenItem) => (Number.isNaN(i.dueAt.getTime()) ? Infinity : i.dueAt.getTime());
   return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
 
 /** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */
-export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date()): Promise<InboxItem[]> {
+export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<InboxItem[]> {
   const keuangan = await db.agent.findUnique({ where: { id: 'keuangan' }, select: { bossRole: true } });
   const kinds = KINDS.filter((k) => mayDecide(k, access, keuangan?.bossRole ?? null));
-  const items = await openItems(db, kinds);
+  const items = await openItems(db, kinds, entityIds);
   const marks = await db.approvalEscalation.findMany({ where: { itemId: { in: items.map((i) => i.id) } } });
   const escalated = new Map(marks.map((m) => [`${m.kind}:${m.itemId}`, m.escalatedTo]));
   return Promise.all(
