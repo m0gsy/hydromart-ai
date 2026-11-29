@@ -1,7 +1,7 @@
 :root {
   --hm-color-ink: #16282e; /* teks utama, garis bagian */
-  --hm-color-text-2: #64757c; /* teks kedua */
-  --hm-color-label: #64757c; /* label 12 px, sumber */
+  --hm-color-text-2: #5c6c73; /* teks kedua */
+  --hm-color-label: #5c6c73; /* label 12 px, sumber */
   --hm-color-surface: #faf9f5; /* latar halaman */
   --hm-color-paper: #ffffff; /* latar info, memuat, kolom papan */
   --hm-color-rule: #e9e7df; /* garis pemisah */

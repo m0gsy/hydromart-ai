@@ -5,7 +5,7 @@
 // Typographic and geometric only: the dot, the pill, the 16 px card. No shadow, no gradient, no image.
 export const TEAL = '#0c97ac';
 export const THEME = {
-  ground: '#faf9f5', surface: '#ffffff', ink: '#16282e', muted: '#64757c', rule: '#e9e7df', paper: '#ffffff',
+  ground: '#faf9f5', surface: '#ffffff', ink: '#16282e', muted: '#5c6c73', rule: '#e9e7df', paper: '#ffffff',
   link: '#0b4d57', hover: '#16282e', btn: '#0a7f92', btnHover: '#0b4d57', onBtn: '#ffffff', info: '#e4f5f7',
   warn: '#b3261e', warnBg: '#faf1de',
   extra:

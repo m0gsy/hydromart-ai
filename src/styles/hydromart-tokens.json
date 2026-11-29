@@ -7,14 +7,14 @@
       "contrast_on_white": 15.25
     },
     "text-2": {
-      "value": "#64757c",
+      "value": "#5c6c73",
       "use": "teks kedua",
-      "contrast_on_white": 4.8
+      "contrast_on_white": 5.5
     },
     "label": {
-      "value": "#64757c",
+      "value": "#5c6c73",
       "use": "label 12 px, sumber",
-      "contrast_on_white": 4.8
+      "contrast_on_white": 5.5
     },
     "surface": {
       "value": "#faf9f5",

@@ -11,7 +11,7 @@ import type { SnapshotItem } from './rules';
 
 const EXTRA = `
 .kepala{padding:.75rem 1rem}.merek{display:inline-block}
-.cap{color:#64757c;font-size:.875rem}
+.cap{color:#5c6c73;font-size:.875rem}
 .terima{border:1px solid #e9e7df;padding:1rem;margin-top:2rem}
 .terima label{display:block;margin-top:.75rem;font-weight:600}
 .terima input{display:block;width:100%;max-width:22rem;min-height:44px;font:inherit;padding:.25rem .5rem;border:1px solid #16282e}
