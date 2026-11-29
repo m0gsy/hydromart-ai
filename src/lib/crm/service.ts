@@ -26,7 +26,7 @@ import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 
 import { toE164 } from './phone';
 import { rescoreProspect, scoreColumns, scoreSettings } from './scoring';
-import { CAPITAL, OWNERSHIP, SOURCE, START_PLAN } from './labels';
+import { CAPITAL, OWNERSHIP, SERIOUSNESS, SOURCE, START_PLAN } from './labels';
 import { checkStageMove, type StageError } from './stages';
 
 export type Ctx = {
@@ -612,6 +612,42 @@ export async function updateDetails(ctx: Ctx, prospectId: string, d: Details): P
     });
     await rescoreProspect(tx, p.id, at);
     await history(tx, p, 'DETAILS', ctx.actor, { note: changes.join('; ') }, at);
+    return { ok: true };
+  });
+}
+
+/** AI-27: the one field a person accepted from an AI suggestion. */
+export type SuggestedField =
+  | { field: 'capitalRange'; value: CapitalRange }
+  | { field: 'locationOwnership'; value: LocationOwnership }
+  | { field: 'startPlan'; value: StartPlan }
+  | { field: 'seriousness'; value: Seriousness };
+
+/**
+ * "Saran isian" accepted by a person: writes that one field as the person, with a DETAILS history row saying it was filled from an AI suggestion.
+ * Deliberately NOT through updateDetails or setAssessment: those rescore, and a suggestion never touches the score, the label or the stage (the
+ * score follows at the next edit that rescores). A finished prospect is refused like updateDetails does.
+ */
+export async function applySuggestedField(ctx: Ctx, prospectId: string, s: SuggestedField): Promise<Ok | Fail> {
+  if (badId(ctx.actor, prospectId)) return fail('INVALID');
+  const at = nowOf(ctx);
+  return run(ctx, async (tx) => {
+    const p = await lockProspect(tx, prospectId);
+    if (!p) return fail('NOT_FOUND');
+    if (p.stage === 'LOST' || p.stage === 'ONBOARDING') return fail('PROSPECT_CLOSED');
+    if (p.stage === 'WON' && p.depotDraftStatus !== null && p.depotDraftStatus !== 'REJECTED') return fail('PROSPECT_CLOSED');
+    const [name, table, from] =
+      s.field === 'capitalRange'
+        ? (['Kisaran modal', CAPITAL, p.capitalRange] as const)
+        : s.field === 'locationOwnership'
+          ? (['Lokasi', OWNERSHIP, p.locationOwnership] as const)
+          : s.field === 'startPlan'
+            ? (['Rencana mulai', START_PLAN, p.startPlan] as const)
+            : (['Keseriusan', SERIOUSNESS, p.seriousness] as const);
+    if (from === s.value) return { ok: true };
+    const words = table as Record<string, string>;
+    await tx.prospect.update({ where: { id: p.id }, data: { [s.field]: s.value } });
+    await history(tx, p, 'DETAILS', ctx.actor, { note: `${name}: ${words[from]} menjadi ${words[s.value]} (diisi dari saran AI)` }, at);
     return { ok: true };
   });
 }
