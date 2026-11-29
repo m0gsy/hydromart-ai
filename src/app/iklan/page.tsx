@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { Chip, Note } from '@/components/data-state';
 import { Link } from '@/components/ui';
+import { adsOn } from '@/lib/ads/rules';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { ATTR_DONE, ATTR_ERROR, CAMPAIGN_STATUS, OBJECTIVE } from '@/lib/attribution/labels';
 import { attributionOn } from '@/lib/attribution/rules';
@@ -32,6 +33,13 @@ export default async function IklanPage({ searchParams }: { searchParams?: Promi
     );
   }
   const campaigns = await prisma.adCampaign.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
+  // AI-30c: a LIVE ad that cites a claim since withdrawn or run out: "Hentikan iklan ini di Meta", computed on read (the code never stops an ad).
+  const today = wibDate(Date.now());
+  const stops = adsOn()
+    ? (await prisma.adVariant.findMany({ where: { status: 'LIVE' }, include: { claims: { include: { claim: { select: { status: true, validTo: true } } } } }, take: 200 })).filter((v) =>
+        v.claims.some(({ claim: c }) => c.status !== 'APPROVED' || (c.validTo !== null && c.validTo < today)),
+      )
+    : [];
   // "Biaya bulan lalu belum diisi": computed on read, only for someone whose CRM access names the entity the cost belongs to.
   const crm = await crmAccess(session.token);
   const last = addDays(`${wibDate(Date.now()).slice(0, 8)}01`, -1).slice(0, 7);
@@ -46,6 +54,22 @@ export default async function IklanPage({ searchParams }: { searchParams?: Promi
         Daftar kampanye iklan. Nama kampanye di Meta harus sama dengan kodenya; kode yang sama dipakai di tautan formulir (?src=) dan baris Kode di WhatsApp. Halaman ini tidak menayangkan atau membayar apa pun.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={ATTR_ERROR} done={ATTR_DONE} />
+      {adsOn() ? (
+        <p className="mt-2">
+          <Link variant="action" href="/iklan/gerbang">
+            Gerbang iklan
+          </Link>
+        </p>
+      ) : null}
+      {stops.map((v) => (
+        <p key={v.id} role="alert" className="mt-4 rounded-hm border border-attention-fill bg-attention-bg p-3 text-attention-text">
+          Hentikan iklan ini di Meta:{' '}
+          <Link variant="action" href={`/iklan/${v.campaignId}/varian/${v.id}`}>
+            {v.headline}
+          </Link>{' '}
+          (klaim yang dikutipnya sudah ditarik atau habis masa berlakunya).
+        </p>
+      ))}
       {mayWriteClaim(access) ? (
         <div className="mt-4">
           <Link variant="action" arrow href="/iklan/baru">

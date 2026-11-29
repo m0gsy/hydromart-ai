@@ -3,6 +3,8 @@ import { notFound } from 'next/navigation';
 
 import { DenseTable } from '@/components/cards';
 import { Link } from '@/components/ui';
+import { AD_STATUS } from '@/lib/ads/labels';
+import { adsOn } from '@/lib/ads/rules';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { ATTR_DONE, ATTR_ERROR, CAMPAIGN_STATUS, OBJECTIVE } from '@/lib/attribution/labels';
 import { monthChoices, money } from '@/lib/attribution/format';
@@ -41,6 +43,7 @@ export default async function KampanyePage({ params, searchParams }: { params: P
     crm.kind === 'full' || crm.kind === 'aggregate'
       ? await withLegalEntities(prisma, crm.legalEntities.map((e) => e.id), (tx) => tx.adSpend.findMany({ where: { campaignId: id }, orderBy: { month: 'desc' }, take: 24 }))
       : [];
+  const variants = adsOn() ? await prisma.adVariant.findMany({ where: { campaignId: id }, orderBy: { createdAt: 'desc' }, take: 50 }) : null;
   const base = (process.env.AI_WEB_URL ?? '').replace(/\/+$/, '');
   return (
     <TimFrame section="Iklan">
@@ -67,6 +70,38 @@ export default async function KampanyePage({ params, searchParams }: { params: P
           <Pick label="Status" name="status" options={CAMPAIGN_STATUS} defaultValue={campaign.status} />
           <Submit tone="secondary">Simpan status</Submit>
         </Act>
+      ) : null}
+
+      {variants ? (
+        <>
+          <h2 className="type-h2 mt-8 border-t border-ink pt-4">Variasi iklan</h2>
+          <p className="mt-2 text-text-2">
+            Teks iklan yang ditulis dan disetujui di sini, lalu dipasang sendiri di Meta.{' '}
+            <Link variant="action" href="/iklan/gerbang">
+              Gerbang iklan
+            </Link>
+          </p>
+          {mayWriteClaim(access) ? (
+            <p className="mt-2">
+              <Link variant="action" arrow href={`/iklan/${id}/varian/baru`}>
+                Buat variasi
+              </Link>
+            </p>
+          ) : null}
+          {variants.length === 0 ? <p className="mt-2">Belum ada variasi.</p> : null}
+          <ul className="mt-2 divide-y divide-rule border-y border-rule">
+            {variants.map((v) => (
+              <li key={v.id} className="flex flex-col gap-1 p-3">
+                <Link variant="action" href={`/iklan/${id}/varian/${v.id}`}>
+                  {v.headline}
+                </Link>
+                <p className="type-caption text-text-2">
+                  <code>{v.code}</code> · {AD_STATUS[v.status]} · rencana {v.planStart} sampai {v.planEnd}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </>
       ) : null}
 
       <h2 className="type-h2 mt-8 border-t border-ink pt-4">Biaya iklan per bulan</h2>
