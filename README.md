@@ -320,7 +320,7 @@ LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run 
 | `LLM_PERSONAL_DATA_VENDORS` | The vendors the owner approved to receive personal data, comma separated. Blank is none. |
 | `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
 | `LLM_TIMEOUTS` | `purpose=seconds`, comma separated, `*` for the rest; 120 seconds when blank. |
-| `ASSIST_ENABLED`, `ASSIST_NOTICE_OK` | AI-19/27, both blank = off. Both must be `true` (the second only after the privacy notice naming vendor processing is live) before any assist action exists. |
+| `ASSIST_ENABLED`, `ASSIST_NOTICE_OK` | AI-19/27, both blank = off. Both must be `true` (the second only after the privacy notice naming vendor processing is live) before any assist action exists. The prompt masks the name, phones and emails of the person in the conversation; names of other people typed inside a message are not masked, so the privacy notice must say message text goes to the approved vendor. |
 
 ## Penawaran dan proposal (AI-24a)
 
