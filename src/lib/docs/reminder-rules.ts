@@ -8,7 +8,12 @@ export const INVOICE_KINDS = Object.keys(OFFSETS) as InvoiceKind[];
 /** A kind still runs this many days after its own day (a Sunday, or a day the run was down); older is MISSED, never a burst. */
 export const CATCH_UP_DAYS = 2;
 
-export type Planned = { kind: InvoiceKind; day: string; /** Too late to send: only a MISSED row is written. */ missed: boolean };
+/** AI-25d: a partner bill (HD-23) is reminded D-3, D+1 and D+7 of its due day. */
+export type BillKind = 'BEFORE3' | 'LATE1' | 'LATE7';
+const BILL_OFFSETS: Record<BillKind, number> = { BEFORE3: -3, LATE1: 1, LATE7: 7 };
+export const BILL_KIND_TEXT: Record<BillKind, string> = { BEFORE3: 'H-3', LATE1: 'H+1', LATE7: 'H+7' };
+
+export type Planned = { kind: InvoiceKind | BillKind; day: string; /** Too late to send: only a MISSED row is written. */ missed: boolean };
 
 export const isSunday = (day: string): boolean => new Date(`${day}T00:00:00Z`).getUTCDay() === 0;
 
@@ -18,12 +23,19 @@ export const isSunday = (day: string): boolean => new Date(`${day}T00:00:00Z`).g
  * reminded of an invoice that did not exist yet.
  */
 export function planKinds(dueOn: string, today: string, issueDay = ''): Planned[] {
+  return plan(OFFSETS, dueOn, today, issueDay);
+}
+
+/** The same rules for a partner bill: D-3, D+1, D+7, three at most. */
+export const planBillKinds = (dueOn: string, today: string): Planned[] => plan(BILL_OFFSETS, dueOn, today, '');
+
+function plan(offsets: Record<string, number>, dueOn: string, today: string, issueDay: string): Planned[] {
   if (isSunday(today)) return [];
   const out: Planned[] = [];
-  for (const kind of INVOICE_KINDS) {
-    const day = addDays(dueOn, OFFSETS[kind]);
+  for (const [kind, offset] of Object.entries(offsets)) {
+    const day = addDays(dueOn, offset);
     if (today < day) continue;
-    out.push({ kind, day, missed: day < issueDay || day < addDays(today, -CATCH_UP_DAYS) });
+    out.push({ kind: kind as Planned['kind'], day, missed: day < issueDay || day < addDays(today, -CATCH_UP_DAYS) });
   }
   return out;
 }
