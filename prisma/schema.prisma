@@ -1932,6 +1932,7 @@ model Quote {
   template QuoteTemplate @relation(fields: [templateId], references: [id])
   assistDrafts AssistDraft[]
 
+  @@unique([id, legalEntityId])
   @@index([prospectId, createdAt])
   @@map("quotes")
 }
@@ -2480,7 +2481,7 @@ model AssistDraft {
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
 
   conversation WaConversation?    @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
-  quote        Quote?             @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  quote        Quote?             @relation(fields: [quoteId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
   suggestions  AssistSuggestion[]
 
   @@unique([id, legalEntityId])

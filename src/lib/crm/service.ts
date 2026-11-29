@@ -26,7 +26,7 @@ import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 
 import { toE164 } from './phone';
 import { rescoreProspect, scoreColumns, scoreSettings } from './scoring';
-import { CAPITAL, OWNERSHIP, SERIOUSNESS, SOURCE, START_PLAN } from './labels';
+import { CAPITAL, OWNERSHIP, SOURCE, START_PLAN } from './labels';
 import { checkStageMove, type StageError } from './stages';
 
 export type Ctx = {
@@ -521,7 +521,7 @@ export async function requestPurge(ctx: Ctx, prospectId: string): Promise<Ok | F
 // ---- score inputs and the manual label (AI-13c) ----------------------------------------------
 
 /** What Sales judges on the detail page: how serious and how responsive. The score is recomputed at once. */
-export async function setAssessment(ctx: Ctx, prospectId: string, a: { seriousness: Seriousness; responsiveness: Responsiveness }): Promise<Ok | Fail> {
+export async function setAssessment(ctx: Ctx, prospectId: string, a: { seriousness: Seriousness; responsiveness: Responsiveness }, via = ''): Promise<Ok | Fail> {
   if (badId(ctx.actor, prospectId)) return fail('INVALID');
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
@@ -530,7 +530,7 @@ export async function setAssessment(ctx: Ctx, prospectId: string, a: { seriousne
     const after = `${a.seriousness}/${a.responsiveness}`;
     await tx.prospect.update({ where: { id: p.id }, data: { seriousness: a.seriousness, responsiveness: a.responsiveness } });
     await rescoreProspect(tx, p.id, nowOf(ctx));
-    if (before !== after) await history(tx, p, 'ASSESSMENT', ctx.actor, { from: before, to: after }, nowOf(ctx));
+    if (before !== after) await history(tx, p, 'ASSESSMENT', ctx.actor, { from: before, to: after, note: via || null }, nowOf(ctx));
     return { ok: true };
   });
 }
@@ -577,7 +577,7 @@ export type Details = {
  * transaction, and writes one DETAILS history row naming what changed: enum fields as from to
  * (in words), free-text fields by field name only, never by value. Nothing changed, nothing written.
  */
-export async function updateDetails(ctx: Ctx, prospectId: string, d: Details): Promise<Ok | Fail> {
+export async function updateDetails(ctx: Ctx, prospectId: string, d: Details, via = ''): Promise<Ok | Fail> {
   const fullName = text(d.fullName);
   const city = text(d.city);
   const province = text(d.province) || null;
@@ -611,7 +611,7 @@ export async function updateDetails(ctx: Ctx, prospectId: string, d: Details): P
       data: { fullName, city, province, occupation, packageInterest, capitalRange: d.capitalRange, locationOwnership: d.locationOwnership, startPlan: d.startPlan, source: d.source },
     });
     await rescoreProspect(tx, p.id, at);
-    await history(tx, p, 'DETAILS', ctx.actor, { note: changes.join('; ') }, at);
+    await history(tx, p, 'DETAILS', ctx.actor, { note: changes.join('; ') + via }, at);
     return { ok: true };
   });
 }
@@ -624,30 +624,31 @@ export type SuggestedField =
   | { field: 'seriousness'; value: Seriousness };
 
 /**
- * "Saran isian" accepted by a person: writes that one field as the person, with a DETAILS history row saying it was filled from an AI suggestion.
- * Deliberately NOT through updateDetails or setAssessment: those rescore, and a suggestion never touches the score, the label or the stage (the
- * score follows at the next edit that rescores). A finished prospect is refused like updateDetails does.
+ * "Saran isian" accepted by a person: the existing path as that person (setAssessment for seriousness, updateDetails for the rest), so the
+ * deterministic rescoring and the closed-prospect rules apply as for a hand edit. The AI never sets the score or the stage; the history row
+ * ends "(diisi dari saran AI)".
  */
 export async function applySuggestedField(ctx: Ctx, prospectId: string, s: SuggestedField): Promise<Ok | Fail> {
   if (badId(ctx.actor, prospectId)) return fail('INVALID');
-  const at = nowOf(ctx);
-  return run(ctx, async (tx) => {
-    const p = await lockProspect(tx, prospectId);
-    if (!p) return fail('NOT_FOUND');
-    if (p.stage === 'LOST' || p.stage === 'ONBOARDING') return fail('PROSPECT_CLOSED');
-    if (p.stage === 'WON' && p.depotDraftStatus !== null && p.depotDraftStatus !== 'REJECTED') return fail('PROSPECT_CLOSED');
-    const [name, table, from] =
-      s.field === 'capitalRange'
-        ? (['Kisaran modal', CAPITAL, p.capitalRange] as const)
-        : s.field === 'locationOwnership'
-          ? (['Lokasi', OWNERSHIP, p.locationOwnership] as const)
-          : s.field === 'startPlan'
-            ? (['Rencana mulai', START_PLAN, p.startPlan] as const)
-            : (['Keseriusan', SERIOUSNESS, p.seriousness] as const);
-    if (from === s.value) return { ok: true };
-    const words = table as Record<string, string>;
-    await tx.prospect.update({ where: { id: p.id }, data: { [s.field]: s.value } });
-    await history(tx, p, 'DETAILS', ctx.actor, { note: `${name}: ${words[from]} menjadi ${words[s.value]} (diisi dari saran AI)` }, at);
-    return { ok: true };
-  });
+  const p = await run(ctx, (tx) => tx.prospect.findUnique({ where: { id: prospectId } }));
+  if (!p) return fail('NOT_FOUND');
+  const via = ' (diisi dari saran AI)';
+  if (s.field === 'seriousness') return setAssessment(ctx, prospectId, { seriousness: s.value, responsiveness: p.responsiveness }, via.trim());
+  return updateDetails(
+    ctx,
+    prospectId,
+    {
+      fullName: p.fullName,
+      city: p.city,
+      province: p.province ?? undefined,
+      occupation: p.occupation ?? undefined,
+      packageInterest: p.packageInterest ?? undefined,
+      capitalRange: p.capitalRange,
+      locationOwnership: p.locationOwnership,
+      startPlan: p.startPlan,
+      source: p.source,
+      [s.field]: s.value,
+    },
+    via,
+  );
 }
