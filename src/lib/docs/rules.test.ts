@@ -53,6 +53,11 @@ describe('quoteProblem', () => {
   it('accepts a quote that follows the handed-over prospectus', () => {
     expect(quoteProblem(base)).toBeNull();
   });
+  it('skips the stage rule for an offer to an active partner (the eligibility query is theirs), not the handover rule', () => {
+    expect(quoteProblem({ ...base, stage: 'ONBOARDING', upsell: true })).toBeNull();
+    expect(quoteProblem({ ...base, stage: 'ONBOARDING' })).toEqual({ error: 'STAGE' });
+    expect(quoteProblem({ ...base, stage: 'WON', upsell: true, handover: null })).toEqual({ error: 'NO_ACTIVE_PROSPECTUS' });
+  });
   it('refuses a stage before QUALIFIED, a lost one, and a missing handover', () => {
     expect(quoteProblem({ ...base, stage: 'NEW' })).toEqual({ error: 'STAGE' });
     expect(quoteProblem({ ...base, stage: 'LOST' })).toEqual({ error: 'STAGE' });

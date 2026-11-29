@@ -26,6 +26,14 @@ describe('quote page', () => {
     expect(h).toContain('action="/api/public/dok/terima"');
     expect(h).toContain('@media print');
   });
+  it('says "sudah menerima" for an offer to an active partner, with no signing date and no cooling-off sentence', () => {
+    const h = quotePage(view({ kind: 'UPSELL' }));
+    expect(h).toContain('Tawaran tambahan Hydromart');
+    expect(h).toContain('bukan persetujuan');
+    expect(h).not.toContain('Tanda tangan perjanjian paling cepat');
+    expect(h).not.toContain('14 hari');
+    expect(quotePage(view())).toContain('Tanda tangan perjanjian paling cepat');
+  });
   it('shows the receipt instead of the form once accepted, and the flash otherwise', () => {
     const done = quotePage(view({ accepted: { name: 'Budi', on: '2026-12-11' } }));
     expect(done).toContain('atas nama Budi');

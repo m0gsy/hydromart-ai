@@ -4,6 +4,7 @@ import type { DocError } from '@/lib/docs/labels';
 import { linkUrl } from '@/lib/docs/link';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { longDate, wibDate } from '@/lib/read/format';
+import { whyNotEligible } from '@/lib/upsell/eligible';
 import { ledgerOf } from '../optout-sync';
 import { deliver, queueOutbound, type WaDeps } from '../send';
 import { templateOf } from '../templates';
@@ -19,6 +20,9 @@ import { automatedHistory, decide, lockLine } from './gate';
  * Needs QUOTE_WA_ENABLED + QUOTES_ENABLED + WA3_ENABLED and a ready DOC_LINKS_MODE. Never an LLM, never a free text of Sales.
  */
 export const QUOTE_SEQUENCE = 'QUOTE';
+/** AI-28: the sequence label of an offer to an active partner; the weekly cap of the line counts by it. */
+export const UPSELL_SEQUENCE = 'UPSELL';
+export const UPSELL_WEEKLY_CAP = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type QuoteWaResult = { ok: true; via: 'TEXT' | 'TEMPLATE'; messageId: string } | { ok: false; error: DocError; /** When a refusal is only a wait: the first moment it may go. */ until?: Date };
@@ -44,8 +48,10 @@ export async function sendQuoteWa(deps: WaDeps, ctx: Ctx, quoteId: string, env: 
     const p = await lockProspect(tx, found.prospectId);
     if (!p) return no('NO_PROSPECT');
     await tx.$queryRaw`SELECT id FROM quotes WHERE id = ${quoteId}::uuid FOR UPDATE`;
-    const q = await tx.quote.findUnique({ where: { id: quoteId }, select: { status: true, linkVersion: true, validUntil: true, snapshotSha256: true } });
+    const q = await tx.quote.findUnique({ where: { id: quoteId }, select: { kind: true, status: true, linkVersion: true, validUntil: true, snapshotSha256: true } });
     if (!q) return no('NO_QUOTE');
+    const upsell = q.kind === 'UPSELL';
+    if (upsell && !docsConfig(env).upsell) return no('WA_OFF');
     // Only a SENT quote has a link worth sending, and only until its last valid day.
     if (q.status !== 'SENT' || q.validUntil < wibDate(at)) return no('WRONG_STATE');
     const url = linkUrl(quoteId, q.linkVersion, env);
@@ -57,9 +63,16 @@ export async function sendQuoteWa(deps: WaDeps, ctx: Ctx, quoteId: string, env: 
     const chat = digits ? await tx.waConversation.findFirst({ where: { contact: { phone: digits } }, orderBy: { lastMessageAt: 'desc' }, select: { id: true, windowUntil: true, contact: { select: { id: true } }, salesState: { select: { automationPaused: true, consentDataAt: true } } } }) : null;
     if (!digits || !chat) return no('WA_NO_CHAT');
 
+    if (upsell) {
+      // An offer needs the partner to be eligible NOW (a hold, a late bill or a STOP may have come since it was made), and the line to have room this week.
+      if (await whyNotEligible(tx, p.id, at, quoteId)) return no('NOT_ELIGIBLE');
+      const week = await tx.waMessage.count({ where: { direction: 'OUT', sequence: UPSELL_SEQUENCE, status: { in: ['QUEUED', 'SENT', 'DELIVERED', 'READ'] }, createdAt: { gt: new Date(at.getTime() - 7 * 86_400_000) } } });
+      if (week >= UPSELL_WEEKLY_CAP) return no('WA_WAIT');
+    }
     const inWindow = windowOpen(chat.windowUntil, at);
     const params = [url, longDate(q.validUntil)];
-    const def = templateOf('SALES', 'sales_penawaran')!;
+    const name = upsell ? 'sales_upsell' : 'sales_penawaran';
+    const def = templateOf('SALES', name)!;
     const hist = await automatedHistory(tx, chat.contact.id, at);
     const verdict = decide({
       now: at,
@@ -67,7 +80,8 @@ export async function sendQuoteWa(deps: WaDeps, ctx: Ctx, quoteId: string, env: 
       // ponytail: a human send has no run and no sequence cap row (the category cap in queueOutbound is the cap), and no "two unanswered" rule.
       run: { state: 'ACTIVE', pausedUntil: null },
       automationPaused: chat.salesState?.automationPaused ?? false,
-      stage: p.stage,
+      // An active partner is past the stages the sequences close on; eligibility above is their rule.
+      stage: upsell ? null : p.stage,
       phoneWithdrawn: false,
       ledger: await ledgerOf(tx, digits),
       dataConsent: chat.salesState?.consentDataAt != null,
@@ -83,9 +97,9 @@ export async function sendQuoteWa(deps: WaDeps, ctx: Ctx, quoteId: string, env: 
 
     const out = inWindow
       ? ({ kind: 'TEXT', text: def.text.replace('{{1}}', params[0]!).replace('{{2}}', params[1]!) } as const)
-      : ({ kind: 'TEMPLATE', template: 'sales_penawaran', params } as const);
+      : ({ kind: 'TEMPLATE', template: name, params } as const);
     // The caller's transaction: the queued row, sent_via and the history row commit together or not at all.
-    const queued = await queueOutbound({ ...deps, now: () => at }, { conversationId: chat.id, sender: 'CS', senderAccount: ctx.actor, sequence: QUOTE_SEQUENCE, ...out }, tx);
+    const queued = await queueOutbound({ ...deps, now: () => at }, { conversationId: chat.id, sender: 'CS', senderAccount: ctx.actor, sequence: upsell ? UPSELL_SEQUENCE : QUOTE_SEQUENCE, ...out }, tx);
     if (!queued.ok) return no(queued.refusal === 'STOPPED' || queued.refusal === 'PEER_STOP_UNKNOWN' ? 'WA_STOP' : 'WA_REFUSED');
     await tx.quote.update({ where: { id: quoteId }, data: { sentVia: 'WHATSAPP' } });
     await history(tx, p, 'QUOTE', ctx.actor, { note: `${quoteId.slice(0, 8)} WA diantrekan ${q.snapshotSha256.slice(0, 12)}` }, at);

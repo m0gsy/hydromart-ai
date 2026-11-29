@@ -7,6 +7,7 @@ import { Link } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { attributionOn } from '@/lib/attribution/rules';
 import { crmAccess, type CrmAccess } from '@/lib/crm/access';
+import { docsConfig } from '@/lib/docs/config';
 import { DONE, REFUSAL } from '@/lib/crm/labels';
 import { QUEUE_NAME, isQueue } from '@/lib/leads/queue';
 import { shortId, type PicPerson } from '@/lib/crm/pics';
@@ -37,7 +38,7 @@ export function CrmFrame({ access, children, now = Date.now() }: { access: CrmAc
   );
 }
 
-export function SubNav({ access, current }: { access: CrmAccess; current: 'daftar' | 'ringkasan' | 'laporan' | 'baru' | 'setelan' | 'wa' | 'jadwal' | 'sumber' | 'kode' }) {
+export function SubNav({ access, current }: { access: CrmAccess; current: 'daftar' | 'ringkasan' | 'laporan' | 'baru' | 'setelan' | 'wa' | 'jadwal' | 'sumber' | 'kode' | 'mitra-aktif' }) {
   if (access.kind !== 'full' && access.kind !== 'aggregate') return null;
   const items: { key: typeof current; label: string; href: string }[] = [
     ...(access.kind === 'full' ? [{ key: 'daftar' as const, label: 'Daftar', href: '/calon-mitra' }] : []),
@@ -47,6 +48,8 @@ export function SubNav({ access, current }: { access: CrmAccess; current: 'dafta
     { key: 'laporan', label: 'Laporan mingguan', href: '/calon-mitra/laporan' },
     // AI-17: only while ATTRIBUTION_ENABLED is set.
     ...(attributionOn() ? [{ key: 'sumber' as const, label: 'Sumber dan biaya', href: '/calon-mitra/sumber' }, ...(access.kind === 'full' ? [{ key: 'kode' as const, label: 'Kode referral', href: '/calon-mitra/kode' }] : [])] : []),
+    // AI-28: only while UPSELL_ENABLED is set.
+    ...(docsConfig().upsell ? [{ key: 'mitra-aktif' as const, label: 'Mitra aktif', href: '/calon-mitra/mitra-aktif' }] : []),
     ...(access.kind === 'full' ? [{ key: 'baru' as const, label: 'Calon mitra baru', href: '/calon-mitra/baru' }, { key: 'setelan' as const, label: 'Setelan', href: '/calon-mitra/setelan' }] : []),
   ];
   return (

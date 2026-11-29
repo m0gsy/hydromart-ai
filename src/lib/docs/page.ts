@@ -86,9 +86,9 @@ export function quotePage(v: QuoteView): string {
       `<p class="cap">Berlaku sampai ${esc(longDate(v.validUntil))}. Cap dokumen ${esc(v.sha.slice(0, 12))}.</p>` +
       v.items.map(item).join('') +
       (v.note ? `<p>${esc(`Catatan Sales: ${v.note}`)}</p>` : '') +
-      `<p>${esc(`Tanda tangan perjanjian paling cepat ${longDate(v.earliestSignOn)}.`)}</p>` +
+      (v.kind === 'UPSELL' ? '' : `<p>${esc(`Tanda tangan perjanjian paling cepat ${longDate(v.earliestSignOn)}.`)}</p>`) +
       form +
-      `<p class="info">Menekan tombol di atas hanya mencatat bahwa Anda menerima dokumen ini. Itu bukan perjanjian, bukan pembayaran, dan tidak memulai atau memperpendek masa 14 hari sejak prospektus diserahkan.</p>` +
+      `<p class="info">${v.kind === 'UPSELL' ? 'Menekan tombol di atas hanya mencatat bahwa Anda sudah menerima tawaran ini. Itu bukan persetujuan, bukan perjanjian, dan bukan pembayaran.' : 'Menekan tombol di atas hanya mencatat bahwa Anda menerima dokumen ini. Itu bukan perjanjian, bukan pembayaran, dan tidak memulai atau memperpendek masa 14 hari sejak prospektus diserahkan.'}</p>` +
       `<p class="cap">${esc(FOOTER.replace('{label}', v.prospectusLabel))}</p>` +
       `<p class="cap tidakcetak">Untuk menyimpan sebagai PDF, gunakan menu cetak peramban Anda.</p>`,
   );

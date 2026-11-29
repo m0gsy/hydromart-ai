@@ -11,9 +11,11 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
 import { blockRefs, parseBlocks } from '@/site/blocks';
 
-import { quotesEnabled } from './config';
+import { whyNotEligible } from '@/lib/upsell/eligible';
+
+import { docsConfig, quotesEnabled } from './config';
 import type { DocDone, DocError } from './labels';
-import { buildSnapshot, defaultValidDays, earliestSignOn, isDocKind, quoteProblem, REASON_MAX, snapshotClaimIds, snapshotHash, templateBlocks, type SnapshotItem } from './rules';
+import { buildSnapshot, defaultValidDays, earliestSignOn, isDocKind, quoteProblem, REASON_MAX, snapshotClaimIds, snapshotHash, templateBlocks, UPSELL, type SnapshotItem } from './rules';
 
 export type QuoteResult = { ok: true; done: DocDone; id: string } | { ok: false; error: DocError; on?: string; labels?: [string, string] };
 type Fail = Extract<QuoteResult, { ok: false }>;
@@ -31,6 +33,7 @@ async function prepare(
   note: string | null,
   validDays: number,
   day: string,
+  upsell: boolean,
 ): Promise<Prepared> {
   const parsed = parseBlocks(template.blocks);
   const blocks = parsed.ok ? templateBlocks(parsed.blocks) : null;
@@ -45,7 +48,7 @@ async function prepare(
   const cited = new Set(snapshotClaimIds(items));
   if (claims.some((c) => cited.has(c.id) && LEGAL_REQUIRED(c) && c.legal !== 'CLEARED')) return fail('NOT_CLEARED');
   const handover = await tx.prospectusHandover.findFirst({ where: { prospectId: p.id, status: 'ACTIVE' }, select: { id: true, versionLabel: true, handedOn: true } });
-  const problem = quoteProblem({ stage: p.stage, handover, items, note, validDays, today: day });
+  const problem = quoteProblem({ stage: p.stage, handover, items, note, validDays, today: day, upsell });
   if (problem) return fail(problem.error, { on: problem.on, labels: problem.labels });
   return { ok: true, items, handover: handover! };
 }
@@ -62,24 +65,26 @@ const frozen = (items: readonly SnapshotItem[], handover: { versionLabel: string
 export type DraftInput = { prospectId: string; kind: string; simulationId?: string; note?: string; validDays?: number };
 
 /** "Buat penawaran": a DRAFT from the approved template of the kind, with today's numbers frozen for the preview (send resolves again). */
-export async function createQuoteDraft(ctx: Ctx, input: DraftInput): Promise<QuoteResult> {
-  if (!quotesEnabled()) return fail('OFF');
-  if (!isDocKind(input.kind)) return fail('BAD_KIND');
+export async function createQuoteDraft(ctx: Ctx, input: DraftInput, upsell = false): Promise<QuoteResult> {
+  if (!quotesEnabled() || (upsell && !docsConfig().upsell)) return fail('OFF');
+  // AI-28: an UPSELL is made only through the partner list (upsell = true), a QUOTE or PROPOSAL only through the prospect tab.
+  if (upsell ? input.kind !== UPSELL : !isDocKind(input.kind)) return fail('BAD_KIND');
   if (!UUID.test(input.prospectId)) return fail('NO_PROSPECT');
   const note = (input.note ?? '').trim() || null;
-  const kind = input.kind;
+  const kind = input.kind as 'QUOTE' | 'PROPOSAL' | 'UPSELL'; // checked above
   const at = ctx.now ?? new Date();
   const day = wibDate(at);
   return withLegalEntities(ctx.db, ctx.legalEntityIds, async (tx): Promise<QuoteResult> => {
     const p = await lockProspect(tx, input.prospectId);
     if (!p) return fail('NO_PROSPECT');
+    if (upsell && (await whyNotEligible(tx, p.id, at))) return fail('NOT_ELIGIBLE');
     const template = await tx.quoteTemplate.findFirst({ where: { kind, status: 'APPROVED' } });
     if (!template) return fail('NO_TEMPLATE');
     const sim = input.simulationId ? input.simulationId : null;
     if (sim !== null && (!UUID.test(sim) || !(await tx.prospectSimulation.findFirst({ where: { id: sim, prospectId: p.id }, select: { id: true } })))) return fail('NO_SIMULATION');
     const settings = await tx.docSettings.findUnique({ where: { legalEntityId: p.legalEntityId }, select: { quoteValidDays: true } });
     const validDays = input.validDays ?? defaultValidDays(settings?.quoteValidDays);
-    const r = await prepare(tx, p, template, note, validDays, day);
+    const r = await prepare(tx, p, template, note, validDays, day, upsell);
     if (!r.ok) return r;
     const row = await tx.quote.create({
       data: {
@@ -119,7 +124,11 @@ export async function sendQuote(ctx: Ctx, id: string, validDays: number): Promis
     if (!q) return fail('NO_QUOTE');
     if (q.status !== 'DRAFT') return fail('WRONG_STATE');
     if (q.template.status !== 'APPROVED') return fail('NO_TEMPLATE');
-    const r = await prepare(tx, p, q.template, q.note, validDays, day);
+    const upsell = q.kind === UPSELL;
+    if (upsell && !docsConfig().upsell) return fail('OFF');
+    // The offer is checked again now: a hold, an unpaid bill or a STOP may have come since the draft.
+    if (upsell && (await whyNotEligible(tx, p.id, at))) return fail('NOT_ELIGIBLE');
+    const r = await prepare(tx, p, q.template, q.note, validDays, day, upsell);
     if (!r.ok) return r;
     const data = { ...frozen(r.items, r.handover, q.note, validDays, day), handoverId: r.handover.id };
     await tx.quote.update({ where: { id }, data: { ...data, status: 'SENT', sentAt: at, sentBy: ctx.actor, sentVia: 'LINK' } });

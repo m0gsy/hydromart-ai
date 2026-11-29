@@ -3,7 +3,7 @@
 // AI-24a: the writes of the template screens; each hands the decision to src/lib/docs/templates.ts.
 // Nothing here approves by itself: "Setujui" is a manager's act on a template someone else submitted.
 import { prisma } from '@/lib/db';
-import { decideTemplate, retireTemplate, saveTemplate, startTemplate, submitTemplate } from '@/lib/docs/templates';
+import { decideTemplate, retireTemplate, saveTemplate, seedUpsellTemplates, startTemplate, submitTemplate } from '@/lib/docs/templates';
 
 import { applyOp, blocksFromForm } from '../../kelola-situs/form';
 import { act, ID, text } from '../../klaim/act';
@@ -36,4 +36,9 @@ export async function rejectTemplateAction(form: FormData) {
 }
 export async function retireTemplateAction(form: FormData) {
   await act('/dokumen/templat', '/dokumen/templat', false, (_who, a) => retireTemplate(prisma, a, idOf(form)));
+}
+
+/** AI-28: "Siapkan contoh": the two UPSELL offers as DRAFT headings. */
+export async function seedUpsellAction() {
+  await act('/dokumen/templat', '/dokumen/templat', true, (who, a) => seedUpsellTemplates(prisma, who, a));
 }

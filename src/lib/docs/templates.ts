@@ -12,10 +12,10 @@ import { wibDate } from '@/lib/read/format';
 import { blockRefs, parseBlocks, typedTexts } from '@/site/blocks';
 import type { SiteCited } from '@/lib/site/rules';
 
-import { quotesEnabled } from './config';
+import { docsConfig, quotesEnabled } from './config';
 import type { DocDone, DocError } from './labels';
 import { KIND_TEXT } from './labels';
-import { isDocKind, nextNumber, templateBlocks, templateChecks, templateToken, TEMPLATE_TITLE_MAX } from './rules';
+import { isTemplateKind, nextNumber, templateBlocks, templateChecks, templateToken, TEMPLATE_TITLE_MAX } from './rules';
 
 export type DocResult = { ok: true; done: DocDone; id: string } | { ok: false; error: DocError };
 const fail = (error: DocError): DocResult => ({ ok: false, error });
@@ -43,7 +43,7 @@ async function guard(run: () => Promise<DocResult>): Promise<DocResult> {
 export async function startTemplate(db: PrismaClient, who: Who, access: TeamAccess, kind: string): Promise<DocResult> {
   if (!quotesEnabled()) return fail('OFF');
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
-  if (!isDocKind(kind)) return fail('BAD_KIND');
+  if (!isTemplateKind(kind) || (kind === 'UPSELL' && !docsConfig().upsell)) return fail('BAD_KIND');
   try {
     return await db.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quote_templates:${kind}`}))`;
@@ -175,5 +175,22 @@ export async function retireTemplate(db: PrismaClient, access: TeamAccess, id: s
     if (v.status !== 'DRAFT' && v.status !== 'APPROVED') return fail('WRONG_STATE');
     await tx.quoteTemplate.update({ where: { id }, data: { status: 'RETIRED', retiredAt: now } });
     return { ok: true, done: 'RETIRED', id } as const;
+  });
+}
+
+/** AI-28: the two offers the owner may write, as DRAFT headings only (no claim, nothing approved). Once, while the kind has no template. */
+export const UPSELL_SEEDS = ['Tambah depot', 'Paket tambahan'] as const;
+export async function seedUpsellTemplates(db: PrismaClient, who: Who, access: TeamAccess): Promise<DocResult> {
+  if (!quotesEnabled() || !docsConfig().upsell) return fail('OFF');
+  if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'quote_templates:UPSELL'}))`;
+    if (await tx.quoteTemplate.findFirst({ where: { kind: 'UPSELL' }, select: { id: true } })) return fail('OPEN_TEMPLATE');
+    let first = '';
+    for (const [i, title] of UPSELL_SEEDS.entries()) {
+      const row = await tx.quoteTemplate.create({ data: { kind: 'UPSELL', number: i + 1, title, blocks: [{ type: 'HEADING', level: 2, text: title }] as never, createdBy: who.sub, lastEditedBy: who.sub } });
+      first ||= row.id;
+    }
+    return { ok: true, done: 'CREATED', id: first } as const;
   });
 }

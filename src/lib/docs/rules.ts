@@ -13,6 +13,9 @@ import type { Block } from '@/site/blocks';
 export const DOC_KINDS = ['QUOTE', 'PROPOSAL'] as const;
 export type DocKindName = (typeof DOC_KINDS)[number];
 export const isDocKind = (v: string): v is DocKindName => (DOC_KINDS as readonly string[]).includes(v);
+/** AI-28: the third kind. Its templates are written like the others, but it is only offered to an eligible active partner (src/lib/upsell). */
+export const UPSELL = 'UPSELL';
+export const isTemplateKind = (v: string): v is DocKindName | typeof UPSELL => isDocKind(v) || v === UPSELL;
 
 export const TEMPLATE_TITLE_MAX = 120;
 export const NOTE_MAX = 200;
@@ -97,6 +100,8 @@ export type QuoteInput = {
   note: string | null;
   validDays: number;
   today: string;
+  /** AI-28: an offer to an active partner. The stage rule is replaced by the eligibility query; the handover, label, note and claim rules stay. */
+  upsell?: boolean;
 };
 
 /**
@@ -105,7 +110,7 @@ export type QuoteInput = {
  * Returns the first problem and, for CLAIM_ENDS_SOON, the day the nearest claim ends.
  */
 export function quoteProblem(q: QuoteInput): { error: QuoteError; on?: string; labels?: [string, string] } | null {
-  if (!(AFTER_QUALIFIED as readonly string[]).includes(q.stage)) return { error: 'STAGE' };
+  if (!q.upsell && !(AFTER_QUALIFIED as readonly string[]).includes(q.stage)) return { error: 'STAGE' };
   if (!q.handover) return { error: 'NO_ACTIVE_PROSPECTUS' };
   if (q.note !== null && (q.note.length > NOTE_MAX || /[0-9]/.test(q.note) || breaksContentRules(q.note))) return { error: 'BAD_NOTE' };
   if (!(VALID_DAYS as readonly number[]).includes(q.validDays)) return { error: 'BAD_DAYS' };

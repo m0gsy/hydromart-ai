@@ -28,6 +28,13 @@ export const WA3_TEMPLATES = {
     bodyParams: 2,
     text: 'Halo, ini Hydromart. Penawaran kemitraan untuk kamu sudah siap dibuka di {{1}} . Berlaku sampai {{2}}. Balas STOP untuk berhenti.',
   },
+  // AI-28: the link of an offer to an active partner who gave their Boleh. {{1}} = the link, {{2}} = the last valid day. No figure in the body.
+  sales_upsell: {
+    language: 'id',
+    category: 'MARKETING',
+    bodyParams: 2,
+    text: 'Halo, ini Hydromart. Ada tawaran tambahan untuk mitra Hydromart yang siap kamu buka di {{1}} . Berlaku sampai {{2}}. Balas STOP untuk berhenti.',
+  },
   sales_jadwal_konfirmasi: {
     language: 'id',
     category: 'UTILITY',
