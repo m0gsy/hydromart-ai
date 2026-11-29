@@ -49,10 +49,12 @@ describe('waSweeper', () => {
     t += 30_000;
     await tick();
     expect([pushDue, pullPeer, processBacklog, sendDue].map((j) => j.mock.calls.length)).toEqual([2, 2, 2, 2]);
-    expect(query).toHaveBeenCalledTimes(1);
+    // Each purge round is two queries: the wa retention and, AI-19b, the assist drafts' (a no-op while none exist).
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(query.mock.calls.map((c) => String((c[0] as string[]).join('?')))).toEqual([expect.stringContaining('wa_purge_expired'), expect.stringContaining('assist_purge_expired')]);
     t += 6 * 3_600_000;
     await tick();
-    expect(query).toHaveBeenCalledTimes(2);
+    expect(query).toHaveBeenCalledTimes(4);
   });
   it('keeps going when one job throws, and alarms with the error name only (once an hour per job)', async () => {
     const boom = Object.assign(new Error('could not reach 6281234567890'), { name: 'PrismaError' });

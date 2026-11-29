@@ -56,6 +56,17 @@ describe('the assist door', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('is handed a conversation only by src/app/asisten: the CS and Sales screens import its switch, never the door', () => {
+    const walk = (dir: string): string[] =>
+      readdirSync(join(process.cwd(), dir), { withFileTypes: true }).flatMap((e) => {
+        const path = `${dir}/${e.name}`;
+        return e.isDirectory() ? walk(path) : /[.]tsx?$/.test(e.name) && !/[.]test[.]tsx?$/.test(e.name) ? [path] : [];
+      });
+    const importsDoor = (f: string) => literals(read(f)).some((l) => ['src/lib/assist/run', 'src/lib/assist/grounding', 'src/lib/assist/mask'].includes(resolves(f, l) ?? ''));
+    expect(['src/app/cs', 'src/app/calon-mitra'].flatMap(walk).filter(importsDoor)).toEqual([]);
+    expect(walk('src/app').filter(importsDoor).filter((f) => !f.startsWith('src/app/asisten/'))).toEqual([]);
+  });
+
   it('sees every way of writing such an import', () => {
     for (const form of ['@/lib/llm/call', '../llm/keys', '@/lib/llm-guard.ts']) expect(reachesLlm('src/lib/assist/x.ts', form) || (resolves('src/lib/assist/x.ts', form) ?? '').startsWith('src/lib/llm-guard'), form).toBe(true);
     for (const form of ['@/lib/wa/cs', '../crm/service', './../leads/config', '@/lib/db']) expect(reachesInternals('src/lib/assist/x.ts', form), form).toBe(true);
