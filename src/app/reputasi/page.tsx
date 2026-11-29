@@ -14,7 +14,7 @@ import { dayLabel, span, wibDate } from '@/lib/read/format';
 import { Act, Area, one, Submit } from '../calon-mitra/ui';
 import { Notice, StatusChip } from '../klaim/ui';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
-import { approveReplyAction, editReplyAction, rejectReplyAction, retryReplyAction, submitReplyAction } from './actions';
+import { approveReplyAction, draftReplyAction, editReplyAction, rejectReplyAction, retryReplyAction, submitReplyAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Reputasi' };
@@ -35,9 +35,10 @@ export default async function ReputasiPage({ searchParams }: { searchParams?: Pr
     );
   }
   const now = new Date();
-  const [stats, reviews, state, hasKey] = await Promise.all([
-    locationStats(prisma, now),
-    prisma.gbpReview.findMany({ where: { location: { active: true } }, include: { reply: true }, orderBy: { createdOn: 'desc' }, take: 100 }),
+  const stats = await locationStats(prisma, now);
+  const [reviews, state, hasKey] = await Promise.all([
+    // 100 per location, so a busy place does not push the others off the page.
+    Promise.all(stats.map((s) => prisma.gbpReview.findMany({ where: { locationId: s.id }, include: { reply: true }, orderBy: { createdOn: 'desc' }, take: 100 }))).then((x) => x.flat()),
     prisma.gbpState.findUnique({ where: { id: 1 } }),
     keyReady('reputasi'),
   ]);
@@ -91,11 +92,17 @@ export default async function ReputasiPage({ searchParams }: { searchParams?: Pr
                     </p>
                     <p className="whitespace-pre-line">{r.comment ? r.comment.slice(0, 600) : 'Tanpa teks.'}</p>
                     {r.repliedExternally ? <p className="text-text-2">Sudah dibalas langsung di Google.</p> : null}
+                    {!p && !r.repliedExternally && write ? (
+                      <Act action={draftReplyAction} hidden={{ id: r.id }} className="flex">
+                        <Submit tone="secondary">Buat draf</Submit>
+                      </Act>
+                    ) : null}
                     {p && !r.repliedExternally ? (
                       <div className="flex flex-col gap-2 rounded-hm border border-rule p-3">
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusChip status={p.status === 'POSTED' ? 'APPROVED' : p.status} text={label ?? ''} />
                           {changed ? <span className="type-caption text-attention-text">Ulasan berubah</span> : null}
+                          {p.status === 'POSTED' && p.reviewVersion !== null && p.reviewVersion !== current ? <span className="type-caption text-attention-text">Ulasan berubah setelah balasan terkirim: periksa</span> : null}
                           {p.status === 'FAILED' ? <span className="type-caption text-text-2">Galat: {p.errorCode ?? 'tidak diketahui'}</span> : null}
                         </div>
                         <p className="whitespace-pre-line">{p.body}</p>

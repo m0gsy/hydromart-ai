@@ -27,7 +27,7 @@ vi.mock('@/lib/gbp/stats', () => ({
   locationStats: vi.fn(async () => [{ id: LOC, title: 'Depot Utama', avg30: 4.5, avg90: 4.2, stars: [1, 0, 0, 1, 3], unanswered: 2, oldestUnansweredAt: new Date('2026-12-08T01:00:00Z'), medianReplySeconds: 7200 }]),
 }));
 vi.mock('./actions', () => ({
-  editReplyAction: vi.fn(), submitReplyAction: vi.fn(), approveReplyAction: vi.fn(), rejectReplyAction: vi.fn(), retryReplyAction: vi.fn(),
+  draftReplyAction: vi.fn(), editReplyAction: vi.fn(), submitReplyAction: vi.fn(), approveReplyAction: vi.fn(), rejectReplyAction: vi.fn(), retryReplyAction: vi.fn(),
 }));
 
 import ReputasiPage from './page';
@@ -76,5 +76,19 @@ describe('/reputasi', () => {
     expect(document.body.textContent).not.toContain('Setujui');
     db.gbpReview.findMany.mockResolvedValue([review({ ...pending(OTHER), status: 'DRAFT' }, { comment: 'Sekarang lain' })]);
     expect(await show()).toContain('Ulasan berubah');
+  });
+
+  it('flags a reply posted for a review text the approver never saw, and offers "Buat draf" for a review with no reply', async () => {
+    db.gbpReview.findMany.mockResolvedValue([review({ ...pending(OTHER), status: 'POSTED', reviewVersion: reviewVersion('Teks lama', UPDATED) }), review(null, { id: 'r2' })]);
+    const text = await show();
+    expect(text).toContain('Ulasan berubah setelah balasan terkirim: periksa');
+    expect(text).toContain('Buat draf');
+  });
+
+  it('reads the reviews of each location on its own, 100 at most', async () => {
+    db.gbpReview.findMany.mockClear();
+    db.gbpReview.findMany.mockResolvedValue([]);
+    await show();
+    expect(db.gbpReview.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { locationId: LOC }, take: 100 }));
   });
 });

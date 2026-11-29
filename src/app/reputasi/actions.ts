@@ -4,9 +4,12 @@
 // hands the rule to src/lib/gbp/replies.ts. Nothing runs while GBP_ENABLED is blank.
 import { redirect } from 'next/navigation';
 
+import { keyReady } from '@/lib/agents/registry';
 import { prisma } from '@/lib/db';
 import { gbpConfig } from '@/lib/gbp/config';
 import { decideReply, editReply, retryReply, submitReply } from '@/lib/gbp/replies';
+import { draftOnDemand } from '@/lib/gbp/reviews';
+import { leadFormEntityId } from '@/lib/leads/config';
 
 import { act, text } from '../klaim/act';
 
@@ -29,4 +32,7 @@ export async function rejectReplyAction(form: FormData) {
 }
 export async function retryReplyAction(form: FormData) {
   await run((_who, a) => retryReply(prisma, a, text(form, 'id'), text(form, 'sudah') === 'ya'));
+}
+export async function draftReplyAction(form: FormData) {
+  await run(async (_who, a) => draftOnDemand(prisma, a, text(form, 'id'), (await keyReady('reputasi')) ? { entityId: leadFormEntityId() } : null));
 }

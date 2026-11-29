@@ -23,6 +23,7 @@ export const GBP_DONE: Record<string, string> = {
   REPLY_SUBMITTED: 'Balasan diajukan. Orang lain dengan hak aiTeamManage yang menyetujuinya.',
   REPLY_APPROVED: 'Balasan disetujui. Balasan terkirim di putaran berikutnya, bila posting tidak sedang dijeda.',
   REPLY_REJECTED: 'Balasan ditolak.',
+  REPLY_DRAFTED: 'Draf balasan dibuat. Baca, ubah bila perlu, lalu ajukan.',
   REPLY_RETRIED: 'Balasan dijadwalkan ulang.',
 };
 export const REPLY_TEXT: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Diajukan', APPROVED: 'Disetujui', POSTING: 'Sedang dikirim', REJECTED: 'Ditolak', POSTED: 'Terkirim', FAILED: 'Gagal' };

@@ -27,7 +27,7 @@ function fake(rows: Row[], location: Row = {}) {
     $queryRaw: async (_s: TemplateStringsArray, id: string) => (byId(id)?.status === 'APPROVED' || !_s.join('').includes("'APPROVED'") ? [{ id }] : []),
     gbpReply: {
       findUnique: async ({ where }: { where: { id: string } }) => { const r = byId(where.id); return r ? { ...r } : null; },
-      findMany: async () => rows.filter((r) => r.status === 'APPROVED' && !r.review.repliedExternally).map((r) => ({ id: r.id })),
+      findMany: async ({ where }: { where: Row }) => rows.filter((r) => r.status === 'APPROVED' && !r.review.repliedExternally && !(where.review.locationId?.notIn ?? []).includes(r.review.locationId)).map((r) => ({ id: r.id })),
       update: async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(byId(where.id)!, data),
       updateMany: async ({ where, data }: { where: Row; data: Row }) => {
         const hit = rows.filter(
@@ -39,6 +39,7 @@ function fake(rows: Row[], location: Row = {}) {
       },
       count: async ({ where }: { where: Row }) => rows.filter((r) => r.id === where.id && r.status === where.status && r.errorCode === where.errorCode).length,
     },
+    gbpReview: { updateMany: async ({ where, data }: { where: { id: string }; data: Row }) => rows.filter((r) => r.reviewId === where.id).map((r) => Object.assign(r.review, data)).length && { count: 1 } },
     gbpLocation: { findUnique: async () => ({ active: true, verified: true, ...location }) },
     agentWorkLog: { create: async ({ data }: { data: Row }) => logs.push(data) },
   };
@@ -53,13 +54,14 @@ function fake(rows: Row[], location: Row = {}) {
   return { db: db as never, logs };
 }
 const reply = (n: number, over: Row = {}, review: Row = {}) => ({
-  id: ID(n), body: replyTemplate(5), author: 'AGENT_TEMPLATE', status: 'DRAFT', submittedBy: null, lastEditedBy: null, decidedBy: null, reviewVersion: null, attempts: 0, startedAt: null, firstPostedAt: null, errorCode: null,
+  id: ID(n), reviewId: `rv${n}`, body: replyTemplate(5), author: 'AGENT_TEMPLATE', status: 'DRAFT', submittedBy: null, lastEditedBy: null, decidedBy: null, reviewVersion: null, attempts: 0, startedAt: null, firstPostedAt: null, errorCode: null,
   review: { locationId: ID(9), googleName: 'accounts/1/locations/55/reviews/abc', comment: REVIEW_TEXT, googleUpdatedAt: UPDATED, repliedExternally: false, ...review }, ...over,
 });
 const pending = (n = 3, over: Row = {}, review: Row = {}) => reply(n, { status: 'PENDING', submittedBy: ME, reviewVersion: VERSION, ...over }, review);
 const approved = (n = 3, over: Row = {}, review: Row = {}) => reply(n, { status: 'APPROVED', submittedBy: ME, decidedBy: OTHER, reviewVersion: VERSION, ...over }, review);
-const okClient = (calls: { n: number }, waitMs = 0): GbpClient => ({ putReply: vi.fn(async () => (calls.n++, waitMs ? await new Promise((r) => setTimeout(r, waitMs)) : undefined, { ok: true, data: null })) }) as never;
-const failClient = (status: number, permanent: boolean, code = 'UNAVAILABLE'): GbpClient => ({ putReply: vi.fn(async () => ({ ok: false, permanent, status, code })) }) as never;
+const noReply = { ok: true, data: { hasReply: false } };
+const okClient = (calls: { n: number }, waitMs = 0): GbpClient => ({ getReview: vi.fn(async () => noReply), putReply: vi.fn(async () => (calls.n++, waitMs ? await new Promise((r) => setTimeout(r, waitMs)) : undefined, { ok: true, data: null })) }) as never;
+const failClient = (status: number, permanent: boolean, code = 'UNAVAILABLE'): GbpClient => ({ getReview: vi.fn(async () => noReply), putReply: vi.fn(async () => ({ ok: false, permanent, status, code })) }) as never;
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -120,7 +122,9 @@ describe('editing and submitting', () => {
 });
 
 describe('posting an approved reply', () => {
-  const opts = { now: NOW };
+  // One clock anchored at NOW that still advances, as the sweep and the claim time must agree.
+  const t0 = Date.now();
+  const opts = { clock: () => new Date(NOW.getTime() + Date.now() - t0) };
 
   it('posts once under two parallel runs and marks POSTED with first_posted_at', async () => {
     const f = fake([approved()]);
@@ -129,13 +133,14 @@ describe('posting an approved reply', () => {
     const [a, b] = await Promise.all([postReplies(f.db, client, opts), postReplies(f.db, client, opts)]);
     expect(calls.n).toBe(1);
     expect(a.posted + b.posted).toBe(1);
+    expect(a.ambiguous + b.ambiguous).toBe(0); // the neighbour's sweep did not take the fresh claim
     const row = await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } });
-    expect(row).toMatchObject({ status: 'POSTED', firstPostedAt: NOW, postedAt: NOW, attempts: 1 });
+    expect(row).toMatchObject({ status: 'POSTED', firstPostedAt: expect.any(Date), postedAt: expect.any(Date), attempts: 1 });
     expect(client.putReply).toHaveBeenCalledWith('accounts/1/locations/55/reviews/abc', replyTemplate(5));
   });
 
   it('an ambiguous answer (no answer, or a 5xx) is never sent again on its own', async () => {
-    for (const client of [failClient(0, false, 'NETWORK'), failClient(503, false, 'UNAVAILABLE'), { putReply: vi.fn(async () => Promise.reject(new Error(SECRET))) } as never as GbpClient]) {
+    for (const client of [failClient(0, false, 'NETWORK'), failClient(503, false, 'UNAVAILABLE'), { getReview: vi.fn(async () => noReply), putReply: vi.fn(async () => Promise.reject(new Error(SECRET))) } as never as GbpClient]) {
       const f = fake([approved()]);
       const first = await postReplies(f.db, client, opts);
       expect(first.ambiguous).toBe(1);
@@ -174,6 +179,44 @@ describe('posting an approved reply', () => {
     expect(row).toMatchObject({ status: 'DRAFT', decidedBy: null });
   });
 
+  it('re-reads the review right before the PUT: a reply already on Google (the update time did not move) is never overwritten', async () => {
+    const f = fake([approved()]);
+    const put = vi.fn();
+    const client = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true } })), putReply: put } as never as GbpClient;
+    expect(await postReplies(f.db, client, opts)).toMatchObject({ external: 1, posted: 0 });
+    expect(put).not.toHaveBeenCalled();
+    const row = await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } });
+    expect(row).toMatchObject({ status: 'APPROVED', attempts: 0, startedAt: null });
+    expect(row.review.repliedExternally).toBe(true);
+    expect((await postReplies(f.db, client, opts)).external).toBe(0);
+  });
+
+  it('a failed read posts nothing and leaves the reply waiting with its try back', async () => {
+    const f = fake([approved()]);
+    const put = vi.fn();
+    for (const getReview of [vi.fn(async () => ({ ok: false, permanent: false, status: 503, code: 'UNAVAILABLE' })), vi.fn(async () => Promise.reject(new Error(SECRET)))]) {
+      expect(await postReplies(f.db, { getReview, putReply: put } as never as GbpClient, opts)).toMatchObject({ waiting: 1, posted: 0 });
+    }
+    expect(put).not.toHaveBeenCalled();
+    expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'APPROVED', attempts: 0 });
+  });
+
+  it('a reply we posted before is edited without asking Google whether the review is answered (the reply there is ours)', async () => {
+    const f = fake([approved(3, { firstPostedAt: new Date('2026-12-09T05:00:00Z') })]);
+    const calls = { n: 0 };
+    const client = okClient(calls);
+    expect((await postReplies(f.db, client, opts)).posted).toBe(1);
+    expect(client.getReview).not.toHaveBeenCalled();
+  });
+
+  it('posts nothing for a location whose review walk failed in this run', async () => {
+    const f = fake([approved()]);
+    const calls = { n: 0 };
+    expect(await postReplies(f.db, okClient(calls), { ...opts, skipLocations: [ID(9)] })).toMatchObject({ posted: 0, skipped: 0 });
+    expect(calls.n).toBe(0);
+    expect((await postReplies(f.db, okClient(calls), { ...opts, skipLocations: [ID(8)] })).posted).toBe(1);
+  });
+
   it('skips an inactive location and stops when `go` says paused', async () => {
     const calls = { n: 0 };
     expect((await postReplies(fake([approved()], { active: false }).db, okClient(calls), opts)).skipped).toBe(1);
@@ -190,7 +233,7 @@ describe('posting an approved reply', () => {
 
   it('writes no review text, reply text or token to any console line', async () => {
     const spies = (['log', 'warn', 'error', 'info'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => undefined));
-    const client = { putReply: vi.fn(async () => Promise.reject(new Error(`${SECRET} ${REVIEW_TEXT}`))) } as never as GbpClient;
+    const client = { getReview: vi.fn(async () => noReply), putReply: vi.fn(async () => Promise.reject(new Error(`${SECRET} ${REVIEW_TEXT}`))) } as never as GbpClient;
     const f = fake([approved()]);
     await postReplies(f.db, client, opts);
     const said = spies.flatMap((s) => s.mock.calls).flat().join(' ');

@@ -62,6 +62,15 @@ describe('gbp adapter', () => {
     expect(calls[3]!.init.method).toBe('PUT');
   });
 
+  it('reads one review by name, with whether it has a reply, and refuses a bad name or answer', async () => {
+    const { client, calls } = setup([tokenOk, () => json(200, { name: 'accounts/1234/locations/55/reviews/r1', starRating: 'TWO', comment: REVIEW_TEXT, createTime: 'a', updateTime: 'b', reviewReply: { comment: 'x' } }), () => json(200, {})]);
+    expect(await client.getReview('accounts/1234/locations/55/reviews/r1')).toEqual({ ok: true, data: { name: 'accounts/1234/locations/55/reviews/r1', rating: 2, comment: REVIEW_TEXT, createTime: 'a', updateTime: 'b', hasReply: true } });
+    expect(calls[1]!.url).toContain('/accounts/1234/locations/55/reviews/r1');
+    expect(await client.getReview('accounts/1234/locations/55/reviews/r1')).toMatchObject({ ok: false, code: 'BAD_RESPONSE' });
+    expect(await client.getReview('accounts/1/locations/2/reviews/3/../x')).toMatchObject({ ok: false, code: 'BAD_INPUT' });
+    expect(out.join(' ')).not.toContain(REVIEW_TEXT);
+  });
+
   it('refuses a location or review name that could change the path, without calling Google', async () => {
     const { client, calls } = setup([]);
     expect(await client.listReviews('locations/55/../../x')).toMatchObject({ ok: false, permanent: true, code: 'BAD_INPUT' });

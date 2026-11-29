@@ -5,7 +5,7 @@ import { askLlm } from '@/lib/llm/call';
 
 import type { GbpClient, GbpReviewInfo } from './client';
 import { replyTemplate, reviewVersion } from './reply';
-import { MAX_PAGES, retainReviews, syncReviews } from './reviews';
+import { draftOnDemand, MAX_PAGES, retainReviews, syncReviews } from './reviews';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const NOW = new Date('2026-12-10T03:00:00Z');
@@ -27,7 +27,7 @@ function fake(known: Row[] = [], opts: { agent?: boolean; locations?: Row[]; log
     agent: { findUnique: async () => (opts.agent === false ? null : { id: 'reputasi', name: 'Reputasi', bossRole: 'MARKETING' }) },
     gbpLocation: { findMany: async () => opts.locations ?? [{ id: ID(9), googleName: 'locations/55' }] },
     gbpReview: {
-      findUnique: async ({ where }: { where: { googleName: string } }) => reviews.find((r) => r.googleName === where.googleName) ?? null,
+      findUnique: async ({ where }: { where: { googleName?: string; id?: string } }) => reviews.find((r) => (where.googleName ? r.googleName === where.googleName : r.id === where.id)) ?? null,
       createMany: async ({ data }: { data: Row[] }) => {
         const fresh = data.filter((d) => !reviews.some((r) => r.googleName === d.googleName));
         fresh.forEach((d) => reviews.push({ id: ID(++seq - 40), reply: null, ...d }));
@@ -142,6 +142,37 @@ describe('reading reviews in', () => {
     await run(f, pages([info(1, { rating: 2 })]), { entityId: '00000000-0000-4000-8000-000000000080' });
     expect(askLlm).toHaveBeenCalledWith(f.db, expect.objectContaining({ purpose: 'agent:reputasi', personalData: true }));
     expect(f.replies[0]).toMatchObject({ body: replyTemplate(2), author: 'AGENT_TEMPLATE' });
+  });
+
+  it('a first sync drafts nothing (and calls no model) for a review older than 30 days, and sends no notice for it, however low the stars', async () => {
+    vi.mocked(askLlm).mockClear();
+    const f = fake();
+    const old = { createTime: '2026-10-01T01:00:00Z', updateTime: '2026-10-01T01:00:00Z' };
+    const out = await run(f, pages([info(1, { rating: 1, ...old }), info(2, { rating: 2, ...old }), info(3, { rating: 4 })]), { entityId: '00000000-0000-4000-8000-000000000080' });
+    expect(out).toMatchObject({ created: 3, drafts: 1, notices: 0 });
+    expect(f.replies).toHaveLength(1);
+    expect(f.events).toHaveLength(0);
+    expect(askLlm).toHaveBeenCalledTimes(1);
+  });
+
+  it('the notice fires for a 1-2 star review created within the last 2 days, not for one of 3 days ago', async () => {
+    expect((await run(fake(), pages([info(1, { rating: 1, createTime: '2026-12-07T01:00:00Z', updateTime: '2026-12-07T01:00:00Z' })]))).notices).toBe(0);
+    expect((await run(fake(), pages([info(1, { rating: 1, createTime: '2026-12-08T04:00:00Z', updateTime: '2026-12-08T04:00:00Z' })]))).notices).toBe(1);
+  });
+
+  it('names the locations whose walk failed, so nothing is posted there', async () => {
+    const client = { listReviews: vi.fn(async () => ({ ok: false, permanent: false, status: 503, code: 'UNAVAILABLE' })) } as never as GbpClient;
+    expect(await run(fake(), client)).toMatchObject({ failedLocations: [ID(9)] });
+    expect(await run(fake(), pages([info(1)]))).toMatchObject({ failedLocations: [] });
+  });
+
+  it('"Buat draf" makes the draft of an older review on request, once, with the same checks', async () => {
+    const f = fake([{ googleName: info(1).name, rating: 2, comment: TEXT, googleUpdatedAt: new Date(info(1).updateTime), repliedExternally: false }]);
+    const write = { read: true, manage: false, stop: false, role: 'MARKETING' };
+    expect(await draftOnDemand(f.db, write, ID(1), null)).toMatchObject({ ok: true });
+    expect(f.replies[0]).toMatchObject({ body: replyTemplate(2), author: 'AGENT_TEMPLATE' });
+    expect(await draftOnDemand(f.db, write, ID(1), null)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await draftOnDemand(f.db, { ...write, role: 'FINANCE' }, ID(1), null)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
   });
 
   it('writes counts to the work log and nothing of the review, and logs nothing to the console', async () => {

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { GbpClient, GbpReviewInfo } from '@/lib/gbp/client';
-import { decideReply, editReply, postReplies, submitReply } from '@/lib/gbp/replies';
+import { decideReply, editReply, postReplies, retryReply, STALE_MS, submitReply } from '@/lib/gbp/replies';
 import { replyTemplate, reviewVersion } from '@/lib/gbp/reply';
 import { retainReviews, syncReviews } from '@/lib/gbp/reviews';
 import { locationStats } from '@/lib/gbp/stats';
@@ -17,6 +17,13 @@ const WRITER = randomUUID();
 const BOSS = randomUUID();
 const NOW = new Date('2026-12-10T03:00:00.000Z');
 const TODAY = '2026-12-10';
+/** One clock anchored at NOW that still advances; `jump` moves it ahead (the sweep and the claim time must agree). */
+const clockFrom = (at: Date) => {
+  const t0 = Date.now();
+  let jump = 0;
+  return Object.assign(() => new Date(at.getTime() + Date.now() - t0 + jump), { advance: (ms: number) => void (jump += ms) });
+};
+const reply404 = { hasReply: false } as const;
 const write = { read: true, manage: false, stop: false, role: 'MARKETING' };
 const manage = { read: true, manage: true, stop: false, role: 'DIREKTUR' };
 
@@ -72,23 +79,66 @@ describeDb('AI-20c: reviews and replies on real Postgres', () => {
   it('posts an approved reply to Google once under two parallel runs, then an edit of the posted reply is a new approval', async () => {
     const id = await approved();
     const putReply = vi.fn(async () => (await new Promise((r) => setTimeout(r, 300)), { ok: true, data: null }));
-    const client = { putReply } as unknown as GbpClient;
-    const [a, b] = await Promise.all([postReplies(app, client, { now: NOW }), postReplies(app, client, { now: NOW })]);
+    const client = { getReview: vi.fn(async () => ({ ok: true, data: reply404 })), putReply } as unknown as GbpClient;
+    const clock = clockFrom(NOW);
+    const [a, b] = await Promise.all([postReplies(app, client, { clock }), postReplies(app, client, { clock })]);
+    expect(a.ambiguous + b.ambiguous).toBe(0); // no row went through AMBIGUOUS
     expect(putReply).toHaveBeenCalledTimes(1);
     expect(a.posted + b.posted).toBe(1);
-    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'POSTED', attempts: 1, postedAt: NOW, firstPostedAt: NOW });
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'POSTED', attempts: 1, postedAt: expect.any(Date), firstPostedAt: expect.any(Date) });
     expect(await editReply(app, { sub: WRITER, role: 'MARKETING' }, write, id, 'Terima kasih atas ulasan Anda.')).toMatchObject({ ok: true });
-    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'DRAFT', decidedBy: null, postedAt: null, firstPostedAt: NOW, author: 'PERSON' });
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'DRAFT', decidedBy: null, postedAt: null, firstPostedAt: expect.any(Date), author: 'PERSON' });
   });
 
   it('an ambiguous answer leaves the reply FAILED/AMBIGUOUS and a second run does not send it', async () => {
     const id = await approved();
     const putReply = vi.fn(async () => ({ ok: false, permanent: false, status: 503, code: 'UNAVAILABLE' }));
-    const client = { putReply } as unknown as GbpClient;
-    expect((await postReplies(app, client, { now: NOW })).ambiguous).toBe(1);
-    await postReplies(app, client, { now: NOW });
+    const client = { getReview: vi.fn(async () => ({ ok: true, data: reply404 })), putReply } as unknown as GbpClient;
+    const clock = clockFrom(NOW);
+    expect((await postReplies(app, client, { clock })).ambiguous).toBe(1);
+    await postReplies(app, client, { clock });
     expect(putReply).toHaveBeenCalledTimes(1);
     expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+  });
+
+  it('a crash after the claim leaves the reply POSTING and unsent, AMBIGUOUS after 15 minutes; "Coba lagi" then needs the confirmation', async () => {
+    const id = await approved();
+    const clock = clockFrom(NOW);
+    await app.gbpReply.update({ where: { id }, data: { status: 'POSTING', attempts: 1, startedAt: clock() } });
+    const client = { getReview: vi.fn(async () => ({ ok: true, data: reply404 })), putReply: vi.fn() } as unknown as GbpClient;
+    expect((await postReplies(app, client, { clock })).ambiguous).toBe(0);
+    clock.advance(STALE_MS + 1000);
+    expect((await postReplies(app, client, { clock })).ambiguous).toBe(1);
+    expect(client.putReply).not.toHaveBeenCalled();
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+    expect(await retryReply(app, write, id)).toEqual({ ok: false, error: 'NEED_CHECK' });
+    expect(await retryReply(app, write, id, true)).toMatchObject({ ok: true, done: 'REPLY_RETRIED' });
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'APPROVED', errorCode: null, attempts: 0 });
+  });
+
+  it('a 2xx that comes back after the sweep resolves the AMBIGUOUS reply to POSTED', async () => {
+    const id = await approved();
+    const clock = clockFrom(NOW);
+    const sweeper = { getReview: vi.fn(), putReply: vi.fn() } as unknown as GbpClient;
+    const slow = {
+      getReview: vi.fn(async () => ({ ok: true, data: reply404 })),
+      putReply: vi.fn(async () => {
+        clock.advance(STALE_MS + 1000); // Google is slow: another run sweeps this claim meanwhile
+        expect((await postReplies(app, sweeper, { clock })).ambiguous).toBe(1);
+        return { ok: true, data: null };
+      }),
+    } as unknown as GbpClient;
+    expect(await postReplies(app, slow, { clock })).toMatchObject({ posted: 1, late: 0 });
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'POSTED', errorCode: null });
+  });
+
+  it('a reply the owner gave on Google is never overwritten, though the review update time did not move', async () => {
+    const id = await approved();
+    const putReply = vi.fn();
+    const client = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true } })), putReply } as unknown as GbpClient;
+    expect(await postReplies(app, client, { clock: clockFrom(NOW) })).toMatchObject({ external: 1, posted: 0 });
+    expect(putReply).not.toHaveBeenCalled();
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id }, include: { review: true } })).toMatchObject({ status: 'APPROVED', attempts: 0, review: { repliedExternally: true } });
   });
 
   it('the stats SQL: averages over 30 and 90 days, the count by star, unanswered with its oldest, and the median reply time', async () => {

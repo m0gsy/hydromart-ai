@@ -7,7 +7,9 @@
  */
 import type { PrismaClient } from '@/generated/prisma/client';
 import { queueAgentNotice } from '@/lib/agents/notice';
+import type { TeamAccess } from '@/lib/agents/rules';
 import { logWork } from '@/lib/agents/spend';
+import { mayWriteClaim } from '@/lib/claims/rules';
 
 import type { GbpClient, GbpReviewInfo } from './client';
 import { draftReply, type ReplyDraft } from './reply';
@@ -16,13 +18,19 @@ export const MAX_PAGES = 5;
 export type ReviewCounts = { fetched: number; created: number; changed: number; drafts: number; llm: number; notices: number; failed: number };
 type Llm = { entityId: string | null } | null;
 const YEAR_MS = 365 * 86_400_000;
+/** A review older than this gets no automatic draft (a first sync finds the whole history); a person asks for one. */
+export const DRAFT_DAYS = 30;
+/** Only a review this fresh is news worth a staff notice. */
+export const NOTICE_DAYS = 2;
+const within = (at: Date, now: Date, days: number) => at.getTime() >= now.getTime() - days * 86_400_000;
 
 const draftData = (d: ReplyDraft) => ({ body: d.body, author: d.author, model: d.model });
 
 /** Fetches and drafts for every active, verified location. `go` is asked before each page. */
-export async function syncReviews(db: PrismaClient, client: GbpClient, opts: { now: Date; today: string; llm: Llm; go?: () => Promise<boolean> }): Promise<ReviewCounts & { lastError: string | null }> {
+export async function syncReviews(db: PrismaClient, client: GbpClient, opts: { now: Date; today: string; llm: Llm; go?: () => Promise<boolean> }): Promise<ReviewCounts & { lastError: string | null; failedLocations: string[] }> {
   const counts: ReviewCounts = { fetched: 0, created: 0, changed: 0, drafts: 0, llm: 0, notices: 0, failed: 0 };
   let lastError: string | null = null;
+  const failedLocations: string[] = [];
   let cost = 0n;
   const agent = await db.agent.findUnique({ where: { id: 'reputasi' } });
   const locations = await db.gbpLocation.findMany({ where: { active: true, verified: true }, orderBy: { createdAt: 'asc' } });
@@ -36,6 +44,7 @@ export async function syncReviews(db: PrismaClient, client: GbpClient, opts: { n
       if (!res.ok) {
         counts.failed++;
         lastError = res.code;
+        failedLocations.push(loc.id);
         break;
       }
       for (const r of res.data.reviews) {
@@ -46,7 +55,7 @@ export async function syncReviews(db: PrismaClient, client: GbpClient, opts: { n
           break;
         }
         cost += out.cost;
-        if (out.fresh && r.rating <= 2) fresh++;
+        if (out.fresh && r.rating <= 2 && within(new Date(r.createTime), opts.now, NOTICE_DAYS)) fresh++;
       }
       page = res.data.nextPageToken;
       if (!page) break;
@@ -57,7 +66,7 @@ export async function syncReviews(db: PrismaClient, client: GbpClient, opts: { n
   if (counts.fetched > 0 || counts.failed > 0) {
     await logWork(db, { agentId: 'reputasi', kind: 'GBP_REVIEWS', summary: `fetched=${counts.fetched} created=${counts.created} changed=${counts.changed} drafts=${counts.drafts} llm=${counts.llm} notices=${counts.notices} failed=${counts.failed}`, outcome: counts.failed > 0 ? 'PARTIAL' : 'DONE', costMicroIdr: cost, at: opts.now });
   }
-  return { ...counts, lastError };
+  return { ...counts, lastError, failedLocations };
 }
 
 /** One review as Google gave it: new, changed, or the unchanged one that ends the walk. */
@@ -83,7 +92,7 @@ async function take(db: PrismaClient, locationId: string, r: GbpReviewInfo, opts
     if (count === 0) return { fresh: false, cost };
     counts.created++;
     const row = await db.gbpReview.findUnique({ where: { googleName: r.name }, select: { id: true } });
-    if (row && !r.hasReply) await draft(row.id, r.rating, comment);
+    if (row && !r.hasReply && within(createdOn, opts.now, DRAFT_DAYS)) await draft(row.id, r.rating, comment);
     return { fresh: true, cost };
   }
   // A review past its retention has no text kept: a new update time alone is not a change of text.
@@ -93,7 +102,7 @@ async function take(db: PrismaClient, locationId: string, r: GbpReviewInfo, opts
   await db.gbpReview.update({ where: { id: known.id }, data: { googleUpdatedAt: updatedAt, repliedExternally: r.hasReply && !own, ...(textChanged ? { rating: r.rating, comment } : {}) } });
   if (textChanged) counts.changed++;
   if (!known.reply) {
-    if (!r.hasReply) await draft(known.id, r.rating, kept ? null : comment);
+    if (!r.hasReply && within(createdOn, opts.now, DRAFT_DAYS)) await draft(known.id, r.rating, kept ? null : comment);
   } else if (textChanged && known.reply.status !== 'POSTING') {
     // "Ulasan berubah": back to DRAFT. review_version stays, so the screen can say the text moved since it was approved.
     // An agent's own draft is worded again for the new text; a person's words stay.
@@ -117,4 +126,16 @@ export async function retainReviews(db: PrismaClient, now: Date, today: string):
   const deleted = await db.$executeRaw`DELETE FROM gbp_reviews WHERE created_on < ${now}::timestamptz - interval '24 months'`;
   await logWork(db, { agentId: 'reputasi', kind: 'GBP_RETENTION', summary: `nulled=${nulled} deleted=${deleted}`, outcome: 'DONE', at: now });
   return { nulled, deleted };
+}
+
+/** "Buat draf": the draft of an older review, on a person's request, by the same template or model path and checks. */
+export async function draftOnDemand(db: PrismaClient, access: TeamAccess, reviewId: string, llm: Llm): Promise<{ ok: true; done: string; id: string } | { ok: false; error: string }> {
+  if (!mayWriteClaim(access)) return { ok: false, error: 'NOT_ALLOWED' };
+  const review = /^[0-9a-f-]{36}$/i.test(reviewId) ? await db.gbpReview.findUnique({ where: { id: reviewId }, include: { reply: true } }) : null;
+  if (!review) return { ok: false, error: 'NO_ITEM' };
+  if (review.reply || review.repliedExternally) return { ok: false, error: 'WRONG_STATE' };
+  const d = await draftReply(db, { rating: review.rating, comment: review.comment }, llm);
+  await db.gbpReply.createMany({ data: [{ reviewId, ...draftData(d) }], skipDuplicates: true });
+  await logWork(db, { agentId: 'reputasi', kind: 'GBP_DRAFT', summary: `review=${reviewId} llm=${d.author === 'AGENT_LLM' ? 1 : 0}`, outcome: 'DONE', costMicroIdr: d.costMicroIdr });
+  return { ok: true, done: 'REPLY_DRAFTED', id: reviewId };
 }

@@ -14,6 +14,7 @@ import type { TokenSource } from './token';
 const INFO_HOST = 'https://mybusinessbusinessinformation.googleapis.com/v1';
 const V4_HOST = 'https://mybusiness.googleapis.com/v4';
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
+const REVIEW_NAME = /^accounts\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/reviews\/[A-Za-z0-9_-]+$/;
 const STARS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 
 export type GbpLocationInfo = { name: string; title: string; verified: boolean };
@@ -27,6 +28,8 @@ export type GbpPost = { summary: string; ctaUrl: string };
 export interface GbpClient {
   listLocations(): Promise<GbpResult<GbpLocationInfo[]>>;
   listReviews(location: string, pageToken?: string): Promise<GbpResult<{ reviews: GbpReviewInfo[]; nextPageToken?: string }>>;
+  /** One review as it is on Google now (AI-20c reads it right before a reply is sent). */
+  getReview(reviewName: string): Promise<GbpResult<GbpReviewInfo>>;
   putReply(reviewName: string, comment: string): Promise<GbpResult<null>>;
   createLocalPost(location: string, post: GbpPost): Promise<GbpResult<{ name: string; searchUrl: string | null }>>;
 }
@@ -81,6 +84,13 @@ export function createGbpClient(opts: { tokens: TokenSource; accountId: string; 
   }
 
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const readReview = (r: unknown): GbpReviewInfo | null => {
+    const o = r as { name?: unknown; starRating?: unknown; comment?: unknown; createTime?: unknown; updateTime?: unknown; reviewReply?: unknown };
+    const rating = STARS[str(o.starRating)];
+    if (!rating || !str(o.name)) return null;
+    const comment = str(o.comment);
+    return { name: str(o.name), rating, comment: comment === '' ? null : comment, createTime: str(o.createTime), updateTime: str(o.updateTime) || str(o.createTime), hasReply: Boolean(o.reviewReply) };
+  };
   return {
     listLocations() {
       if (!account) return Promise.resolve(bad('locations'));
@@ -100,18 +110,20 @@ export function createGbpClient(opts: { tokens: TokenSource; accountId: string; 
       const page = pageToken === undefined ? '' : `&pageToken=${encodeURIComponent(pageToken)}`;
       return call('reviews', `${V4_HOST}/accounts/${account}/locations/${id}/reviews?pageSize=50${page}`, { method: 'GET' }, (j) => {
         const body = j as { reviews?: unknown[]; nextPageToken?: unknown };
-        const reviews = (body.reviews ?? []).flatMap((r) => {
-          const o = r as { name?: unknown; starRating?: unknown; comment?: unknown; createTime?: unknown; updateTime?: unknown; reviewReply?: unknown };
-          const rating = STARS[str(o.starRating)];
-          if (!rating || !str(o.name)) return [];
-          const comment = str(o.comment);
-          return [{ name: str(o.name), rating, comment: comment === '' ? null : comment, createTime: str(o.createTime), updateTime: str(o.updateTime) || str(o.createTime), hasReply: Boolean(o.reviewReply) }];
-        });
+        const reviews = (body.reviews ?? []).flatMap((r) => readReview(r) ?? []);
         return { reviews, ...(typeof body.nextPageToken === 'string' && body.nextPageToken ? { nextPageToken: body.nextPageToken } : {}) };
       });
     },
+    getReview(reviewName) {
+      if (!REVIEW_NAME.test(reviewName)) return Promise.resolve(bad('review'));
+      return call('review', `${V4_HOST}/${reviewName}`, { method: 'GET' }, (j) => {
+        const r = readReview(j);
+        if (!r) throw new Error('no review');
+        return r;
+      });
+    },
     putReply(reviewName, comment) {
-      if (!/^accounts\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/reviews\/[A-Za-z0-9_-]+$/.test(reviewName)) return Promise.resolve(bad('reply'));
+      if (!REVIEW_NAME.test(reviewName)) return Promise.resolve(bad('reply'));
       return call('reply', `${V4_HOST}/${reviewName}/reply`, { method: 'PUT', body: { comment } }, () => null);
     },
     createLocalPost(location, post) {

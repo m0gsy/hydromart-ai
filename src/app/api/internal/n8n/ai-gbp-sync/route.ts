@@ -44,8 +44,8 @@ export async function POST(request: Request) {
     const today = wibDate(now);
     const { lastError: postError, ...posts } = await syncPosts(prisma, client, { today, ctaUrl: ctaUrl(), now, go });
     const llm = (await keyReady('reputasi')) ? { entityId: leadFormEntityId() } : null;
-    const { lastError: reviewError, ...reviews } = await syncReviews(prisma, client, { now, today, llm, go });
-    const { lastError: replyError, ...replies } = await postReplies(prisma, client, { now, go });
+    const { lastError: reviewError, failedLocations, ...reviews } = await syncReviews(prisma, client, { now, today, llm, go });
+    const { lastError: replyError, ...replies } = await postReplies(prisma, client, { go, skipLocations: failedLocations });
     const retention = new Date(now.getTime() + 7 * 3_600_000).getUTCHours() >= 3 ? await retainReviews(prisma, now, today) : null;
     await prisma.gbpState.updateMany({ where: { id: 1 }, data: { lastSyncOkAt: now, lastError: postError ?? reviewError ?? replyError } });
     return json(200, { posts, reviews, replies, ...(retention ? { retention } : {}) });

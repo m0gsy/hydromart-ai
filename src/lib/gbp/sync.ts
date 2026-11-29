@@ -13,6 +13,8 @@ import { checksPass, contentChecks } from '@/lib/content/rules';
 import type { GbpClient } from './client';
 import { gbpPostOk } from './publish';
 
+/** One clock for the claim time, the 15-minute sweep and the posted time, so a run and its neighbour agree (tests inject one). */
+export type Clock = () => Date;
 export const MAX_TRIES = 3;
 export const STALE_MS = 15 * 60_000;
 export type PostCounts = { posted: number; failed: number; cancelled: number; retry: number; skipped: number; ambiguous: number; waitingLocation: number; late: number };
@@ -22,7 +24,7 @@ type Taken = { id: string; googleName: string; body: string; attempts: number; i
 type Claimed = { done: One } | Taken;
 
 /** (a) Claim: lock the row, re-check the rules, mark it POSTING. */
-async function claim(db: PrismaClient, id: string, today: string, cta: string | null): Promise<Claimed> {
+async function claim(db: PrismaClient, id: string, today: string, cta: string | null, clock: Clock): Promise<Claimed> {
   return db.$transaction(async (tx): Promise<Claimed> => {
     const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM gbp_publications WHERE id = ${id}::uuid AND status = 'QUEUED' FOR UPDATE SKIP LOCKED`;
     if (locked.length === 0) return { done: { outcome: 'skipped' } };
@@ -40,7 +42,7 @@ async function claim(db: PrismaClient, id: string, today: string, cta: string | 
     if (!gbpPostOk(item.body)) return end('CANCELLED', 'GBP_RULES', 'cancelled');
     if (!cta) return end('FAILED', 'NO_CTA_URL', 'failed');
     // The claim's own time is the token of this attempt: only a write that presents it may finish the row.
-    const claimedAt = new Date();
+    const claimedAt = clock();
     await tx.gbpPublication.update({ where: { id }, data: { status: 'POSTING', attempts: p.attempts + 1, startedAt: claimedAt, errorCode: null } });
     return { id, googleName: p.location.googleName, body: item.body, attempts: p.attempts + 1, itemId: item.id, claimedAt };
   });
@@ -80,23 +82,24 @@ async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpCli
  * Posts every due QUEUED publication (scheduledOn today or earlier, active verified location); counts only.
  * `go` is asked before each row (a pause or a stop ends the rest of the batch).
  */
-export async function syncPosts(db: PrismaClient, client: GbpClient, opts: { today: string; ctaUrl: string | null; now: Date; go?: () => Promise<boolean> }): Promise<PostCounts & { lastError: string | null }> {
+export async function syncPosts(db: PrismaClient, client: GbpClient, opts: { today: string; ctaUrl: string | null; now: Date; go?: () => Promise<boolean>; clock?: Clock }): Promise<PostCounts & { lastError: string | null }> {
+  const clock = opts.clock ?? (() => new Date());
   const counts: PostCounts = { posted: 0, failed: 0, cancelled: 0, retry: 0, skipped: 0, ambiguous: 0, waitingLocation: 0, late: 0 };
   let lastError: string | null = null;
-  const stale = await db.gbpPublication.updateMany({ where: { status: 'POSTING', startedAt: { lt: new Date(opts.now.getTime() - STALE_MS) } }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS' } });
+  const stale = await db.gbpPublication.updateMany({ where: { status: 'POSTING', startedAt: { lt: new Date(clock().getTime() - STALE_MS) } }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS' } });
   counts.ambiguous += stale.count;
   const due = { status: 'QUEUED' as const, contentItem: { scheduledOn: { lte: opts.today } } };
   counts.waitingLocation = await db.gbpPublication.count({ where: { ...due, location: { OR: [{ active: false }, { verified: false }] } } });
   const rows = await db.gbpPublication.findMany({ where: { ...due, location: { active: true, verified: true } }, select: { id: true }, orderBy: { createdAt: 'asc' }, take: 50 });
   for (const { id } of rows) {
     if (opts.go && !(await opts.go())) break;
-    const c = await claim(db, id, opts.today, opts.ctaUrl);
+    const c = await claim(db, id, opts.today, opts.ctaUrl, clock);
     let r: One;
     if ('done' in c) r = c.done;
     else {
       // A thrown error is an answer we cannot read: the same AMBIGUOUS path, and the batch goes on.
       const res = await client.createLocalPost(c.googleName, { summary: c.body, ctaUrl: opts.ctaUrl! }).catch((): { ok: false; permanent: boolean; status: number; code: string } => ({ ok: false, permanent: false, status: 0, code: 'NETWORK' }));
-      r = await finish(db, c, res, opts.today, opts.now);
+      r = await finish(db, c, res, opts.today, clock());
     }
     counts[r.outcome]++;
     if (r.outcome === 'failed' || r.outcome === 'retry' || r.outcome === 'ambiguous') lastError = r.code ?? null;

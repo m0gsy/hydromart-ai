@@ -17,6 +17,7 @@ import { logWork } from '@/lib/agents/spend';
 import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
 
 import type { GbpClient } from './client';
+import type { Clock } from './sync';
 import { replyTextOk, reviewVersion } from './reply';
 
 export type ReplyResult = { ok: true; done: string; id: string } | { ok: false; error: string };
@@ -92,13 +93,13 @@ export async function retryReply(db: PrismaClient, access: TeamAccess, id: strin
   return fail(unchecked ? 'NEED_CHECK' : 'WRONG_STATE');
 }
 
-export type ReplyCounts = { posted: number; failed: number; retry: number; reset: number; ambiguous: number; late: number; skipped: number };
+export type ReplyCounts = { posted: number; failed: number; retry: number; reset: number; ambiguous: number; late: number; skipped: number; external: number; waiting: number };
 type Outcome = keyof ReplyCounts;
-type Taken = { id: string; googleName: string; body: string; attempts: number; claimedAt: Date; first: Date | null };
+type Taken = { id: string; reviewId: string; googleName: string; body: string; attempts: number; claimedAt: Date; first: Date | null };
 type Claimed = { done: { outcome: Outcome; code?: string } } | Taken;
 
 /** (a) Claim: lock the row, check it again, mark it POSTING. A review that changed since approval sends the reply back to DRAFT. */
-async function claim(db: PrismaClient, id: string): Promise<Claimed> {
+async function claim(db: PrismaClient, id: string, clock: Clock): Promise<Claimed> {
   return db.$transaction(async (tx): Promise<Claimed> => {
     const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM gbp_replies WHERE id = ${id}::uuid AND status = 'APPROVED' FOR UPDATE SKIP LOCKED`;
     if (locked.length === 0) return { done: { outcome: 'skipped' } };
@@ -113,15 +114,25 @@ async function claim(db: PrismaClient, id: string): Promise<Claimed> {
       await tx.gbpReply.update({ where: { id }, data: { status: 'FAILED', errorCode: 'REPLY_RULES' } });
       return { done: { outcome: 'failed', code: 'REPLY_RULES' } };
     }
-    const claimedAt = new Date();
+    const claimedAt = clock();
     await tx.gbpReply.update({ where: { id }, data: { status: 'POSTING', attempts: r.attempts + 1, startedAt: claimedAt, errorCode: null } });
-    return { id, googleName: r.review.googleName, body: r.body, attempts: r.attempts + 1, claimedAt, first: r.firstPostedAt };
+    return { id, reviewId: r.reviewId, googleName: r.review.googleName, body: r.body, attempts: r.attempts + 1, claimedAt, first: r.firstPostedAt };
   });
+}
+
+const owned = (c: Taken) => ({ id: c.id, status: 'POSTING' as const, startedAt: c.claimedAt });
+
+/** Nothing was sent: give the claim back (APPROVED, the try not used) so a later run looks again. */
+async function release(db: PrismaClient, c: Taken, external: boolean): Promise<{ outcome: Outcome }> {
+  const { count } = await db.gbpReply.updateMany({ where: owned(c), data: { status: 'APPROVED', attempts: c.attempts - 1, startedAt: null } });
+  if (count === 0) return { outcome: 'late' };
+  if (external) await db.gbpReview.updateMany({ where: { id: c.reviewId }, data: { repliedExternally: true } });
+  return { outcome: external ? 'external' : 'waiting' };
 }
 
 /** (c) Write what Google answered, only to the row this claim still owns. 429 is a definite "not sent"; 4xx permanent; no answer or 5xx AMBIGUOUS. */
 async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpClient['putReply']>>, now: Date): Promise<{ outcome: Outcome; code?: string }> {
-  const mine = { id: c.id, status: 'POSTING' as const, startedAt: c.claimedAt };
+  const mine = owned(c);
   if (!res.ok) {
     const retry = res.status === 429 && c.attempts < MAX_TRIES;
     const ambiguous = !res.permanent && res.status !== 429;
@@ -137,28 +148,42 @@ async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpCli
   return { outcome: count === 0 ? 'late' : 'posted' };
 }
 
-/** Posts every APPROVED reply (active verified location, review not answered elsewhere); counts only. `go` is asked before each row. */
-export async function postReplies(db: PrismaClient, client: GbpClient, opts: { now: Date; go?: () => Promise<boolean> }): Promise<ReplyCounts & { lastError: string | null }> {
-  const counts: ReplyCounts = { posted: 0, failed: 0, retry: 0, reset: 0, ambiguous: 0, late: 0, skipped: 0 };
+/**
+ * Posts every APPROVED reply (active verified location, review not answered elsewhere); counts only. `go` is asked
+ * before each row. `skipLocations` are the locations whose review walk failed in this run: nothing is posted there,
+ * because an answer given on Google may be missing from what we hold. Right before each PUT the review is read from
+ * Google again: one that already has a reply (the owner answered on Google, which does not change its update time)
+ * is marked answered elsewhere, and a read that fails posts nothing and leaves the reply waiting. A review we have
+ * already replied to ourselves is not read (its reply on Google is ours).
+ */
+export async function postReplies(db: PrismaClient, client: GbpClient, opts: { clock?: Clock; go?: () => Promise<boolean>; skipLocations?: readonly string[] } = {}): Promise<ReplyCounts & { lastError: string | null }> {
+  const clock = opts.clock ?? (() => new Date());
+  const counts: ReplyCounts = { posted: 0, failed: 0, retry: 0, reset: 0, ambiguous: 0, late: 0, skipped: 0, external: 0, waiting: 0 };
   let lastError: string | null = null;
-  const stale = await db.gbpReply.updateMany({ where: { status: 'POSTING', startedAt: { lt: new Date(opts.now.getTime() - STALE_MS) } }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS' } });
+  const stale = await db.gbpReply.updateMany({ where: { status: 'POSTING', startedAt: { lt: new Date(clock().getTime() - STALE_MS) } }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS' } });
   counts.ambiguous += stale.count;
-  const rows = await db.gbpReply.findMany({ where: { status: 'APPROVED', review: { repliedExternally: false, location: { active: true, verified: true } } }, select: { id: true }, orderBy: { createdAt: 'asc' }, take: 50 });
+  const notIn = opts.skipLocations?.length ? { locationId: { notIn: [...opts.skipLocations] } } : {};
+  const rows = await db.gbpReply.findMany({ where: { status: 'APPROVED', review: { repliedExternally: false, ...notIn, location: { active: true, verified: true } } }, select: { id: true }, orderBy: { createdAt: 'asc' }, take: 50 });
   for (const { id } of rows) {
     if (opts.go && !(await opts.go())) break;
-    const c = await claim(db, id);
+    const c = await claim(db, id, clock);
     let r: { outcome: Outcome; code?: string };
     if ('done' in c) r = c.done;
     else {
-      // A thrown error is an answer we cannot read: the same AMBIGUOUS path, and the batch goes on.
-      const res = await client.putReply(c.googleName, c.body).catch((): { ok: false; permanent: boolean; status: number; code: string } => ({ ok: false, permanent: false, status: 0, code: 'NETWORK' }));
-      r = await finish(db, c, res, opts.now);
+      const seen = c.first ? null : await client.getReview(c.googleName).catch((): { ok: false } => ({ ok: false }));
+      if (seen && !seen.ok) r = await release(db, c, false);
+      else if (seen?.ok && seen.data.hasReply) r = await release(db, c, true);
+      else {
+        // A thrown error is an answer we cannot read: the same AMBIGUOUS path, and the batch goes on.
+        const res = await client.putReply(c.googleName, c.body).catch((): { ok: false; permanent: boolean; status: number; code: string } => ({ ok: false, permanent: false, status: 0, code: 'NETWORK' }));
+        r = await finish(db, c, res, clock());
+      }
     }
     counts[r.outcome]++;
     if (r.outcome === 'failed' || r.outcome === 'retry' || r.outcome === 'ambiguous') lastError = r.code ?? null;
   }
   if (rows.length > 0 || stale.count > 0) {
-    await logWork(db, { agentId: 'reputasi', kind: 'GBP_REPLIES', summary: `posted=${counts.posted} failed=${counts.failed} retry=${counts.retry} reset=${counts.reset} ambiguous=${counts.ambiguous} late=${counts.late}`, outcome: 'DONE', at: opts.now });
+    await logWork(db, { agentId: 'reputasi', kind: 'GBP_REPLIES', summary: `posted=${counts.posted} failed=${counts.failed} retry=${counts.retry} reset=${counts.reset} ambiguous=${counts.ambiguous} late=${counts.late} external=${counts.external} waiting=${counts.waiting}`, outcome: 'DONE', at: clock() });
   }
   return { ...counts, lastError };
 }
