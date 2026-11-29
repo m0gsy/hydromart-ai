@@ -9,6 +9,8 @@ import { invoicesEnabled } from '@/lib/docs/config';
 import { idr } from '@/lib/docs/invoice-rules';
 import { listAllInvoices } from '@/lib/docs/invoices';
 import { INVOICE_KIND_TEXT, INVOICE_STATUS } from '@/lib/docs/labels';
+import { FLAG_TEXT } from '@/lib/docs/reminder-rules';
+import { reminderFlags } from '@/lib/docs/reminders';
 import { longDate } from '@/lib/read/format';
 
 import { one } from '../../calon-mitra/ui';
@@ -34,7 +36,10 @@ export default async function InvoiceListPage({ searchParams }: { searchParams?:
     );
   }
   const status = one(q.s);
-  const rows = await listAllInvoices(prisma, crm.legalEntities.map((e) => e.id), status && STATUSES.includes(status) ? status : undefined);
+  const ids = crm.legalEntities.map((e) => e.id);
+  const rows = await listAllInvoices(prisma, ids, status && STATUSES.includes(status) ? status : undefined);
+  // AI-25c: what the WhatsApp reminders could not finish (no rows while INVOICE_REMINDERS_ENABLED is blank, so no flags).
+  const flags = await reminderFlags(prisma, ids, rows);
   return (
     <TimFrame section="Dokumen">
       <h1 className="type-display mt-4">Invoice calon mitra</h1>
@@ -58,6 +63,11 @@ export default async function InvoiceListPage({ searchParams }: { searchParams?:
             <Link variant="action" href={`/dokumen/invoice/${i.id}`}>{`${i.number ?? 'Draf tanpa nomor'}, ${i.billToName}, ${INVOICE_KIND_TEXT[i.kind]}, ${idr(Number(i.totalIdr))}`}</Link>
             <Chip kind={i.status === 'PAID' ? 'complete' : i.status === 'ISSUED' ? 'attention' : i.status === 'VOID' ? 'hold' : 'empty'}>{INVOICE_STATUS[i.status] ?? i.status}</Chip>
             {i.dueOn ? <span className="type-caption text-text-2">{`jatuh tempo ${longDate(i.dueOn)}`}</span> : null}
+            {(flags.get(i.id) ?? []).map((f) => (
+              <Chip key={f} kind="attention">
+                {FLAG_TEXT[f]}
+              </Chip>
+            ))}
           </li>
         ))}
       </ul>

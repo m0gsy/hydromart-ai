@@ -47,4 +47,11 @@ export const WA3_TEMPLATES = {
     bodyParams: 4,
     text: 'Halo, ini Hydromart. Invoice {{1}} sebesar Rp{{2}} jatuh tempo {{3}}. Buka: {{4}} . Balas STOP untuk berhenti.',
   },
+  // AI-25c: the billing reminder (D-3, D, D+3, D+7) of an invoice. {{1}} number, {{2}} amount, {{3}} due date. No link, no penalty wording.
+  sales_pengingat_tagihan: {
+    language: 'id',
+    category: 'UTILITY',
+    bodyParams: 3,
+    text: 'Pengingat dari Hydromart: tagihan {{1}} sebesar Rp{{2}} jatuh tempo {{3}}. Bayar hanya ke rekening resmi PT yang tertera di tagihan. Balas STOP untuk berhenti.',
+  },
 } as const;

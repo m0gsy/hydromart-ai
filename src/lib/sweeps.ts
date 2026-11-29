@@ -4,6 +4,7 @@ import { purgeExpired } from '@/lib/crm/purge';
 import { sendAlarm } from '@/lib/alarm';
 import { docsConfig } from '@/lib/docs/config';
 import { expireQuotes, purgeQuotes } from '@/lib/docs/public';
+import { purgeReminders } from '@/lib/docs/reminders';
 import { forwardDue } from '@/lib/events/forward';
 import { releaseStaleLlmSpend } from '@/lib/llm-guard';
 import { metaLeadsSweeper } from '@/lib/leads/meta-sweep';
@@ -21,7 +22,8 @@ import { waSweeper } from '@/lib/wa/sweep';
  *   and number 3's (the Sales line), a no-op while WA3_ENABLED is blank.
  * - every tick: the Meta Lead Ads worker (src/lib/leads/meta-sweep.ts), a no-op while META_LEADS_ENABLED is blank.
  * - every 10 minutes: quotes past their validity go SENT -> EXPIRED (AI-24b), a no-op while QUOTES_ENABLED and DOC_LINKS_MODE are blank.
- * - every 6 hours: delete the calon mitra records whose retention ran out (AI-13a, src/lib/crm/purge.ts).
+ * - every 6 hours: delete billing reminder rows older than 24 months (AI-25c), a no-op while INVOICES_ENABLED is blank;
+ *   and the calon mitra records whose retention ran out (AI-13a, src/lib/crm/purge.ts).
  *
  * One tick at a time; a tick that throws is logged and the next one runs as usual.
  */
@@ -70,6 +72,15 @@ export function sweeper(db: PrismaClient, n8n: N8nConfig | null, now: () => numb
           } catch (error) {
             console.error('sweep: the quote purge failed', error);
             await sendAlarm(`the quote retention purge failed (${(error as Error)?.name ?? 'error'}); expired quotes are being kept`);
+          }
+        }
+        // AI-25c: the billing reminder rows are kept 24 months; they exist only once INVOICES_ENABLED has been on.
+        if (docs.invoices) {
+          try {
+            await purgeReminders(db);
+          } catch (error) {
+            console.error('sweep: the reminder purge failed', error);
+            await sendAlarm(`the billing reminder retention purge failed (${(error as Error)?.name ?? 'error'}); expired reminders are being kept`);
           }
         }
         // A purge that cannot run (a grant missing, the function absent) must not fail quietly:
