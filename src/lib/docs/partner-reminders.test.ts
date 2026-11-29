@@ -35,8 +35,8 @@ const wed = new Date('2026-12-16T03:00:00Z');
 const bill = (over: Record<string, unknown> = {}) => ({ id: BILL, month: '2026-11', monthLabel: 'November 2026', legalEntityName: 'PT Mitra', totalIdr: 2_500_000, dueOn: '2026-12-15', depotCodes: ['HKP-01'], ...over });
 
 let open: () => Response;
-const hd = vi.fn(async (url: URL | string, _init?: RequestInit) => {
-  const u = String(url);
+const hd = vi.fn(async (url: URL | string, ...rest: unknown[]) => {
+  const u = String(url) + (rest.length ? "" : "");
   if (u.endsWith('/auth/api/v1/auth/machine/token')) return Response.json({ tokenType: 'Bearer', accessToken: 'T'.repeat(30), expiresIn: 900 });
   return open();
 });
@@ -121,10 +121,21 @@ describe('runPartnerReminders', () => {
     expect(send.queueOutbound).not.toHaveBeenCalled();
   });
 
-  it('counts a bill with no prospect as unmatched and writes NO_CONTACT', async () => {
+  it('counts a bill with no prospect as unmatched and writes no row (the slots stay usable)', async () => {
     tx.prospect.findMany.mockResolvedValue([]);
-    expect(await run()).toMatchObject({ matched: 0, unmatched: 1, skipped: 1, sent: 0 });
-    expect(rows().find((r) => r.kind === 'LATE1')).toMatchObject({ status: 'SKIPPED', reason: 'NO_CONTACT', prospectId: null });
+    expect(await run()).toMatchObject({ matched: 0, unmatched: 1, ambiguous: 0, planned: 0, sent: 0 });
+    expect(tx.docReminder.create).not.toHaveBeenCalled();
+    expect(send.queueOutbound).not.toHaveBeenCalled();
+  });
+
+  it('drops LOST prospects in the query, and two live matches are ambiguous: nothing sent, no row', async () => {
+    await run();
+    expect(tx.prospect.findMany.mock.calls[0]![0]).toMatchObject({ where: { onboardedDepotCode: { in: ['HKP-01'] }, stage: { not: 'LOST' } } });
+    tx.prospect.findMany.mockResolvedValue([{ id: P }, { id: 'x' }]);
+    tx.docReminder.create.mockClear();
+    send.queueOutbound.mockClear();
+    expect(await run()).toMatchObject({ matched: 0, unmatched: 0, ambiguous: 1, planned: 0, sent: 0 });
+    expect(tx.docReminder.create).not.toHaveBeenCalled();
     expect(send.queueOutbound).not.toHaveBeenCalled();
   });
 
@@ -133,6 +144,11 @@ describe('runPartnerReminders', () => {
     tx.prospectPhone.findFirst.mockResolvedValue(null);
     expect(await run()).toMatchObject({ matched: 0, unmatched: 1, sent: 0 });
     expect(rows().find((r) => r.kind === 'LATE1')).toMatchObject({ reason: 'NO_CONTACT' });
+  });
+
+  it('drops a bill with an impossible date, a bad month, an oversize amount or a control character, and counts it', async () => {
+    open = () => Response.json([bill(), bill({ dueOn: '2026-02-31' }), bill({ month: 'Nov' }), bill({ totalIdr: 2e12 }), bill({ monthLabel: 'Nov'+String.fromCharCode(10)+'2026' }), bill({ depotCodes: ['A'+String.fromCharCode(9)+'B'] })]);
+    expect(await run()).toMatchObject({ hd: 'OK', bills: 1, invalid: 5, errors: 0 });
   });
 
   it('403 = NOT_GRANTED: counted, no error, nothing written', async () => {

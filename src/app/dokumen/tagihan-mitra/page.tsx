@@ -22,7 +22,7 @@ export default async function PartnerBillsPage() {
   const { session, access } = await openTeam('/dokumen/tagihan-mitra');
   const stop = gate(access);
   const crm = stop || access.kind !== 'ok' ? null : await crmAccess(session.token);
-  if (stop || access.kind !== 'ok' || !crm || (crm.kind !== 'full' && crm.kind !== 'aggregate')) {
+  if (stop || access.kind !== 'ok' || !crm || crm.kind !== 'full') {
     return (
       <TimFrame section="Dokumen">
         <div className="mt-4">{stop ?? <p>Badan hukum Anda tidak bisa dibaca sekarang.</p>}</div>
@@ -45,7 +45,7 @@ export default async function PartnerBillsPage() {
           <li key={r.bill.id} className="flex flex-wrap items-center gap-2 p-3">
             <span>{`${r.bill.legalEntityName}, ${r.bill.monthLabel}, ${idr(r.bill.totalIdr)}`}</span>
             <span className="type-caption text-text-2">{`jatuh tempo ${longDate(r.bill.dueOn)}`}</span>
-            {r.contact ? null : <Chip kind="attention">Tanpa kontak WhatsApp: hubungi manual</Chip>}
+            {r.ambiguous ? <Chip kind="attention">Lebih dari satu calon mitra cocok: periksa kode depot</Chip> : r.contact ? null : <Chip kind="attention">Tanpa kontak WhatsApp: hubungi manual</Chip>}
             {r.sent.map((k) => (
               <Chip key={k} kind="complete">{`Pengingat ${BILL_KIND_TEXT[k as BillKind] ?? k} terkirim`}</Chip>
             ))}
