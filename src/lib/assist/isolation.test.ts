@@ -30,7 +30,7 @@ const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf8');
 
 describe('the assist door', () => {
   it('has files to look at', () => {
-    expect(files).toEqual(expect.arrayContaining(['src/lib/assist/run.ts', 'src/lib/assist/grounding.ts', 'src/lib/assist/mask.ts', 'src/lib/assist/switches.ts']));
+    expect(files).toEqual(expect.arrayContaining(['src/lib/assist/run.ts', 'src/lib/assist/grounding.ts', 'src/lib/assist/mask.ts', 'src/lib/assist/switches.ts', 'src/lib/assist/sales.ts']));
   });
 
   it('is the only code under src/lib/assist that reaches src/lib/llm, and only for askLlm and its types', () => {
