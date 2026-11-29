@@ -53,6 +53,7 @@ export const CHANNEL_TEXT: Record<string, string> = {
   TIKTOK: 'TikTok',
   WHATSAPP_STATUS: 'Status WhatsApp',
   WEBSITE: 'Situs',
+  GOOGLE_BUSINESS: 'Google Bisnis',
   LAINNYA: 'Lainnya',
   YOUTUBE: 'YouTube (Shorts)',
 };
