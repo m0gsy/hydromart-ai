@@ -34,6 +34,24 @@ describe('breaksAdRules', () => {
     expect(breaksAdRules(t)).toBe(true);
   });
 
+  it.each([
+    'Buruan daftar', 'Segera daftar', 'Daftar sekarang juga', 'Kesempatan terakhir', 'Jangan sampai ketinggalan', 'Stok terbatas', 'Slot terbatas', 'Kuota terbatas', 'Waktu terbatas', 'Penawaran terbatas',
+  ])('refuses the urgency phrase %s', (t) => {
+    expect(breaksAdRules(t)).toBe(true);
+  });
+
+  it.each(['Garansi terbatas', 'Tim kami akan menghubungi Anda', 'Terbatas untuk calon mitra yang siap', 'Garansi mesin', 'Tanpa antre'])('lets the near miss %s through', (t) => {
+    expect(breaksAdRules(t)).toBe(false);
+  });
+
+  it.each(['Buka https://hydromart.id/daftar', 'http://x', 'Lihat www.hydromart', 'Chat wa.me/62811', 'Kunjungi hydromart.com', 'cek hydromart.co.id', 'ke depot.link', 'Ikuti @hydromart', '@hydromart'])('refuses the link, domain or handle in %s', (t) => {
+    expect(breaksAdRules(t)).toBe(true);
+  });
+
+  it.each(['Hydromart Kelola depot', 'Depot buka pukul 07.00.', 'Hubungi kami di Hydromart. Id depot ada di formulir.', 'Surel ke tim, bukan @ saja', 'Harga 5.000 per galon'])('lets the near miss %s through', (t) => {
+    expect(breaksAdRules(t)).toBe(false);
+  });
+
   it('refuses what the content rules refuse', () => {
     expect(breaksAdRules('Pasti untung bersama kami')).toBe(true);
     expect(breaksAdRules('Kata mitra kami puas')).toBe(true);

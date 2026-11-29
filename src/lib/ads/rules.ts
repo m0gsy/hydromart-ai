@@ -18,11 +18,18 @@ export const DESTINATIONS = ['FORMULIR', 'WHATSAPP', 'FORMULIR_META'] as const;
 
 // Scarcity and urgency are claims that need a source, and there is none. Assembled from parts, spaces stand for any run of
 // whitespace, so a no-break space does not hide a phrase (the text is read in NFKC first).
-const AD_PHRASES = ['tanpa modal', 'cepat kaya', 'dijamin laku', 'hanya hari ini', 'kuota terbatas'];
+const AD_PHRASES = ['tanpa modal', 'cepat kaya', 'dijamin laku', 'hanya hari ini', 'buruan', 'segera daftar', 'daftar sekarang juga', 'kesempatan terakhir', 'jangan sampai ketinggalan', ...['stok', 'slot', 'kuota', 'waktu', 'penawaran'].map((w) => `${w} terbatas`)];
 const AD_WORDING = new RegExp(`\\b(?:${AD_PHRASES.map((p) => p.replace(/ /g, '\\s+')).join('|')}|tinggal(?:\\s+\\S+){0,3}\\s+slot)\\b`, 'i');
 
-/** The content rules (house wording, promises, testimonials) and the ad wording together. */
-export const breaksAdRules = (text: string): boolean => breaksContentRules(text) || AD_WORDING.test(text.normalize('NFKC'));
+// An ad carries no link, domain or handle of its own: the destination is the one the person sets (the pack builds the URL).
+const TLDS = ['com', 'id', 'co.id', 'net', 'link', 'app', 'xyz'];
+const LINKISH = new RegExp(['https?:', 'www\\.', 'wa\\.me', `[a-z0-9-]+\\.(?:${TLDS.map((t) => t.replace('.', '\\.')).join('|')})\\b`, '(?:^|[^a-z0-9_])@[a-z0-9_.]{2,}'].join('|'), 'i');
+
+/** The content rules (house wording, promises, testimonials), the ad wording and no link, domain or handle together. */
+export const breaksAdRules = (text: string): boolean => {
+  const t = text.normalize('NFKC');
+  return breaksContentRules(text) || AD_WORDING.test(t) || LINKISH.test(t);
+};
 
 /** The brief ends with the fixed no-AI-people line. */
 export const withBriefRule = (brief: string): string => {

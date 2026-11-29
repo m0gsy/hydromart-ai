@@ -35,7 +35,7 @@ export type AdInput = {
   claimIds: string[];
 };
 
-function inputProblem(i: AdInput): AdError | null {
+export function inputProblem(i: AdInput): AdError | null {
   if (!UUID.test(i.campaignId)) return 'NO_CAMPAIGN';
   if (!isDay(i.planStart) || !isDay(i.planEnd) || i.planEnd < i.planStart) return 'BAD_DAY';
   // The video format arrives with AI-18 (an approved video item to point at); until then only an image or a carousel.
@@ -78,7 +78,7 @@ const data = (i: AdInput) => ({
 });
 
 /** Two variants of a campaign never carry the same words (the database holds it by a unique index too). */
-const duplicate = (db: Pick<PrismaClient, 'adVariant'>, i: AdInput, exceptId?: string) =>
+export const duplicate = (db: Pick<PrismaClient, 'adVariant'>, i: AdInput, exceptId?: string) =>
   db.adVariant.findFirst({ where: { campaignId: i.campaignId, headline: i.headline, primaryText: i.primaryText, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
 
 /** A new variant written by a person, a draft. */

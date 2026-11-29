@@ -47,11 +47,11 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
   });
 
-  it('seeds the fifteen agents (the twelve of the Plan, Reputasi and the two assist agents of AI-19/27), four built, and a cap for each built one and for Iklan', async () => {
+  it('seeds the fifteen agents (the twelve of the Plan, Reputasi and the two assist agents of AI-19/27), five built, and a cap for each built one', async () => {
     const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
     expect(agents).toHaveLength(15);
-    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten']);
-    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(5).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan has one, its seed is held in ai30c-ads.db.test.ts)
+    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten', 'iklan']);
+    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(5).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan's seed is held in ai30c-ads.db.test.ts)
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
   });
 
@@ -119,7 +119,8 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       expect(await isSwitchedOff(app, 'agent:keuangan')).toBe(true);
       expect(await app.hdEvent.findMany()).toMatchObject([{ data: { kind: 'STOPPED_ALL' } }]);
       // Direksi is Kepala Tim's boss, so the stop there is a boss lock; Keuangan's boss is FINANCE.
-      const built = (await loadTeam(app, NOW, {})).rows.filter((r) => r.chip !== 'BELUM_DIBANGUN');
+      // Built but switched off by their feature switch (Iklan, the two assist agents) show DIBANGUN_MATI, not the stop.
+      const built = (await loadTeam(app, NOW, {})).rows.filter((r) => r.chip !== 'BELUM_DIBANGUN' && r.chip !== 'DIBANGUN_MATI');
       expect(Object.fromEntries(built.map((r) => [r.id, r.chip]))).toEqual({ 'kepala-tim': 'DIKUNCI_ATASAN', keuangan: 'DIHENTIKAN', 'riset-pasar': 'DIHENTIKAN', konten: 'DIHENTIKAN' });
     });
   });
@@ -155,7 +156,14 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     });
 
     it('proposes the targets of a Monday once, and one click by a manager approves one', async () => {
+      // Iklan is built but off while ADS_ENABLED is blank: no target for it; with the switch on it gets one.
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 4 });
+      process.env.ADS_ENABLED = 'true';
+      try {
+        expect(await proposeWeeklyTargets(app, '2026-11-30')).toEqual({ proposed: 5 });
+      } finally {
+        delete process.env.ADS_ENABLED;
+      }
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 0 });
       const t = (await app.weeklyTarget.findMany())[0]!;
       expect(await approveTarget(app, who, HQ, t.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });

@@ -82,12 +82,20 @@ export default async function KampanyePage({ params, searchParams }: { params: P
             </Link>
           </p>
           {mayWriteClaim(access) ? (
-            <p className="mt-2">
-              <Link variant="action" arrow href={`/iklan/${id}/varian/baru`}>
+            <p className="mt-2 flex flex-wrap gap-4">
+              <Link variant="action" arrow href={`/iklan/${id}/varian/agen`}>
                 Buat variasi
+              </Link>
+              <Link variant="action" arrow href={`/iklan/${id}/varian/baru`}>
+                Tulis variasi sendiri
               </Link>
             </p>
           ) : null}
+          <p className="mt-2">
+            <Link variant="action" href={`/iklan/${id}/paket`}>
+              Unduh paket iklan (variasi yang disetujui)
+            </Link>
+          </p>
           {variants.length === 0 ? <p className="mt-2">Belum ada variasi.</p> : null}
           <ul className="mt-2 divide-y divide-rule border-y border-rule">
             {variants.map((v) => (

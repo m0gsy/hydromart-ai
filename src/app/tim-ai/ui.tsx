@@ -59,6 +59,7 @@ const KIND: Record<AgentChip, ChipKind> = {
   PLAFON_TERCAPAI: 'attention',
   BELUM_AKTIF: 'empty',
   BELUM_DIBANGUN: 'empty',
+  DIBANGUN_MATI: 'empty',
 };
 
 export const StatusChip = ({ chip }: { chip: AgentChip }) => <Chip kind={KIND[chip]}>{CHIP_TEXT[chip]}</Chip>;

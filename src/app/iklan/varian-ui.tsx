@@ -22,19 +22,26 @@ export function VariantFields({ v, claims, cited = [] }: { v?: Partial<AdInput>;
       <Area label="Brief visual (foto asli dari tim, tanpa orang atau depot buatan AI)" name="brief" maxLength={LIMITS.visualBrief} defaultValue={v?.visualBrief} />
       <Field label="Mulai tayang (rencana)" name="mulai" type="date" required defaultValue={v?.planStart} />
       <Field label="Selesai (rencana)" name="selesai" type="date" required defaultValue={v?.planEnd} />
-      <fieldset className="flex flex-col gap-2">
-        <legend className="type-label text-ink">Klaim yang dikutip (1 sampai {LIMITS.claims})</legend>
-        <p className="type-caption text-label">Hanya klaim yang disetujui dan berlaku sepanjang rencana tayang. Setiap angka di iklan harus ada di salah satu klaim yang dikutip.</p>
-        {claims.length === 0 ? <p>Belum ada klaim yang disetujui.</p> : null}
-        {claims.map((c) => (
-          <label key={c.id} className="flex min-h-11 items-start gap-2">
-            <input type="checkbox" name="klaim" value={c.id} defaultChecked={cited.includes(c.id)} className="mt-1" />
-            <span>
-              {c.text} <span className="type-caption text-label">(berlaku {c.validFrom}{c.validTo ? ` sampai ${c.validTo}` : ''})</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
+      <ClaimPicker claims={claims} cited={cited} />
     </>
+  );
+}
+
+/** The claims an ad may cite: approved and valid, pick 1 to 3. */
+export function ClaimPicker({ claims, cited = [] }: { claims: PickableClaim[]; cited?: string[] }) {
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="type-label text-ink">Klaim yang dikutip (1 sampai {LIMITS.claims})</legend>
+      <p className="type-caption text-label">Hanya klaim yang disetujui dan berlaku sepanjang rencana tayang. Setiap angka di iklan harus ada di salah satu klaim yang dikutip.</p>
+      {claims.length === 0 ? <p>Belum ada klaim yang disetujui.</p> : null}
+      {claims.map((c) => (
+        <label key={c.id} className="flex min-h-11 items-start gap-2">
+          <input type="checkbox" name="klaim" value={c.id} defaultChecked={cited.includes(c.id)} className="mt-1" />
+          <span>
+            {c.text} <span className="type-caption text-label">(berlaku {c.validFrom}{c.validTo ? ` sampai ${c.validTo}` : ''})</span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
   );
 }

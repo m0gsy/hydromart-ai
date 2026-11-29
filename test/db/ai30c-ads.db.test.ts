@@ -103,9 +103,9 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     return { id, claim: c };
   };
 
-  it('seeds an empty gate and the Iklan cap (the agent itself stays not built), and allows no second gate row', async () => {
+  it('seeds an empty gate and the Iklan cap (the agent is built by the D2 migration), and allows no second gate row', async () => {
     expect(await app.adGate.findUnique({ where: { id: 1 } })).toMatchObject({ legalReviewId: null, metaAccountRef: null });
-    expect((await app.agent.findUnique({ where: { id: 'iklan' } }))?.build).toBe('NOT_BUILT');
+    expect((await app.agent.findUnique({ where: { id: 'iklan' } }))?.build).toBe('BUILT');
     expect((await app.agentSpendCap.findUnique({ where: { agentId: 'iklan' } }))?.monthlyCapMicroIdr).toBe(250_000_000_000n);
     await expect(app.adGate.create({ data: { id: 2 } })).rejects.toThrow();
   });
