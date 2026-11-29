@@ -2537,3 +2537,20 @@ model DocReminder {
   @@index([legalEntityId, at])
   @@map("doc_reminders")
 }
+
+/// AI-19b: one row per ATTEMPT to draft (failed ones too), for the limits: 30 per person per hour, 1 per conversation per 20 s. Ids, kind, time and an
+/// outcome code only, never text. No foreign key: the row is deleted by retention after 24 hours, not with the chat.
+model AssistAttempt {
+  id             String   @id @default(uuid()) @db.Uuid
+  legalEntityId  String   @map("legal_entity_id") @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  requestedBy    String   @map("requested_by") @db.Uuid
+  kind           String   @db.VarChar(8)
+  /// PENDING until the call ends, then DONE or the failure code.
+  outcome        String   @default("PENDING") @db.VarChar(24)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([requestedBy, createdAt])
+  @@index([conversationId, createdAt])
+  @@map("assist_attempts")
+}

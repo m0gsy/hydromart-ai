@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { ReplyBox } from '@/app/cs/reply-box';
 import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
+import { assistReady } from '@/lib/assist/switches';
 import { picCandidates } from '@/lib/crm/pics';
 import { prisma } from '@/lib/db';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -16,6 +17,7 @@ import { approvedTemplates, chatFacts } from '@/lib/wa/sales/inbox';
 import { SLA_KIND, SLA_TEXT, slaLevel } from '@/lib/wa/sales/inbox-rules';
 import { windowLeft } from '@/lib/wa/window';
 
+import { AssistPanel, replyFill } from '../../../asisten/draf-panel';
 import { Act, one, Pick, picOptions, Submit } from '../../ui';
 import { CrmFrame, openCrm, SubNav } from '../../ui';
 import { automationAction, closeAction, passAction, releaseAction, reopenAction, replyAction, stopRunsAction, takeAction, templateAction } from '../actions';
@@ -68,6 +70,8 @@ export default async function SalesThreadPage({ params, searchParams }: { params
   const open = thread.state === 'WAITING_CS' || thread.state === 'WITH_CS';
   const canReopen = thread.state === 'CLOSED' && thread.closedAt !== null && now.getTime() - thread.closedAt.getTime() <= REOPEN_DAYS * 86_400_000;
   const requestId = crypto.randomUUID();
+  const assistant = { audience: 'SALES' as const, conversationId: id, entityId: cfg.legalEntityId, personId: session.sub, name: firstWord(facts?.prospectName ?? thread.profileName), q, path: `/calon-mitra/wa/${id}` };
+  const fill = mine ? await replyFill(assistant) : undefined;
   const level = thread.waitMinutes === null ? null : slaLevel(thread.waitMinutes);
   const name = facts?.prospectName ?? thread.profileName;
 
@@ -176,11 +180,13 @@ export default async function SalesThreadPage({ params, searchParams }: { params
         {thread.state === 'CLOSED' && !canReopen ? <p className="mt-2 text-text-2">Percakapan ditutup lebih dari {REOPEN_DAYS} hari lalu. Pesan baru dari calon mitra membuka percakapan baru.</p> : null}
       </section>
 
+      {assistReady() && (mine || access.settings) ? <AssistPanel {...assistant} /> : null}
+
       {mine ? (
         <section className="mt-6 border-t border-ink pt-4" aria-label="Balas">
           <h2 className="type-h2">Balas</h2>
           {left ? (
-            <ReplyBox action={replyAction} id={id} requestId={requestId} canned={[]} max={REPLY_MAX} />
+            <ReplyBox key={fill ?? ''} initial={fill} action={replyAction} id={id} requestId={requestId} canned={[]} max={REPLY_MAX} />
           ) : (
             <>
               <p className="mt-2 text-text-2">Jendela 24 jam tutup: kirim template. Hanya template yang disetujui Meta yang boleh dikirim, dan tidak ke yang sudah berhenti.</p>

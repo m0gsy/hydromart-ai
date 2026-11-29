@@ -54,6 +54,8 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();
       await job('retention purge', () => db.$queryRaw`SELECT wa_purge_expired(${cfg.legalEntityId}::uuid)`);
+      // AI-19b: the assist drafts (24 h unused, 7 days after use, a summary with its messages), also when the assist switches are off again.
+      await job('assist drafts', () => db.$queryRaw`SELECT assist_purge_expired(${cfg.legalEntityId}::uuid)`);
       if (line === 'SALES') await job('abandoned answers', () => purgeAbandoned({ db, cfg, n8n: null }));
       if (line === 'SALES' && bookingOn()) await job('old slots', () => purgeSlots(db, cfg.legalEntityId));
     }

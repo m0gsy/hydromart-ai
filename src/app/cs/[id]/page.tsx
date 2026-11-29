@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
+import { assistReady } from '@/lib/assist/switches';
 import { prisma } from '@/lib/db';
 import { dayMonth, wibClock, wibDate } from '@/lib/read/format';
 import { waConfig } from '@/lib/wa/config';
@@ -13,6 +14,7 @@ import { WA2_TEMPLATES } from '@/lib/wa/templates';
 import { windowLeft } from '@/lib/wa/window';
 
 import { Act, one, Pick, Submit } from '../../calon-mitra/ui';
+import { AssistPanel, replyFill } from '../../asisten/draf-panel';
 import { claimAction, closeAction, releaseAction, reopenAction, replyAction, takeOverAction, templateAction } from '../actions';
 import { ReplyBox } from '../reply-box';
 import { CsFrame, csGate, notReady, openCs, Result, StateChip } from '../ui';
@@ -65,6 +67,8 @@ export default async function CsThreadPage({ params, searchParams }: { params: P
   const open = thread.state === 'WAITING_CS' || thread.state === 'WITH_CS';
   const template = WA2_TEMPLATES.cs_lanjutan;
   const requestId = crypto.randomUUID();
+  const assistant = { audience: 'CS' as const, conversationId: id, entityId: cfg.legalEntityId, personId: access.accountId, name: firstWord(thread.profileName), q, path: `/cs/${id}` };
+  const fill = mine && access.reply ? await replyFill(assistant) : undefined;
 
   return (
     <CsFrame>
@@ -141,11 +145,13 @@ export default async function CsThreadPage({ params, searchParams }: { params: P
         {thread.state === 'CLOSED' && !canReopen ? <p className="mt-2 text-text-2">Percakapan ditutup lebih dari {REOPEN_DAYS} hari lalu. Pesan baru dari pelanggan membuka percakapan baru.</p> : null}
       </section>
 
+      {access.reply && (mine || access.manage) && assistReady() ? <AssistPanel {...assistant} /> : null}
+
       {mine && access.reply ? (
         <section className="mt-6 border-t border-ink pt-4" aria-label="Balas">
           <h2 className="type-h2">Balas</h2>
           {left ? (
-            <ReplyBox action={replyAction} id={id} requestId={requestId} canned={CANNED} max={REPLY_MAX} />
+            <ReplyBox key={fill ?? ''} initial={fill} action={replyAction} id={id} requestId={requestId} canned={CANNED} max={REPLY_MAX} />
           ) : (
             <>
               <p className="mt-2 text-text-2">Jendela 24 jam sudah tertutup. Hanya template yang disetujui Meta yang boleh dikirim.</p>

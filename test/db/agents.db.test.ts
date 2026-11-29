@@ -47,11 +47,11 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
   });
 
-  it('seeds the fifteen agents (the twelve of the Plan, Reputasi and the two assist agents of AI-19/27), five built, and a cap for each built one', async () => {
+  it('seeds the fifteen agents (the twelve of the Plan, Reputasi and the two assist agents of AI-19/27), seven built, and a cap for each built one', async () => {
     const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
     expect(agents).toHaveLength(15);
-    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten', 'iklan']);
-    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(5).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan's seed is held in ai30c-ads.db.test.ts)
+    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten', 'iklan', 'cs-faq', 'sales-asisten']);
+    expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(5).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan's seed is held in ai30c-ads.db.test.ts; the two assist agents have no cap row on purpose: no cap = no spend)
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
   });
 
@@ -156,13 +156,17 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     });
 
     it('proposes the targets of a Monday once, and one click by a manager approves one', async () => {
-      // Iklan is built but off while ADS_ENABLED is blank: no target for it; with the switch on it gets one.
+      // Iklan (ADS_ENABLED) and the two assist agents (ASSIST_ENABLED + ASSIST_NOTICE_OK) are built but off while their switch is blank: no target for them; with the switch on each gets one.
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 4 });
       process.env.ADS_ENABLED = 'true';
+      process.env.ASSIST_ENABLED = 'true';
+      process.env.ASSIST_NOTICE_OK = 'true';
       try {
-        expect(await proposeWeeklyTargets(app, '2026-11-30')).toEqual({ proposed: 5 });
+        expect(await proposeWeeklyTargets(app, '2026-11-30')).toEqual({ proposed: 7 });
       } finally {
         delete process.env.ADS_ENABLED;
+        delete process.env.ASSIST_ENABLED;
+        delete process.env.ASSIST_NOTICE_OK;
       }
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 0 });
       const t = (await app.weeklyTarget.findMany())[0]!;

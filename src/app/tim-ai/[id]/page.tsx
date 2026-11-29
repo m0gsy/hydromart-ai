@@ -14,6 +14,7 @@ import { prisma } from '@/lib/db';
 import { longDate, rupiah, wibClock, wibDate } from '@/lib/read/format';
 import { depotsOf, readerFor, SCOPE_PATH } from '@/lib/read/load';
 
+import { AssistStatus } from '../../asisten/draf-status';
 import { Act, Area, Field, one, Submit } from '../../calon-mitra/ui';
 import { approvePlaybookAction, approveTargetAction, draftPlaybookAction, financeSettingsAction, flagAction, setCapAction, startAgentAction, stopAgentAction } from '../actions';
 import { gate, openTeam, Result, StatusChip, TimFrame } from '../ui';
@@ -95,6 +96,8 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
           </Link>
         </p>
       ) : null}
+
+      {id === 'cs-faq' || id === 'sales-asisten' ? <AssistStatus /> : null}
 
       {row.built ? (
         <>

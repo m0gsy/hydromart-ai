@@ -2,12 +2,12 @@
 // notices and the morning briefing. Numbers are counted here in code; every sentence is a template
 // (an LLM only ever rewrites such a sentence, and never writes a number: decision 8).
 import type { PrismaClient } from '@/generated/prisma/client';
-import { adsOn } from '@/lib/ads/rules';
 import { formatNumber } from '@/lib/llm/numbers';
 import type { Reader } from '@/lib/read/client';
 import { addDays, wibDate } from '@/lib/read/format';
 
 import { MONEY_PATH } from './finance/scan';
+import { featureOff } from './feature';
 import { queueAgentNotice } from './notice';
 import { fromMicro, NOT_A_DECISION } from './rules';
 import { logWork, monthSpendByAgent } from './spend';
@@ -27,8 +27,8 @@ async function runsBefore(db: PrismaClient, agentId: string, weekStart: string):
  * is left alone, so a rerun changes nothing.
  */
 export async function proposeWeeklyTargets(db: PrismaClient, weekStart: string): Promise<{ proposed: number }> {
-  // Iklan is built but off until ADS_ENABLED: no target is proposed for an agent that cannot run.
-  const agents = (await db.agent.findMany({ where: { build: 'BUILT' } })).filter((a) => a.id !== 'iklan' || adsOn());
+  // Iklan (ADS_ENABLED) and the two assist agents (ASSIST_ENABLED + ASSIST_NOTICE_OK) are built but off until their switch is set: no target is proposed for an agent that cannot run.
+  const agents = (await db.agent.findMany({ where: { build: 'BUILT' } })).filter((a) => !featureOff(a.id));
   let proposed = 0;
   for (const a of agents) {
     const last = await runsBefore(db, a.id, weekStart);

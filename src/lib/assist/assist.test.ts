@@ -3,10 +3,10 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { budgetLedger, type LlmRequest, type LlmResult, runLlm, type SpendLedger } from '@/lib/llm/call';
 import { standIn, TEST_ENV } from '@/lib/llm/test-vendors';
 
-import { type ClaimFact, claimsFor, postCheck, retrieve } from './grounding';
+import { checkSummary, type ClaimFact, claimsFor, postCheck, retrieve } from './grounding';
 import { maskNames, restoreName } from './mask';
 import { type Ask, type AssistRequest, runAssist } from './run';
-import { assistReady } from './switches';
+import { assistMissing, assistReady } from './switches';
 
 const claim = (id: string, category: ClaimFact['category'], text: string, extra: Partial<ClaimFact> = {}): ClaimFact => ({
   id, category, text, figureKey: null, status: 'APPROVED', validFrom: '2026-01-01', validTo: null, ...extra,
@@ -158,5 +158,59 @@ describe('runAssist', () => {
     const prompt = w.vendor.sent[0]!.question;
     expect(prompt.match(/<<</g)).toHaveLength(1);
     expect(prompt.match(/>>>/g)).toHaveLength(1);
+  });
+});
+
+describe('AI-19b: the summary and the reply draft', () => {
+  const NOTE = 'Pelanggan bertanya soal pengantaran galon dan staf sudah menjelaskannya.';
+
+  it('asks for a summary with no claim in reach: no retrieval, the summary prompt, nothing cited', async () => {
+    const w = viaLlm(ENV, NOTE);
+    const r = await runAssist(db, { ...BASE, kind: 'SUMMARY', claims: [], thread: [{ from: 'CUSTOMER', text: 'Tolong bantu soal kopi Budi' }], names: ['Budi'] }, { env: ON, ask: w.ask });
+    expect(r).toMatchObject({ ok: true, text: NOTE, citedClaimIds: [] });
+    expect(w.vendor.sent[0]!.question).toContain('[NAMA]');
+    expect(w.vendor.sent[0]!.question).not.toContain('Budi');
+  });
+
+  it('refuses a summary of a purged or staff-only thread without a call', async () => {
+    const w = viaLlm(ENV, NOTE);
+    expect(await runAssist(db, { ...BASE, kind: 'SUMMARY', thread: [{ from: 'CUSTOMER', text: null }] }, { env: ON, ask: w.ask })).toEqual({ ok: false, reason: 'NO_TEXT' });
+    expect(w.vendor.sent).toHaveLength(0);
+  });
+
+  it('refuses a summary with PERSONAL_DATA before the guard when no vendor is approved: the fake vendor is never called, no spend row', async () => {
+    const w = viaLlm({ ...ENV, LLM_PERSONAL_DATA_VENDORS: '' }, NOTE);
+    expect(await runAssist(db, { ...BASE, kind: 'SUMMARY' }, { env: ON, ask: w.ask })).toMatchObject({ ok: false, reason: 'PERSONAL_DATA' });
+    expect(w.reserve).not.toHaveBeenCalled();
+    expect(w.vendor.sent).toHaveLength(0);
+  });
+
+  it('fails a summary that carries a digit as STRAY_NUMBER, and drops one that breaks the checks', async () => {
+    expect(await runAssist(db, { ...BASE, kind: 'SUMMARY' }, { env: ON, ask: viaLlm(ENV, 'Pelanggan minta 5 galon.').ask })).toMatchObject({ ok: false, reason: 'STRAY_NUMBER' });
+    const hosts = ['hydromart.id'];
+    expect(checkSummary(NOTE, hosts)).toEqual({ ok: true, text: NOTE });
+    expect(checkSummary('TIDAK_CUKUP', hosts)).toEqual({ ok: false, reason: 'INSUFFICIENT' });
+    expect(checkSummary(`${NOTE} Lihat https://evil.example/x`, hosts)).toEqual({ ok: false, reason: 'URL' });
+    expect(checkSummary(`${NOTE} [ALAMAT]`, hosts)).toEqual({ ok: false, reason: 'PLACEHOLDER' });
+    expect(checkSummary(`${NOTE} [NAMA] ikut.`, hosts)).toMatchObject({ ok: true });
+    expect(checkSummary(`${NOTE} ${'a '.repeat(300)}`, hosts)).toEqual({ ok: false, reason: 'LENGTH' });
+    expect(checkSummary(`${NOTE} Pasti kami bantu.`, hosts)).toEqual({ ok: false, reason: 'PROMISE' });
+    expect(checkSummary(`${NOTE} Hasilnya sepuluh persen.`, hosts)).toEqual({ ok: false, reason: 'ROI' });
+    expect(checkSummary(`Calon ${'inves' + 'tor'} bertanya.`, hosts)).toEqual({ ok: false, reason: 'WORDING' });
+  });
+
+  it('keeps the reply draft on the grounded path: same retrieval and post-check, the reply prompt', async () => {
+    const w = viaLlm({ ...ENV, LLM_ROUTES: 'agent:sales-asisten=anthropic:claude-haiku-5-5' }, GOOD);
+    const sales = { ...BASE, audience: 'SALES' as const, kind: 'REPLY' as const, claims: [C2] };
+    expect(await runAssist(db, sales, { env: ON, ask: w.ask })).toMatchObject({ ok: true, citedClaimIds: ['c2'] });
+    expect(w.vendor.sent[0]!.prompt).toContain('menyambung percakapan');
+    expect(await runAssist(db, { ...sales, claims: [] }, { env: ON, ask: w.ask })).toEqual({ ok: false, reason: 'NO_MATCH' });
+    expect(w.vendor.sent).toHaveLength(1);
+  });
+
+  it('names what is missing at the gate and never a value', () => {
+    expect(assistMissing({})).toEqual(['ASSIST_ENABLED', 'ASSIST_NOTICE_OK', 'LLM_PERSONAL_DATA_VENDORS', 'LLM_ROUTES agent:cs-faq', 'LLM_ROUTES agent:sales-asisten']);
+    expect(assistMissing({ ...ON, LLM_PERSONAL_DATA_VENDORS: 'anthropic', LLM_ROUTES: 'agent:cs-faq=anthropic:claude-haiku-5-5, *=x' })).toEqual(['LLM_ROUTES agent:sales-asisten']);
+    expect(assistMissing({ ...ON, LLM_PERSONAL_DATA_VENDORS: 'anthropic', LLM_ROUTES: 'agent:cs-faq=a:b,agent:sales-asisten=a:b' })).toEqual([]);
   });
 });
