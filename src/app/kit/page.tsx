@@ -1,10 +1,14 @@
 import type { Metadata } from 'next';
+import { use } from 'react';
 
+import { ArahScope } from '@/components/arah';
 import { Chip, STATES } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { ClosingFrame, Subtitle } from '@/components/video';
+import { arahOf } from '@/lib/arah';
 import tokens from '@/styles/hydromart-arah-a-tokens.json';
 
+import { ArahCompare } from './arah';
 import { AI_ROWS, DATA_ROWS, type KitRow } from './samples';
 import { DepotScreen, InboxScreen } from './screens';
 
@@ -93,11 +97,14 @@ function Preview({ label, phone = false, children }: { label: string; phone?: bo
   );
 }
 
-export default function KitPage() {
+export default function KitPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  // ?arah=b shows the whole kit in direction B (AI-15 S4); a call without the prop (the test) is A.
+  const arah = arahOf((searchParams ? use(searchParams) : {}).arah);
   return (
+    <ArahScope arah={arah}>
     <main className="@container mx-auto flex max-w-[100rem] flex-col gap-12 px-4 py-8 @min-[48rem]:px-8">
       <header className="flex flex-col gap-3">
-        <p className="type-kicker text-label">Kit desain arah A · Lembar Pagi</p>
+        <p className="type-kicker text-label">Kit desain: dua arah untuk dipilih</p>
         <h1 className="type-h2 @min-[48rem]:type-display">Komponen dan layar kunci web AI HYDROMART</h1>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Chip kind="plain">Contoh tampilan, data rekaan</Chip>
@@ -109,6 +116,7 @@ export default function KitPage() {
           <ul className="flex flex-wrap gap-x-6">
             {[
               ['#keadaan', 'Tujuh keadaan'],
+              ['#arah', 'Dua arah desain'],
               ['#token', 'Token'],
               ['#komponen-data', 'Komponen data'],
               ['#komponen-ai', 'Komponen AI, wilayah, dan video'],
@@ -123,6 +131,8 @@ export default function KitPage() {
           </ul>
         </nav>
       </header>
+
+      <ArahCompare />
 
       <section id="keadaan" className="grid gap-8 border-t border-ink pt-4 @min-[64rem]:grid-cols-2">
         <div>
@@ -265,5 +275,6 @@ export default function KitPage() {
 
       <p className="type-caption text-label">Semua angka dan nama di halaman ini adalah data rekaan.</p>
     </main>
+    </ArahScope>
   );
 }

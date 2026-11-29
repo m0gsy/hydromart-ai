@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 
+import { ArahScope } from '@/components/arah';
 import { DenseTable } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
+import { arahOf } from '@/lib/arah';
 import { prisma } from '@/lib/db';
 import { advise } from '@/lib/crm/advice';
 import { LABEL, SOURCE, STAGE, STAGES } from '@/lib/crm/labels';
@@ -25,7 +27,16 @@ const has = (table: object, v: string | undefined) => (v !== undefined && Object
  * AI-13b: the pipeline, with stage counts, filters and a search by name, city or phone. A person
  * with aggregate access only sees the summary here (no name, no phone).
  */
-export default async function CalonMitraPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+export default async function CalonMitraPage(props: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  const arah = arahOf(((await props.searchParams) ?? {}).arah);
+  return (
+    <ArahScope arah={arah}>
+      {await board(props)}
+    </ArahScope>
+  );
+}
+
+async function board({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
   const { session, access } = await openCrm('/calon-mitra');
   const stop = blocked(access, true);

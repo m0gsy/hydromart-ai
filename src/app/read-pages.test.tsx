@@ -399,7 +399,7 @@ describe('the session comes before anything streams or loads', () => {
     const spy = vi.spyOn(session, 'requireSession').mockImplementation(async (here: string) => {
       throw new Error(`REDIRECT /masuk?next=${encodeURIComponent(here)}`);
     });
-    await expect(HomePage()).rejects.toThrow('REDIRECT /masuk?next=%2F');
+    await expect(HomePage({})).rejects.toThrow('REDIRECT /masuk?next=%2F');
     await expect(LigaPage()).rejects.toThrow('REDIRECT /masuk?next=%2Fliga');
     await expect(DepotPage({ params: Promise.resolve({ id: D1 }) })).rejects.toThrow('REDIRECT');
     expect(calls).toHaveLength(0);
