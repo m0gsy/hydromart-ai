@@ -21,7 +21,8 @@ export type AdError =
   | 'BAD_META_ID'
   | 'NO_REVIEW'
   | 'REVIEW_EXPIRED'
-  | 'BAD_ACCOUNT';
+  | 'BAD_ACCOUNT'
+  | 'GATE_PERSON';
 export type AdDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'LIVE' | 'ENDED' | 'GATE_SAVED';
 
 export const AD_ERROR: Record<AdError, string> = {
@@ -30,7 +31,7 @@ export const AD_ERROR: Record<AdError, string> = {
   NO_CAMPAIGN: 'Kampanye tidak ditemukan.',
   WRONG_STATE: 'Variasi ini tidak dalam keadaan yang memungkinkan langkah itu.',
   BAD_FIELDS: 'Judul 1 sampai 40 karakter, teks utama 1 sampai 500, deskripsi paling banyak 30, brief visual paling banyak 300; pilih format, ajakan, tujuan dan klaim (1 sampai 3) dari daftar.',
-  BAD_DAY: 'Hari harus tanggal yang nyata (YYYY-MM-DD), hari akhir tidak sebelum hari mulai, dan hari tayang atau selesai bukan hari yang akan datang.',
+  BAD_DAY: 'Hari harus tanggal yang nyata (YYYY-MM-DD), hari akhir tidak sebelum hari mulai, hari tayang adalah hari ini, dan hari selesai bukan hari yang akan datang.',
   NO_CLAIM: 'Iklan harus mengutip 1 sampai 3 klaim yang disetujui.',
   CLAIM_NOT_VALID: 'Ada klaim yang dikutip yang belum disetujui, sudah ditarik, atau tidak berlaku dari hari mulai sampai hari akhir iklan.',
   BAD_WORDING: 'Iklan memuat kata terlarang (janji pasti, testimoni, "tanpa modal", desakan waktu atau kuota), emoji, tanda pisah panjang, atau tidak memakai "calon mitra".',
@@ -46,6 +47,7 @@ export const AD_ERROR: Record<AdError, string> = {
   BAD_META_ID: 'ID iklan Meta berupa 5 sampai 30 angka (boleh dikosongkan).',
   NO_REVIEW: 'Tinjauan hukum itu tidak ditemukan.',
   REVIEW_EXPIRED: 'Tinjauan hukum itu sudah lewat masa berlakunya.',
+  GATE_PERSON: 'Dua orang berbeda: yang mencatat pendapat hukum bukan yang mencatat akun Meta, dan keduanya tidak menandai iklan tayang.',
   BAD_ACCOUNT: 'ID akun bisnis Meta berupa 5 sampai 30 angka, dan hari verifikasinya tanggal yang nyata dan bukan hari yang akan datang.',
 };
 

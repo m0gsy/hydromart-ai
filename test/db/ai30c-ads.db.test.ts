@@ -64,7 +64,7 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     app.legalReviewItem.create({ data: { reviewId: (await review(reviewOver)).id, claimId, outcome } });
   const openGate = async (reviewOver: Record<string, unknown> = {}) => {
     const r = await review(reviewOver);
-    await app.adGate.update({ where: { id: 1 }, data: { legalReviewId: r.id, legalConfirmedBy: BOSS, legalConfirmedAt: new Date(), metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: BOSS, metaConfirmedAt: new Date() } });
+    await app.adGate.update({ where: { id: 1 }, data: { legalReviewId: r.id, legalConfirmedBy: BOSS, legalConfirmedAt: new Date(), metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: EDITOR, metaConfirmedAt: new Date() } });
     return r;
   };
   /** A DRAFT variant (an agent draft: no person author) that cites the claims while it is a draft. */
@@ -270,7 +270,8 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
 
   it('refuses LIVE for a day to come, and for a Meta form ad with no form id; a later legal change reads the newest opinion', async () => {
     const { id, claim } = await ready();
-    await expect(live(id, addDays(TODAY, 1))).rejects.toThrow(/day to come/);
+    await expect(live(id, addDays(TODAY, 1))).rejects.toThrow(/day it goes live/);
+    await expect(live(id, addDays(TODAY, -1))).rejects.toThrow(/day it goes live/);
     await clear(claim.id, 'NOT_CLEARED', { reviewedOn: '2026-11-20' }); // a newer opinion withdraws the clearance
     await expect(live(id)).rejects.toThrow(/no legal clearance/);
     await clear(claim.id, 'CLEARED', { reviewedOn: '2026-11-25' });
@@ -296,6 +297,27 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await setStatus(cancelled, { status: 'ENDED', endedOn: TODAY, endedBy: WRITER });
   });
 
+  it('holds the two halves of the gate with two people, and refuses a gate confirmer marking an ad live', async () => {
+    const { id } = await ready(); // legal by BOSS, Meta by EDITOR
+    await expect(app.adGate.update({ where: { id: 1 }, data: { metaConfirmedBy: BOSS } })).rejects.toThrow(/ad_gate_two_people/);
+    await expect(live(id).catch(() => null)).resolves.not.toBeNull(); // WRITER is neither
+    const c = await approved();
+    await clear(c.id);
+    const other = await variant([c.id]);
+    await submit(other);
+    await approve(other);
+    await expect(setStatus(other, { status: 'LIVE', liveOn: TODAY, liveBy: BOSS })).rejects.toThrow(/does not also mark an ad live/);
+    await expect(setStatus(other, { status: 'LIVE', liveOn: TODAY, liveBy: EDITOR })).rejects.toThrow(/does not also mark an ad live/);
+  });
+
+  it('writes the gate history itself, even for a direct update, and never deletes the gate row', async () => {
+    await openGate();
+    await app.adGate.update({ where: { id: 1 }, data: { metaAccountRef: null, metaVerifiedOn: null, metaConfirmedBy: null, metaConfirmedAt: null } });
+    expect((await app.adGateEvent.findMany({ orderBy: { at: 'asc' } })).map((e) => e.kind).sort()).toEqual(['LEGAL_SET', 'META_CLEARED', 'META_SET']);
+    await expect(app.adGate.delete({ where: { id: 1 } })).rejects.toThrow(/never deleted/);
+    await expect(db.owner.$executeRawUnsafe('TRUNCATE ad_gate')).rejects.toThrow(/never deleted/);
+  });
+
   it('keeps the gate history append only, for every role', async () => {
     const e = await app.adGateEvent.create({ data: { kind: 'META_SET', by: BOSS, detail: 'account=1234567890' } });
     await expect(app.adGateEvent.create({ data: { kind: 'OTHER', by: BOSS } })).rejects.toThrow();
@@ -312,6 +334,7 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     const r = await review();
     const who = { sub: WRITER, role: 'MARKETING' };
     const boss = { sub: BOSS, role: 'DIREKTUR' };
+    const boss2 = { sub: EDITOR, role: 'DIREKTUR' };
     const input = { campaignId, format: 'GAMBAR', headline: 'Jadi calon mitra', primaryText: 'Depot buka setiap hari pukul 07.00.', description: '', cta: 'DAFTAR', destination: 'FORMULIR', metaFormId: '', visualBrief: 'Foto depot.', planStart: START, planEnd: END, claimIds: [c.id] };
     const made = await createVariant(app, who, marketing, input);
     if (!made.ok) throw new Error(made.error);
@@ -324,7 +347,8 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     expect(await saveGate(app, who, marketing, { kind: 'LEGAL_SET', reviewId: r.id })).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect(await saveGate(app, boss, direksi, { kind: 'LEGAL_SET', reviewId: r.id })).toMatchObject({ ok: true });
     expect(await markLive(app, who, marketing, made.id, TODAY, '')).toEqual({ ok: false, error: 'GATE_CLOSED' }); // the account is still missing
-    expect(await saveGate(app, boss, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: START })).toMatchObject({ ok: true });
+    expect(await saveGate(app, boss, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: START })).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await saveGate(app, boss2, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: START })).toMatchObject({ ok: true });
     expect(await markLive(app, who, marketing, made.id, TODAY, '987654321')).toMatchObject({ ok: true, done: 'LIVE' });
     expect(await app.adVariant.findUniqueOrThrow({ where: { id: made.id } })).toMatchObject({ status: 'LIVE', metaAdId: '987654321', liveBy: WRITER });
     expect(await markEnded(app, who, marketing, made.id, TODAY)).toMatchObject({ ok: true, done: 'ENDED' });

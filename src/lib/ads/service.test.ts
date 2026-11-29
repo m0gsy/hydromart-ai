@@ -60,7 +60,6 @@ function fakeDb(rows: Row[], extra: { gate?: Row | null; states?: string[]; camp
   const byId = new Map(rows.map((r) => [r.id as string, r]));
   const logs: Row[] = [];
   const created: Row[] = [];
-  const events: Row[] = [];
   let clashes = extra.clash ?? 0;
   const tx = {
     $queryRaw: vi.fn(async () => (extra.states ?? ['CLEARED']).map((state) => ({ state }))),
@@ -78,14 +77,13 @@ function fakeDb(rows: Row[], extra: { gate?: Row | null; states?: string[]; camp
     },
     adVariantClaim: { deleteMany: vi.fn(async () => ({ count: 0 })), createMany: vi.fn(async () => ({ count: 1 })) },
     adGate: {
-      findUnique: vi.fn(async () => (extra.gate === undefined ? { id: 1, legalReviewId: ID(3), metaAccountRef: '1234567890', legalReview: { validUntil: null } } : extra.gate)),
+      findUnique: vi.fn(async () => (extra.gate === undefined ? { id: 1, legalReviewId: ID(3), legalConfirmedBy: ID(6), metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: { validUntil: null } } : extra.gate)),
       update: vi.fn(async ({ data }: { data: Row }) => data),
     },
-    adGateEvent: { create: vi.fn(async ({ data }: { data: Row }) => events.push(data)) },
     legalReview: { findUnique: vi.fn(async ({ where }: { where: { id: string } }) => (where.id === ID(3) ? { validUntil: null } : where.id === ID(4) ? { validUntil: '2026-12-01' } : null)) },
     agentWorkLog: { create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
   };
-  return { db: { ...tx, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } as never, byId, logs, created, events, tx };
+  return { db: { ...tx, $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } as never, byId, logs, created, tx };
 }
 
 afterEach(() => vi.unstubAllEnvs());
@@ -199,15 +197,15 @@ describe('markLive', () => {
   it('records LIVE with the day and the Meta id when the gate is open and every claim is cleared', async () => {
     setup();
     const f = fakeDb([approved()]);
-    expect(await markLive(f.db, WRITER, marketing, ID(9), '2026-12-11', '123456789', NOW)).toEqual({ ok: true, done: 'LIVE', id: ID(9) });
-    expect(f.byId.get(ID(9))).toMatchObject({ status: 'LIVE', liveOn: '2026-12-11', liveBy: WRITER.sub, metaAdId: '123456789' });
+    expect(await markLive(f.db, WRITER, marketing, ID(9), '2026-12-12', '123456789', NOW)).toEqual({ ok: true, done: 'LIVE', id: ID(9) });
+    expect(f.byId.get(ID(9))).toMatchObject({ status: 'LIVE', liveOn: '2026-12-12', liveBy: WRITER.sub, metaAdId: '123456789' });
   });
 
   it('is refused with no gate row filled, with only one half, or with an expired opinion', async () => {
     setup();
     for (const gate of [null, { id: 1, legalReviewId: null, metaAccountRef: '1234567890', legalReview: null }, { id: 1, legalReviewId: ID(3), metaAccountRef: null, legalReview: { validUntil: null } }, { id: 1, legalReviewId: ID(3), metaAccountRef: '1234567890', legalReview: { validUntil: '2026-12-11' } }]) {
       const f = fakeDb([approved()], { gate });
-      expect(await markLive(f.db, WRITER, marketing, ID(9), '2026-12-11', '', NOW)).toEqual({ ok: false, error: 'GATE_CLOSED' });
+      expect(await markLive(f.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_CLOSED' });
       expect(f.byId.get(ID(9))!.status).toBe('APPROVED');
     }
   });
@@ -215,25 +213,34 @@ describe('markLive', () => {
   it('is refused when one cited claim is not CLEARED (any state but CLEARED), a claim ended before the day, or the day is to come', async () => {
     setup();
     for (const state of ['NONE', 'CHANGES', 'NOT_CLEARED', 'EXPIRED']) {
-      expect(await markLive(fakeDb([approved()], { states: [state] }).db, WRITER, marketing, ID(9), '2026-12-11', '', NOW)).toEqual({ ok: false, error: 'NOT_CLEARED' });
+      expect(await markLive(fakeDb([approved()], { states: [state] }).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'NOT_CLEARED' });
     }
-    expect(await markLive(fakeDb([approved({ claims: [{ claim: claimRow({ validTo: '2026-12-10' }) }] })]).db, WRITER, marketing, ID(9), '2026-12-11', '', NOW)).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
-    expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), '2026-12-13', '', NOW)).toEqual({ ok: false, error: 'BAD_DAY' });
-    expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), '2026-12-11', '12', NOW)).toEqual({ ok: false, error: 'BAD_META_ID' });
+    expect(await markLive(fakeDb([approved({ claims: [{ claim: claimRow({ validTo: '2026-12-10' }) }] })]).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
+        expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), '2026-12-12', '12', NOW)).toEqual({ ok: false, error: 'BAD_META_ID' });
+  });
+
+  it('is refused for whoever confirmed either half of the gate', async () => {
+    setup();
+    for (const sub of [ID(6), ID(4)]) expect(await markLive(fakeDb([approved()]).db, { sub, role: 'MARKETING' }, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+  });
+
+  it('is refused for a day that is not today', async () => {
+    setup();
+    for (const day of ['2026-12-11', '2026-12-13']) expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), day, '', NOW)).toEqual({ ok: false, error: 'BAD_DAY' });
   });
 
   it('is refused from any state but APPROVED, for a role that does not write, and when the destination stopped working', async () => {
     setup();
-    expect(await markLive(fakeDb([variant({ status: 'PENDING' })]).db, WRITER, marketing, ID(9), '2026-12-11', '', NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
-    expect(await markLive(fakeDb([approved()]).db, WRITER, finance, ID(9), '2026-12-11', '', NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await markLive(fakeDb([variant({ status: 'PENDING' })]).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await markLive(fakeDb([approved()]).db, WRITER, finance, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', '');
-    expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), '2026-12-11', '', NOW)).toEqual({ ok: false, error: 'BAD_DESTINATION' });
+    expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'BAD_DESTINATION' });
   });
 });
 
 describe('markEnded', () => {
   it('ends an approved or a live variant, not before it went live, and nothing else', async () => {
-    const live = variant({ status: 'LIVE', liveOn: '2026-12-11' });
+    const live = variant({ status: 'LIVE', liveOn: '2026-12-12' });
     const f = fakeDb([live, variant({ id: ID(8), status: 'APPROVED' }), variant({ id: ID(6), status: 'PENDING' })]);
     expect(await markEnded(f.db, WRITER, marketing, ID(9), '2026-12-10', NOW)).toEqual({ ok: false, error: 'BAD_DAY' });
     expect(await markEnded(f.db, WRITER, marketing, ID(9), '2026-12-12', NOW)).toEqual({ ok: true, done: 'ENDED', id: ID(9) });
@@ -244,17 +251,19 @@ describe('markEnded', () => {
 });
 
 describe('saveGate', () => {
-  it('is for a manager only and writes each change as an event', async () => {
+  it('is for a manager only, names the actor for the trigger that writes the history, and keeps the two halves with two people', async () => {
     const f = fakeDb([]);
     expect(await saveGate(f.db, WRITER, marketing, { kind: 'META_CLEARED' }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'LEGAL_SET', reviewId: ID(3) }, NOW)).toMatchObject({ ok: true });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-01' }, NOW)).toMatchObject({ ok: true });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'LEGAL_CLEARED' }, NOW)).toMatchObject({ ok: true });
-    expect(f.events.map((e) => [e.kind, e.detail])).toEqual([
-      ['LEGAL_SET', `review=${ID(3)}`],
-      ['META_SET', 'account=1234567890'],
-      ['LEGAL_CLEARED', null],
-    ]);
+    expect(f.tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(f.tx.adGate.update).toHaveBeenCalledTimes(3);
+    // The opinion's confirmer (ID(6)) cannot enter the account, nor the account's confirmer (ID(4)) the opinion.
+    const g = fakeDb([]);
+    expect(await saveGate(g.db, { sub: ID(6), role: 'DIREKTUR' }, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-01' }, NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await saveGate(g.db, { sub: ID(4), role: 'DIREKTUR' }, direksi, { kind: 'LEGAL_SET', reviewId: ID(3) }, NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await saveGate(g.db, { sub: ID(6), role: 'DIREKTUR' }, direksi, { kind: 'LEGAL_SET', reviewId: ID(3) }, NOW)).toMatchObject({ ok: true });
   });
 
   it('refuses an unknown or expired review, a bad account id, and a verification day to come', async () => {
@@ -264,7 +273,7 @@ describe('saveGate', () => {
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'LEGAL_SET', reviewId: ID(4) }, NOW)).toEqual({ ok: false, error: 'REVIEW_EXPIRED' });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'META_SET', accountRef: '12', verifiedOn: '2026-12-01' }, NOW)).toEqual({ ok: false, error: 'BAD_ACCOUNT' });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-13' }, NOW)).toEqual({ ok: false, error: 'BAD_ACCOUNT' });
-    expect(f.events).toHaveLength(0);
+    expect(f.tx.adGate.update).not.toHaveBeenCalled();
   });
 });
 

@@ -58,11 +58,16 @@ export default async function GerbangPage({ searchParams }: { searchParams?: Pro
           : 'Belum dicatat.'}
       </p>
       {manage ? (
+        <p className="mt-2 max-w-3xl text-text-2">
+          Yang mencatat memastikan sendiri bahwa tinjauan itu mencakup iklan (lihat cakupannya); sistem hanya mencatat siapa yang memastikan. Pendapat hukum dan akun Meta dicatat dua orang berbeda, dan keduanya tidak menandai iklan tayang.
+        </p>
+      ) : null}
+      {manage ? (
         <Act action={saveGateAction} hidden={{ aksi: 'LEGAL_SET' }} className="mt-3 flex max-w-xl flex-col gap-3">
           <Pick
             label="Tinjauan hukum yang mencakup iklan"
             name="tinjauan"
-            options={Object.fromEntries(reviews.map((r) => [r.id, `${longDate(r.reviewedOn)}: ${r.reviewerName}, ${r.docRef}`]))}
+            options={Object.fromEntries(reviews.map((r) => [r.id, `${longDate(r.reviewedOn)}: ${r.reviewerName}, ${r.docRef} (cakupan: ${r.scopeNote})`]))}
             empty="Pilih tinjauan"
           />
           <div className="flex gap-3">

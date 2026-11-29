@@ -152,8 +152,8 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
       {v.status === 'APPROVED' && mayWriteClaim(access) ? (
         open ? (
           <Act action={liveVariantAction} hidden={{ id: vid, kampanye: id }}>
-            <p className="text-text-2">Pasang sendiri di Meta, lalu catat di sini. Mencatat tidak menayangkan apa pun. Setiap klaim yang dikutip harus sudah lolos tinjauan hukum.</p>
-            <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={v.planStart <= today ? v.planStart : today} />
+            <p className="text-text-2">Pasang sendiri di Meta, lalu catat di sini. Mencatat tidak menayangkan apa pun. Hari tayang adalah hari ini. Setiap klaim yang dikutip harus sudah lolos tinjauan hukum, dan Anda tidak boleh orang yang mencatat gerbang.</p>
+            <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={today} />
             <Field label="ID iklan di Meta (opsional)" name="idMeta" maxLength={30} />
             <Submit>Tandai sudah tayang</Submit>
           </Act>

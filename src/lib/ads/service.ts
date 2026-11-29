@@ -177,7 +177,7 @@ export async function gateOpen(db: Pick<PrismaClient, 'adGate'>, day: string): P
 export async function markLive(db: PrismaClient, who: Who, access: TeamAccess, id: string, day: string, metaAdIdRaw: string, now: Date = new Date()): Promise<AdResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_VARIANT');
-  if (!isDay(day) || day > wibDate(now)) return fail('BAD_DAY');
+  if (!isDay(day) || day !== wibDate(now)) return fail('BAD_DAY');
   const metaAdId = metaAdIdRaw.trim();
   if (metaAdId && !META_ID.test(metaAdId)) return fail('BAD_META_ID');
   return db.$transaction(async (tx) => {
@@ -185,7 +185,10 @@ export async function markLive(db: PrismaClient, who: Who, access: TeamAccess, i
     const v = await loadVariant(tx, id);
     if (!v) return fail('NO_VARIANT');
     if (v.status !== 'APPROVED') return fail('WRONG_STATE');
-    if (!(await gateOpen(tx, wibDate(now)))) return fail('GATE_CLOSED');
+    const g = await tx.adGate.findUnique({ where: { id: 1 }, include: { legalReview: { select: { validUntil: true } } } });
+    if (!g || g.metaAccountRef === null || !gateLegalOpen(g, g.legalReview?.validUntil ?? null, wibDate(now))) return fail('GATE_CLOSED');
+    // Whoever confirmed either half of the gate does not also mark an ad live (the database holds it too).
+    if (who.sub === g.legalConfirmedBy || who.sub === g.metaConfirmedBy) return fail('GATE_PERSON');
     if (!destinationUsable(v.destination, v.metaFormId)) return fail('BAD_DESTINATION');
     if (!citedOf(v).every((c) => c.status === 'APPROVED' && c.validFrom <= day && (c.validTo === null || day <= c.validTo))) return fail('CLAIM_NOT_VALID');
     const ids = v.claims.map(({ claim }) => claim.id);
@@ -219,28 +222,29 @@ export type GateInput =
   | { kind: 'META_SET'; accountRef: string; verifiedOn: string }
   | { kind: 'META_CLEARED' };
 
-/** The gate is written by whoever holds aiTeamManage (Direksi, SUPER_ADMIN); every change is also a row of the append-only history. */
+/** The gate is written by whoever holds aiTeamManage (Direksi, SUPER_ADMIN), two different people for its two halves; the trigger on ad_gate writes the append-only history. */
 export async function saveGate(db: PrismaClient, who: Who, access: TeamAccess, input: GateInput, now: Date = new Date()): Promise<AdResult> {
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
   return db.$transaction(async (tx) => {
-    let detail: string | null = null;
+    // The history row is written by the trigger on ad_gate; this names who cleared (a set names its own confirmer).
+    await tx.$queryRaw`SELECT set_config('app.actor', ${who.sub}, true)`;
+    const g = await tx.adGate.findUnique({ where: { id: 1 }, select: { legalConfirmedBy: true, metaConfirmedBy: true } });
+    // Two people: the one who confirmed the opinion is not the one who enters the Meta account, and the other way round.
+    if ((input.kind === 'LEGAL_SET' && g?.metaConfirmedBy === who.sub) || (input.kind === 'META_SET' && g?.legalConfirmedBy === who.sub)) return fail('GATE_PERSON');
     if (input.kind === 'LEGAL_SET') {
       if (!UUID.test(input.reviewId)) return fail('NO_REVIEW');
       const review = await tx.legalReview.findUnique({ where: { id: input.reviewId }, select: { validUntil: true } });
       if (!review) return fail('NO_REVIEW');
       if (review.validUntil !== null && review.validUntil < wibDate(now)) return fail('REVIEW_EXPIRED');
       await tx.adGate.update({ where: { id: 1 }, data: { legalReviewId: input.reviewId, legalConfirmedBy: who.sub, legalConfirmedAt: now } });
-      detail = `review=${input.reviewId}`;
     } else if (input.kind === 'LEGAL_CLEARED') {
       await tx.adGate.update({ where: { id: 1 }, data: { legalReviewId: null, legalConfirmedBy: null, legalConfirmedAt: null } });
     } else if (input.kind === 'META_SET') {
       if (!META_ID.test(input.accountRef) || !isDay(input.verifiedOn) || input.verifiedOn > wibDate(now)) return fail('BAD_ACCOUNT');
       await tx.adGate.update({ where: { id: 1 }, data: { metaAccountRef: input.accountRef, metaVerifiedOn: input.verifiedOn, metaConfirmedBy: who.sub, metaConfirmedAt: now } });
-      detail = `account=${input.accountRef}`;
     } else {
       await tx.adGate.update({ where: { id: 1 }, data: { metaAccountRef: null, metaVerifiedOn: null, metaConfirmedBy: null, metaConfirmedAt: null } });
     }
-    await tx.adGateEvent.create({ data: { kind: input.kind, by: who.sub, at: now, detail } });
     return { ok: true, done: 'GATE_SAVED', id: '1' } as const;
   });
 }

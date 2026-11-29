@@ -4,7 +4,7 @@
 -- Nothing reads or writes any of it until ADS_ENABLED is set. Nothing here publishes, pauses or pays: LIVE and ENDED record a human act in Meta.
 -- Rollback (nothing else refers to them): ALTER TABLE lead_attributions DROP COLUMN variant_id; DROP TABLE ad_gate_events, ad_gate,
 -- ad_variant_claims, ad_variants; DROP FUNCTION ad_variant_transition, ad_variant_cites_approved, ad_variant_claims_editable,
--- ad_variant_claims_limit, ad_variants_limit, ad_variant_go_live, ad_gate_legal_valid; the four enums;
+-- ad_variant_claims_limit, ad_variants_limit, ad_variant_go_live, ad_gate_legal_valid, ad_gate_keep, ad_gate_trail; the four enums;
 -- DELETE FROM agent_spend_caps WHERE agent_id = 'iklan'.
 
 -- CreateEnum
@@ -135,6 +135,8 @@ ALTER TABLE "ad_variants" ADD CONSTRAINT "ad_variants_second_person" CHECK (
   "status" NOT IN ('APPROVED', 'LIVE', 'ENDED') OR ("decided_by" IS DISTINCT FROM "created_by" AND "decided_by" IS DISTINCT FROM "submitted_by" AND "decided_by" IS DISTINCT FROM "last_edited_by"));
 
 ALTER TABLE "ad_gate" ADD CONSTRAINT "ad_gate_one_row" CHECK ("id" = 1);
+-- Two people: whoever confirmed the legal opinion is not the one who entered the Meta account (and the other way round).
+ALTER TABLE "ad_gate" ADD CONSTRAINT "ad_gate_two_people" CHECK ("legal_confirmed_by" IS NULL OR "meta_confirmed_by" IS NULL OR "legal_confirmed_by" <> "meta_confirmed_by");
 ALTER TABLE "ad_gate" ADD CONSTRAINT "ad_gate_shape" CHECK (
   (("legal_review_id" IS NULL) = ("legal_confirmed_by" IS NULL)) AND (("legal_review_id" IS NULL) = ("legal_confirmed_at" IS NULL))
   AND (("meta_account_ref" IS NULL) = ("meta_verified_on" IS NULL)) AND (("meta_account_ref" IS NULL) = ("meta_confirmed_by" IS NULL)) AND (("meta_account_ref" IS NULL) = ("meta_confirmed_at" IS NULL))
@@ -226,12 +228,43 @@ CREATE TRIGGER "ad_variant_claims_limit" BEFORE INSERT ON "ad_variant_claims" FO
 CREATE FUNCTION "ad_gate_legal_valid"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); last_day text;
 BEGIN
-  IF NEW."legal_review_id" IS NULL OR NEW."legal_review_id" IS NOT DISTINCT FROM OLD."legal_review_id" THEN RETURN NEW; END IF;
+  IF NEW."legal_review_id" IS NULL OR (TG_OP = 'UPDATE' AND NEW."legal_review_id" IS NOT DISTINCT FROM OLD."legal_review_id") THEN RETURN NEW; END IF;
   SELECT "valid_until" INTO last_day FROM "legal_reviews" WHERE "id" = NEW."legal_review_id";
   IF last_day IS NOT NULL AND last_day < today THEN RAISE EXCEPTION 'the legal opinion entered in the ad gate has expired'; END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER "ad_gate_legal_valid" BEFORE UPDATE ON "ad_gate" FOR EACH ROW EXECUTE FUNCTION "ad_gate_legal_valid"();
+CREATE TRIGGER "ad_gate_legal_valid" BEFORE INSERT OR UPDATE ON "ad_gate" FOR EACH ROW EXECUTE FUNCTION "ad_gate_legal_valid"();
+
+-- The gate row is never deleted or truncated (it is emptied, and the history says by whom).
+CREATE FUNCTION "ad_gate_keep"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  RAISE EXCEPTION 'the ad gate row is never deleted';
+END $$;
+CREATE TRIGGER "ad_gate_no_delete" BEFORE DELETE ON "ad_gate" FOR EACH ROW EXECUTE FUNCTION "ad_gate_keep"();
+CREATE TRIGGER "ad_gate_no_truncate" BEFORE TRUNCATE ON "ad_gate" FOR EACH STATEMENT EXECUTE FUNCTION "ad_gate_keep"();
+
+-- Every change of the gate writes its own history row, so a direct UPDATE cannot skip the trail. A set is by the person who confirmed it;
+-- a clear is by app.actor (the service sets it), else the nil id.
+CREATE FUNCTION "ad_gate_trail"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+DECLARE actor uuid := COALESCE(NULLIF(current_setting('app.actor', true), '')::uuid, '00000000-0000-4000-8000-000000000000');
+BEGIN
+  IF NEW."legal_review_id" IS DISTINCT FROM (CASE WHEN TG_OP = 'UPDATE' THEN OLD."legal_review_id" END) THEN
+    IF NEW."legal_review_id" IS NOT NULL THEN
+      INSERT INTO "ad_gate_events" ("kind", "by", "detail") VALUES ('LEGAL_SET', NEW."legal_confirmed_by", 'review=' || NEW."legal_review_id");
+    ELSE
+      INSERT INTO "ad_gate_events" ("kind", "by") VALUES ('LEGAL_CLEARED', actor);
+    END IF;
+  END IF;
+  IF NEW."meta_account_ref" IS DISTINCT FROM (CASE WHEN TG_OP = 'UPDATE' THEN OLD."meta_account_ref" END) THEN
+    IF NEW."meta_account_ref" IS NOT NULL THEN
+      INSERT INTO "ad_gate_events" ("kind", "by", "detail") VALUES ('META_SET', NEW."meta_confirmed_by", 'account=' || NEW."meta_account_ref");
+    ELSE
+      INSERT INTO "ad_gate_events" ("kind", "by") VALUES ('META_CLEARED', actor);
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "ad_gate_trail" AFTER INSERT OR UPDATE ON "ad_gate" FOR EACH ROW EXECUTE FUNCTION "ad_gate_trail"();
 
 -- LIVE is refused by the database unless the gate is open: the legal opinion recorded and not expired, a Meta business account
 -- entered, and EVERY cited claim (an ad is public marketing, not only the legal-required ones) CLEARED and valid on the day it
@@ -246,7 +279,9 @@ BEGIN
   END IF;
   SELECT "valid_until" INTO last_day FROM "legal_reviews" WHERE "id" = g."legal_review_id";
   IF NOT FOUND OR (last_day IS NOT NULL AND last_day < today) THEN RAISE EXCEPTION 'an ad cannot go live: the legal opinion in the gate has expired'; END IF;
-  IF NEW."live_on" IS NULL OR NEW."live_on" > today THEN RAISE EXCEPTION 'an ad cannot be marked live on a day to come'; END IF;
+  IF NEW."live_on" IS NULL OR NEW."live_on" <> today THEN RAISE EXCEPTION 'an ad is marked live on the day it goes live: today'; END IF;
+  -- Three people: whoever confirmed either half of the gate does not also mark an ad live.
+  IF NEW."live_by" IN (g."legal_confirmed_by", g."meta_confirmed_by") THEN RAISE EXCEPTION 'whoever confirmed the gate does not also mark an ad live'; END IF;
   IF NEW."destination" = 'FORMULIR_META' AND NEW."meta_form_id" IS NULL THEN RAISE EXCEPTION 'a Meta form ad needs its form id'; END IF;
   SELECT count(*) INTO bad FROM "ad_variant_claims" vc JOIN "claims" c ON c."id" = vc."claim_id"
     WHERE vc."variant_id" = NEW."id" AND (c."status" <> 'APPROVED' OR c."valid_from" > NEW."live_on"
