@@ -9,7 +9,7 @@ const tx = {
   adCampaign: { findUnique: vi.fn() },
   adSpend: { upsert: vi.fn() },
   adSpendEvent: { create: vi.fn() },
-  leadAttribution: { updateMany: vi.fn(), findMany: vi.fn(async () => []) },
+  leadAttribution: { updateMany: vi.fn(), findMany: vi.fn(async (): Promise<unknown[]> => []) },
 };
 const db = { adCampaign: { create: vi.fn(), updateMany: vi.fn() }, $transaction: async (work: (t: unknown) => unknown) => work({ ...tx, $executeRaw: vi.fn() }) };
 const E = '33333333-4444-4555-8666-777777777777';
