@@ -189,8 +189,10 @@ describeDb('AI-15: the full claims registry on real Postgres', () => {
   });
 
   it('runs the rollback script of the migration header cleanly, in its order (itself rolled back)', async () => {
-    // Newest migration first: the site (AI-15 S1) views, then its tables and functions, which depend on claim_legal_state, then this one's.
+    // Newest migration first: the ad gate (AI-30c), whose recorded opinion points at legal_reviews, then the site (AI-15 S1)
+    // views, then its tables and functions, which depend on claim_legal_state, then this one's.
     const rollback = [
+      'DROP TABLE ad_gate_events, ad_gate',
       'DROP VIEW site_live_pages, site_live_claims',
       'DROP TABLE site_daily_hits, site_version_claims, site_page_versions, site_pages',
       'DROP FUNCTION site_version_transition(), site_cites_valid(), site_version_claims_editable(), site_version_deletable()',
