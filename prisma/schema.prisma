@@ -1930,7 +1930,9 @@ model Quote {
 
   prospect Prospect      @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
   template QuoteTemplate @relation(fields: [templateId], references: [id])
+  assistDrafts AssistDraft[]
 
+  @@unique([id, legalEntityId])
   @@index([prospectId, createdAt])
   @@map("quotes")
 }
@@ -2464,8 +2466,10 @@ model AssistDraft {
   id             String          @id @default(uuid()) @db.Uuid
   legalEntityId  String          @map("legal_entity_id") @db.Uuid
   conversationId String?         @map("conversation_id") @db.Uuid
+  /// AI-27: a PROPOSAL summary belongs to the SENT quote it summarises and goes with it.
+  quoteId        String?         @map("quote_id") @db.Uuid
   kind           AssistDraftKind
-  /// 'WA2' (CS) or 'WA3' (Sales); Instagram/Facebook DM would add its own.
+  /// 'WA2' (CS) or 'WA3' (Sales); 'IG' and 'FB' are allowed by the database for the day a DM ingress exists (none today).
   channel        String          @db.VarChar(8)
   body           String
   /// The claim ids the draft cites, as a JSON array.
@@ -2477,11 +2481,13 @@ model AssistDraft {
   createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
 
   conversation WaConversation?    @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  quote        Quote?             @relation(fields: [quoteId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
   suggestions  AssistSuggestion[]
 
   @@unique([id, legalEntityId])
   @@index([legalEntityId, createdAt])
   @@index([conversationId])
+  @@index([quoteId])
   @@map("assist_drafts")
 }
 

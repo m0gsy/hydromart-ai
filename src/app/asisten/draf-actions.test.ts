@@ -67,7 +67,7 @@ describe('the file of actions', () => {
   it('exports only async functions: SWC refuses anything else in a use server file', () => {
     const source = readFileSync(new URL('./draf-actions.ts', import.meta.url), 'utf8');
     const exported = source.split(String.fromCharCode(10)).filter((l) => l.startsWith('export '));
-    expect(exported).toHaveLength(3);
+    expect(exported).toHaveLength(4);
     expect(exported.filter((l) => !/^export async function /.test(l))).toEqual([]);
   });
 });
@@ -110,9 +110,9 @@ describe('a draft request', () => {
     expect(openThread.mock.calls[0]![0]).toMatchObject({ cfg: { legalEntityId: ENTITY } });
     expect(openThread.mock.calls[1]![0]).toMatchObject({ cfg: { legalEntityId: READY.WA2_LEGAL_ENTITY_ID } });
   });
-  it('refuses an unknown kind, and a reply draft on the CS line', async () => {
-    expect(await go(actions.assistAction(sales({ kind: 'QUALIFY' })))).toBe(`/calon-mitra/wa/${CHAT}?ai=BAD_INPUT`);
-    expect(await go(actions.assistAction(form({ id: CHAT, audience: 'CS', kind: 'REPLY' })))).toBe(`/cs/${CHAT}?ai=BAD_INPUT`);
+  it('refuses an unknown kind, and a Sales-only draft on the CS line', async () => {
+    expect(await go(actions.assistAction(sales({ kind: 'NOPE' })))).toBe(`/calon-mitra/wa/${CHAT}?ai=BAD_INPUT`);
+    for (const kind of ['REPLY', 'QUALIFY', 'DM', 'PROPOSAL']) expect(await go(actions.assistAction(form({ id: CHAT, audience: 'CS', kind })))).toBe(`/cs/${CHAT}?ai=BAD_INPUT`);
     expect(run).not.toHaveBeenCalled();
   });
   it('stops at 30 drafts per person per hour and at one per conversation per 20 seconds, before any call', async () => {
@@ -135,7 +135,7 @@ describe('a draft request', () => {
     expect(await go(actions.assistAction(sales({ kind: 'REPLY' })))).toBe(`/calon-mitra/wa/${CHAT}?ai=DONE`);
     const req = run.mock.calls[0]![1];
     expect(req).toMatchObject({ audience: 'SALES', kind: 'REPLY', entityId: ENTITY, actor: { id: ME, role: 'SALES' }, siteHosts: ['hydromart.id'] });
-    expect(req.thread).toEqual([{ from: 'CUSTOMER', text: 'Halo' }, { from: 'STAFF', text: 'Selamat siang' }]);
+    expect(req.thread).toEqual([{ from: 'CUSTOMER', text: 'Halo', id: 'm' }, { from: 'STAFF', text: 'Selamat siang', id: 'm' }]);
     expect(req.names).toEqual(['Budi', 'Budi Santoso', expect.stringMatching(/^Sales /)]);
     expect(tx.assistDraft.create.mock.calls[0]![0].data).toMatchObject({ legalEntityId: ENTITY, conversationId: CHAT, kind: 'REPLY', channel: 'WA3', body: 'Halo [NAMA].', citedClaimIds: ['c1'], requestedBy: ME });
   });
@@ -180,7 +180,7 @@ describe('Pakai and Buang', () => {
   it('Pakai marks only the own live FAQ or REPLY draft of this chat used, and sends the person back with it', async () => {
     tx.assistDraft.updateMany.mockResolvedValue({ count: 1 });
     expect(await go(actions.useDraftAction(sales({ draft: DRAFT })))).toBe(`/calon-mitra/wa/${CHAT}?isi=${DRAFT}`);
-    expect(tx.assistDraft.updateMany.mock.calls[0]![0].where).toEqual({ id: DRAFT, conversationId: CHAT, requestedBy: ME, discardedAt: null, kind: { in: ['FAQ', 'REPLY'] } });
+    expect(tx.assistDraft.updateMany.mock.calls[0]![0].where).toEqual({ id: DRAFT, conversationId: CHAT, requestedBy: ME, discardedAt: null, kind: { in: ['FAQ', 'REPLY', 'PROPOSAL'] } });
     tx.assistDraft.updateMany.mockResolvedValue({ count: 0 });
     expect(await go(actions.useDraftAction(sales({ draft: DRAFT })))).toBe(`/calon-mitra/wa/${CHAT}?ai=NOT_FOUND`);
     expect(await go(actions.useDraftAction(sales({ draft: 'x' })))).toBe(`/calon-mitra/wa/${CHAT}?ai=NOT_FOUND`);

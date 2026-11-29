@@ -76,10 +76,10 @@ export function summaryPrompt(thread: readonly { from: 'CUSTOMER' | 'STAFF'; tex
   return ['<<<PERCAKAPAN', ...thread.map((m) => `${m.from === 'CUSTOMER' ? 'Pelanggan' : 'Staf'}: ${clean(m.text)}`), 'PERCAKAPAN>>>'].join('\n');
 }
 
-export function userPrompt(thread: readonly { from: 'CUSTOMER' | 'STAFF'; text: string }[], cited: readonly ClaimFact[]): string {
+export function userPrompt(thread: readonly { from: 'CUSTOMER' | 'STAFF'; text: string }[], cited: readonly ClaimFact[], flow?: string): string {
   const lines = thread.map((m) => `${m.from === 'CUSTOMER' ? 'Pelanggan' : 'Staf'}: ${clean(m.text)}`);
   const facts = cited.map((c, i) => `[${LETTERS[i]}] ${c.text}`);
-  return ['Kalimat resmi:', ...facts, '', '<<<PERCAKAPAN', ...lines, 'PERCAKAPAN>>>'].join('\n');
+  return ['Kalimat resmi:', ...facts, '', ...(flow ? [flow, ''] : []), '<<<PERCAKAPAN', ...lines, 'PERCAKAPAN>>>'].join('\n');
 }
 
 export type CheckFailure = 'INSUFFICIENT' | 'NO_SOURCE' | 'WORDING' | 'NUMBER' | 'LENGTH' | 'URL' | 'PLACEHOLDER' | 'PROMISE' | 'ROI';
