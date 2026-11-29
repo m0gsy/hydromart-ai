@@ -66,7 +66,12 @@ const okClient = (calls: { n: number }, waitMs = 0): GbpClient =>
     }),
   }) as never;
 const failClient = (status: number, permanent: boolean, code = 'UNAVAILABLE'): GbpClient => ({ createLocalPost: vi.fn(async () => ({ ok: false, permanent, status, code })) }) as never;
-const opts = { today: TODAY, ctaUrl: 'https://ai.example.test/daftar-mitra', now: NOW };
+/** One clock anchored at NOW that still advances: the claim time, the sweep and the posted time must agree. */
+const clockFrom = (at: Date) => {
+  const t0 = Date.now();
+  return () => new Date(at.getTime() + Date.now() - t0);
+};
+const opts = { today: TODAY, ctaUrl: 'https://ai.example.test/daftar-mitra', now: NOW, clock: clockFrom(NOW) };
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -102,6 +107,7 @@ describe('posting a queued publication', () => {
     expect(calls.n).toBe(1);
     expect(a.posted + b.posted).toBe(1);
     expect(a.skipped + b.skipped).toBe(1);
+    expect(a.ambiguous + b.ambiguous).toBe(0); // the neighbour's sweep did not take the fresh claim
   });
 
   it('cancels with CLAIM_CHANGED when a claim was withdrawn or expired since the approval, and does not call Google', async () => {
@@ -161,7 +167,7 @@ describe('posting a queued publication', () => {
     const { db } = fake(pubs);
     expect(await syncPosts(db, okClient(calls), opts)).toMatchObject({ ambiguous: 0, posted: 0 });
     expect(pubs[0]!.status).toBe('POSTING');
-    expect(await syncPosts(db, okClient(calls), { ...opts, now: new Date(NOW.getTime() + 2000) })).toMatchObject({ ambiguous: 1 });
+    expect(await syncPosts(db, okClient(calls), { ...opts, clock: clockFrom(new Date(NOW.getTime() + 2000)) })).toMatchObject({ ambiguous: 1 });
     expect(pubs[0]).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
     expect(calls.n).toBe(0);
   });

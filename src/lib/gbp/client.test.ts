@@ -42,7 +42,7 @@ describe('gbp adapter', () => {
       () => json(200, { reviews: [{ name: 'accounts/1234/locations/55/reviews/r1', reviewer: { displayName: 'Budi' }, starRating: 'FOUR', comment: REVIEW_TEXT, createTime: '2026-11-01T01:00:00Z', updateTime: '2026-11-01T01:00:00Z', reviewReply: { comment: 'x' } }, { name: 'bad', starRating: 'NONE' }], nextPageToken: 'p2' }),
     ]);
     const r = await client.listReviews('locations/55');
-    expect(r).toEqual({ ok: true, data: { reviews: [{ name: 'accounts/1234/locations/55/reviews/r1', rating: 4, comment: REVIEW_TEXT, createTime: '2026-11-01T01:00:00Z', updateTime: '2026-11-01T01:00:00Z', hasReply: true }], nextPageToken: 'p2' } });
+    expect(r).toEqual({ ok: true, data: { reviews: [{ name: 'accounts/1234/locations/55/reviews/r1', rating: 4, comment: REVIEW_TEXT, createTime: '2026-11-01T01:00:00Z', updateTime: '2026-11-01T01:00:00Z', hasReply: true, replyComment: 'x' }], nextPageToken: 'p2' } });
     expect(calls[1]!.url).toBe('https://mybusiness.googleapis.com/v4/accounts/1234/locations/55/reviews?pageSize=50');
     expect(calls[1]!.init.redirect).toBe('manual');
     expect((calls[1]!.init.headers as Record<string, string>).authorization).toBe('Bearer ACCESS-1');
@@ -60,6 +60,15 @@ describe('gbp adapter', () => {
     expect(JSON.parse(calls[2]!.init.body as string)).toEqual({ languageCode: 'id', topicType: 'STANDARD', summary: 'Halo', callToAction: { actionType: 'LEARN_MORE', url: 'https://example.test/x' } });
     expect(await client.putReply('accounts/1234/locations/55/reviews/r1', 'Terima kasih')).toEqual({ ok: true, data: null });
     expect(calls[3]!.init.method).toBe('PUT');
+  });
+
+  it('reads one review by name, with whether it has a reply, and refuses a bad name or answer', async () => {
+    const { client, calls } = setup([tokenOk, () => json(200, { name: 'accounts/1234/locations/55/reviews/r1', starRating: 'TWO', comment: REVIEW_TEXT, createTime: 'a', updateTime: 'b', reviewReply: { comment: 'x' } }), () => json(200, {})]);
+    expect(await client.getReview('accounts/1234/locations/55/reviews/r1')).toEqual({ ok: true, data: { name: 'accounts/1234/locations/55/reviews/r1', rating: 2, comment: REVIEW_TEXT, createTime: 'a', updateTime: 'b', hasReply: true, replyComment: 'x' } });
+    expect(calls[1]!.url).toContain('/accounts/1234/locations/55/reviews/r1');
+    expect(await client.getReview('accounts/1234/locations/55/reviews/r1')).toMatchObject({ ok: false, code: 'BAD_RESPONSE' });
+    expect(await client.getReview('accounts/1/locations/2/reviews/3/../x')).toMatchObject({ ok: false, code: 'BAD_INPUT' });
+    expect(out.join(' ')).not.toContain(REVIEW_TEXT);
   });
 
   it('refuses a location or review name that could change the path, without calling Google', async () => {

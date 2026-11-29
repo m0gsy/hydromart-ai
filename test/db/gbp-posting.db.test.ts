@@ -16,7 +16,12 @@ const BOSS = randomUUID();
 const TODAY = '2026-12-10';
 const NOW = new Date('2026-12-10T03:00:00.000Z');
 const BODY = 'Depot buka pukul 07.00 setiap hari. Ingin jadi calon mitra Hydromart? Isi formulir di halaman /daftar-mitra.';
-const opts = { today: TODAY, ctaUrl: 'https://ai.example.test/daftar-mitra', now: NOW };
+/** One clock anchored at a pinned time that still advances: the claim time, the sweep and the posted time agree. */
+const clockFrom = (at: Date) => {
+  const t0 = Date.now();
+  return () => new Date(at.getTime() + Date.now() - t0);
+};
+const opts = { today: TODAY, ctaUrl: 'https://ai.example.test/daftar-mitra', now: NOW, clock: clockFrom(NOW) };
 
 describeDb('AI-20b: posting to Google on real Postgres', () => {
   let db: FreshDatabase;
@@ -63,6 +68,7 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
     // Intent first: the loser either waits on the short claim lock (skipped) or finds the row already POSTING (nothing
     // to do), so the invariant is one Google call and one post, not a skip count.
     expect(a.skipped + b.skipped).toBeLessThanOrEqual(1);
+    expect(a.ambiguous + b.ambiguous).toBe(0); // no row went through AMBIGUOUS
     expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'POSTED', attempts: 1, searchUrl: 'https://g.co/p/1' });
     expect(await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: 'TAYANG', tayangOn: TODAY, tayangUrl: 'https://g.co/p/1' });
   });
@@ -96,9 +102,9 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
     const { pubs } = await approvedItem(1);
     await app.gbpPublication.update({ where: { id: pubs[0]!.id }, data: { status: 'POSTING', attempts: 1, startedAt: NOW } });
     const { client, calls } = fakeGoogle();
-    await syncPosts(app, client, { ...opts, now: new Date(NOW.getTime() + STALE_MS - 1000) });
+    await syncPosts(app, client, { ...opts, clock: clockFrom(new Date(NOW.getTime() + STALE_MS - 1000)) });
     expect((await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).status).toBe('POSTING');
-    expect(await syncPosts(app, client, { ...opts, now: new Date(NOW.getTime() + STALE_MS + 1000) })).toMatchObject({ ambiguous: 1, posted: 0 });
+    expect(await syncPosts(app, client, { ...opts, clock: clockFrom(new Date(NOW.getTime() + STALE_MS + 1000)) })).toMatchObject({ ambiguous: 1, posted: 0 });
     expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
     expect(calls.n).toBe(0);
   });
