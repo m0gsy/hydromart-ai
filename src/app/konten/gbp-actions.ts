@@ -31,5 +31,5 @@ export async function retryPublicationAction(form: FormData) {
   const id = text(form, 'id');
   const path = ID.test(id) ? `/konten/${id}` : '/konten';
   if (!gbpConfig().enabled) return off(path);
-  await act(path, '/konten', false, (_who, a) => retryPublication(prisma, a, id, text(form, 'pub')));
+  await act(path, '/konten', false, (_who, a) => retryPublication(prisma, a, id, text(form, 'pub'), text(form, 'sudah') === 'ya'));
 }

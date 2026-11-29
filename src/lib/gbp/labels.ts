@@ -4,6 +4,7 @@ export const GBP_ERROR: Record<string, string> = {
   GBP_RULES: 'Untuk Google Bisnis: paling banyak 1400 karakter, tanpa nomor telepon atau email, tanpa alamat web, dan diakhiri kalimat ajakan tetap dari agen.',
   GOOGLE_FAILED: 'Google menolak atau tidak menjawab. Coba lagi nanti atau periksa kunci GBP.',
   NOT_VERIFIED: 'Lokasi yang belum terverifikasi di Google tidak bisa diaktifkan.',
+  NEED_CHECK: 'Periksa di Google dulu: posting ini mungkin sudah tayang. Centang konfirmasi bila memang belum ada.',
   NOT_READY: 'Kunci GBP belum lengkap.',
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
   NO_ITEM: 'Data tidak ditemukan.',
@@ -16,4 +17,4 @@ export const GBP_DONE: Record<string, string> = {
   RELEASED: 'Jeda dilepas. Posting yang sudah disetujui berjalan di putaran berikutnya.',
   RETRIED: 'Posting dijadwalkan ulang.',
 };
-export const PUBLICATION_TEXT: Record<string, string> = { QUEUED: 'Menunggu', POSTED: 'Terkirim', FAILED: 'Gagal', CANCELLED: 'Dibatalkan' };
+export const PUBLICATION_TEXT: Record<string, string> = { QUEUED: 'Menunggu', POSTING: 'Sedang diposting', POSTED: 'Terkirim', FAILED: 'Gagal', CANCELLED: 'Dibatalkan' };

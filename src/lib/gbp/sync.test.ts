@@ -4,7 +4,7 @@ import { ctaLine } from '@/lib/content/rules';
 
 import type { GbpClient } from './client';
 import { ctaUrl, gbpPostOk, hasCta } from './publish';
-import { MAX_TRIES, syncPosts } from './sync';
+import { MAX_TRIES, STALE_MS, syncPosts } from './sync';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const TODAY = '2026-12-10';
@@ -15,22 +15,29 @@ const claim = { id: ID(7), text: 'Depot buka pukul 07.00 setiap hari.', status: 
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Row = Record<string, any>;
-/** An in-memory stand-in for the three tables; $transaction runs one at a time, like row locks do. */
+/** An in-memory stand-in for the tables; $transaction runs one at a time, like row locks do. */
 function fake(pubs: Row[], item: Row = {}) {
   const items = new Map<string, Row>([[ID(5), { id: ID(5), status: 'APPROVED', scheduledOn: '2026-12-09', topic: 'LAYANAN_DEPOT', title: 'Jam buka', body: BODY, visualBrief: '', claims: [{ claim }], ...item }]]);
   const logs: Row[] = [];
   let chain: Promise<unknown> = Promise.resolve();
   const byId = (id: string) => pubs.find((p) => p.id === id)!;
+  const usable = (p: Row) => (p.location?.active ?? true) && (p.location?.verified ?? true);
   const tx = {
     $queryRaw: async (_s: TemplateStringsArray, id: string) => (byId(id)?.status === 'QUEUED' ? [{ id }] : []),
     gbpPublication: {
-      findMany: async () => pubs.filter((p) => p.status === 'QUEUED').map((p) => ({ id: p.id })),
+      findMany: async () => pubs.filter((p) => p.status === 'QUEUED' && usable(p)).map((p) => ({ id: p.id })),
       findUnique: async ({ where }: { where: { id: string } }) => {
         const p = byId(where.id);
         return { ...p, location: { googleName: 'locations/55', active: true, verified: true, ...p.location }, contentItem: items.get(p.contentItemId) };
       },
       update: async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(byId(where.id), data),
-      count: async ({ where }: { where: { contentItemId: string } }) => pubs.filter((p) => p.contentItemId === where.contentItemId && p.status !== 'POSTED').length,
+      updateMany: async ({ where, data }: { where: { startedAt: { lt: Date } }; data: Row }) => {
+        const hit = pubs.filter((p) => p.status === 'POSTING' && p.startedAt < where.startedAt.lt);
+        hit.forEach((p) => Object.assign(p, data));
+        return { count: hit.length };
+      },
+      count: async ({ where }: { where: { contentItemId?: string } }) =>
+        where.contentItemId ? pubs.filter((p) => p.contentItemId === where.contentItemId && p.status !== 'POSTED').length : pubs.filter((p) => p.status === 'QUEUED' && !usable(p)).length,
     },
     contentItem: { update: async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(items.get(where.id)!, data) },
     agentWorkLog: { create: async ({ data }: { data: Row }) => logs.push(data) },
@@ -45,10 +52,16 @@ function fake(pubs: Row[], item: Row = {}) {
   };
   return { db: db as never, items, logs };
 }
-const pub = (n: number, over: Row = {}) => ({ id: ID(n), contentItemId: ID(5), status: 'QUEUED', attempts: 0, ...over });
-const okClient = (calls: { n: number }): GbpClient =>
-  ({ createLocalPost: vi.fn(async () => (calls.n++, { ok: true, data: { name: 'accounts/1/locations/55/localPosts/9', searchUrl: 'https://g.co/p/9' } })) }) as never;
-const failClient = (permanent: boolean, code = 'UNAVAILABLE'): GbpClient => ({ createLocalPost: vi.fn(async () => ({ ok: false, permanent, status: 503, code })) }) as never;
+const pub = (n: number, over: Row = {}) => ({ id: ID(n), contentItemId: ID(5), status: 'QUEUED', attempts: 0, startedAt: null, ...over });
+const okClient = (calls: { n: number }, waitMs = 0): GbpClient =>
+  ({
+    createLocalPost: vi.fn(async () => {
+      calls.n++;
+      if (waitMs) await new Promise((r) => setTimeout(r, waitMs));
+      return { ok: true, data: { name: 'accounts/1/locations/55/localPosts/9', searchUrl: 'https://g.co/p/9' } };
+    }),
+  }) as never;
+const failClient = (status: number, permanent: boolean, code = 'UNAVAILABLE'): GbpClient => ({ createLocalPost: vi.fn(async () => ({ ok: false, permanent, status, code })) }) as never;
 const opts = { today: TODAY, ctaUrl: 'https://ai.example.test/daftar-mitra', now: NOW };
 
 afterEach(() => vi.restoreAllMocks());
@@ -58,9 +71,17 @@ describe('posting a queued publication', () => {
     const calls = { n: 0 };
     const { db, items, logs } = fake([pub(1), pub(2, { location: { googleName: 'locations/56' } })]);
     const r = await syncPosts(db, okClient(calls), opts);
-    expect(r).toMatchObject({ posted: 2, failed: 0, cancelled: 0 });
+    expect(r).toMatchObject({ posted: 2, failed: 0, cancelled: 0, ambiguous: 0 });
     expect(items.get(ID(5))).toMatchObject({ status: 'TAYANG', tayangOn: TODAY, tayangUrl: 'https://g.co/p/9' });
-    expect(logs).toEqual([expect.objectContaining({ agentId: 'reputasi', kind: 'GBP_SYNC', summary: 'posted=2 failed=0 cancelled=0 retry=0' })]);
+    expect(logs).toEqual([expect.objectContaining({ agentId: 'reputasi', kind: 'GBP_SYNC', summary: 'posted=2 failed=0 cancelled=0 retry=0 ambiguous=0' })]);
+  });
+
+  it('claims the row (POSTING, one try, the time) before Google is called', async () => {
+    const pubs = [pub(1)];
+    const seen: Row[] = [];
+    const client = { createLocalPost: vi.fn(async () => (seen.push({ ...pubs[0] }), { ok: true, data: { name: 'n', searchUrl: null } })) } as never;
+    await syncPosts(fake(pubs).db, client, opts);
+    expect(seen[0]).toMatchObject({ status: 'POSTING', attempts: 1, startedAt: NOW });
   });
 
   it('keeps the item APPROVED while another location is not posted', async () => {
@@ -69,10 +90,10 @@ describe('posting a queued publication', () => {
     expect(items.get(ID(5))!.status).toBe('APPROVED');
   });
 
-  it('never posts twice when two runs go at once (the second finds it taken)', async () => {
+  it('never posts twice when two runs go at once (the second finds it claimed)', async () => {
     const calls = { n: 0 };
     const { db } = fake([pub(1)]);
-    const client = okClient(calls);
+    const client = okClient(calls, 30);
     const [a, b] = await Promise.all([syncPosts(db, client, opts), syncPosts(db, client, opts)]);
     expect(calls.n).toBe(1);
     expect(a.posted + b.posted).toBe(1);
@@ -99,20 +120,46 @@ describe('posting a queued publication', () => {
     expect(b[0]).toMatchObject({ status: 'CANCELLED', errorCode: 'GBP_RULES' });
   });
 
-  it('retries a retryable failure and gives up on the third try; a permanent one fails at once', async () => {
+  it('retries a 429 (definitely not created) up to the third try, then FAILED', async () => {
     const pubs = [pub(1)];
     const { db } = fake(pubs);
-    const client = failClient(false);
+    const client = failClient(429, false, 'RESOURCE_EXHAUSTED');
     for (let i = 1; i < MAX_TRIES; i++) {
-      expect(await syncPosts(db, client, opts)).toMatchObject({ retry: 1, failed: 0, lastError: 'UNAVAILABLE' });
+      expect(await syncPosts(db, client, opts)).toMatchObject({ retry: 1, failed: 0, lastError: 'RESOURCE_EXHAUSTED' });
       expect(pubs[0]).toMatchObject({ status: 'QUEUED', attempts: i });
     }
     expect(await syncPosts(db, client, opts)).toMatchObject({ failed: 1 });
-    expect(pubs[0]).toMatchObject({ status: 'FAILED', attempts: MAX_TRIES, errorCode: 'UNAVAILABLE' });
+    expect(pubs[0]).toMatchObject({ status: 'FAILED', attempts: MAX_TRIES, errorCode: 'RESOURCE_EXHAUSTED' });
     expect(await syncPosts(db, client, opts)).toMatchObject({ posted: 0, failed: 0, retry: 0 });
+  });
+
+  it('fails a permanent answer at once, with its own code', async () => {
     const hard = [pub(1)];
-    expect(await syncPosts(fake(hard).db, failClient(true, 'PERMISSION_DENIED'), opts)).toMatchObject({ failed: 1 });
+    expect(await syncPosts(fake(hard).db, failClient(403, true, 'PERMISSION_DENIED'), opts)).toMatchObject({ failed: 1, ambiguous: 0 });
     expect(hard[0]).toMatchObject({ status: 'FAILED', attempts: 1, errorCode: 'PERMISSION_DENIED' });
+  });
+
+  it('marks no answer (timeout, network) and a 5xx AMBIGUOUS and never sends it again by itself', async () => {
+    for (const status of [0, 500, 503]) {
+      const pubs = [pub(1)];
+      const client = failClient(status, false);
+      const { db } = fake(pubs);
+      expect(await syncPosts(db, client, opts)).toMatchObject({ ambiguous: 1, retry: 0, failed: 0, lastError: 'AMBIGUOUS' });
+      expect(pubs[0]).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+      await syncPosts(db, client, opts);
+      expect(client.createLocalPost).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('leaves a POSTING row alone for 15 minutes, then makes it AMBIGUOUS, and never sends it', async () => {
+    const calls = { n: 0 };
+    const pubs = [pub(1, { status: 'POSTING', attempts: 1, startedAt: new Date(NOW.getTime() - STALE_MS + 1000) })];
+    const { db } = fake(pubs);
+    expect(await syncPosts(db, okClient(calls), opts)).toMatchObject({ ambiguous: 0, posted: 0 });
+    expect(pubs[0]!.status).toBe('POSTING');
+    expect(await syncPosts(db, okClient(calls), { ...opts, now: new Date(NOW.getTime() + 2000) })).toMatchObject({ ambiguous: 1 });
+    expect(pubs[0]).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+    expect(calls.n).toBe(0);
   });
 
   it('fails without calling Google while AI_WEB_URL gives no call-to-action address', async () => {
@@ -123,11 +170,26 @@ describe('posting a queued publication', () => {
     expect(calls.n).toBe(0);
   });
 
+  it('counts rows that wait for an active, verified location, and does not post them', async () => {
+    const calls = { n: 0 };
+    const pubs = [pub(1, { location: { active: false } }), pub(2, { location: { verified: false } })];
+    expect(await syncPosts(fake(pubs).db, okClient(calls), opts)).toMatchObject({ waitingLocation: 2, posted: 0 });
+    expect(calls.n).toBe(0);
+  });
+
+  it('stops the rest of the batch the moment a pause or stop is seen', async () => {
+    const calls = { n: 0 };
+    const go = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const pubs = [pub(1), pub(2, { location: { googleName: 'locations/56' } })];
+    await syncPosts(fake(pubs).db, okClient(calls), { ...opts, go });
+    expect(calls.n).toBe(1);
+    expect(pubs[1]!.status).toBe('QUEUED');
+  });
+
   it('logs nothing at all, not even a token or the post text, on any path', async () => {
     const spies = (['log', 'info', 'warn', 'error'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
-    const client = { createLocalPost: vi.fn(async () => ({ ok: false, permanent: false, status: 500, code: 'INTERNAL' })) } as never;
-    await syncPosts(fake([pub(1)], { claims: [{ claim: { ...claim, status: 'WITHDRAWN' } }] }).db, client, opts);
-    await syncPosts(fake([pub(1)]).db, client, opts);
+    await syncPosts(fake([pub(1)], { claims: [{ claim: { ...claim, status: 'WITHDRAWN' } }] }).db, failClient(500, false), opts);
+    await syncPosts(fake([pub(1)]).db, failClient(500, false), opts);
     const printed = spies.flatMap((s) => s.mock.calls.flat()).join(' ');
     expect(printed).not.toContain(SECRET);
     expect(printed).not.toContain('Depot buka');

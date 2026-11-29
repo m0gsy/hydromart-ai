@@ -52,14 +52,25 @@ describe('pausing and releasing', () => {
 });
 
 describe('Coba lagi', () => {
-  it('requeues a FAILED publication of that item with no tries used, for writers', async () => {
+  it('requeues a definitely failed publication of that item with no tries used, for writers', async () => {
     const updateMany = vi.fn(async () => ({ count: 1 }));
-    const db = { gbpPublication: { updateMany } } as never;
+    const count = vi.fn(async () => 0);
+    const db = { gbpPublication: { updateMany, count } } as never;
     expect(await retryPublication(db, finance, ID(5), ID(1))).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect(await retryPublication(db, marketing, ID(5), 'x')).toEqual({ ok: false, error: 'NO_ITEM' });
     expect(await retryPublication(db, marketing, ID(5), ID(1))).toMatchObject({ ok: true, done: 'RETRIED' });
-    expect(updateMany).toHaveBeenCalledWith({ where: { id: ID(1), contentItemId: ID(5), status: 'FAILED' }, data: { status: 'QUEUED', attempts: 0, errorCode: null } });
+    expect(updateMany).toHaveBeenCalledWith({ where: { id: ID(1), contentItemId: ID(5), status: 'FAILED', NOT: { errorCode: 'AMBIGUOUS' } }, data: { status: 'QUEUED', attempts: 0, errorCode: null, startedAt: null } });
     updateMany.mockResolvedValueOnce({ count: 0 });
     expect(await retryPublication(db, marketing, ID(5), ID(1))).toEqual({ ok: false, error: 'WRONG_STATE' });
+  });
+
+  it('re-sends a possibly live (AMBIGUOUS) post only with the confirmation that Google was checked', async () => {
+    const updateMany = vi.fn(async () => ({ count: 0 }));
+    const count = vi.fn(async () => 1);
+    const db = { gbpPublication: { updateMany, count } } as never;
+    expect(await retryPublication(db, marketing, ID(5), ID(1))).toEqual({ ok: false, error: 'NEED_CHECK' });
+    updateMany.mockResolvedValueOnce({ count: 1 });
+    expect(await retryPublication(db, marketing, ID(5), ID(1), true)).toMatchObject({ ok: true, done: 'RETRIED' });
+    expect(updateMany).toHaveBeenLastCalledWith({ where: { id: ID(1), contentItemId: ID(5), status: 'FAILED' }, data: expect.any(Object) });
   });
 });

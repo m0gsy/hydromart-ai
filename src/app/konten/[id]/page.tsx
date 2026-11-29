@@ -143,8 +143,9 @@ export default async function KontenDetailPage({ params, searchParams }: { param
             {publications.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
                 <span className={p.status === 'FAILED' ? 'text-attention-text' : ''}>
-                  {p.location.title || p.location.googleName}: {PUBLICATION_TEXT[p.status]}
+                  {p.location.title || p.location.googleName}: {p.status === 'QUEUED' && !(p.location.active && p.location.verified) ? 'Menunggu lokasi aktif' : PUBLICATION_TEXT[p.status]}
                   {p.errorCode ? ` (${p.errorCode})` : ''}
+                  {p.status === 'FAILED' && p.errorCode === 'AMBIGUOUS' ? <span className="block">Periksa di Google dulu: posting ini mungkin sudah tayang.</span> : null}
                   {p.searchUrl ? (
                     <>
                       {' '}
@@ -156,6 +157,12 @@ export default async function KontenDetailPage({ params, searchParams }: { param
                 </span>
                 {p.status === 'FAILED' && mayWriteClaim(access) ? (
                   <Act action={retryPublicationAction} hidden={{ id, pub: p.id }} className="flex">
+                    {p.errorCode === 'AMBIGUOUS' ? (
+                      <label className="flex min-h-11 items-center gap-2">
+                        <input type="checkbox" name="sudah" value="ya" />
+                        <span>Saya sudah memeriksa Google, posting ini belum ada</span>
+                      </label>
+                    ) : null}
                     <Submit tone="secondary">Coba lagi</Submit>
                   </Act>
                 ) : null}

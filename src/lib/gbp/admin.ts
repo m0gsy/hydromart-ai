@@ -42,9 +42,13 @@ export async function setPaused(db: PrismaClient, who: Who, access: TeamAccess, 
 }
 
 /** "Coba lagi": a FAILED publication goes back to QUEUED with no tries used. */
-export async function retryPublication(db: PrismaClient, access: TeamAccess, contentItemId: string, publicationId: string): Promise<AdminResult> {
+export async function retryPublication(db: PrismaClient, access: TeamAccess, contentItemId: string, publicationId: string, checked = false): Promise<AdminResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
   if (!UUID.test(contentItemId) || !UUID.test(publicationId)) return fail('NO_ITEM');
-  const { count } = await db.gbpPublication.updateMany({ where: { id: publicationId, contentItemId, status: 'FAILED' }, data: { status: 'QUEUED', attempts: 0, errorCode: null } });
-  return count === 1 ? { ok: true, done: 'RETRIED', id: contentItemId } : fail('WRONG_STATE');
+  // A post that may already be live (AMBIGUOUS) is only re-sent after a person says they looked on Google.
+  const where = { id: publicationId, contentItemId, status: 'FAILED' as const, ...(checked ? {} : { NOT: { errorCode: 'AMBIGUOUS' } }) };
+  const { count } = await db.gbpPublication.updateMany({ where, data: { status: 'QUEUED', attempts: 0, errorCode: null, startedAt: null } });
+  if (count === 1) return { ok: true, done: 'RETRIED', id: contentItemId };
+  const unchecked = !checked && (await db.gbpPublication.count({ where: { id: publicationId, contentItemId, status: 'FAILED', errorCode: 'AMBIGUOUS' } })) === 1;
+  return fail(unchecked ? 'NEED_CHECK' : 'WRONG_STATE');
 }

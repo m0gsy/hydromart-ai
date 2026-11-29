@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { GbpClient } from '@/lib/gbp/client';
-import { syncPosts } from '@/lib/gbp/sync';
+import { retryPublication } from '@/lib/gbp/admin';
+import { STALE_MS, syncPosts } from '@/lib/gbp/sync';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-20b on real Postgres, as the app's role: two runs at once post a queued publication exactly once
@@ -32,9 +33,10 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
     });
   });
 
-  const fakeGoogle = () => {
+  const writer = { read: true, manage: false, stop: false, role: 'MARKETING' };
+  const fakeGoogle = (waitMs = 0) => {
     const calls = { n: 0 };
-    const client = { createLocalPost: vi.fn(async () => (calls.n++, { ok: true, data: { name: `accounts/1/locations/2/localPosts/${calls.n}`, searchUrl: 'https://g.co/p/1' } })) } as unknown as GbpClient;
+    const client = { createLocalPost: vi.fn(async () => (calls.n++, await new Promise((r) => setTimeout(r, waitMs)), { ok: true, data: { name: `accounts/1/locations/2/localPosts/${calls.n}`, searchUrl: 'https://g.co/p/1' } })) } as unknown as GbpClient;
     return { client, calls };
   };
   // An approved item with its locations, reached through the real path (a DRAFT first, then lawful updates).
@@ -54,10 +56,11 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
 
   it('posts a queued publication once under two parallel runs, and the item goes TAYANG', async () => {
     const { item, pubs } = await approvedItem(1);
-    const { client, calls } = fakeGoogle();
+    const { client, calls } = fakeGoogle(300); // both runs reach the row while it is claimed
     const [a, b] = await Promise.all([syncPosts(app, client, opts), syncPosts(app, client, opts)]);
     expect(calls.n).toBe(1);
     expect(a.posted + b.posted).toBe(1);
+    expect(a.skipped + b.skipped).toBe(1);
     expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'POSTED', attempts: 1, searchUrl: 'https://g.co/p/1' });
     expect(await app.contentItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ status: 'TAYANG', tayangOn: TODAY, tayangUrl: 'https://g.co/p/1' });
   });
@@ -85,5 +88,29 @@ describeDb('AI-20b: posting to Google on real Postgres', () => {
     await syncPosts(app, client, opts);
     expect(calls.n).toBe(0);
     expect((await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).status).toBe('QUEUED');
+  });
+
+  it('a crash after the claim leaves the row POSTING, not re-sent, and AMBIGUOUS after 15 minutes', async () => {
+    const { pubs } = await approvedItem(1);
+    await app.gbpPublication.update({ where: { id: pubs[0]!.id }, data: { status: 'POSTING', attempts: 1, startedAt: NOW } });
+    const { client, calls } = fakeGoogle();
+    await syncPosts(app, client, { ...opts, now: new Date(NOW.getTime() + STALE_MS - 1000) });
+    expect((await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).status).toBe('POSTING');
+    expect(await syncPosts(app, client, { ...opts, now: new Date(NOW.getTime() + STALE_MS + 1000) })).toMatchObject({ ambiguous: 1, posted: 0 });
+    expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: pubs[0]!.id } })).toMatchObject({ status: 'FAILED', errorCode: 'AMBIGUOUS' });
+    expect(calls.n).toBe(0);
+  });
+
+  it('re-queues an AMBIGUOUS post only with the confirmation, a definite failure without', async () => {
+    const { pubs } = await approvedItem(2);
+    const [amb, hard] = pubs;
+    await app.gbpPublication.update({ where: { id: amb!.id }, data: { status: 'FAILED', errorCode: 'AMBIGUOUS', attempts: 1 } });
+    await app.gbpPublication.update({ where: { id: hard!.id }, data: { status: 'FAILED', errorCode: 'PERMISSION_DENIED', attempts: 1 } });
+    const itemId = amb!.contentItemId;
+    expect(await retryPublication(app, writer, itemId, amb!.id)).toEqual({ ok: false, error: 'NEED_CHECK' });
+    expect(await retryPublication(app, writer, itemId, hard!.id)).toMatchObject({ ok: true, done: 'RETRIED' });
+    expect((await app.gbpPublication.findUniqueOrThrow({ where: { id: amb!.id } })).status).toBe('FAILED');
+    expect(await retryPublication(app, writer, itemId, amb!.id, true)).toMatchObject({ ok: true, done: 'RETRIED' });
+    expect(await app.gbpPublication.findUniqueOrThrow({ where: { id: amb!.id } })).toMatchObject({ status: 'QUEUED', attempts: 0, errorCode: null });
   });
 });

@@ -36,7 +36,7 @@ export async function POST(request: Request) {
     const state = await prisma.gbpState.findUnique({ where: { id: 1 } });
     if (state?.paused ?? true) return json(200, { skipped: 'paused' });
     const client = createGbpClient({ tokens: createTokenSource(cfg), accountId: cfg.accountId });
-    const { lastError, ...posts } = await syncPosts(prisma, client, { today: wibDate(now), ctaUrl: ctaUrl(), now });
+    const { lastError, ...posts } = await syncPosts(prisma, client, { today: wibDate(now), ctaUrl: ctaUrl(), now, go: async () => !(await isSwitchedOff(prisma, 'agent:reputasi')) && (await prisma.gbpState.findUnique({ where: { id: 1 } }))?.paused === false });
     // PR-20c: fetch reviews, draft replies and post the approved ones here, with their own counts.
     await prisma.gbpState.updateMany({ where: { id: 1 }, data: { lastSyncOkAt: now, lastError } });
     return json(200, { posts });
