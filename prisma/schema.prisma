@@ -1493,6 +1493,7 @@ model WaConversation {
   salesState WaSalesState?
   sequenceRuns WaSequenceRun[]
   slaMarks WaSlaMark[]
+  assistDrafts AssistDraft[]
 
   @@unique([id, legalEntityId])
   @@index([legalEntityId, state, lastMessageAt])
@@ -2436,4 +2437,58 @@ model AdGateEvent {
 
   @@index([at])
   @@map("ad_gate_events")
+}
+
+/// AI-19/27: what an assist call may produce, for a person to read (src/lib/assist). FAQ/REPLY/SUMMARY/QUALIFY/PROPOSAL.
+enum AssistDraftKind {
+  FAQ
+  REPLY
+  SUMMARY
+  QUALIFY
+  PROPOSAL
+}
+
+/// A draft for a signed-in person, never sent by itself. `body` keeps the placeholders ([NAMA], [TELEPON_1]): the page restores them at render, so the
+/// database never holds vendor-written text with a name or number. Question and raw answer are never stored. Deleted by retention (PR-B): FAQ/REPLY/QUALIFY
+/// 24 h after creation if unused, 7 days after use; SUMMARY with the conversation's messages; PROPOSAL with the quote.
+model AssistDraft {
+  id             String          @id @default(uuid()) @db.Uuid
+  legalEntityId  String          @map("legal_entity_id") @db.Uuid
+  conversationId String?         @map("conversation_id") @db.Uuid
+  kind           AssistDraftKind
+  /// 'WA2' (CS) or 'WA3' (Sales); Instagram/Facebook DM would add its own.
+  channel        String          @db.VarChar(8)
+  body           String
+  /// The claim ids the draft cites, as a JSON array.
+  citedClaimIds  Json            @map("cited_claim_ids")
+  model          String          @db.VarChar(80)
+  requestedBy    String          @map("requested_by") @db.Uuid
+  usedAt         DateTime?       @map("used_at") @db.Timestamptz(3)
+  discardedAt    DateTime?       @map("discarded_at") @db.Timestamptz(3)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  conversation WaConversation?    @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+  suggestions  AssistSuggestion[]
+
+  @@unique([id, legalEntityId])
+  @@index([legalEntityId, createdAt])
+  @@index([conversationId])
+  @@map("assist_drafts")
+}
+
+/// AI-27: one suggested prospect field from a QUALIFY draft; a person accepts it (the existing prospect update, history "diisi dari saran AI").
+/// `value` is an enum value validated against the Prisma enum before it is stored; score and stage are never touched.
+model AssistSuggestion {
+  id                String   @id @default(uuid()) @db.Uuid
+  legalEntityId     String   @map("legal_entity_id") @db.Uuid
+  draftId           String   @map("draft_id") @db.Uuid
+  field             String   @db.VarChar(40)
+  value             String   @db.VarChar(40)
+  evidenceMessageId String?  @map("evidence_message_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  draft AssistDraft @relation(fields: [draftId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([draftId])
+  @@map("assist_suggestions")
 }

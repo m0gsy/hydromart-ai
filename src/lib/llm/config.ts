@@ -73,10 +73,11 @@ export function readRoutes(env: Env): Map<string, string> {
   return routes;
 }
 
-export function envRoutes(env: Env = process.env): RouteSource {
+/** `exact`: only a route that names the purpose itself counts; the `*` fallback is not honoured (AI-19: customer text never rides a generic route). */
+export function envRoutes(env: Env = process.env, exact = false): RouteSource {
   return async (purpose) => {
     const routes = readRoutes(env);
-    return routes.get(purpose) ?? routes.get('*');
+    return routes.get(purpose) ?? (exact ? undefined : routes.get('*'));
   };
 }
 

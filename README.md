@@ -320,6 +320,7 @@ LLM_ANTHROPIC_API_KEY=... LLM_OPENAI_API_KEY=... LLM_GEMINI_API_KEY=... npm run 
 | `LLM_PERSONAL_DATA_VENDORS` | The vendors the owner approved to receive personal data, comma separated. Blank is none. |
 | `LLM_USD_IDR` | Whole rupiah per US dollar, for the cap's arithmetic. Blank refuses every call. |
 | `LLM_TIMEOUTS` | `purpose=seconds`, comma separated, `*` for the rest; 120 seconds when blank. |
+| `ASSIST_ENABLED`, `ASSIST_NOTICE_OK` | AI-19/27, both blank = off. Both must be `true` (the second only after the privacy notice naming vendor processing is live) before any assist action exists. The prompt masks the name, phones and emails of the person in the conversation; names of other people typed inside a message are not masked, so the privacy notice must say message text goes to the approved vendor. |
 
 ## Penawaran dan proposal (AI-24a)
 
@@ -428,3 +429,7 @@ docker build -t hydromart-ai .
 docker run --rm -p 3000:3000 \
   -e DATABASE_URL='postgresql://ai:ai@host.docker.internal:5433/ai?schema=public' hydromart-ai
 ```
+
+## Asisten WhatsApp (AI-19/27, PR-A, OFF)
+
+`src/lib/assist/run.ts` is the one door for every LLM call about a conversation: it goes through `askLlm` under the exact purposes `agent:cs-faq` (number 2) and `agent:sales-asisten` (number 3), which must be NAMED in `LLM_ROUTES` (`exactRoute`: the `*` fallback does not carry customer text). Every request declares `personalData: true`, so a blank `LLM_PERSONAL_DATA_VENDORS` refuses with `PERSONAL_DATA` before the guard and any spend. Before a byte leaves: at most the last 6 messages of one conversation, known names become `[NAMA]` (`mask.ts`), the filter hides phones and the like, and a claim must be in reach (`grounding.ts`: approved, valid today, by audience, token overlap, top 3; none = no call). The draft is dropped unless every post-check passes (no number outside the cited claims, no URL outside `SITE_URL`'s host, no promise word, no stray placeholder, at most 600 characters, a `SUMBER:` line naming the claims, written as letters because the model may write no digit at all). Claims that contain a digit therefore cannot be quoted yet (decision 8, `numbers: {}`); a later PR can pass them as number slots. `src/lib/assist/isolation.test.ts` pins the door: only `run.ts` reaches `src/lib/llm`, nothing under assist reads `wa`, `crm`, `leads`, `docs` or the database client, and those never import assist. `golden-set.json` holds the 40 evaluation cases (15 grounded, 8 no-claim, 6 number, 5 promise, 6 injection) that `golden.test.ts` runs against the stand-in vendor. Tables `assist_drafts` and `assist_suggestions` (FORCE RLS per legal entity) and the agents `cs-faq` and `sales-asisten` (NOT_BUILT, no cap row = no spend) exist; no action or button yet (PR-B, PR-C).

@@ -51,6 +51,13 @@ describe('readRoutes and envRoutes', () => {
     await expect(envRoutes({})('ask')).resolves.toBeUndefined();
   });
 
+  it('with exact, honours only a route that names the purpose, never the * fallback', async () => {
+    const exact = envRoutes(env, true);
+    await expect(exact('ask')).resolves.toBe('anthropic:claude-haiku-5-5');
+    await expect(exact('agent:cs-faq')).resolves.toBeUndefined();
+    await expect(envRoutes(env)('agent:cs-faq')).resolves.toBe('openai:gpt-5-nano');
+  });
+
   it.each([
     ['an entry without =', 'anthropic:claude-haiku-5-5'],
     ['a purpose that is not one', 'chat bebas=anthropic:claude-haiku-5-5'],
