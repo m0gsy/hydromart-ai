@@ -91,4 +91,9 @@ describe('/reputasi', () => {
     await show();
     expect(db.gbpReview.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { locationId: LOC }, take: 100 }));
   });
+
+  it('says when the reply on Google was changed outside the system', async () => {
+    db.gbpReview.findMany.mockResolvedValue([review({ ...pending(OTHER), status: 'APPROVED', errorCode: 'EDITED_ON_GOOGLE' })]);
+    expect(await show()).toContain('Balasan di Google diubah di luar sistem: periksa sebelum mengganti');
+  });
 });

@@ -103,6 +103,7 @@ export default async function ReputasiPage({ searchParams }: { searchParams?: Pr
                           <StatusChip status={p.status === 'POSTED' ? 'APPROVED' : p.status} text={label ?? ''} />
                           {changed ? <span className="type-caption text-attention-text">Ulasan berubah</span> : null}
                           {p.status === 'POSTED' && p.reviewVersion !== null && p.reviewVersion !== current ? <span className="type-caption text-attention-text">Ulasan berubah setelah balasan terkirim: periksa</span> : null}
+                          {p.errorCode === 'EDITED_ON_GOOGLE' ? <span className="type-caption text-attention-text">Balasan di Google diubah di luar sistem: periksa sebelum mengganti</span> : null}
                           {p.status === 'FAILED' ? <span className="type-caption text-text-2">Galat: {p.errorCode ?? 'tidak diketahui'}</span> : null}
                         </div>
                         <p className="whitespace-pre-line">{p.body}</p>

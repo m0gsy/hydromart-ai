@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { GbpClient } from './client';
-import { decideReply, editReply, MAX_TRIES, postReplies, retryReply, STALE_MS, submitReply } from './replies';
+import { decideReply, EDITED_ON_GOOGLE, editReply, MAX_TRIES, postReplies, retryReply, sha, STALE_MS, submitReply } from './replies';
 import { replyTemplate, reviewVersion } from './reply';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -201,12 +201,35 @@ describe('posting an approved reply', () => {
     expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'APPROVED', attempts: 0 });
   });
 
-  it('a reply we posted before is edited without asking Google whether the review is answered (the reply there is ours)', async () => {
-    const f = fake([approved(3, { firstPostedAt: new Date('2026-12-09T05:00:00Z') })]);
-    const calls = { n: 0 };
-    const client = okClient(calls);
-    expect((await postReplies(f.db, client, opts)).posted).toBe(1);
-    expect(client.getReview).not.toHaveBeenCalled();
+  describe('a reply we sent before', () => {
+    const before = { firstPostedAt: new Date('2026-12-09T05:00:00Z'), lastPostedSha256: sha('Balasan lama kami.') };
+    const seeing = (replyComment: string | null) => ({ getReview: vi.fn(async () => ({ ok: true, data: { hasReply: replyComment !== null, replyComment } })), putReply: vi.fn(async () => ({ ok: true, data: null })) }) as never as GbpClient;
+
+    it('is replaced only while the reply on Google is still exactly what we sent', async () => {
+      const f = fake([approved(3, before)]);
+      const client = seeing('Balasan lama kami.');
+      expect((await postReplies(f.db, client, opts)).posted).toBe(1);
+      expect(client.getReview).toHaveBeenCalledTimes(1);
+      expect(client.putReply).toHaveBeenCalledTimes(1);
+      expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'POSTED', lastPostedSha256: sha(replyTemplate(5)) });
+    });
+
+    it('is held back when the owner changed (or removed) it on Google: nothing sent, APPROVED again with the try returned', async () => {
+      for (const text of ['Balasan yang diubah pemilik.', null]) {
+        const f = fake([approved(3, before)]);
+        const client = seeing(text);
+        expect(await postReplies(f.db, client, opts)).toMatchObject({ waiting: 1, posted: 0 });
+        expect(client.putReply).not.toHaveBeenCalled();
+        expect(await (f.db as never as { gbpReply: { findUnique: (a: unknown) => Promise<Row> } }).gbpReply.findUnique({ where: { id: ID(3) } })).toMatchObject({ status: 'APPROVED', attempts: 0, startedAt: null, errorCode: EDITED_ON_GOOGLE });
+      }
+    });
+
+    it('is held back too when no hash of what we sent was kept', async () => {
+      const f = fake([approved(3, { firstPostedAt: before.firstPostedAt })]);
+      const client = seeing('Balasan lama kami.');
+      expect((await postReplies(f.db, client, opts)).waiting).toBe(1);
+      expect(client.putReply).not.toHaveBeenCalled();
+    });
   });
 
   it('posts nothing for a location whose review walk failed in this run', async () => {

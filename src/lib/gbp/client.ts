@@ -18,7 +18,7 @@ const REVIEW_NAME = /^accounts\/[A-Za-z0-9_-]+\/locations\/[A-Za-z0-9_-]+\/revie
 const STARS: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 };
 
 export type GbpLocationInfo = { name: string; title: string; verified: boolean };
-export type GbpReviewInfo = { name: string; rating: number; comment: string | null; createTime: string; updateTime: string; hasReply: boolean };
+export type GbpReviewInfo = { name: string; rating: number; comment: string | null; createTime: string; updateTime: string; hasReply: boolean; /** The text of the reply on Google, when there is one. */ replyComment?: string | null };
 export type GbpPost = { summary: string; ctaUrl: string };
 
 /**
@@ -89,7 +89,7 @@ export function createGbpClient(opts: { tokens: TokenSource; accountId: string; 
     const rating = STARS[str(o.starRating)];
     if (!rating || !str(o.name)) return null;
     const comment = str(o.comment);
-    return { name: str(o.name), rating, comment: comment === '' ? null : comment, createTime: str(o.createTime), updateTime: str(o.updateTime) || str(o.createTime), hasReply: Boolean(o.reviewReply) };
+    return { name: str(o.name), rating, comment: comment === '' ? null : comment, createTime: str(o.createTime), updateTime: str(o.updateTime) || str(o.createTime), hasReply: Boolean(o.reviewReply), replyComment: str((o.reviewReply as { comment?: unknown } | undefined)?.comment) || null };
   };
   return {
     listLocations() {

@@ -10,6 +10,8 @@
  * stays POSTING; after 15 minutes it becomes FAILED/AMBIGUOUS and is never sent again on its own. Nothing here
  * logs a review text, a reply or a token.
  */
+import { createHash } from 'node:crypto';
+
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { Who } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
@@ -95,7 +97,7 @@ export async function retryReply(db: PrismaClient, access: TeamAccess, id: strin
 
 export type ReplyCounts = { posted: number; failed: number; retry: number; reset: number; ambiguous: number; late: number; skipped: number; external: number; waiting: number };
 type Outcome = keyof ReplyCounts;
-type Taken = { id: string; reviewId: string; googleName: string; body: string; attempts: number; claimedAt: Date; first: Date | null };
+type Taken = { id: string; lastSha: string | null; reviewId: string; googleName: string; body: string; attempts: number; claimedAt: Date; first: Date | null };
 type Claimed = { done: { outcome: Outcome; code?: string } } | Taken;
 
 /** (a) Claim: lock the row, check it again, mark it POSTING. A review that changed since approval sends the reply back to DRAFT. */
@@ -116,18 +118,21 @@ async function claim(db: PrismaClient, id: string, clock: Clock): Promise<Claime
     }
     const claimedAt = clock();
     await tx.gbpReply.update({ where: { id }, data: { status: 'POSTING', attempts: r.attempts + 1, startedAt: claimedAt, errorCode: null } });
-    return { id, reviewId: r.reviewId, googleName: r.review.googleName, body: r.body, attempts: r.attempts + 1, claimedAt, first: r.firstPostedAt };
+    return { id, lastSha: r.lastPostedSha256, reviewId: r.reviewId, googleName: r.review.googleName, body: r.body, attempts: r.attempts + 1, claimedAt, first: r.firstPostedAt };
   });
 }
 
+/** The error code of a reply held back because the reply on Google is no longer the one we sent. */
+export const EDITED_ON_GOOGLE = 'EDITED_ON_GOOGLE';
+export const sha = (text: string): string => createHash('sha256').update(text).digest('hex');
 const owned = (c: Taken) => ({ id: c.id, status: 'POSTING' as const, startedAt: c.claimedAt });
 
 /** Nothing was sent: give the claim back (APPROVED, the try not used) so a later run looks again. */
-async function release(db: PrismaClient, c: Taken, external: boolean): Promise<{ outcome: Outcome }> {
-  const { count } = await db.gbpReply.updateMany({ where: owned(c), data: { status: 'APPROVED', attempts: c.attempts - 1, startedAt: null } });
+async function release(db: PrismaClient, c: Taken, why: 'external' | 'edited' | 'unread'): Promise<{ outcome: Outcome }> {
+  const { count } = await db.gbpReply.updateMany({ where: owned(c), data: { status: 'APPROVED', attempts: c.attempts - 1, startedAt: null, errorCode: why === 'edited' ? EDITED_ON_GOOGLE : null } });
   if (count === 0) return { outcome: 'late' };
-  if (external) await db.gbpReview.updateMany({ where: { id: c.reviewId }, data: { repliedExternally: true } });
-  return { outcome: external ? 'external' : 'waiting' };
+  if (why === 'external') await db.gbpReview.updateMany({ where: { id: c.reviewId }, data: { repliedExternally: true } });
+  return { outcome: why === 'external' ? 'external' : 'waiting' };
 }
 
 /** (c) Write what Google answered, only to the row this claim still owns. 429 is a definite "not sent"; 4xx permanent; no answer or 5xx AMBIGUOUS. */
@@ -141,7 +146,7 @@ async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpCli
     if (count === 0) return { outcome: 'late', code };
     return { outcome: retry ? 'retry' : ambiguous ? 'ambiguous' : 'failed', code };
   }
-  const data = { status: 'POSTED' as const, postedAt: now, firstPostedAt: c.first ?? now, errorCode: null };
+  const data = { status: 'POSTED' as const, postedAt: now, firstPostedAt: c.first ?? now, errorCode: null, lastPostedSha256: sha(c.body) };
   let { count } = await db.gbpReply.updateMany({ where: mine, data });
   // A 2xx that comes back after the sweep made the row AMBIGUOUS resolves it: the reply exists now.
   if (count === 0) ({ count } = await db.gbpReply.updateMany({ where: { ...mine, status: 'FAILED', errorCode: 'AMBIGUOUS' }, data }));
@@ -153,8 +158,8 @@ async function finish(db: PrismaClient, c: Taken, res: Awaited<ReturnType<GbpCli
  * before each row. `skipLocations` are the locations whose review walk failed in this run: nothing is posted there,
  * because an answer given on Google may be missing from what we hold. Right before each PUT the review is read from
  * Google again: one that already has a reply (the owner answered on Google, which does not change its update time)
- * is marked answered elsewhere, and a read that fails posts nothing and leaves the reply waiting. A review we have
- * already replied to ourselves is not read (its reply on Google is ours).
+ * is marked answered elsewhere, and a read that fails posts nothing and leaves the reply waiting. For a reply we
+ * sent before, the text Google holds must still hash to what we last sent, or nothing is posted (EDITED_ON_GOOGLE).
  */
 export async function postReplies(db: PrismaClient, client: GbpClient, opts: { clock?: Clock; go?: () => Promise<boolean>; skipLocations?: readonly string[] } = {}): Promise<ReplyCounts & { lastError: string | null }> {
   const clock = opts.clock ?? (() => new Date());
@@ -170,9 +175,12 @@ export async function postReplies(db: PrismaClient, client: GbpClient, opts: { c
     let r: { outcome: Outcome; code?: string };
     if ('done' in c) r = c.done;
     else {
-      const seen = c.first ? null : await client.getReview(c.googleName).catch((): { ok: false } => ({ ok: false }));
-      if (seen && !seen.ok) r = await release(db, c, false);
-      else if (seen?.ok && seen.data.hasReply) r = await release(db, c, true);
+      const seen = await client.getReview(c.googleName).catch((): { ok: false } => ({ ok: false }));
+      // A reply we sent before is only replaced while the one on Google is still exactly what we sent.
+      const edited = seen.ok && c.first !== null && (seen.data.replyComment == null || sha(seen.data.replyComment) !== c.lastSha);
+      if (!seen.ok) r = await release(db, c, 'unread');
+      else if (edited) r = await release(db, c, 'edited');
+      else if (c.first === null && seen.data.hasReply) r = await release(db, c, 'external');
       else {
         // A thrown error is an answer we cannot read: the same AMBIGUOUS path, and the batch goes on.
         const res = await client.putReply(c.googleName, c.body).catch((): { ok: false; permanent: boolean; status: number; code: string } => ({ ok: false, permanent: false, status: 0, code: 'NETWORK' }));

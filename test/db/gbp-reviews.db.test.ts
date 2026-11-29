@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { GbpClient, GbpReviewInfo } from '@/lib/gbp/client';
-import { decideReply, editReply, postReplies, retryReply, STALE_MS, submitReply } from '@/lib/gbp/replies';
+import { decideReply, EDITED_ON_GOOGLE, editReply, postReplies, retryReply, sha, STALE_MS, submitReply } from '@/lib/gbp/replies';
 import { replyTemplate, reviewVersion } from '@/lib/gbp/reply';
 import { retainReviews, syncReviews } from '@/lib/gbp/reviews';
 import { locationStats } from '@/lib/gbp/stats';
@@ -88,6 +88,26 @@ describeDb('AI-20c: reviews and replies on real Postgres', () => {
     expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'POSTED', attempts: 1, postedAt: expect.any(Date), firstPostedAt: expect.any(Date) });
     expect(await editReply(app, { sub: WRITER, role: 'MARKETING' }, write, id, 'Terima kasih atas ulasan Anda.')).toMatchObject({ ok: true });
     expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'DRAFT', decidedBy: null, postedAt: null, firstPostedAt: expect.any(Date), author: 'PERSON' });
+  });
+
+  it('an edited reply replaces ours on Google only while the text there is still what we sent; an owner edit holds it back', async () => {
+    const id = await approved();
+    const ok = { getReview: vi.fn(async () => ({ ok: true, data: reply404 })), putReply: vi.fn(async () => ({ ok: true, data: null })) } as unknown as GbpClient;
+    await postReplies(app, ok, { clock: clockFrom(NOW) });
+    const first = await app.gbpReply.findUniqueOrThrow({ where: { id } });
+    expect(first.lastPostedSha256).toBe(sha(first.body));
+    // A new approval of an edit (the real path: edit, submit by one person, approve by another).
+    await editReply(app, { sub: WRITER, role: 'MARKETING' }, write, id, 'Terima kasih banyak atas ulasan Anda.');
+    await submitReply(app, { sub: randomUUID(), role: 'MARKETING' }, write, id);
+    const row = await app.gbpReply.findUniqueOrThrow({ where: { id }, include: { review: true } });
+    await decideReply(app, { sub: BOSS, role: 'DIREKTUR' }, manage, id, 'APPROVED', reviewVersion(row.review.comment, row.review.googleUpdatedAt), NOW);
+    const changed = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true, replyComment: 'Diubah pemilik di Google.' } })), putReply: vi.fn() } as unknown as GbpClient;
+    expect(await postReplies(app, changed, { clock: clockFrom(NOW) })).toMatchObject({ waiting: 1, posted: 0 });
+    expect(changed.putReply).not.toHaveBeenCalled();
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'APPROVED', attempts: 0, errorCode: EDITED_ON_GOOGLE });
+    const same = { getReview: vi.fn(async () => ({ ok: true, data: { hasReply: true, replyComment: first.body } })), putReply: vi.fn(async () => ({ ok: true, data: null })) } as unknown as GbpClient;
+    expect((await postReplies(app, same, { clock: clockFrom(NOW) })).posted).toBe(1);
+    expect(await app.gbpReply.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'POSTED', errorCode: null, lastPostedSha256: sha('Terima kasih banyak atas ulasan Anda.') });
   });
 
   it('an ambiguous answer leaves the reply FAILED/AMBIGUOUS and a second run does not send it', async () => {
