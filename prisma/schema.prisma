@@ -1847,7 +1847,7 @@ model DocSettings {
   isPkp          Boolean  @default(false) @map("is_pkp")
   npwp           String?
   legalAddress   String?  @map("legal_address")
-  /// AI-25b: 3 to 5 capitals, the first part of an invoice number (HKP/INV/2026/00001).
+  /// AI-25b: 3 to 5 capitals, the first part of an invoice number (IAM/INV/2026/00001).
   invoicePrefix  String?  @map("invoice_prefix")
   updatedBy      String   @map("updated_by") @db.Uuid
   updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)

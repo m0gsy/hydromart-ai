@@ -47,7 +47,7 @@ export default async function SetelanDokumenPage({ searchParams }: { searchParam
                 <span>PT ini Pengusaha Kena Pajak (PKP)</span>
               </label>
               <Field label="NPWP" name="npwp" maxLength={40} defaultValue={s.npwp} />
-              <Field label="Awalan nomor invoice (3 sampai 5 huruf kapital, mis. HKP)" name="awalan" maxLength={5} defaultValue={s.invoicePrefix} />
+              <Field label="Awalan nomor invoice (3 sampai 5 huruf kapital, mis. IAM)" name="awalan" maxLength={5} defaultValue={s.invoicePrefix} />
               <Area label="Alamat badan hukum" name="alamat" maxLength={300} defaultValue={s.legalAddress} />
               <div>
                 <Submit>Simpan</Submit>

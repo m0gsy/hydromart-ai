@@ -66,7 +66,7 @@ export async function sendQuoteWa(deps: WaDeps, ctx: Ctx, quoteId: string, env: 
     if (upsell) {
       // An offer needs the partner to be eligible NOW (a hold, a late bill or a STOP may have come since it was made), and the line to have room this week.
       if (await whyNotEligible(tx, p.id, at, quoteId)) return no('NOT_ELIGIBLE');
-      // Per entity: number 3 is the franchisor's line (one legal entity, PT HKP), so counting the line is counting the entity.
+      // Per entity: number 3 is the franchisor's line (one legal entity, PT Indowater Air Minum), so counting the line is counting the entity.
       const week = await tx.waMessage.count({ where: { direction: 'OUT', sequence: UPSELL_SEQUENCE, status: { in: ['QUEUED', 'SENT', 'DELIVERED', 'READ'] }, createdAt: { gt: new Date(at.getTime() - 7 * 86_400_000) } } });
       if (week >= UPSELL_WEEKLY_CAP) return no('WA_WAIT');
     }
