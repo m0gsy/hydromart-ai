@@ -59,7 +59,7 @@ describeDb('crm_rehome_entity on real Postgres', () => {
     });
     await expect(db.owner.$queryRawUnsafe(`SELECT crm_rehome_entity('${C}'::uuid, '${B}'::uuid)`)).rejects.toThrow(/prospectus_handovers/);
     expect((await db.superuser.prospect.findUniqueOrThrow({ where: { id } })).legalEntityId).toBe(C);
-    const t = await db.superuser.$queryRawUnsafe<{ tgenabled: string }[]>(`SELECT tgenabled FROM pg_trigger WHERE tgname = 'prospect_entity_fixed'`);
+    const t = await db.superuser.$queryRawUnsafe<{ tgenabled: string }[]>(`SELECT tgenabled::text AS tgenabled FROM pg_trigger WHERE tgname = 'prospect_entity_fixed'`);
     expect(t[0]!.tgenabled).toBe('O');
   });
 });
