@@ -6,8 +6,11 @@
 -- Moves every prospect of from_id to to_id, with its children, and the weekly report runs. Returns the number of prospects moved.
 -- Runs inside the migration transaction: an exception rolls everything back, the trigger switch included.
 -- Children follow through their composite (id, legal_entity_id) FKs, all ON UPDATE CASCADE: prospect_phones, prospect_history,
--- prospectus_handovers, prospect_follow_ups, prospect_notes, prospect_checklist, prospect_simulations, lead_sla_marks, quotes,
--- invoices (and invoice_lines through invoices), lead_attributions, sales_bookings.
+-- prospect_follow_ups, prospect_notes, prospect_checklist, prospect_simulations, lead_sla_marks, quotes, lead_attributions.
+-- prospectus_handovers (trigger prospectus_handover_lock) and invoices (trigger invoice_guard) REFUSE the cascaded entity change, so
+-- they are not moved: any row of them for from_id makes the call fail up front, as does a sales_bookings row.
+-- A unique collision in the target entity (the same phone e164, the same sales_report_runs week_start) also fails the call and rolls
+-- everything back; production's target entity has no rows.
 -- ponytail: lead_score_settings, lead_source_costs, wa_*, sales_slots, assist_* and the other tables with a legal_entity_id that do not
 -- reference prospects are out of scope; move them by hand if they ever matter. A sales_bookings row, or an assist_draft that has both a quote and
 -- a conversation, would be dragged half way by the cascade (their other composite FK still names from_id), so those are refused by name.
@@ -17,6 +20,12 @@ DECLARE moved integer;
 BEGIN
   IF from_id = to_id THEN RETURN 0; END IF;
   PERFORM set_config('app.legal_entity_ids', from_id::text || ',' || to_id::text, true);
+  IF EXISTS (SELECT 1 FROM "prospectus_handovers" WHERE "legal_entity_id" = from_id) THEN
+    RAISE EXCEPTION 'crm_rehome_entity: prospectus_handovers rows exist (the handover lock refuses an entity change)' USING ERRCODE = '23514';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "invoices" WHERE "legal_entity_id" = from_id) THEN
+    RAISE EXCEPTION 'crm_rehome_entity: invoices rows exist (an invoice keeps its entity)' USING ERRCODE = '23514';
+  END IF;
   IF EXISTS (SELECT 1 FROM "sales_bookings" WHERE "legal_entity_id" = from_id)
      OR EXISTS (SELECT 1 FROM "assist_drafts" WHERE "legal_entity_id" = from_id AND "quote_id" IS NOT NULL AND "conversation_id" IS NOT NULL) THEN
     RAISE EXCEPTION 'crm_rehome_entity: a booking or a quoted draft with a conversation exists; move it by hand first' USING ERRCODE = '23514';
