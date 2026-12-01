@@ -42,11 +42,12 @@ FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 WORKDIR /app
 # The standalone output is server.js plus only the node_modules it uses: no npm install, no
-# Prisma CLI, no dev dependency. Static assets are not part of it and go beside it; a
-# public/ folder, once there is one, has to be copied here the same way.
+# Prisma CLI, no dev dependency. Static assets are not part of it and go beside it: .next/static, and
+# public/ (the logo PNGs under public/brand).
 # Owned by root, so the server cannot rewrite its own code; only its cache is writable.
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/public ./public
 RUN mkdir -p .next/cache && chown node:node .next/cache
 USER node
 EXPOSE 3000
