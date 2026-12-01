@@ -106,7 +106,9 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
   const tab = one(q.tampil) === 'semua' ? 'semua' : 'saya';
   const shown = tab === 'semua' ? everyRow : mineRows;
   const picked = everyRow.find((r) => r.key === one(q.item));
-  const current = picked ?? shown[0] ?? everyRow[0];
+  const asked = one(q.item) !== '';
+  // A named item that is not in what this reader sees gets a state, never another item; with none named, the first of this tab.
+  const current = asked ? picked : (shown[0] ?? null);
   const listHref = tab === 'semua' ? '/inbox?tampil=semua' : '/inbox';
   const list: ListRow[] = shown.map((r) => ({
     key: r.key,
@@ -119,7 +121,7 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
   const back = { count: allN, href: listHref };
 
   // Called as a function, not as <Detail />: it reads the item from the database, and the page waits for it either way.
-  const opened = current ? current.kind === 'HD' ? <HdDetail row={current} back={back} /> : await Detail({ row: current, who: session.sub, access, back }) : null;
+  const opened = asked && !current ? <Missing back={back} /> : current ? current.kind === 'HD' ? <HdDetail row={current} back={back} /> : await Detail({ row: current, who: session.sub, access, back }) : null;
   const hdNote =
     hd === null ? (
       <Note title="Antrean HYDROMART belum bisa dibaca" icon={<WarningIcon />} look="border-attention-fill bg-attention-bg">
@@ -146,7 +148,7 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
         </div>
       ) : (
         <div className="mt-4 grid gap-6 @min-[64rem]:grid-cols-[22rem_minmax(0,1fr)]">
-          <div className={`flex min-w-0 flex-col gap-3 ${picked ? 'hidden @min-[64rem]:flex' : ''}`}>
+          <div className={`flex min-w-0 flex-col gap-3 ${asked ? 'hidden @min-[64rem]:flex' : ''}`}>
             <InboxTabs tab={tab} mine={mineN} all={allN} hrefs={{ saya: '/inbox', semua: '/inbox?tampil=semua' }} />
             {hdNote}
             {list.length > 0 ? (
@@ -155,7 +157,7 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
               <EmptyNote title="Tidak ada yang menunggu keputusan Anda">Persetujuan baru muncul di sini begitu diajukan.</EmptyNote>
             )}
           </div>
-          <div className={`min-w-0 ${picked ? '' : 'hidden @min-[64rem]:block'}`}>
+          <div className={`min-w-0 ${asked ? '' : 'hidden @min-[64rem]:block'}`}>
             {opened}
           </div>
         </div>
@@ -190,6 +192,20 @@ function HdDetail({ row, back }: { row: Row; back: { count: number; href: string
         <p>Antrean ini diputuskan di HYDROMART, bukan di AI web. Di sini Anda hanya melihat jumlahnya.</p>
         {row.link ? <PrimaryLink href={row.link}>Setujui di HYDROMART</PrimaryLink> : <p>Tautan antrean ini tidak bisa dibuka dari sini.</p>}
       </section>
+    </div>
+  );
+}
+
+/** ?item names nothing this reader sees: say so, and the way back. */
+function Missing({ back }: { back: { count: number; href: string } }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <BackToList {...back} />
+      <Note title="Permintaan tidak ditemukan atau sudah diputuskan" icon={<WarningIcon />}>
+        <Link variant="action" href={back.href}>
+          Kembali ke daftar
+        </Link>
+      </Note>
     </div>
   );
 }

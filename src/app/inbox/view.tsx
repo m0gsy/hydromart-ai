@@ -44,7 +44,7 @@ export function InboxTabs({ tab, mine, all, hrefs, label = 'Saring permintaan' }
           key={t.id}
           href={hrefs[t.id]}
           aria-current={tab === t.id ? 'page' : undefined}
-          className={`type-label flex min-h-12 cursor-pointer items-center rounded-hm border border-ink px-3 ${FOCUS} ${tab === t.id ? 'bg-ink text-surface' : 'bg-paper text-ink data-hovered:bg-surface'}`}
+          className={`type-label flex min-h-12 cursor-pointer items-center rounded-hm border px-3 ${FOCUS} ${tab === t.id ? 'border-accent bg-info-bg text-accent' : 'border-rule bg-paper text-ink data-hovered:bg-surface'}`}
         >
           {t.text}
         </AriaLink>

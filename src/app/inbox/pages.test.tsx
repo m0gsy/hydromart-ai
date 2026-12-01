@@ -278,8 +278,24 @@ describe('/inbox detail', () => {
     expect(await show({ searchParams: q({ item: `CONTENT:${PID}` }) })).toContain('Isi item ini tidak bisa dibaca sekarang');
   });
 
-  it('keeps the list when ?item names nothing, so a phone shows the list', async () => {
-    await show({ searchParams: q({ item: 'CLAIM:00000000-0000-4000-8000-000000000000' }) });
-    expect(document.querySelector('ul[aria-label="Permintaan persetujuan"]')?.closest('div')?.className).not.toContain('hidden ');
+  it('says so, and offers the list, when ?item names nothing; never another item', async () => {
+    const text = await show({ searchParams: q({ item: 'CLAIM:00000000-0000-4000-8000-000000000000' }) });
+    expect(text).toContain('Permintaan tidak ditemukan atau sudah diputuskan');
+    expect(text).not.toContain('Setujui Klaim: Depot buka?');
+    expect([...document.querySelectorAll('a')].some((a) => a.textContent === 'Kembali ke daftar' && a.getAttribute('href') === '/inbox')).toBe(true);
+  });
+
+  it('opens nothing from the other tab when none of mine is left', async () => {
+    loadSeen.mockResolvedValue([item({ kind: 'FLAG', id: OTHER, title: 'Tanda Keuangan: selisih kas', mine: false })]);
+    const text = await show();
+    expect(text).not.toContain('Setujui Tanda Keuangan');
+    expect(text).toContain('Tidak ada yang menunggu keputusan Anda');
+  });
+
+  it('shows a flag only the loader hands over: a reader the loader filters out cannot open one by ?item', async () => {
+    loadSeen.mockResolvedValue([item()]);
+    const text = await show({ searchParams: q({ tampil: 'semua', item: `FLAG:${OTHER}` }) });
+    expect(text).toContain('Permintaan tidak ditemukan atau sudah diputuskan');
+    expect(text).not.toContain('Tanda Keuangan');
   });
 });

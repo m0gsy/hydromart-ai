@@ -8,6 +8,9 @@ import type { TeamAccess } from '@/lib/agents/rules';
 import { adChecks, adsOn, destinationUsable } from '@/lib/ads/rules';
 import { claimTextClean } from '@/lib/claims/rules';
 import { contentChecks, withVideo } from '@/lib/content/rules';
+import { invoicesEnabled, quotesEnabled } from '@/lib/docs/config';
+import { gbpConfig } from '@/lib/gbp/config';
+import { mayViewFlags } from '@/lib/agents/finance/view';
 import { templateChecks } from '@/lib/docs/rules';
 import { siteChecks } from '@/lib/site/rules';
 import { parseBlocks } from '@/site/blocks';
@@ -25,6 +28,8 @@ export type OpenItem = {
   /** The existing screen where it is decided today. */
   href: string;
   depotId: string | null;
+  /** A Google Business post: its screen is a 404 while GBP is off. */
+  google?: boolean;
   /** Automatic checks computed from the item itself (a claim's wording, a post's citations), AI-30. */
   auto?: RuleCheck[];
 };
@@ -87,6 +92,7 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         dueAt: dueAt('CONTENT', at, p.scheduledOn),
         href: `/konten/${p.id}`,
         depotId: null,
+        google: p.channel === 'GOOGLE_BUSINESS',
         auto: [
           { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true },
           { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
@@ -215,10 +221,19 @@ export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date 
   return marked(db, await openItems(db, await decidable(db, access), entityIds), now);
 }
 
-/** AK-4b: every open item this person may see, `mine` = they may decide it ("Menunggu Anda"); the rest is "Semua". */
+/**
+ * AK-4b: every open item this person may see, `mine` = they may decide it ("Menunggu Anda"); the rest is "Semua".
+ * An item a reader could not open on its own screen is not listed: flags need mayViewFlags (tim-ai/[id]), rekening and
+ * templat their feature switch (rekening also the CRM entity, via `entityIds`), a Google post the GBP switch, an ad ADS_ENABLED
+ * (openItems). Claims, posts, site pages, playbooks and targets are open to every team reader.
+ */
 export async function loadSeen(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<(InboxItem & { mine: boolean })[]> {
   const mine = new Set(await decidable(db, access));
-  return (await marked(db, await openItems(db, KINDS, entityIds), now)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
+  const seen = (i: OpenItem) =>
+    mine.has(i.kind) ||
+    (i.kind === 'FLAG' ? mayViewFlags(access.role) : i.kind === 'REKENING' ? invoicesEnabled() : i.kind === 'TEMPLAT' ? quotesEnabled() : !i.google || gbpConfig().enabled);
+  const open = (await openItems(db, KINDS, entityIds)).filter(seen);
+  return (await marked(db, open, now)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
 }
 
 /**

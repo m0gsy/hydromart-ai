@@ -53,6 +53,16 @@ describe('loadSeen', () => {
   });
 });
 
+describe('loadSeen gates', () => {
+  it('lists a flag only to the roles that may view flags, or who decide it', async () => {
+    const kinds = async (role: string, manage: boolean) => (await loadSeen(fakeDb().db, me(role, manage), NOW)).map((i) => i.kind);
+    expect(await kinds('MARKETING', false)).not.toContain('FLAG');
+    expect(await kinds('SALES', false)).not.toContain('FLAG');
+    for (const role of ['FINANCE', 'HEAD_OFFICE', 'DIREKTUR']) expect(await kinds(role, false)).toContain('FLAG');
+    expect(await kinds('MARKETING', true)).toContain('FLAG');
+  });
+});
+
 describe('loadInbox', () => {
   it('lists a manager every open kind, hides a superseded playbook version, and marks what is overdue', async () => {
     const { db } = fakeDb();
