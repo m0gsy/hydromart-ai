@@ -1,0 +1,348 @@
+// AK-4c: what the Calon mitra board shows (Desain Akrab pages 14 and 15): the reads, each through
+// withLegalEntities, and the pure builders that turn a row into the words of a card. Names and phone
+// numbers are read here only for a person with full CRM access; the page never calls these for an
+// aggregate reader.
+import type { Prisma, PrismaClient, ProspectSource, ProspectStage, ScoreLabel, SourceBand, AttrChannel } from '@/generated/prisma/client';
+import { isQueue } from '@/lib/leads/queue';
+import { SLA_SOURCES, REMIND_MINUTES, workingMinutesBetween } from '@/lib/leads/sla';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { addDays, dayLabel, dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
+
+import { advise } from './advice';
+import { REFUSAL, STAGES } from './labels';
+import { filterWhere, type ListFilter } from './queries';
+import { checkStageMove, COOLING_OFF_DAYS, type StageError } from './stages';
+
+/** The columns of the board, left to right (LOST is a list of its own). */
+export const BOARD_STAGES: ProspectStage[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'CONSULTATION', 'PRESENTATION', 'NEGOTIATION', 'WON', 'ONBOARDING'];
+/** Cards read per column; the column's count is always the true one. */
+export const COLUMN_CAP = 30;
+/** "Dikontak tepat waktu": first contact within this many working minutes, and the share the owner aims for. */
+export const ON_TIME_MINUTES = 120;
+export const ON_TIME_TARGET = 90;
+
+// ---- words ---------------------------------------------------------------------------------
+
+export const SOURCE_GROUPS = ['Iklan', 'WhatsApp', 'Referral (kode mitra)', 'Pameran', 'Lainnya'] as const;
+export type SourceGroup = (typeof SOURCE_GROUPS)[number];
+// ponytail: "Riset B2B (badan usaha)" has no source value yet, so it is not a group; add it with its source.
+
+/** The PDF's group of a lead: its attribution when it has one (an ad link, a code), else its source. */
+export function sourceGroup(source: ProspectSource, attr?: { channel: AttrChannel; sourceBand: SourceBand; referralCode?: { code: string } | null } | null): SourceGroup {
+  if (attr?.referralCode || attr?.sourceBand === 'REFERRAL' || source === 'REFERRAL') return 'Referral (kode mitra)';
+  if (attr?.channel === 'LEAD_ADS' || attr?.sourceBand === 'AD' || attr?.sourceBand === 'VIDEO' || source === 'LEAD_ADS') return 'Iklan';
+  if (attr?.channel === 'WHATSAPP' || source === 'WA_NUMBER_3') return 'WhatsApp';
+  if (source === 'EVENT') return 'Pameran';
+  return 'Lainnya';
+}
+
+const REASON: Record<string, Record<string, string>> = {
+  modal: {
+    UNKNOWN: 'kisaran modal belum diisi',
+    UNDER_100M: 'modal di bawah Rp100 juta',
+    R100_250M: 'modal Rp100 s.d. 250 jt',
+    R250_500M: 'modal Rp250 s.d. 500 jt',
+    R500M_1B: 'modal Rp500 jt s.d. 1 M',
+    OVER_1B: 'modal di atas Rp1 M',
+  },
+  lokasi: { OWNED: 'lokasi milik sendiri', RENTED: 'lokasi sewa', NONE: 'belum punya lokasi', UNKNOWN: 'status lokasi belum diisi' },
+  keseriusan: { HIGH: 'keseriusan tinggi', MEDIUM: 'keseriusan sedang', LOW: 'keseriusan rendah', NOT_ASSESSED: 'keseriusan belum dinilai' },
+  waktu: {
+    WITHIN_1M: 'rencana mulai dalam 1 bulan',
+    M1_3: 'rencana mulai 1 s.d. 3 bulan',
+    M3_6: 'rencana mulai 3 s.d. 6 bulan',
+    OVER_6M: 'rencana mulai lebih dari 6 bulan',
+    UNDECIDED: 'waktu mulai belum ditentukan',
+  },
+  respons: { FAST: 'respons cepat', SLOW: 'respons lambat', NONE: 'tidak menjawab', NOT_ASSESSED: 'respons belum dinilai' },
+  sumber: { REFERRAL: 'direferensikan mitra aktif', AD: 'datang dari iklan', VIDEO: 'datang dari video', DIRECT: 'datang langsung' },
+};
+
+/** "Alasan skor": the stored factors as plain phrases, the biggest first, at most four. A factor the table does not know is left out. */
+export function scoreReasons(factors: unknown): string[] {
+  if (!Array.isArray(factors)) return [];
+  const out: { text: string; points: number }[] = [];
+  for (const f of factors) {
+    const { key, input, points } = (f ?? {}) as { key?: unknown; input?: unknown; points?: unknown };
+    const table = typeof key === 'string' && Object.hasOwn(REASON, key) ? REASON[key] : undefined;
+    const text = table && typeof input === 'string' && Object.hasOwn(table, input) ? table[input] : undefined;
+    if (text) out.push({ text, points: typeof points === 'number' ? points : 0 });
+  }
+  return out
+    .map((r, i) => ({ ...r, i }))
+    .sort((a, b) => b.points - a.points || a.i - b.i)
+    .slice(0, 4)
+    .map((r) => r.text);
+}
+
+/** "0813 •••• 2290": the first four and the last four digits of the number, as it is dialled in Indonesia. */
+export function maskPhone(e164: string | null | undefined): string | null {
+  if (!e164) return null;
+  const digits = e164.replace(/[^0-9]/g, '');
+  const local = digits.startsWith('62') ? `0${digits.slice(2)}` : digits;
+  return local.length < 9 ? null : `${local.slice(0, 4)} •••• ${local.slice(-4)}`;
+}
+
+/** "2 jam lalu", "3 hari lalu". */
+export function agoLabel(at: Date, now: Date): string {
+  const hours = Math.floor((now.getTime() - at.getTime()) / 3_600_000);
+  if (hours < 1) return 'baru saja';
+  return hours < 24 ? `${hours} jam lalu` : `${Math.floor(hours / 24)} hari lalu`;
+}
+
+// ---- "Pindah ke..." ------------------------------------------------------------------------
+
+export type Need = 'note' | 'lostReason' | 'agreementSignedOn';
+export type MoveOption = { to: ProspectStage; /** Why this move cannot be made now; null when it can. */ locked: string | null; /** What the dialog must ask. */ needs: Need[] };
+const NEED_OF: Partial<Record<StageError, Need>> = { NOTE_REQUIRED: 'note', LOST_REASON_REQUIRED: 'lostReason', AGREEMENT_DATE_REQUIRED: 'agreementSignedOn' };
+
+/** The stages a calon mitra may be moved to, asked of checkStageMove (so the board and the action cannot disagree). */
+export function moveOptions(from: ProspectStage, handedOn: string | null, today: string): MoveOption[] {
+  const out: MoveOption[] = [];
+  for (const to of STAGES) {
+    if (to === from || to === 'ONBOARDING') continue;
+    const move = { from, to, handedOn, today };
+    const err = checkStageMove(move);
+    if (err === 'TERMINAL') return [];
+    if (err === 'STAGE_ORDER') continue;
+    if (to === 'WON') {
+      // Asked with today as the agreement date: only the 14 days can still say no.
+      if (checkStageMove({ ...move, agreementSignedOn: today }) === 'COOLING_OFF_NOT_MET' && handedOn) {
+        out.push({ to, locked: `Terkunci sampai ${longDate(addDays(handedOn, COOLING_OFF_DAYS))}: 14 hari sejak prospektus diserahkan.`, needs: [] });
+        continue;
+      }
+    }
+    if (err === 'PROSPECTUS_REQUIRED') out.push({ to, locked: REFUSAL.PROSPECTUS_REQUIRED!, needs: [] });
+    else out.push({ to, locked: null, needs: err && NEED_OF[err] ? [NEED_OF[err]] : [] });
+  }
+  return out;
+}
+
+// ---- one card ------------------------------------------------------------------------------
+
+/** What a read of a prospect gives (see BOARD_SELECT). */
+export type BoardRow = Prisma.ProspectGetPayload<{ select: typeof BOARD_SELECT }>;
+
+export const BOARD_SELECT = {
+  id: true,
+  fullName: true,
+  city: true,
+  stage: true,
+  source: true,
+  picAccountId: true,
+  scoreValue: true,
+  scoreLabel: true,
+  scoreLabelOverride: true,
+  scoreFactors: true,
+  nextFollowUpAt: true,
+  createdAt: true,
+  wonAt: true,
+  agreementSignedOn: true,
+  phones: { select: { e164: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { e164: 'asc' }] },
+  followUps: { where: { doneAt: null }, select: { dueAt: true } },
+  handovers: { where: { status: 'ACTIVE' }, select: { handedOn: true }, take: 1 },
+  attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 },
+  invoices: { where: { status: 'ISSUED' }, select: { id: true }, take: 1 },
+  _count: { select: { followUps: true } },
+} satisfies Prisma.ProspectSelect;
+
+export type Card = {
+  id: string;
+  name: string;
+  city: string;
+  stage: ProspectStage;
+  group: SourceGroup;
+  referralCode: string | null;
+  /** The PIC's name; null while the lead waits in the form queue. */
+  pic: string | null;
+  ago: string;
+  phone: string | null;
+  slaLate: boolean;
+  duplicate: { name: string; stage: ProspectStage } | null;
+  score: { label: ScoreLabel | null; value: number | null; deferred: boolean };
+  reasons: string[];
+  next: string;
+  /** "Prospektus diserahkan 12 Nov. Boleh tanda tangan mulai 26 Nov." */
+  cooling: string | null;
+  /** "Menang 10 Nov, menunggu pembayaran biaya waralaba". */
+  won: string | null;
+  moves: MoveOption[];
+};
+
+/** Open, public-door lead that has waited past the first reminder without leaving NEW. */
+export const slaLate = (r: { stage: ProspectStage; source: ProspectSource; createdAt: Date }, now: Date) =>
+  r.stage === 'NEW' && (SLA_SOURCES as readonly string[]).includes(r.source) && workingMinutesBetween(r.createdAt, now) >= REMIND_MINUTES;
+
+export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) => string; duplicate: Card['duplicate'] }): Card {
+  const { now } = ctx;
+  const today = wibDate(now);
+  const handedOn = r.handovers[0]?.handedOn ?? null;
+  const attr = r.attributions[0];
+  const label = r.scoreLabelOverride ?? r.scoreLabel;
+  const advice = advise({ stage: r.stage, label, createdAt: r.createdAt, openFollowUps: r.followUps.map((f) => f.dueAt), followUpsEver: r._count.followUps, handedOn }, now)[0];
+  const wonDay = r.wonAt ? wibDate(r.wonAt) : r.agreementSignedOn;
+  return {
+    id: r.id,
+    name: r.fullName,
+    city: r.city,
+    stage: r.stage,
+    group: sourceGroup(r.source, attr),
+    referralCode: attr?.referralCode?.code ?? null,
+    pic: isQueue(r.picAccountId) ? null : ctx.picName(r.picAccountId),
+    ago: agoLabel(r.createdAt, now),
+    phone: maskPhone(r.phones[0]?.e164),
+    slaLate: slaLate(r, now),
+    duplicate: ctx.duplicate,
+    score: { label, value: r.scoreValue, deferred: ctx.duplicate !== null },
+    reasons: ctx.duplicate ? ['skor ditunda: nomor sama dengan lead lain'] : scoreReasons(r.scoreFactors),
+    next: r.nextFollowUpAt ? `Tindak lanjut ${dayLabel(wibDate(r.nextFollowUpAt))}, ${wibClock(r.nextFollowUpAt)}` : (advice ?? 'belum ada langkah berikutnya'),
+    cooling:
+      (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn
+        ? `Prospektus diserahkan ${dayMonth(handedOn)}. Boleh tanda tangan mulai ${dayMonth(addDays(handedOn, COOLING_OFF_DAYS))}.`
+        : null,
+    won: r.stage === 'WON' ? `Menang${wonDay ? ` ${dayMonth(wonDay)}` : ''}${r.invoices.length > 0 ? ', menunggu pembayaran biaya waralaba' : ''}` : null,
+    moves: moveOptions(r.stage, handedOn, today),
+  };
+}
+
+// ---- reads ---------------------------------------------------------------------------------
+
+const monthStart = (day: string) => `${day.slice(0, 7)}-01`;
+const wibStart = (day: string) => new Date(`${day}T00:00:00+07:00`);
+
+export type Head = { newThisMonth: number; slaLate: number; since: string; signToday: string | null; oldest: { name: string; hours: number } | null };
+
+/** The title's sentence and the two counters. */
+export async function readHead(db: PrismaClient, ids: readonly string[], now: Date): Promise<Head> {
+  const today = wibDate(now);
+  const since = monthStart(today);
+  return withLegalEntities(db, ids, async (tx) => {
+    const [newThisMonth, fresh, sign] = await Promise.all([
+      tx.prospect.count({ where: { createdAt: { gte: wibStart(since) } } }),
+      tx.prospect.findMany({ where: { stage: 'NEW', source: { in: [...SLA_SOURCES] } }, select: { fullName: true, source: true, stage: true, createdAt: true }, orderBy: { createdAt: 'asc' }, take: 500 }),
+      tx.prospect.findFirst({ where: { stage: { in: ['PRESENTATION', 'NEGOTIATION'] }, handovers: { some: { status: 'ACTIVE', handedOn: addDays(today, -COOLING_OFF_DAYS) } } }, select: { fullName: true }, orderBy: { createdAt: 'asc' } }),
+    ]);
+    const late = fresh.filter((r) => slaLate(r, now));
+    const first = late[0];
+    return {
+      newThisMonth,
+      slaLate: late.length,
+      since,
+      signToday: sign?.fullName ?? null,
+      oldest: first ? { name: first.fullName, hours: Math.floor(workingMinutesBetween(first.createdAt, now) / 60) } : null,
+    };
+  });
+}
+
+/** Lead counts this month per PDF group. */
+export async function readSources(db: PrismaClient, ids: readonly string[], now: Date): Promise<{ since: string; groups: { group: SourceGroup; count: number }[] }> {
+  const since = monthStart(wibDate(now));
+  const rows = await withLegalEntities(db, ids, (tx) =>
+    tx.prospect.findMany({
+      where: { createdAt: { gte: wibStart(since) } },
+      select: { source: true, attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 } },
+      take: 20_000,
+    }),
+  );
+  const counts = new Map<SourceGroup, number>();
+  for (const r of rows) {
+    const g = sourceGroup(r.source, r.attributions[0]);
+    counts.set(g, (counts.get(g) ?? 0) + 1);
+  }
+  return { since, groups: SOURCE_GROUPS.map((group) => ({ group, count: counts.get(group) ?? 0 })).filter((g) => g.count > 0 || g.group !== 'Lainnya') };
+}
+
+export type OnTime = { day: string; onTime: number; of: number; lastWeek: { day: string; onTime: number; of: number } };
+
+/** Of the leads that came in on `day`, how many left NEW within two working hours. */
+export async function readOnTime(db: PrismaClient, ids: readonly string[], now: Date): Promise<OnTime> {
+  const day = addDays(wibDate(now), -1);
+  const before = addDays(day, -7);
+  const rows = await withLegalEntities(db, ids, (tx) =>
+    tx.prospect.findMany({
+      where: {
+        source: { in: [...SLA_SOURCES] },
+        OR: [{ createdAt: { gte: wibStart(day), lt: wibStart(addDays(day, 1)) } }, { createdAt: { gte: wibStart(before), lt: wibStart(addDays(before, 1)) } }],
+      },
+      select: { createdAt: true, history: { where: { kind: 'STAGE', fromValue: 'NEW' }, orderBy: { at: 'asc' }, take: 1, select: { at: true } } },
+      take: 5000,
+    }),
+  );
+  const tally = (d: string) => {
+    const of = rows.filter((r) => wibDate(r.createdAt) === d);
+    // A lead nobody has contacted is not on time, however long ago it came.
+    return { day: d, of: of.length, onTime: of.filter((r) => r.history[0] && workingMinutesBetween(r.createdAt, r.history[0].at) <= ON_TIME_MINUTES).length };
+  };
+  const y = tally(day);
+  return { day, onTime: y.onTime, of: y.of, lastWeek: tally(before) };
+}
+
+export type Board = { columns: { stage: ProspectStage; count: number; cards: BoardRow[] }[]; duplicates: Map<string, { name: string; stage: ProspectStage }> };
+
+/** Eight columns: the true count of each, and the newest COLUMN_CAP cards; a number shared with another calon mitra is looked up once. */
+export async function readBoard(db: PrismaClient, ids: readonly string[], f: ListFilter): Promise<Board> {
+  return withLegalEntities(db, ids, async (tx) => {
+    const base = filterWhere(f);
+    const columns = await Promise.all(
+      BOARD_STAGES.map(async (stage) => {
+        const where: Prisma.ProspectWhereInput = { AND: [base, { stage }] };
+        const [count, cards] = await Promise.all([
+          tx.prospect.count({ where }),
+          tx.prospect.findMany({ where, select: BOARD_SELECT, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }], take: COLUMN_CAP }),
+        ]);
+        return { stage, count, cards };
+      }),
+    );
+    const shown = columns.flatMap((c) => c.cards);
+    const numbers = [...new Set(shown.flatMap((c) => c.phones.map((p) => p.e164)))];
+    const same =
+      numbers.length === 0
+        ? []
+        : await tx.prospectPhone.findMany({ where: { e164: { in: numbers }, prospectId: { notIn: shown.map((c) => c.id) } }, select: { e164: true, prospect: { select: { fullName: true, stage: true } } }, take: 2000 });
+    // Every holder of a number, the shown cards and the rest: a card is a duplicate of the first other holder.
+    const holders = new Map<string, { id: string; name: string; stage: ProspectStage }[]>();
+    const add = (e164: string, h: { id: string; name: string; stage: ProspectStage }) => holders.set(e164, [...(holders.get(e164) ?? []), h]);
+    for (const c of shown) for (const p of c.phones) add(p.e164, { id: c.id, name: c.fullName, stage: c.stage });
+    for (const s of same) add(s.e164, { id: '', name: s.prospect.fullName, stage: s.prospect.stage });
+    const duplicates = new Map<string, { name: string; stage: ProspectStage }>();
+    for (const c of shown) {
+      for (const p of c.phones) {
+        const other = holders.get(p.e164)?.find((h) => h.id !== c.id);
+        if (other) {
+          duplicates.set(c.id, { name: other.name, stage: other.stage });
+          break;
+        }
+      }
+    }
+    return { columns, duplicates };
+  });
+}
+
+export type Lost = { id: string; name: string; city: string; group: SourceGroup; lostAt: Date | null; reason: string | null };
+
+/** Calon mitra that were lost in the last 30 days. */
+export async function readLost(db: PrismaClient, ids: readonly string[], now: Date): Promise<Lost[]> {
+  const rows = await withLegalEntities(db, ids, (tx) =>
+    tx.prospect.findMany({
+      where: { stage: 'LOST', lostAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } },
+      select: { id: true, fullName: true, city: true, source: true, lostAt: true, lostReason: true, attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 } },
+      orderBy: { lostAt: 'desc' },
+      take: 100,
+    }),
+  );
+  return rows.map((r) => ({ id: r.id, name: r.fullName, city: r.city, group: sourceGroup(r.source, r.attributions[0]), lostAt: r.lostAt, reason: r.lostReason }));
+}
+
+/** The PICs that have calon mitra, for the filter. */
+export async function readPics(db: PrismaClient, ids: readonly string[]): Promise<string[]> {
+  const rows = await withLegalEntities(db, ids, (tx) => tx.prospect.groupBy({ by: ['picAccountId'], _count: { _all: true } }));
+  return rows.map((r) => r.picAccountId).sort();
+}
+
+/** "46 lead baru sejak 1 Des. Ani boleh tanda tangan hari ini; Budi belum dikontak setelah 5 jam." */
+export function headSentence(h: Head): string {
+  const parts = [];
+  if (h.signToday) parts.push(`${h.signToday} boleh tanda tangan hari ini`);
+  if (h.oldest) parts.push(`${h.oldest.name} belum dikontak setelah ${h.oldest.hours} jam`);
+  return `${h.newThisMonth} lead baru sejak ${dayMonth(h.since)}.${parts.length > 0 ? ` ${parts.join('; ')}.` : ''}`;
+}

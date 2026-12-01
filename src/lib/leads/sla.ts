@@ -23,6 +23,9 @@ const GRACE_MS = 2 * 60_000;
 /** Older leads are not chased: a lead that nobody took in a month is a different problem. */
 const HORIZON_DAYS = 30;
 
+/** The doors a lead comes in through that the SLA covers. */
+export const SLA_SOURCES = ['FORM_WARALABA', 'LEAD_ADS', 'WA_NUMBER_3'] as const;
+
 /** Whole working minutes between two instants (Monday to Saturday, 08:00 to 17:00 WIB). */
 export function workingMinutesBetween(from: Date, to: Date): number {
   if (to <= from) return 0;
@@ -54,7 +57,7 @@ export async function sweepLeads(db: PrismaClient, now: Date): Promise<SweepResu
         where: {
           stage: 'NEW',
           // The form, Meta Lead Ads and a chat on number 3 are three doors into the same queue and the same SLA.
-          source: { in: ['FORM_WARALABA', 'LEAD_ADS', 'WA_NUMBER_3'] },
+          source: { in: [...SLA_SOURCES] },
           legacyApplicationId: null,
           formConsentAt: { not: null },
           createdAt: { gte: since, lte: new Date(now.getTime() - GRACE_MS) },

@@ -119,7 +119,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
         <>
           <h2 className="type-h2 mt-8 border-t border-ink pt-4">Impor lamaran lama</h2>
           <p className="mt-1 text-text-2">
-            Lamaran waralaba yang masih terbuka di hydromart (Menunggu, Verifikasi dokumen, Survei) dibuat menjadi calon mitra, sekali jalan. Menunggu menjadi Baru, dua lainnya menjadi Memenuhi syarat.
+            Lamaran waralaba yang masih terbuka di hydromart (Menunggu, Verifikasi dokumen, Survei) dibuat menjadi calon mitra, sekali jalan. Menunggu menjadi Lead Baru, dua lainnya menjadi Terkualifikasi.
             Jumlah dana yang ditulis pelamar hanya dipakai untuk memilih kisaran modal dan tidak disimpan. Yang sudah diimpor dilewati. Salinan di hydromart tidak dihapus di sini.
           </p>
           {done ? (

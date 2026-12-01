@@ -16,16 +16,18 @@ import type {
 } from '@/generated/prisma/client';
 
 export const STAGE: Record<ProspectStage, string> = {
-  NEW: 'Baru',
-  CONTACTED: 'Sudah dihubungi',
-  QUALIFIED: 'Memenuhi syarat',
+  NEW: 'Lead Baru',
+  CONTACTED: 'Dihubungi',
+  QUALIFIED: 'Terkualifikasi',
   CONSULTATION: 'Konsultasi',
-  PRESENTATION: 'Presentasi (prospektus diserahkan)',
+  PRESENTATION: 'Presentasi & prospektus diserahkan',
   NEGOTIATION: 'Negosiasi',
-  WON: 'Menang',
+  WON: 'Closing',
   LOST: 'Kalah',
   ONBOARDING: 'Onboarding',
 };
+/** The chip a calon mitra in the Closing stage carries (Desain Akrab page 14). */
+export const WON_CHIP = 'Menang';
 export const STAGES = Object.keys(STAGE) as ProspectStage[];
 
 export const CAPITAL: Record<CapitalRange, string> = {
@@ -96,7 +98,7 @@ export const REFUSAL: Record<string, string> = {
   SIM_INPUT_INVALID: 'Isian simulasi tidak valid: galon per hari 10 sampai 2.000, bauran penjualan bilangan bulat berjumlah 100, modal Rp1 juta sampai Rp50 miliar.',
   POINTS_INVALID: 'Poin harus bilangan bulat 0 sampai 20 untuk setiap pilihan di kelima faktor.',
   LABEL_NOTE_REQUIRED: 'Mengubah label dengan tangan wajib disertai catatan.',
-  DRAFT_NOT_READY: 'Draft depot belum bisa dibuat: calon mitra harus Menang, tanggal perjanjian terisi, prospektus tercatat, dan keempat item daftar periksa Terverifikasi.',
+  DRAFT_NOT_READY: 'Draft depot belum bisa dibuat: calon mitra harus di tahap Closing, tanggal perjanjian terisi, prospektus tercatat, dan keempat item daftar periksa Terverifikasi.',
   PROVINCE_REQUIRED: 'Provinsi calon mitra wajib diisi dulu (Ubah data).',
   NO_CONSENTED_PHONE: 'Draft depot butuh satu nomor WhatsApp calon mitra yang sudah disetujui dihubungi.',
   DRAFT_CONFLICT: 'Draft dengan isi lain sudah dikirim; minta HQ menolaknya dulu.',
@@ -112,7 +114,7 @@ export const REFUSAL: Record<string, string> = {
   INVALID: 'Isian belum benar. Periksa lagi, lalu coba sekali lagi.',
   PHONE_INVALID: 'Nomor WhatsApp harus nomor seluler Indonesia, misalnya 0812 3456 7890.',
   ENTITY_NOT_ALLOWED: 'Badan hukum itu tidak termasuk izin Anda.',
-  PROSPECT_CLOSED: 'Calon mitra ini sudah Menang, Kalah, atau Onboarding, jadi prospektusnya tidak diubah lagi.',
+  PROSPECT_CLOSED: 'Calon mitra ini sudah Closing, Kalah, atau Onboarding, jadi prospektusnya tidak diubah lagi.',
   PROSPECT_SIGNED: 'Calon mitra yang sudah menandatangani perjanjian tidak bisa dihapus.',
   HAS_INVOICE: 'Calon mitra yang sudah punya invoice tidak bisa dihapus: catatan keuangan disimpan 10 tahun. Cabut persetujuan nomor WhatsApp-nya bila perlu.',
   PROSPECTUS_EXISTS: 'Prospektus sudah dicatat. Untuk mengubahnya, ajukan koreksi.',
@@ -123,10 +125,10 @@ export const REFUSAL: Record<string, string> = {
   NO_ACTIVE_CONSENT: 'Nomor ini tidak punya persetujuan yang masih berlaku.',
   PDF_INVALID: 'Berkas harus PDF, paling besar 20 MB.',
   SAME_STAGE: 'Calon mitra sudah di tahap itu.',
-  TERMINAL: 'Tahap Menang, Kalah, dan Onboarding tidak diubah dengan tangan.',
+  TERMINAL: 'Tahap Closing, Kalah, dan Onboarding tidak diubah dengan tangan.',
   ONBOARDING_SYSTEM_ONLY: 'Tahap Onboarding terisi otomatis saat depot resmi dibuat.',
   STAGE_ORDER:
-    'Tahap tidak boleh dilompati: Negosiasi hanya dari Presentasi, dan Menang hanya dari Presentasi atau Negosiasi.',
+    'Tahap tidak boleh dilompati: Negosiasi hanya dari Presentasi, dan Closing hanya dari Presentasi atau Negosiasi.',
   NOTE_REQUIRED: 'Mundur ke tahap sebelumnya wajib disertai catatan.',
   LOST_REASON_REQUIRED: 'Alasan kalah wajib diisi.',
   PROSPECTUS_REQUIRED: 'Prospektus belum diserahkan: catat serah terima prospektus dulu.',
@@ -138,7 +140,7 @@ export const REFUSAL: Record<string, string> = {
 
 /** Why a draft depot cannot be made yet (src/lib/crm/draft.ts), one line each. */
 export const BLOCKER: Record<string, string> = {
-  NOT_WON: 'Calon mitra belum Menang.',
+  NOT_WON: 'Calon mitra belum di tahap Closing.',
   NO_AGREEMENT_DATE: 'Tanggal perjanjian ditandatangani belum terisi.',
   NO_PROSPECTUS: 'Serah terima prospektus belum dicatat.',
   CHECKLIST_INCOMPLETE: 'Keempat item daftar periksa harus Terverifikasi.',

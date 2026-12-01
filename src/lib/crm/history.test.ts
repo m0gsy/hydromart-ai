@@ -5,7 +5,7 @@ const pic = (id: string) => (id === 'a' ? 'Sari' : id.slice(0, 8));
 
 describe('historyValue', () => {
   it('shows stages, labels, consent, checklist and assessment in words, never as enum names', () => {
-    expect(historyValue('STAGE', 'PRESENTATION', pic)).toBe('Presentasi (prospektus diserahkan)');
+    expect(historyValue('STAGE', 'PRESENTATION', pic)).toBe('Presentasi & prospektus diserahkan');
     expect(historyValue('LABEL_OVERRIDE', 'HOT', pic)).toBe('Panas');
     expect(historyValue('CONSENT', 'GIVEN', pic)).toBe('setuju dihubungi');
     expect(historyValue('CONSENT', 'WITHDRAWN', pic)).toBe('dicabut');

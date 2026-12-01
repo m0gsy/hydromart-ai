@@ -94,6 +94,29 @@ describe('/kit', () => {
     expect(document.body.textContent).toContain('Semua angka dan nama adalah data contoh.');
   });
 
+  it('shows the Calon mitra board with the PDF page 14 texts at both widths', () => {
+    const board = [...document.querySelectorAll('div[id="tahap-WON"]')];
+    // Desktop and phone preview each: the same composition twice.
+    expect(board.length).toBe(2);
+    const text = document.body.textContent ?? '';
+    for (const t of [
+      'Calon mitra waralaba',
+      'Dari sumber mana lead datang?',
+      'Apakah lead baru dikontak tepat waktu?',
+      'Di tahap mana setiap calon mitra?',
+      'Tanda tangan perjanjian hanya setelah 14 hari sejak prospektus diserahkan. Tahap Closing terkunci sebelum itu.',
+      'Lead Baru',
+      'Presentasi & prospektus diserahkan',
+      'Menang 10 Nov, menunggu pembayaran biaya waralaba',
+      'Belum ada mitra di tahap ini. Mitra masuk Onboarding setelah biaya waralaba dibayar.',
+      'Lewat SLA kontak pertama',
+      'Kemungkinan duplikat',
+      'Nomor sama dengan L. Lestari (Konsultasi)',
+      'Lead mana yang kalah, dan kenapa?',
+    ]) expect(text, t).toContain(t);
+    expect(text).not.toContain('Saran AI menunggu');
+  });
+
   it('shows the shell with Ringkasan active and the sample chip', () => {
     expect(document.querySelector('nav[aria-label="Bagian"] [aria-current="page"]')?.textContent?.trim()).toBe('Ringkasan');
     expect(document.querySelector('header')?.textContent).toContain('Ringkasan');
