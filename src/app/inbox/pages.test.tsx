@@ -222,7 +222,7 @@ describe('/inbox detail', () => {
 
   it('posts Tolak to the same action as the post screen, with the post id, and Setujui with the version token', async () => {
     await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
-    const forms = [...document.querySelectorAll('form')];
+    const forms = [...document.querySelectorAll('form:not([role="search"])')];
     expect(forms.length).toBe(2);
     for (const f of forms) expect(f.querySelector('input[name="id"]')?.getAttribute('value')).toBe(PID);
     expect(forms.some((f) => f.querySelector('input[name="v"]')?.getAttribute('value'))).toBe(true);
@@ -241,7 +241,7 @@ describe('/inbox detail', () => {
     expect(text).toContain('Setujui Punya depot sendiri?');
     expect(text).toContain('Dari mana angka di iklan ini?');
     expect(button('Setujui')?.disabled).toBe(false);
-    const forms = [...document.querySelectorAll('form')];
+    const forms = [...document.querySelectorAll('form:not([role="search"])')];
     expect(forms.every((f) => f.querySelector('input[name="kampanye"]')?.getAttribute('value') === CAMP)).toBe(true);
     expect(button('Tolak')).not.toBeUndefined();
   });

@@ -15,6 +15,33 @@ function render(props: Partial<React.ComponentProps<typeof Shell>> = {}) {
 }
 const current = (nav: string) => [...document.querySelectorAll(`nav[aria-label^="${nav}"] [aria-current="page"]`)].map((e) => e.textContent?.trim());
 
+describe('Shell search', () => {
+  const forms = () => [...document.querySelectorAll('form[role="search"]')] as HTMLFormElement[];
+
+  it('is a GET form to /cari with a hidden label, once in the desktop header and once in the phone menu', () => {
+    render({ path: '/' });
+    expect(forms().length).toBe(2);
+    for (const f of forms()) {
+      expect(f.getAttribute('action')).toBe('/cari');
+      expect(f.getAttribute('method')).toBe('get');
+      const input = f.querySelector('input') as HTMLInputElement;
+      expect(input.name).toBe('q');
+      expect(input.placeholder).toBe('Cari agen, depot, atau calon mitra');
+      expect(f.querySelector(`label[for="${input.id}"]`)?.textContent).toBe('Cari');
+      expect(input.disabled).toBe(false);
+    }
+  });
+
+  it('is shown but inert in a sample, and absent on the public pages', () => {
+    render({ sample: true });
+    expect(forms().every((f) => (f.querySelector('input') as HTMLInputElement).disabled)).toBe(true);
+    for (const path of ['/situs/beranda', '/daftar-mitra/terima-kasih', '/masuk/gagal']) {
+      render({ path });
+      expect(forms().length).toBe(0);
+    }
+  });
+});
+
 describe('Shell', () => {
   it('lights the tab of the page and the sub-page under it', () => {
     render();

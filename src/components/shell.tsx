@@ -6,11 +6,11 @@
 // bottom bar of five buttons. It brings its own `@container`. What each tab and button is, and which one is
 // active, comes from lib/nav.ts; the sign-in's state (role, CRM access, the Inbox number) is asked of
 // /api/nav-state once per page, unless the caller already has it.
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { Button, Disclosure, DisclosurePanel, Link } from 'react-aria-components';
 
 import { roleName } from '@/lib/role-name';
-import { activeSub, barFor, barOf, navFor, tabOf, type IconName, type NavFlags } from '@/lib/nav';
+import { activeSub, barFor, hasSearch, barOf, navFor, tabOf, type IconName, type NavFlags } from '@/lib/nav';
 import { tanggalHeader } from '@/lib/read/format';
 
 import { Chip } from './data-state';
@@ -21,6 +21,7 @@ import {
   HandshakeIcon,
   HouseIcon,
   ListIcon,
+  MagnifyingGlassIcon,
   MonitorPlayIcon,
   StorefrontIcon,
   TrayIcon,
@@ -74,6 +75,29 @@ function MarkBox() {
       {/* eslint-disable-next-line @next/next/no-img-element -- a fixed local PNG pair, nothing for the image optimizer to do */}
       <img src="/brand/hydromart-mark.png" srcSet="/brand/hydromart-mark.png 1x, /brand/hydromart-mark@2x.png 2x" width={30} height={38} alt="HYDROMART" className="h-8 w-auto" />
     </span>
+  );
+}
+
+/** The header's search: a GET form to /cari. In a sample (the kit) it is shown but inert, like the kit's other controls. */
+function SearchBox({ inert, label, className = '' }: { inert: boolean; /** Unique on the page: a landmark's name (the header and the menu each hold one, and so does each kit preview). */ label: string; className?: string }) {
+  const id = useId();
+  return (
+    <form action="/cari" method="get" role="search" aria-label={label} className={`relative ${className}`} onSubmit={inert ? (e) => e.preventDefault() : undefined}>
+      <label htmlFor={id} className="sr-only">
+        Cari
+      </label>
+      <input
+        id={id}
+        type="search"
+        name="q"
+        minLength={2}
+        maxLength={80}
+        disabled={inert}
+        placeholder="Cari agen, depot, atau calon mitra"
+        className="min-h-12 w-full rounded-control border border-ink bg-paper pl-10 pr-3 text-ink outline-none placeholder:text-label focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data"
+      />
+      <MagnifyingGlassIcon className="pointer-events-none absolute left-3 top-1/2 size-5 -translate-y-1/2 text-text-2" />
+    </form>
   );
 }
 
@@ -138,6 +162,8 @@ export function Shell({
   const sub = tab ? activeSub(tab, current) : null;
   const count = inbox !== undefined ? inbox : known.inbox;
   const who = role ?? known.role;
+  const search = hasSearch(current);
+  const inert = sample === true;
   const Main = embedded ? 'div' : 'main'; // a framed preview is not the page's main landmark
 
   const bottom = (
@@ -174,6 +200,7 @@ export function Shell({
                 {/* eslint-disable-next-line @next/next/no-img-element -- see MarkBox */}
                 <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" />
               </Link>
+              {search ? <SearchBox inert={inert} label={`${navLabel}, cari`} className="mx-6 max-w-md flex-1" /> : null}
               <p className="type-caption text-text-2">{tanggalHeader(now)}</p>
             </div>
             <nav aria-label={navLabel} className="mt-1 px-8">
@@ -241,6 +268,7 @@ export function Shell({
             </div>
             <DisclosurePanel>
               <nav aria-label={`${navLabel}, menu`} className="bg-paper px-4 pb-2 text-ink">
+                {search ? <SearchBox inert={inert} label={`${navLabel}, cari di menu`} className="py-2" /> : null}
                 <ul>
                   {tabs.map((t) => {
                     const on = t.id === tab?.id;

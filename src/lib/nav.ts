@@ -87,6 +87,9 @@ export function matches(pattern: string, path: string): boolean {
   return a.length === b.length && a.every((seg, i) => seg === b[i] || (seg.startsWith('[') && (b[i] ?? '') !== ''));
 }
 
+/** The search box is for the internal pages: the public site, the sign-in and the partner form have none. */
+export const hasSearch = (path: string): boolean => !['/situs/**', '/daftar-mitra/**', '/masuk/**'].some((r) => matches(r, path));
+
 export const isUtility = (path: string): boolean => UTILITY_ROUTES.some((r) => matches(r, path));
 
 /** The tab a page belongs to, whatever is switched on; null for a utility page. */
