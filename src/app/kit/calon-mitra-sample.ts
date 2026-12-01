@@ -53,7 +53,7 @@ const NEW: Card[] = [
     name: 'Ibu Lestari',
     city: 'Karawang',
     phone: '0812 •••• 4471',
-    duplicate: { name: 'L. Lestari', stage: 'CONSULTATION' },
+    duplicate: { name: 'L. Lestari', stage: 'CONSULTATION', newer: true },
     score: { label: null, value: null, deferred: true },
     reasons: ['skor ditunda: nomor sama dengan lead lain'],
     next: 'Gabungkan dengan lead di Konsultasi',
@@ -64,8 +64,23 @@ export const CM_COLUMNS: Column[] = [
   { stage: 'NEW', count: NEW.length, cards: NEW },
   {
     stage: 'CONTACTED',
-    count: 1,
-    cards: [card('CONTACTED', { id: 'cm-4', name: 'Bpk. Yusuf Hamdani', city: 'Bogor', group: 'Pameran', ago: '3 hari lalu', reasons: ['minta rincian paket', 'lokasi sewa'], next: 'Kirim daftar pertanyaan kualifikasi, Kam 19 Nov' })],
+    count: 2,
+    cards: [
+      card('CONTACTED', { id: 'cm-4', name: 'Bpk. Yusuf Hamdani', city: 'Bogor', group: 'Pameran', ago: '3 hari lalu', reasons: ['minta rincian paket', 'lokasi sewa'], next: 'Kirim daftar pertanyaan kualifikasi, Kam 19 Nov' }),
+      card('CONTACTED', {
+        id: 'cm-12',
+        name: 'Ibu Ratna Sari',
+        city: 'Bekasi Barat',
+        group: 'Referral (kode mitra)',
+        referralCode: 'HM-0412',
+        pic: 'Sinta',
+        ago: '2 hari lalu',
+        phone: '0811 •••• 5508',
+        score: { label: 'HOT', value: 80, deferred: false },
+        reasons: ['direferensikan mitra aktif', 'lokasi milik sendiri', 'rencana mulai 1 s.d. 3 bulan'],
+        next: 'Telepon ulang 14.00 hari ini',
+      }),
+    ],
   },
   {
     stage: 'QUALIFIED',
@@ -85,8 +100,21 @@ export const CM_COLUMNS: Column[] = [
   },
   {
     stage: 'CONSULTATION',
-    count: 1,
-    cards: [card('CONSULTATION', { id: 'cm-6', name: 'Bpk. Hendra Gunawan', city: 'Cileungsi', group: 'WhatsApp', reasons: ['Cileungsi peringkat 1 wilayah peluang', 'modal belum dikonfirmasi'], next: 'Survei lokasi Sab 21 Nov' })],
+    count: 2,
+    cards: [
+      card('CONSULTATION', { id: 'cm-6', name: 'Bpk. Hendra Gunawan', city: 'Cileungsi', group: 'WhatsApp', reasons: ['Cileungsi peringkat 1 wilayah peluang', 'modal belum dikonfirmasi'], next: 'Survei lokasi Sab 21 Nov' }),
+      card('CONSULTATION', {
+        id: 'cm-13',
+        name: 'L. Lestari',
+        city: 'Karawang',
+        ago: '9 hari lalu',
+        phone: '0812 •••• 4471',
+        // The older record of the pair keeps its own score.
+        duplicate: { name: 'Ibu Lestari', stage: 'NEW', newer: false },
+        reasons: ['survei lokasi terjadwal', 'modal belum dikonfirmasi'],
+        next: 'Survei lokasi Sab 21 Nov',
+      }),
+    ],
   },
   {
     stage: 'PRESENTATION',
@@ -111,8 +139,24 @@ export const CM_COLUMNS: Column[] = [
   },
   {
     stage: 'NEGOTIATION',
-    count: 1,
+    count: 2,
     cards: [
+      card(
+        'NEGOTIATION',
+        {
+          id: 'cm-14',
+          name: 'Ibu Fitri Anggraini',
+          city: 'Jatibening',
+          group: 'WhatsApp',
+          pic: 'Sinta',
+          ago: '16 hari lalu',
+          phone: '0813 •••• 8854',
+          reasons: ['membandingkan 2 lokasi', 'modal sesuai paket'],
+          next: 'Bahas lokasi kedua, Sen 23 Nov',
+          cooling: 'Prospektus diserahkan 9 Nov. Boleh tanda tangan mulai 23 Nov.',
+        },
+        '2026-11-09',
+      ),
       card(
         'NEGOTIATION',
         {

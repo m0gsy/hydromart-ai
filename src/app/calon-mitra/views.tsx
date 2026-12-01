@@ -2,7 +2,8 @@
 // the live blocks (blocks.tsx) and the kit's samples draw the same thing. Every block is a white card on the grey page whose
 // title is the question (questions.ts).
 import { Chip } from '@/components/data-state';
-import { Link } from '@/components/ui';
+import { EyeOffIcon } from '@/components/icons';
+import { FOCUS, Link } from '@/components/ui';
 import type { ProspectStage } from '@/generated/prisma/client';
 import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
 import { LABEL, STAGE, WON_CHIP } from '@/lib/crm/labels';
@@ -62,6 +63,9 @@ export function OnTimeView({ m }: { m: OnTime }) {
   const last = m.lastWeek;
   return (
     <Card title={CM.onTime}>
+      <p className="mb-3">
+        <Chip kind={m.complete ? 'complete' : 'partial'}>{m.complete ? 'Lengkap' : 'Belum lengkap'}</Chip>
+      </p>
       {pct === null ? (
         <p className="text-text-2">Belum ada lead masuk {dayLabel(m.day)}, jadi belum ada yang dihitung.</p>
       ) : (
@@ -95,17 +99,25 @@ export function LeadCardView({ c, action, take, next }: { c: CardModel; action: 
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-hm border border-rule bg-paper p-3">
       <h4 className="font-bold">
-        <Link href={`/calon-mitra/${c.id}`}>{c.name}</Link>
+        <a href={`/calon-mitra/${c.id}`} className={`text-ink no-underline hover:underline focus-visible:underline ${FOCUS}`}>
+          {c.name}
+        </a>
       </h4>
       {c.won ? <Chip kind="complete">{WON_CHIP}</Chip> : null}
       {c.won ? <p>{c.won}</p> : null}
       <p className="type-caption text-text-2">
         {c.city}. Sumber: {sourceLine(c.group, c.referralCode)}
       </p>
-      <p className="type-caption text-text-2">
-        {c.pic ? `PIC ${c.pic}` : 'PIC Belum ditugaskan'}. Masuk {c.ago}
-        {c.phone ? <> {c.phone}</> : null}
+      <p className="type-caption text-label">
+        {c.pic ? `PIC ${c.pic}` : 'PIC Belum ditugaskan'}. Masuk {c.ago}.
       </p>
+      {c.phone ? (
+        <p className="type-caption flex items-center gap-1 text-label">
+          <EyeOffIcon className="size-4 shrink-0" />
+          <span className="sr-only">Nomor disamarkan: </span>
+          <span>{c.phone}</span>
+        </p>
+      ) : null}
       {c.slaLate ? <Chip kind="attention">Lewat SLA kontak pertama</Chip> : null}
       {c.duplicate ? (
         <>
@@ -146,7 +158,7 @@ export function LeadCardView({ c, action, take, next }: { c: CardModel; action: 
           </button>
         </form>
       ) : null}
-      {action !== null ? <MoveStage id={c.id} name={c.name} options={c.moves} labels={STAGE} action={action} next={next} /> : null}
+      {action !== null ? <MoveStage id={c.id} name={c.name} current={c.stage} options={c.moves} labels={STAGE} action={action} next={next} /> : null}
     </li>
   );
 }
@@ -160,17 +172,17 @@ export function BoardView({ columns, action, take, next }: { columns: Column[]; 
       <ul aria-label="Tahap" className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 @min-[64rem]:hidden">
         {columns.map((col) => (
           <li key={col.stage} className="shrink-0">
-            <Link variant="action" href={`#tahap-${col.stage}`} className="rounded-pill border border-ink px-3">
-              {STAGE[col.stage]} {col.count}
+            <Link variant="action" href={`#tahap-${col.stage}`} className="rounded-pill border border-ink bg-paper px-3 font-bold text-ink! no-underline!">
+              {STAGE[col.stage]} ({col.count})
             </Link>
           </li>
         ))}
       </ul>
-      <div className="flex flex-col gap-6 @min-[64rem]:grid @min-[64rem]:auto-cols-[16rem] @min-[64rem]:grid-flow-col @min-[64rem]:gap-4 @min-[64rem]:overflow-x-auto">
+      <div className="flex flex-col gap-6 @min-[64rem]:grid @min-[64rem]:grid-cols-4 @min-[64rem]:gap-4">
         {columns.map((col) => (
-          <div key={col.stage} id={`tahap-${col.stage}`} className="min-w-0">
+          <div key={col.stage} id={`tahap-${col.stage}`} className="min-w-0 @min-[64rem]:rounded-hm @min-[64rem]:bg-surface @min-[64rem]:p-3">
             <h3 className="type-h3 flex justify-between gap-2">
-              <span>{STAGE[col.stage]}</span>
+              <span className="font-bold">{STAGE[col.stage]}</span>
               <span>{col.count}</span>
             </h3>
             {col.cards.length === 0 ? (

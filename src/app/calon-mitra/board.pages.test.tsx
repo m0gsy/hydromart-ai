@@ -79,7 +79,7 @@ describe('the board', () => {
   it('shows the eight columns by the PDF names, the card words, and never the raw number', async () => {
     const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
     for (const t of ['Lead Baru', 'Dihubungi', 'Terkualifikasi', 'Konsultasi', 'Presentasi & prospektus diserahkan', 'Negosiasi', 'Closing', 'Onboarding']) expect(text, t).toContain(t);
-    for (const t of ['Tanda tangan perjanjian hanya setelah 14 hari sejak prospektus diserahkan. Tahap Closing terkunci sebelum itu.', 'Ibu Sri Wahyuni', 'Cikarang. Sumber: Iklan', 'PIC Anda', 'Masuk 2 jam lalu', '0813 •••• 2290', 'Skor AI: Hangat', 'Alasan skor', 'belum punya lokasi', 'Berikutnya:', 'Pindah ke...', 'Belum ada mitra di tahap ini. Mitra masuk Onboarding setelah biaya waralaba dibayar.']) {
+    for (const t of ['Tanda tangan perjanjian hanya setelah 14 hari sejak prospektus diserahkan. Tahap Closing terkunci sebelum itu.', 'Ibu Sri Wahyuni', 'Cikarang. Sumber: Iklan', 'PIC Anda', 'Masuk 2 jam lalu.', 'Nomor disamarkan: ', '0813 •••• 2290', 'Skor AI: Hangat', 'Alasan skor', 'belum punya lokasi', 'Berikutnya:', 'Pindah ke…', 'Belum ada mitra di tahap ini. Mitra masuk Onboarding setelah biaya waralaba dibayar.']) {
       expect(text, t).toContain(t);
     }
     // The 8 columns, each with its count.
@@ -102,7 +102,7 @@ describe('the board', () => {
   });
 
   it('marks a number shared with another lead as a duplicate, and defers the score', async () => {
-    db.phones = [{ e164: PHONE, prospect: { fullName: 'L. Lestari', stage: 'CONSULTATION' } }];
+    db.phones = [{ e164: PHONE, prospect: { id: 'z', fullName: 'L. Lestari', stage: 'CONSULTATION', createdAt: new Date('2026-11-01T00:00:00Z') } }];
     const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
     expect(text).toContain('Kemungkinan duplikat');
     expect(text).toContain('Nomor sama dengan L. Lestari (Konsultasi)');
@@ -111,13 +111,27 @@ describe('the board', () => {
     expect(text).not.toContain('Skor AI: Hangat');
   });
 
+  it('defers only the newer record of a duplicate pair, the older keeps its score', async () => {
+    db.phones = [{ e164: PHONE, prospect: { id: 'z', fullName: 'Ibu Lestari', stage: 'NEW', createdAt: new Date('2026-11-18T02:00:00Z') } }];
+    const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
+    expect(text).toContain('Kemungkinan duplikat');
+    expect(text).toContain('Nomor sama dengan Ibu Lestari (Lead Baru)');
+    expect(text).toContain('Skor AI: Hangat');
+    expect(text).not.toContain('Skor ditunda');
+    // On a tie of createdAt the larger id is the newer.
+    db.phones = [{ e164: PHONE, prospect: { id: '0', fullName: 'Ibu Lestari', stage: 'NEW', createdAt: row().createdAt } }];
+    expect(await show(BoardBlock({ ...p, filter, people, me: ME }))).toContain('Skor ditunda');
+  });
+
   it('shows the cooling text, locks Closing before 14 days and asks for the date after', async () => {
     db.rows = [row({ stage: 'NEGOTIATION', handovers: [{ handedOn: '2026-11-12' }] })];
     const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
     expect(text).toContain('Prospektus diserahkan 12 Nov. Boleh tanda tangan mulai 26 Nov.');
     const closing = document.querySelector('select[name="to"] option[value="WON"]');
     expect(closing?.hasAttribute('disabled')).toBe(true);
-    expect(text).toContain('Closing: Terkunci sampai Kamis, 26 November 2026');
+    expect(closing?.textContent).toBe('Closing (terkunci s.d. 26 Nov)');
+    // No list of locked reasons under the select.
+    expect(text).not.toContain('Terkunci sampai Kamis');
     expect(document.querySelector('select[name="to"] option[value="ONBOARDING"]')).toBeNull();
     expect(document.querySelector('select[name="to"] option[value="LOST"]')?.hasAttribute('disabled')).toBe(false);
     db.rows = [row({ stage: 'NEGOTIATION', handovers: [{ handedOn: '2026-11-04' }] })];
@@ -192,6 +206,24 @@ describe('the other blocks', () => {
     expect(document.body.textContent).toContain('Lihat wilayah');
     expect(document.querySelector('a[href="/wilayah"]')).not.toBeNull();
     expect(await show(OnTimeBlock(p))).toContain('Apakah lead baru dikontak tepat waktu?');
+  });
+});
+
+describe('contacted on time', () => {
+  it('is Lengkap when every window of yesterday has ended, Belum lengkap while one is still open', async () => {
+    // Yesterday 17 Nov: one lead at 08.00 WIB contacted at 08.30, one at 09.00 never contacted: both windows ended by 10.00 today.
+    db.rows = [
+      { createdAt: new Date('2026-11-17T01:00:00Z'), history: [{ at: new Date('2026-11-17T01:30:00Z') }] },
+      { createdAt: new Date('2026-11-17T02:00:00Z'), history: [] },
+    ];
+    let text = await show(OnTimeBlock(p));
+    expect(text).toContain('Lengkap');
+    expect(text).toContain('1 dari 2');
+    // A lead from 16.30 WIB yesterday has until 09.30 today; at 08.00 today its window is still open and it is left out.
+    db.rows = [{ createdAt: new Date('2026-11-17T09:30:00Z'), history: [] }, { createdAt: new Date('2026-11-17T01:00:00Z'), history: [{ at: new Date('2026-11-17T01:30:00Z') }] }];
+    text = await show(OnTimeBlock({ ids: [ENTITY], now: new Date('2026-11-18T01:00:00Z') }));
+    expect(text).toContain('Belum lengkap');
+    expect(text).toContain('1 dari 1');
   });
 });
 

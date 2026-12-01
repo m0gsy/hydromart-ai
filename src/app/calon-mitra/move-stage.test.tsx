@@ -19,14 +19,17 @@ beforeAll(() => {
   };
 });
 
-describe('Pindah ke...', () => {
+describe('Pindah ke…', () => {
   it('posts a move that needs nothing after a cancelled dialog that asked for a lost reason', async () => {
     const action = vi.fn(async () => undefined);
     const host = document.createElement('div');
     document.body.replaceChildren(host);
     const root = createRoot(host);
-    await act(async () => root.render(<MoveStage id="p1" name="Ibu Sri" options={moveOptions('NEW', null, '2026-11-18')} labels={STAGE} action={action} next="/calon-mitra?stage=NEW" />));
+    await act(async () => root.render(<MoveStage id="p1" name="Ibu Sri" current="NEW" options={moveOptions('NEW', null, '2026-11-18')} labels={STAGE} action={action} next="/calon-mitra?stage=NEW" />));
     const select = host.querySelector('select')!;
+    // The current stage is the first option and the default.
+    expect(select.value).toBe('NEW');
+    expect(select.options[0]?.textContent).toBe('Lead Baru');
     const pick = async (to: string) =>
       act(async () => {
         select.value = to;
@@ -39,7 +42,9 @@ describe('Pindah ke...', () => {
       [...host.querySelectorAll('button')].find((b) => b.textContent === 'Batal')!.click();
     });
     expect(host.querySelector('textarea')).toBeNull();
-    expect(select.value).toBe('');
+    expect(select.value).toBe('NEW');
+    await pick('NEW');
+    expect(action).not.toHaveBeenCalled();
     await pick('CONTACTED');
     expect(action).toHaveBeenCalledTimes(1);
     const form = (action.mock.calls[0] as unknown as [FormData])[0];

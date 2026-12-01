@@ -96,7 +96,7 @@ export function agoLabel(at: Date, now: Date): string {
 // ---- "Pindah ke..." ------------------------------------------------------------------------
 
 export type Need = 'note' | 'lostReason' | 'agreementSignedOn';
-export type MoveOption = { to: ProspectStage; /** Why this move cannot be made now; null when it can. */ locked: string | null; /** What the dialog must ask. */ needs: Need[] };
+export type MoveOption = { to: ProspectStage; /** Why this move cannot be made now; null when it can. */ locked: string | null; /** The short reason written in the option's own text. */ hint: string | null; /** What the dialog must ask. */ needs: Need[] };
 const NEED_OF: Partial<Record<StageError, Need>> = { NOTE_REQUIRED: 'note', LOST_REASON_REQUIRED: 'lostReason', AGREEMENT_DATE_REQUIRED: 'agreementSignedOn' };
 
 /** The stages a calon mitra may be moved to, asked of checkStageMove (so the board and the action cannot disagree). */
@@ -111,12 +111,12 @@ export function moveOptions(from: ProspectStage, handedOn: string | null, today:
     if (to === 'WON') {
       // Asked with today as the agreement date: only the 14 days can still say no.
       if (checkStageMove({ ...move, agreementSignedOn: today }) === 'COOLING_OFF_NOT_MET' && handedOn) {
-        out.push({ to, locked: `Terkunci sampai ${longDate(addDays(handedOn, COOLING_OFF_DAYS))}: 14 hari sejak prospektus diserahkan.`, needs: [] });
+        out.push({ to, locked: `Terkunci sampai ${longDate(addDays(handedOn, COOLING_OFF_DAYS))}: 14 hari sejak prospektus diserahkan.`, hint: `terkunci s.d. ${dayMonth(addDays(handedOn, COOLING_OFF_DAYS))}`, needs: [] });
         continue;
       }
     }
-    if (err === 'PROSPECTUS_REQUIRED') out.push({ to, locked: REFUSAL.PROSPECTUS_REQUIRED!, needs: [] });
-    else out.push({ to, locked: null, needs: err && NEED_OF[err] ? [NEED_OF[err]] : [] });
+    if (err === 'PROSPECTUS_REQUIRED') out.push({ to, locked: REFUSAL.PROSPECTUS_REQUIRED!, hint: 'catat serah terima prospektus dulu', needs: [] });
+    else out.push({ to, locked: null, hint: null, needs: err && NEED_OF[err] ? [NEED_OF[err]] : [] });
   }
   return out;
 }
@@ -163,7 +163,7 @@ export type Card = {
   ago: string;
   phone: string | null;
   slaLate: boolean;
-  duplicate: { name: string; stage: ProspectStage } | null;
+  duplicate: { name: string; stage: ProspectStage; /** This record is the newer of the two: only it has its score deferred. */ newer: boolean } | null;
   score: { label: ScoreLabel | null; value: number | null; deferred: boolean };
   reasons: string[];
   next: string;
@@ -219,8 +219,8 @@ export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) =
     phone: maskPhone(r.phones[0]?.e164),
     slaLate: slaLate(r, now),
     duplicate: ctx.duplicate,
-    score: { label, value: r.scoreValue, deferred: ctx.duplicate !== null },
-    reasons: ctx.duplicate ? ['skor ditunda: nomor sama dengan lead lain'] : scoreReasons(r.scoreFactors),
+    score: { label, value: r.scoreValue, deferred: ctx.duplicate?.newer === true },
+    reasons: ctx.duplicate?.newer ? ['skor ditunda: nomor sama dengan lead lain'] : scoreReasons(r.scoreFactors),
     next: r.nextFollowUpAt ? `Tindak lanjut ${dayLabel(wibDate(r.nextFollowUpAt))}, ${wibClock(r.nextFollowUpAt)}` : (advice ?? 'belum ada langkah berikutnya'),
     cooling:
       (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn
@@ -284,7 +284,7 @@ export async function readSources(db: PrismaClient, ids: readonly string[], now:
   return { since, groups: SOURCE_GROUPS.map((group) => ({ group, count: counts.get(group) ?? 0 })).filter((g) => g.count > 0 || g.group !== 'Lainnya') };
 }
 
-export type OnTime = { day: string; onTime: number; of: number; lastWeek: { day: string; onTime: number; of: number } };
+export type OnTime = { day: string; onTime: number; of: number; /** Every window of the day has ended, so the count is final. */ complete: boolean; lastWeek: { day: string; onTime: number; of: number } };
 
 /** Of the leads that came in on `day`, how many left NEW within two working hours. */
 export async function readOnTime(db: PrismaClient, ids: readonly string[], now: Date): Promise<OnTime> {
@@ -301,15 +301,19 @@ export async function readOnTime(db: PrismaClient, ids: readonly string[], now: 
     }),
   );
   const tally = (d: string) => {
-    const of = rows.filter((r) => wibDate(r.createdAt) === d);
-    // A lead nobody has contacted is not on time, however long ago it came.
-    return { day: d, of: of.length, onTime: of.filter((r) => r.history[0] && workingMinutesBetween(r.createdAt, r.history[0].at) <= ON_TIME_MINUTES).length };
+    const day = rows.filter((r) => wibDate(r.createdAt) === d);
+    const first = (r: (typeof rows)[number]) => r.history[0]?.at;
+    // A lead still inside its window and not yet contacted is neither on time nor late: it is left out until the window ends.
+    const open = day.filter((r) => !first(r) && workingMinutesBetween(r.createdAt, now) < ON_TIME_MINUTES);
+    const of = day.filter((r) => !open.includes(r));
+    // A lead nobody has contacted after its window is not on time, however long ago it came.
+    return { day: d, of: of.length, onTime: of.filter((r) => { const at = first(r); return at && workingMinutesBetween(r.createdAt, at) <= ON_TIME_MINUTES; }).length, complete: open.length === 0 };
   };
   const y = tally(day);
-  return { day, onTime: y.onTime, of: y.of, lastWeek: tally(before) };
+  return { day, onTime: y.onTime, of: y.of, complete: y.complete, lastWeek: tally(before) };
 }
 
-export type Board = { columns: { stage: ProspectStage; count: number; cards: BoardRow[] }[]; duplicates: Map<string, { name: string; stage: ProspectStage }> };
+export type Board = { columns: { stage: ProspectStage; count: number; cards: BoardRow[] }[]; duplicates: Map<string, NonNullable<Card['duplicate']>> };
 
 /** Eight columns: the true count of each, and the newest COLUMN_CAP cards; a number shared with another calon mitra is looked up once. */
 export async function readBoard(db: PrismaClient, ids: readonly string[], f: ListFilter): Promise<Board> {
@@ -330,18 +334,21 @@ export async function readBoard(db: PrismaClient, ids: readonly string[], f: Lis
     const same =
       numbers.length === 0
         ? []
-        : await tx.prospectPhone.findMany({ where: { e164: { in: numbers }, prospectId: { notIn: shown.map((c) => c.id) } }, select: { e164: true, prospect: { select: { fullName: true, stage: true } } }, take: 2000 });
+        : await tx.prospectPhone.findMany({ where: { e164: { in: numbers }, prospectId: { notIn: shown.map((c) => c.id) } }, select: { e164: true, prospect: { select: { id: true, fullName: true, stage: true, createdAt: true } } }, take: 2000 });
     // Every holder of a number, the shown cards and the rest: a card is a duplicate of the first other holder.
-    const holders = new Map<string, { id: string; name: string; stage: ProspectStage }[]>();
-    const add = (e164: string, h: { id: string; name: string; stage: ProspectStage }) => holders.set(e164, [...(holders.get(e164) ?? []), h]);
-    for (const c of shown) for (const p of c.phones) add(p.e164, { id: c.id, name: c.fullName, stage: c.stage });
-    for (const s of same) add(s.e164, { id: '', name: s.prospect.fullName, stage: s.prospect.stage });
-    const duplicates = new Map<string, { name: string; stage: ProspectStage }>();
+    type Holder = { id: string; name: string; stage: ProspectStage; createdAt: Date };
+    const holders = new Map<string, Holder[]>();
+    const add = (e164: string, h: Holder) => holders.set(e164, [...(holders.get(e164) ?? []), h]);
+    for (const c of shown) for (const p of c.phones) add(p.e164, { id: c.id, name: c.fullName, stage: c.stage, createdAt: c.createdAt });
+    for (const s of same) add(s.e164, { id: s.prospect.id, name: s.prospect.fullName, stage: s.prospect.stage, createdAt: s.prospect.createdAt });
+    const duplicates = new Map<string, NonNullable<Card['duplicate']>>();
     for (const c of shown) {
       for (const p of c.phones) {
         const other = holders.get(p.e164)?.find((h) => h.id !== c.id);
         if (other) {
-          duplicates.set(c.id, { name: other.name, stage: other.stage });
+          // The newer record (later createdAt; on a tie the larger id) has its score deferred; the older keeps its own.
+          const newer = c.createdAt > other.createdAt || (c.createdAt.getTime() === other.createdAt.getTime() && c.id > other.id);
+          duplicates.set(c.id, { name: other.name, stage: other.stage, newer });
           break;
         }
       }

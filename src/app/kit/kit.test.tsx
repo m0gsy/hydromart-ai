@@ -111,10 +111,17 @@ describe('/kit', () => {
       'Belum ada mitra di tahap ini. Mitra masuk Onboarding setelah biaya waralaba dibayar.',
       'Lewat SLA kontak pertama',
       'Kemungkinan duplikat',
+      'Nomor sama dengan Ibu Lestari (Lead Baru)',
+      'Ibu Ratna Sari',
+      'Ibu Fitri Anggraini',
+      'Lengkap',
       'Nomor sama dengan L. Lestari (Konsultasi)',
       'Lead mana yang kalah, dan kenapa?',
     ]) expect(text, t).toContain(t);
     expect(text).not.toContain('Saran AI menunggu');
+    expect(text).not.toContain('Riset B2B');
+    expect(text).toContain('Lead Baru (3)');
+    expect(text).toContain('Closing (1)');
   });
 
   it('shows the shell with Ringkasan active and the sample chip', () => {

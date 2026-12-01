@@ -259,12 +259,11 @@ export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
               { group: 'Iklan', count: 18 },
               { group: 'WhatsApp', count: 11 },
               { group: 'Referral (kode mitra)', count: 7 },
-              { group: 'Riset B2B (badan usaha)', count: 6 },
               { group: 'Pameran', count: 4 },
             ]}
           />
         }
-        onTime={<OnTimeView m={{ day: '2026-11-17', onTime: 5, of: 7, lastWeek: { day: '2026-11-10', onTime: 4, of: 5 } }} />}
+        onTime={<OnTimeView m={{ day: '2026-11-17', onTime: 5, of: 7, complete: true, lastWeek: { day: '2026-11-10', onTime: 4, of: 5 } }} />}
         board={<BoardView columns={CM_COLUMNS} action="/kit#layar" />}
         lost={<LostView rows={CM_LOST} />}
       />
