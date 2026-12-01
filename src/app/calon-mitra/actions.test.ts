@@ -156,6 +156,16 @@ describe('on one calon mitra', () => {
     expect(await go(actions.changeStageAction(form({ id: PID, to: 'MYSTERY' })))).toBe(`/calon-mitra/${PID}?e=INVALID`);
   });
 
+  it('comes back to the board only for a safe next address, else to the calon mitra', async () => {
+    svc.changeStage.mockResolvedValue({ ok: true });
+    expect(await go(actions.changeStageAction(form({ id: PID, to: 'CONTACTED', next: '/calon-mitra?stage=NEW&q=Sri%20W' })))).toBe('/calon-mitra?stage=NEW&q=Sri%20W&ok=stage');
+    for (const next of ['//evil.com', 'https://x', '/calon-mitra//evil.com', '/calon-mitra?x=//y', '/other']) {
+      expect(await go(actions.changeStageAction(form({ id: PID, to: 'CONTACTED', next })))).toBe(`/calon-mitra/${PID}?ok=stage`);
+    }
+    svc.changeStage.mockResolvedValueOnce({ ok: false, error: 'COOLING_OFF_NOT_MET', earliestOn: '2027-01-14' });
+    expect(await go(actions.changeStageAction(form({ id: PID, to: 'WON', next: '/calon-mitra' })))).toBe('/calon-mitra?e=COOLING_OFF_NOT_MET&d=2027-01-14');
+  });
+
   it('keeps a malformed id out of the redirect path', async () => {
     svc.changeStage.mockResolvedValue({ ok: false, error: 'INVALID' });
     expect(await go(actions.changeStageAction(form({ id: '../x', to: 'NEW' })))).toBe('/calon-mitra?e=INVALID');

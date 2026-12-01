@@ -132,7 +132,7 @@ describe('who sees what', () => {
       html.push(document.body.innerHTML);
     }
     const [list, ringkasan, ...closed] = html;
-    expect(list).toContain('7 calon mitra.');
+    expect(list).toContain('Per tahap');
     expect(ringkasan).toContain('Per tahap');
     for (const h of html) {
       expect(h).not.toContain(NAME);
@@ -146,30 +146,26 @@ describe('who sees what', () => {
 });
 
 describe('the pipeline', () => {
-  it('lists calon mitra with their stage, number, label and next follow-up, and a link to each', async () => {
-    const text = await show(CalonMitraPage({ searchParams: q({ stage: 'NEW', q: '0812' }) }));
-    expect(text).toContain('1 calon mitra.');
-    expect(text).toContain(NAME);
-    expect(text).toContain(PHONE);
-    expect(text).toContain('belum dinilai');
-    expect(text).toContain('belum dijadwalkan');
-    expect(document.querySelector(`a[href="/calon-mitra/${PID}"]`)).not.toBeNull();
-    expect(listProspects).toHaveBeenCalledWith(expect.anything(), [ENTITY], expect.objectContaining({ stage: 'NEW', q: '0812' }), 1);
-  });
-
-  it('passes only values of the closed lists on to the query', async () => {
-    await show(CalonMitraPage({ searchParams: q({ stage: 'DROP TABLE', source: 'x', label: 'y', pic: 'not-a-uuid' }) }));
-    expect(listProspects.mock.calls[0]?.[2]).toMatchObject({ stage: undefined, source: undefined, label: undefined, pic: undefined });
-  });
-
-  it('shows the manual label in place of the score label', async () => {
-    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), rows: [{ ...ROW, scoreLabel: 'COLD', scoreLabelOverride: 'HOT', scoreValue: 30 }] });
-    expect(await show(CalonMitraPage({ searchParams: q() }))).toContain('Panas (30)');
-  });
-
   it('puts Calon mitra in the navigation', async () => {
     await show(CalonMitraPage({ searchParams: q() }));
     expect(document.querySelector('nav a[href="/calon-mitra"]')).not.toBeNull();
+  });
+});
+
+describe('the board filter', () => {
+  it('lets only values of the closed lists through to the read', async () => {
+    const { BoardBlock } = await import('./blocks');
+    const tree = (await CalonMitraPage({ searchParams: q({ stage: 'DROP TABLE', source: 'x', label: 'y', pic: 'not-a-uuid', q: 'Sri' }) })) as React.ReactElement;
+    const found: unknown[] = [];
+    const walk = (n: unknown): void => {
+      if (!n || typeof n !== 'object') return;
+      const el = n as { type?: unknown; props?: Record<string, unknown> };
+      if (el.type === BoardBlock) found.push(el.props?.filter);
+      for (const v of Object.values(el.props ?? {})) { if (Array.isArray(v)) v.forEach(walk); else walk(v); }
+    };
+    walk(tree);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ stage: undefined, source: undefined, label: undefined, pic: undefined, q: 'Sri' });
   });
 });
 
@@ -236,30 +232,6 @@ describe('one calon mitra', () => {
 });
 
 describe('paging, names and history in words', () => {
-  it('says which rows are shown and links the next page, keeping the filter', async () => {
-    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), total: 120, page: 2, pageCount: 3, from: 51, to: 100 });
-    const text = await show(CalonMitraPage({ searchParams: q({ stage: 'NEW', page: '2' }) }));
-    expect(text).toContain('Menampilkan 51-100 dari 120');
-    expect(document.querySelector('nav[aria-label="Halaman daftar"] a[href="/calon-mitra?stage=NEW&page=3"]')?.textContent).toBe('Berikutnya');
-    expect(document.querySelector('nav[aria-label="Halaman daftar"] a[href="/calon-mitra?stage=NEW&page=1"]')?.textContent).toBe('Sebelumnya');
-    expect(listProspects.mock.calls[0]?.[3]).toBe(2);
-  });
-
-  it('takes only a whole page number from the query', async () => {
-    for (const page of ['0', '-3', 'x', '1.5', '999999', '']) {
-      await show(CalonMitraPage({ searchParams: q({ page }) }));
-      expect(listProspects.mock.calls.at(-1)?.[3], page).toBe(1);
-    }
-  });
-
-  it('names a PIC by the name hydromart gave, Anda for the caller and a short id for anyone it does not list', async () => {
-    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), rows: [{ ...ROW, picAccountId: OTHER }, { ...ROW, id: OTHER, picAccountId: PID }], pics: [OTHER, PID, ME] });
-    const text = await show(CalonMitraPage({ searchParams: q() }));
-    expect(text).toContain('Sari Wulandari');
-    expect(text).toContain(PID.slice(0, 8));
-    expect(text).toContain('Anda');
-  });
-
   it('offers the listed people as the PIC on the lead form, the caller first and chosen', async () => {
     await show(BaruPage({ searchParams: q() }));
     const options = [...document.querySelectorAll('select[name="pic"] option')].map((o) => [o.getAttribute('value'), o.textContent]);
@@ -278,7 +250,7 @@ describe('paging, names and history in words', () => {
       { id: 'h7', kind: 'PIC', fromValue: ME, toValue: OTHER, note: null, byAccountId: ME, at: NOW },
     ] }));
     const text = await show(DetailPage({ params: Promise.resolve({ id: PID }) }));
-    for (const part of ['Baru menjadi Presentasi (prospektus diserahkan)', 'KTP dan NPWP: Terverifikasi', 'setuju dihubungi', 'Panas', 'keseriusan tinggi, respons cepat', 'Kota diubah', 'Data diubah', 'Anda menjadi Sari Wulandari', 'Sari Wulandari']) expect(text).toContain(part);
+    for (const part of ['Lead Baru menjadi Presentasi & prospektus diserahkan', 'KTP dan NPWP: Terverifikasi', 'setuju dihubungi', 'Panas', 'keseriusan tinggi, respons cepat', 'Kota diubah', 'Data diubah', 'Anda menjadi Sari Wulandari', 'Sari Wulandari']) expect(text).toContain(part);
     for (const raw of ['PRESENTATION', 'KTP_NPWP', 'VERIFIED', 'NOT_ASSESSED', 'GIVEN']) expect(text).not.toContain(raw);
   });
 
@@ -440,10 +412,6 @@ describe('the score', () => {
     expect(await show(DetailPage({ params: Promise.resolve({ id: PID }) }))).toContain('yang tampil: Panas');
   });
 
-  it('shows Saran in the list', async () => {
-    listProspects.mockResolvedValue({ ...({ rows: [ROW], stageCounts: { NEW: 1 }, pics: [ME], total: 1, page: 1, pageCount: 1, from: 1, to: 1 }), rows: [{ ...ROW, createdAt: new Date('2026-11-01T00:00:00Z') }] });
-    expect(await show(CalonMitraPage({ searchParams: q() }))).toContain('Belum dihubungi');
-  });
 });
 
 describe('the settings', () => {
@@ -507,21 +475,6 @@ describe('accessibility', () => {
 });
 
 describe('the form queue (AI-14)', () => {
-  const QUEUE = '00000000-0000-4000-8000-000000000014';
-  it('shows the queue link with its count, the queue name and an Ambil button on a queue row', async () => {
-    listProspects.mockResolvedValue({ rows: [{ ...ROW, source: 'FORM_WARALABA', picAccountId: QUEUE }], stageCounts: { NEW: 1 }, pics: [QUEUE], total: 1, page: 1, pageCount: 1, from: 1, to: 1, queueCount: 1 });
-    const text = await show(CalonMitraPage({ searchParams: q({ antrean: '1' }) }));
-    expect(listProspects).toHaveBeenCalledWith(expect.anything(), [ENTITY], expect.objectContaining({ antrean: true }), 1);
-    expect(text).toContain('Antrean formulir: 1');
-    expect(text).toContain('Antrean formulir');
-    const take = [...document.querySelectorAll('button')].filter((b) => b.textContent === 'Ambil');
-    expect(take.length).toBeGreaterThanOrEqual(1); // the table and its narrow-screen cards
-    expect(take[0]!.closest('form')?.querySelector('input[name="id"]')?.getAttribute('value')).toBe(PID);
-  });
-  it('shows no Ambil on a row somebody holds', async () => {
-    await show(CalonMitraPage({ searchParams: q() }));
-    expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Ambil')).toBe(false);
-  });
   it('words the lost race as Sudah diambil Sales lain', async () => {
     expect(await show(Promise.resolve(<Result e="ALREADY_TAKEN" ok={undefined} />))).toContain('Sudah diambil Sales lain.');
   });

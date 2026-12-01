@@ -11,6 +11,10 @@ import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkas
 import { DepotLayout, RingkasanLayout } from '../ringkasan/compose';
 import { Q } from '../ringkasan/questions';
 import { AlertsView, AskView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, TodayView, type AlertRow, type DecisionRow } from '../ringkasan/views';
+import { CalonMitraLayout } from '../calon-mitra/compose';
+import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from '../calon-mitra/views';
+import { Counters as CmCounters } from '../ringkasan/views';
+import { CM_COLUMNS, CM_LOST } from './calon-mitra-sample';
 import { FLAGS, KIT_NOW } from './screens';
 import { HREF } from './samples';
 
@@ -234,6 +238,34 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
         }
         rank={<RankView model={RANK('depot-8')} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
         ask={<AskView depot="depot-8" ready sample={ANSWER} />}
+      />
+    </Shell>
+  );
+}
+
+/** Calon mitra (PDF pages 14 and 15): the live layout and views, with made-up view models. */
+export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
+  return (
+    <Shell title="Calon mitra" embedded sample now={KIT_NOW} path="/calon-mitra" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel}>
+      <CalonMitraLayout
+        head={<HeadView canAdd sentence="46 lead baru sejak 1 Nov. Bpk. Bambang Sutrisno boleh tanda tangan hari ini; Bpk. Agus Pranoto belum dikontak setelah 5 jam." />}
+        counters={<CmCounters items={[{ value: 46, label: 'Lead baru bulan ini' }, { value: 1, label: 'Lewat SLA', warn: true }]} />}
+        filters={null}
+        sources={
+          <SourcesView
+            since="2026-11-01"
+            today="2026-11-17"
+            groups={[
+              { group: 'Iklan', count: 18 },
+              { group: 'WhatsApp', count: 11 },
+              { group: 'Referral (kode mitra)', count: 7 },
+              { group: 'Pameran', count: 4 },
+            ]}
+          />
+        }
+        onTime={<OnTimeView m={{ day: '2026-11-17', onTime: 5, of: 7, complete: true, lastWeek: { day: '2026-11-10', onTime: 4, of: 5 } }} />}
+        board={<BoardView columns={CM_COLUMNS} action="/kit#layar" />}
+        lost={<LostView rows={CM_LOST} />}
       />
     </Shell>
   );

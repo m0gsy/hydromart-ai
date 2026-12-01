@@ -215,7 +215,7 @@ export default async function DetailPage({
           <Pick label="Pindah ke tahap" name="to" options={stageChoices} />
           <Area label="Catatan (wajib untuk mundur)" name="note" />
           <Area label="Alasan kalah (wajib untuk Kalah)" name="lostReason" />
-          <Field label="Tanggal perjanjian ditandatangani (untuk Menang)" name="agreementSignedOn" type="date" hint="Paling cepat 14 hari kalender setelah prospektus diserahkan, dan tidak setelah hari ini." />
+          <Field label="Tanggal perjanjian ditandatangani (untuk Closing)" name="agreementSignedOn" type="date" hint="Paling cepat 14 hari kalender setelah prospektus diserahkan, dan tidak setelah hari ini." />
           <div>
             <Submit>Ubah tahap</Submit>
           </div>

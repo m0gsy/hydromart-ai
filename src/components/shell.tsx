@@ -208,7 +208,7 @@ export function Shell({
               </ul>
             </nav>
             {subs.length > 0 ? (
-              <nav aria-label={`${tab?.label}, halaman`} className="border-t border-rule bg-surface px-8">
+              <nav aria-label={navLabel === "Bagian" ? `${tab?.label}, halaman` : `${navLabel}, halaman`} className="border-t border-rule bg-surface px-8">
                 <ul className="flex flex-wrap gap-x-5">
                   {subs.map((s) => (
                     <li key={s.href}>

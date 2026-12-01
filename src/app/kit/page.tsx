@@ -9,7 +9,7 @@ import tokens from '@/styles/hydromart-tokens.json';
 import { Identitas } from './identitas';
 import { Leads, Regions, Suggestions } from './ai-samples';
 import { DATA_ROWS, type KitRow } from './samples';
-import { DepotScreen, RingkasanScreen } from './akrab-screens';
+import { CalonMitraScreen, DepotScreen, RingkasanScreen } from './akrab-screens';
 import { InboxScreen } from './screens';
 
 // AI-6: the kit in code, in the look Desain Akrab. Public on purpose: it reads no session and no data, only the
@@ -310,6 +310,13 @@ export default function KitPage() {
           <DepotScreen navLabel="Contoh navigasi, halaman depot ponsel" />
         </Preview>
         <h3 className="type-h3">Inbox persetujuan</h3>
+        <Preview label="Calon mitra, desktop 1440 px">
+          <CalonMitraScreen navLabel="Contoh navigasi, calon mitra desktop" />
+        </Preview>
+        <Preview label="Calon mitra, ponsel 390 px" phone>
+          <CalonMitraScreen navLabel="Contoh navigasi, calon mitra ponsel" />
+        </Preview>
+
         <Preview label="Inbox persetujuan, desktop 1440 px">
           <InboxScreen navLabel="Contoh navigasi, inbox desktop" />
         </Preview>
