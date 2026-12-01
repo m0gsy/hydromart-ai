@@ -4,12 +4,13 @@ import { createHash } from 'node:crypto';
 
 import { wibDate } from '@/lib/read/format';
 
+import { FONT, FONT_FILE, logo } from './assets';
 import { blockRefs } from './blocks';
-import { CSS_HASH } from './css';
+import { cssHashFor } from './css';
 import { loadClaims, loadPage, loadSitemap } from './data';
 import { siteIndexable, siteMode, siteUrl, type SiteMode } from './mode';
 import { PAGES, pageBySlug } from './pages';
-import { messagePage, renderPage, type PageData, type RenderCtx } from './render';
+import { FOOTER_KEYS, messagePage, renderPage, type PageData, type RenderCtx } from './render';
 import { robotsTxt, sitemapXml } from './seo';
 import { SCRIPT, SCRIPT_FILE } from './script';
 
@@ -29,8 +30,8 @@ export function aiOrigin(env: Record<string, string | undefined> = process.env):
 
 // Hashes, not unsafe-inline: the one inline style is the CSS in css.ts. The one script is a file of this origin
 // (script.ts), so script-src is 'self'; it may call this origin and the AI web, and nothing else.
-export const csp = (ai: string = aiOrigin()): string =>
-  `default-src 'none'; style-src ${CSS_HASH}; script-src 'self'; img-src 'self' data:; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+export const csp = (ai: string = aiOrigin(), mode: SiteMode = 'live'): string =>
+  `default-src 'none'; style-src ${cssHashFor(mode)}; script-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
 // The live site's pages change rarely and are cheap to render: five minutes fresh, a day stale while revalidating.
 const LIVE_CACHE = 'public, max-age=300, stale-while-revalidate=86400';
 
@@ -45,7 +46,7 @@ function send(req: Request, mode: On, o: { status: number; type: string; body: s
   const etag = `"${createHash('sha256').update(o.body).digest('hex').slice(0, 32)}"`;
   const headers: Record<string, string> = {
     'Content-Type': o.type,
-    'Content-Security-Policy': csp(),
+    'Content-Security-Policy': csp(aiOrigin(), mode),
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
@@ -57,15 +58,19 @@ function send(req: Request, mode: On, o: { status: number; type: string; body: s
   return new Response(o.body, { status: o.status, headers });
 }
 
+/** An http(s) address from a setting, or null (blank or anything else: no link). */
+function webUrl(v: string | undefined): string | null {
+  try {
+    const u = new URL(v ?? '');
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function context(mode: On, page: PageData, claims: RenderCtx['claims'], script = true): RenderCtx {
   const wa = process.env.LEAD_FORM_WA_NUMBER?.trim() ?? '';
-  let privacyUrl: string | null = null;
-  try {
-    const u = new URL(process.env.SITE_PRIVACY_URL ?? '');
-    privacyUrl = u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
-  } catch {
-    // no privacy link configured
-  }
+  const privacyUrl = webUrl(process.env.SITE_PRIVACY_URL);
   return {
     mode,
     page,
@@ -75,13 +80,14 @@ function context(mode: On, page: PageData, claims: RenderCtx['claims'], script =
     indexable: siteIndexable(),
     waNumber: /^[0-9]{8,15}$/.test(wa) ? wa : null,
     privacyUrl,
+    termsUrl: webUrl(process.env.TERMS_URL),
     contactEmail: process.env.SITE_CONTACT_EMAIL?.trim() || null,
     script,
     aiOrigin: aiOrigin(),
   };
 }
 
-const bare = { privacyUrl: null, contactEmail: null };
+const bare = { privacyUrl: null, termsUrl: null, contactEmail: null };
 const notice = (req: Request, mode: On, status: number, title: string, text: string): Response =>
   send(req, mode, { status, type: HTML, body: messagePage(mode, title, text, bare), cacheable: false });
 
@@ -95,7 +101,7 @@ export async function pageResponse(req: Request, slug: string): Promise<Response
     const page = await loadPage(mode, slug);
     if (!page) return notice(req, mode, 404, 'Segera hadir', 'Halaman ini belum tersedia. Silakan kembali lagi nanti.');
     const refs = blockRefs(page.blocks);
-    const ctx = context(mode, page, await loadClaims(mode, refs.claimIds, refs.figureKeys));
+    const ctx = context(mode, page, await loadClaims(mode, refs.claimIds, [...refs.figureKeys, ...FOOTER_KEYS]));
     return send(req, mode, { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: true });
   } catch {
     return notice(req, mode, 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
@@ -135,14 +141,14 @@ export async function previewResponse(req: Request, page: PageData | null): Prom
       res = notice(req, 'preview', 200, 'Draf belum lengkap', 'Isi halaman belum valid, jadi belum bisa ditampilkan. Lengkapi dan simpan dulu.');
     } else {
       const refs = blockRefs(page.blocks);
-      const ctx = context('preview', page, await loadClaims('preview', refs.claimIds, refs.figureKeys), false);
+      const ctx = context('preview', page, await loadClaims('preview', refs.claimIds, [...refs.figureKeys, ...FOOTER_KEYS]), false);
       res = send(req, 'preview', { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: false });
     }
   } catch {
     res = notice(req, 'preview', 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
   }
   const headers = new Headers(res.headers);
-  headers.set('Content-Security-Policy', csp().replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
+  headers.set('Content-Security-Policy', csp(aiOrigin(), 'preview').replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
   headers.set('X-Frame-Options', 'SAMEORIGIN');
   headers.set('X-Robots-Tag', 'noindex, nofollow');
   return new Response(res.body, { status: res.status, headers });
@@ -154,4 +160,19 @@ export function scriptResponse(file: string): Response {
   return new Response(SCRIPT, {
     headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' },
   });
+}
+
+/** The site font by its content-hash name: a year in the cache, because a changed font has a new name. */
+export function fontResponse(file: string): Response {
+  if (siteMode() === 'off' || file !== FONT_FILE) return off();
+  return new Response(new Uint8Array(FONT), {
+    headers: { 'Content-Type': 'font/woff2', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' },
+  });
+}
+
+/** The logo PNGs of the header, by their fixed names (a day in the cache: the name does not change with the file). */
+export function logoResponse(file: string): Response {
+  const bytes = siteMode() === 'off' ? null : logo(file);
+  if (!bytes) return off();
+  return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
 }

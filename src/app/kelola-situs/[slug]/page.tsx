@@ -10,6 +10,7 @@ import { pickableClaims } from '@/lib/site/read';
 import { blockDiff, checksPass, draftBlocks, siteChecks, siteVersionToken, type SiteCited } from '@/lib/site/rules';
 import { blockRefs, parseBlocks } from '@/site/blocks';
 import { pageBySlug } from '@/site/pages';
+import { stepsText } from '../form';
 
 import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice } from '../../klaim/ui';
@@ -118,7 +119,11 @@ export default async function KelolaSitusSlugPage({ params, searchParams }: { pa
                 <strong>{BLOCK_TEXT[b.type]}</strong>
                 {': '}
                 {b.type === 'HEADING' || b.type === 'PARAGRAPH' ? b.text : null}
-                {b.type === 'LIST' || b.type === 'STEPS' ? b.items.join('; ') : null}
+                {b.type === 'LIST' ? b.items.join('; ') : null}
+                {b.type === 'STEPS' ? stepsText(b.items).replace(/\n/g, '; ') : null}
+                {b.type === 'HERO' ? b.title : null}
+                {b.type === 'CARDS' ? b.items.map((x) => x.title).join('; ') : null}
+                {b.type === 'TABLE' ? `${b.caption ?? ''} ${b.columns.join(', ')}: ${b.rows.map((r) => r.label).join('; ')}`.trim() : null}
                 {b.type === 'FAQ' ? b.items.map((x) => x.q).join('; ') : null}
                 {b.type === 'CLAIM' ? (cited.find((c) => c.id === b.claimId)?.text ?? 'klaim tidak ditemukan') : null}
                 {b.type === 'FIGURE' ? (cited.find((c) => c.figureKey === b.figureKey) ? `${b.figureKey}: ${cited.find((c) => c.figureKey === b.figureKey)!.text}` : `${b.figureKey} (belum ada klaim)`) : null}

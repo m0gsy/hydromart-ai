@@ -2,7 +2,7 @@
 // numbers that come from the claims it cites (CLAIM and FIGURE blocks); the database holds the same (site_cites_valid).
 import { createHash } from 'node:crypto';
 
-import { blockRefs, MAX_BLOCKS_BYTES, typedTexts, type Block, type CtaKind } from '@/site/blocks';
+import { blockRefs, hasPlaceholder, MAX_BLOCKS_BYTES, typedTexts, type Block, type CtaKind, type StepItem } from '@/site/blocks';
 import { breaksContentRules, numbersFromClaims, validOn, type CitedClaim } from '@/lib/content/rules';
 
 export type SiteCited = CitedClaim & { figureKey: string | null };
@@ -24,12 +24,26 @@ export function draftBlock(raw: unknown): Block | null {
   const b = raw as Record<string, unknown>;
   switch (b.type) {
     case 'HEADING':
-      return { type: 'HEADING', level: b.level === 3 ? 3 : 2, text: str(b.text) };
+      return { type: 'HEADING', level: b.level === 3 ? 3 : 2, text: str(b.text), ...(str(b.id) ? { id: str(b.id) } : {}) };
+    case 'HERO':
+      return { type: 'HERO', title: str(b.title), text: str(b.text), ...(str(b.claimId) ? { claimId: str(b.claimId) } : {}) };
+    case 'CARDS':
+      return { type: 'CARDS', items: (Array.isArray(b.items) ? b.items : []).slice(0, 6).map((x: unknown) => { const r = (x ?? {}) as Record<string, unknown>; return { title: str(r.title), text: str(r.text), ...(str(r.claimId) ? { claimId: str(r.claimId) } : {}) }; }) };
+    case 'TABLE': {
+      const rows = Array.isArray(b.rows) ? b.rows : [];
+      return {
+        type: 'TABLE',
+        ...(str(b.caption) ? { caption: str(b.caption) } : {}),
+        columns: strs(b.columns),
+        rows: rows.map((r: unknown) => { const o = (r ?? {}) as Record<string, unknown>; return { label: str(o.label), cells: (Array.isArray(o.cells) ? o.cells : []).map((c: unknown) => ({ figureKey: str((c as { figureKey?: unknown })?.figureKey) })) }; }),
+      };
+    }
     case 'PARAGRAPH':
       return { type: 'PARAGRAPH', text: str(b.text) };
     case 'LIST':
+      return { type: 'LIST', items: strs(b.items) };
     case 'STEPS':
-      return { type: b.type, items: strs(b.items) };
+      return { type: 'STEPS', items: (Array.isArray(b.items) ? b.items : []).map((x: unknown): StepItem => (typeof x === 'object' && x !== null ? { title: str((x as { title?: unknown }).title), text: str((x as { text?: unknown }).text) } : str(x))) };
     case 'FAQ':
       return { type: 'FAQ', items: (Array.isArray(b.items) ? b.items : []).map((x: unknown) => ({ q: str((x as { q?: unknown })?.q), a: str((x as { a?: unknown })?.a) })) };
     case 'CLAIM':
@@ -66,7 +80,7 @@ export function siteChecks(v: SiteWords, cited: readonly SiteCited[], day: strin
       refs.claimIds.every((id) => cited.some((c) => c.id === id && validOn(c, day))) &&
       refs.figureKeys.every((k) => cited.some((c) => c.figureKey === k && validOn(c, day))) &&
       cited.every((c) => validOn(c, day)),
-    wording: !words.some(breaksContentRules),
+    wording: !words.some((w) => breaksContentRules(w) || hasPlaceholder(w)) && !cited.some((c) => hasPlaceholder(c.text)),
     numbers: words.every((w) => numbersFromClaims(w, cited)),
   };
 }

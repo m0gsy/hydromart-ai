@@ -49,13 +49,14 @@ describe('preview', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('content-security-policy')).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; .*frame-ancestors 'none'/);
     expect(res.headers.get('content-security-policy')).not.toContain('unsafe-inline');
+    expect(res.headers.get('content-security-policy')).toContain("img-src 'self' data:; font-src 'self'; connect-src");
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('set-cookie')).toBeNull();
     expect(await res.text()).toContain('Isi halaman.');
     expect(data.loadPage).toHaveBeenCalledWith('preview', 'beranda');
   });
 
-  it('answers 404 for a slug that is not one of the six pages, without reading', async () => {
+  it('answers 404 for a slug that is not one of the fixed pages, without reading', async () => {
     const res = await bySlug(req('/situs/x'), slug('x'));
     expect(res.status).toBe(404);
     expect(data.loadPage).not.toHaveBeenCalled();

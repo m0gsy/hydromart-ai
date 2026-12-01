@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import tokens from '@/styles/hydromart-tokens.json';
 
 import type { Block } from './blocks';
-import { CSS, CSS_HASH } from './css';
+import { CSS, CSS_HASH, cssFor, cssHashFor } from './css';
 import { renderPage, type RenderCtx } from './render';
 import { BRAND, THEME as B } from './theme';
 
@@ -34,7 +34,10 @@ const hexes = (s: string) => (s.match(/#[0-9a-f]{6}\b/gi) ?? []).map((h) => h.to
 
 describe('the stylesheet', () => {
   it('is inlined in the page and hashed for the CSP', () => {
-    expect(renderPage(page(BODY), '/')).toContain(`<style>${CSS}</style>`);
+    expect(renderPage({ ...page(BODY), mode: 'live' }, '/')).toContain(`<style>${CSS}</style>`);
+    expect(renderPage(page(BODY), '/')).toContain(`<style>${cssFor('preview')}</style>`);
+    expect(cssHashFor('live')).toBe(CSS_HASH);
+    expect(cssHashFor('preview')).not.toBe(CSS_HASH);
     expect(CSS_HASH).toMatch(/^'sha256-/);
   });
   it('stays within the 14 KB inline budget', () => {
@@ -50,11 +53,10 @@ describe('the stylesheet', () => {
 
   it('meets WCAG AA for every text and background pair the site stylesheet draws', () => {
     const text: [string, string, string][] = [
-      ['body', B.ink, B.ground], ['card', B.ink, B.surface], ['sumber', B.muted, B.ground], ['kaki', B.ink, B.paper],
+      ['body', B.ink, B.ground], ['card', B.ink, B.surface], ['sumber', B.muted, B.ground], ['footer', B.paper, B.ink], ['footer text', B.rule, B.ink],
       ['link', B.link, B.ground], ['link on figure', B.link, B.info], ['link hover', B.hover, B.ground], ['link hover on figure', B.hover, B.info],
-      ['figure', B.ink, B.info], ['button', B.onBtn, B.btn], ['button hover', B.onBtn, B.btnHover], ['secondary button', B.link, B.surface],
-      ['secondary hover', B.hover, B.info], ['note', B.warn, B.warnBg], ['error', B.warn, B.ground], ['field', B.ink, B.surface], ['header link', B.link, B.paper],
-      ['footer muted', B.muted, B.paper], ['summary', B.ink, B.surface],
+      ['figure', B.ink, B.info], ['button', B.onBtn, B.btn], ['button hover', B.onBtn, B.btnHover], ['secondary button', B.ink, B.surface],
+      ['secondary hover', B.ink, B.info], ['lead', B.muted, B.surface], ['lead on grey', B.muted, B.ground], ['note', B.warn, B.warnBg], ['error', B.warn, B.ground], ['field', B.ink, B.surface], ['header link', B.ink, B.paper], ['summary', B.ink, B.surface],
     ];
     for (const [name, fg, bg] of text) expect(contrast(fg, bg), name).toBeGreaterThanOrEqual(4.5);
     // Not text: the focus ring and the field border need 3:1 against the page.
@@ -89,7 +91,7 @@ describe('the Beranda is accessible', () => {
     const { violations } = await axe.run(document, { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
     expect(violations.map((x) => `${x.id}: ${x.help}`)).toEqual([]);
     expect(document.querySelectorAll('h1')).toHaveLength(1);
-    expect(document.querySelector('style')?.textContent).toBe(CSS);
+    expect(document.querySelector('style')?.textContent).toBe(cssFor('preview'));
   });
 });
 
@@ -116,8 +118,8 @@ describe('the route', () => {
     const m = await load();
     for (const q of ['', '?arah=b', '?arah=a']) {
       const res = await get(mode, q, m);
-      expect(res.headers.get('content-security-policy')).toContain(`style-src ${CSS_HASH};`);
-      expect(await res.text()).toContain(`<style>${CSS}</style>`);
+      expect(res.headers.get('content-security-policy')).toContain(`style-src ${cssHashFor(mode as 'live' | 'preview')};`);
+      expect(await res.text()).toContain(`<style>${cssFor(mode as 'live' | 'preview')}</style>`);
     }
   });
 });

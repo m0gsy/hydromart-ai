@@ -18,6 +18,26 @@ const faq = (s: string): { q: string; a: string }[] =>
     .map((l) => ({ q: l[0]!, a: l.slice(1).join('\n') }));
 export const faqText = (items: { q: string; a: string }[]): string => items.map((i) => `${i.q}\n${i.a}`).join('\n\n');
 
+// The AK-5a blocks are typed as lines of cells separated by " | " (plain text only, a pipe never occurs in the words).
+const cells = (l: string): string[] => l.split('|').map((c) => c.trim());
+/** STEPS: a line "Judul | teks" is a numbered card, a plain line a plain step. */
+const stepItems = (s: string): (string | { title: string; text: string })[] =>
+  lines(s).map((l) => (l.includes('|') ? { title: cells(l)[0]!, text: cells(l).slice(1).join(' ') } : l));
+export const stepsText = (items: readonly (string | { title: string; text: string })[]): string => items.map((i) => (typeof i === 'string' ? i : `${i.title} | ${i.text}`)).join('\n');
+/** CARDS: one line "Judul | teks | id klaim (boleh kosong)" per card. */
+const cardItems = (s: string): { title: string; text: string; claimId?: string }[] =>
+  lines(s).map((l) => {
+    const [title = '', text = '', claimId = ''] = cells(l);
+    return { title, text, ...(claimId ? { claimId } : {}) };
+  });
+export const cardsText = (items: readonly { title: string; text: string; claimId?: string }[]): string => items.map((i) => `${i.title} | ${i.text}${i.claimId ? ` | ${i.claimId}` : ''}`).join('\n');
+/** TABLE: the first line holds the columns; each other line is "Label | kunci angka | kunci angka ...". */
+const tableParts = (columns: string, rows: string) => ({
+  columns: cells(columns).filter(Boolean),
+  rows: lines(rows).map((l) => ({ label: cells(l)[0]!, cells: cells(l).slice(1).map((figureKey) => ({ figureKey })) })),
+});
+export const tableRowsText = (rows: readonly { label: string; cells: readonly { figureKey: string }[] }[]): string => rows.map((r) => [r.label, ...r.cells.map((c) => c.figureKey)].join(' | ')).join('\n');
+
 /** The rows of the form as draft blocks (unknown types are dropped by draftBlock). */
 export function blocksFromForm(form: FormData): Block[] {
   const n = Math.min(Number.parseInt(val(form, 'n'), 10) || 0, 60);
@@ -26,9 +46,13 @@ export function blocksFromForm(form: FormData): Block[] {
     const f = (k: string) => val(form, `b${i}_${k}`);
     const type = f('type');
     const raw =
-      type === 'HEADING' ? { type, level: Number(f('level')), text: f('text') }
+      type === 'HEADING' ? { type, level: Number(f('level')), text: f('text'), id: f('anchor') }
+      : type === 'HERO' ? { type, title: f('title'), text: f('text'), claimId: f('claim') }
+      : type === 'CARDS' ? { type, items: cardItems(f('cards')) }
+      : type === 'TABLE' ? { type, caption: f('caption'), ...tableParts(f('columns'), f('rows')) }
       : type === 'PARAGRAPH' ? { type, text: f('text') }
-      : type === 'LIST' || type === 'STEPS' ? { type, items: lines(f('items')) }
+      : type === 'LIST' ? { type, items: lines(f('items')) }
+      : type === 'STEPS' ? { type, items: stepItems(f('items')) }
       : type === 'FAQ' ? { type, items: faq(f('faq')) }
       : type === 'CLAIM' ? { type, claimId: f('claim') }
       : type === 'FIGURE' ? { type, figureKey: f('figure') }
@@ -45,6 +69,9 @@ const EMPTY: Record<string, Block> = {
   PARAGRAPH: { type: 'PARAGRAPH', text: '' },
   LIST: { type: 'LIST', items: [] },
   STEPS: { type: 'STEPS', items: [] },
+  HERO: { type: 'HERO', title: '', text: '' },
+  CARDS: { type: 'CARDS', items: [] },
+  TABLE: { type: 'TABLE', columns: [], rows: [] },
   FAQ: { type: 'FAQ', items: [] },
   CLAIM: { type: 'CLAIM', claimId: '' },
   FIGURE: { type: 'FIGURE', figureKey: '' },

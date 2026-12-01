@@ -35,7 +35,7 @@ describe('the site script', () => {
 
 describe('the site CSP', () => {
   it('adds only this origin for the script and the AI web for connect-src, keeping default-src none', () => {
-    expect(csp('')).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/);
+    expect(csp('')).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; script-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'$/);
     expect(csp('https://ai.hydromart-digital.com')).toContain("connect-src 'self' https://ai.hydromart-digital.com;");
     expect(csp('')).not.toContain('unsafe');
   });

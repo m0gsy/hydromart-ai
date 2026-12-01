@@ -32,7 +32,7 @@ const TEMPLATE_BLOCKS: readonly string[] = ['HEADING', 'PARAGRAPH', 'LIST', 'STE
 /** The blocks of a template draft: the AI-15 draft blocks without FAQ and CTA, or null. */
 export function templateBlocks(raw: unknown): Block[] | null {
   const blocks = draftBlocks(raw);
-  return blocks && blocks.every((b) => TEMPLATE_BLOCKS.includes(b.type)) ? blocks : null;
+  return blocks && blocks.every((b) => TEMPLATE_BLOCKS.includes(b.type) && (b.type !== 'STEPS' || b.items.every((i) => typeof i === 'string'))) ? blocks : null;
 }
 
 export type TemplateWords = { title: string; blocks: readonly Block[] };
@@ -68,7 +68,8 @@ export function buildSnapshot(blocks: readonly Block[], claims: readonly LiveCla
       if (!c) return null;
       out.push({ type: b.type, claimId: c.id, figureKey: c.figureKey, text: c.text, sourceLabel: c.sourceLabel, prospectusLabel: c.prospectusLabel, validTo: c.validTo });
     } else if (b.type === 'HEADING' || b.type === 'PARAGRAPH') out.push(b);
-    else if (b.type === 'LIST' || b.type === 'STEPS') out.push({ type: b.type, items: b.items });
+    else if (b.type === 'LIST') out.push({ type: 'LIST', items: b.items });
+    else if (b.type === 'STEPS' && b.items.every((i) => typeof i === 'string')) out.push({ type: 'STEPS', items: b.items as string[] });
     else return null; // FAQ and CTA never reach a quote
   }
   return out;
