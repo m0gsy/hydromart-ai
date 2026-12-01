@@ -140,7 +140,7 @@ export function Shell({
 }) {
   const here = usePathname();
   const current = path ?? here ?? '';
-  const known = useNavState(embedded || (crm !== undefined && role !== undefined && inbox !== undefined));
+  const known = useNavState(embedded || sample === true || (crm !== undefined && role !== undefined && inbox !== undefined));
   const all: NavFlags = { ...flags, crm: crm ?? known.crm ?? 'full' };
   const tabs = navFor(all);
   const bar = barFor(all);

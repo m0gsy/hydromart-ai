@@ -70,3 +70,41 @@ describe('Shell', () => {
     expect(document.body.textContent).toContain('Data contoh');
   });
 });
+
+describe('Shell and /api/nav-state', () => {
+  async function asked(props: Partial<React.ComponentProps<typeof Shell>>): Promise<string[]> {
+    const { act } = await import('react');
+    const { createRoot } = await import('react-dom/client');
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const calls: string[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (u: RequestInfo | URL) => {
+      calls.push(String(u));
+      return new Response(JSON.stringify({ role: null, crm: null, inbox: null }), { status: 200 });
+    }) as typeof fetch;
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(
+          <Shell title="Kit" flags={FLAGS} path="/kit" now={Date.parse('2026-11-18T03:00:00Z')} {...props}>
+            <p>isi</p>
+          </Shell>,
+        );
+      });
+    } finally {
+      await act(async () => root.unmount());
+      globalThis.fetch = real;
+    }
+    return calls;
+  }
+
+  it('a sample page (the public kit, no session) never asks it, so no 401 lands in the console', async () => {
+    expect(await asked({ sample: true })).toEqual([]);
+  });
+
+  it('a signed-in page that knows nothing yet asks it once', async () => {
+    expect(await asked({})).toEqual(['/api/nav-state']);
+  });
+});
