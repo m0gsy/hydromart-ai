@@ -4,7 +4,7 @@
 import { Chip } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import type { ProspectStage } from '@/generated/prisma/client';
-import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, ON_TIME_TARGET } from '@/lib/crm/board';
+import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
 import { LABEL, STAGE, WON_CHIP } from '@/lib/crm/labels';
 import { dayLabel, dayMonth } from '@/lib/read/format';
 
@@ -91,7 +91,7 @@ export function OnTimeView({ m }: { m: OnTime }) {
 
 const SCORE: Record<'HOT' | 'WARM' | 'COLD', 'complete' | 'stale' | 'cool'> = { HOT: 'complete', WARM: 'stale', COLD: 'cool' };
 
-export function LeadCardView({ c, action, take }: { c: CardModel; action: Action | null; take?: Action }) {
+export function LeadCardView({ c, action, take, next }: { c: CardModel; action: Action | null; take?: Action; next?: string }) {
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-hm border border-rule bg-paper p-3">
       <h4 className="font-bold">
@@ -100,8 +100,7 @@ export function LeadCardView({ c, action, take }: { c: CardModel; action: Action
       {c.won ? <Chip kind="complete">{WON_CHIP}</Chip> : null}
       {c.won ? <p>{c.won}</p> : null}
       <p className="type-caption text-text-2">
-        {c.city}. Sumber: {c.group}
-        {c.referralCode ? ` (kode mitra ${c.referralCode})` : ''}
+        {c.city}. Sumber: {sourceLine(c.group, c.referralCode)}
       </p>
       <p className="type-caption text-text-2">
         {c.pic ? `PIC ${c.pic}` : 'PIC Belum ditugaskan'}. Masuk {c.ago}
@@ -147,7 +146,7 @@ export function LeadCardView({ c, action, take }: { c: CardModel; action: Action
           </button>
         </form>
       ) : null}
-      {action !== null ? <MoveStage id={c.id} name={c.name} options={c.moves} labels={STAGE} action={action} /> : null}
+      {action !== null ? <MoveStage id={c.id} name={c.name} options={c.moves} labels={STAGE} action={action} next={next} /> : null}
     </li>
   );
 }
@@ -155,7 +154,7 @@ export function LeadCardView({ c, action, take }: { c: CardModel; action: Action
 export type Column = { stage: ProspectStage; count: number; cards: CardModel[] };
 
 /** The board: on a phone the stage chips (scrollable) above stacked columns; from 1024 px eight columns side by side. */
-export function BoardView({ columns, action, take }: { columns: Column[]; action: Action | null; take?: Action }) {
+export function BoardView({ columns, action, take, next }: { columns: Column[]; action: Action | null; take?: Action; next?: string }) {
   return (
     <Card title={CM.board} caption={CM.boardCaption}>
       <ul aria-label="Tahap" className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 @min-[64rem]:hidden">
@@ -183,7 +182,7 @@ export function BoardView({ columns, action, take }: { columns: Column[]; action
             ) : (
               <ul className="mt-2 flex flex-col gap-2">
                 {col.cards.map((c) => (
-                  <LeadCardView key={c.id} c={c} action={action} take={take} />
+                  <LeadCardView key={c.id} c={c} action={action} take={take} next={next} />
                 ))}
               </ul>
             )}

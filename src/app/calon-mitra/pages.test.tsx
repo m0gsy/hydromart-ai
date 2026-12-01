@@ -152,6 +152,23 @@ describe('the pipeline', () => {
   });
 });
 
+describe('the board filter', () => {
+  it('lets only values of the closed lists through to the read', async () => {
+    const { BoardBlock } = await import('./blocks');
+    const tree = (await CalonMitraPage({ searchParams: q({ stage: 'DROP TABLE', source: 'x', label: 'y', pic: 'not-a-uuid', q: 'Sri' }) })) as React.ReactElement;
+    const found: unknown[] = [];
+    const walk = (n: unknown): void => {
+      if (!n || typeof n !== 'object') return;
+      const el = n as { type?: unknown; props?: Record<string, unknown> };
+      if (el.type === BoardBlock) found.push(el.props?.filter);
+      for (const v of Object.values(el.props ?? {})) { if (Array.isArray(v)) v.forEach(walk); else walk(v); }
+    };
+    walk(tree);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({ stage: undefined, source: undefined, label: undefined, pic: undefined, q: 'Sri' });
+  });
+});
+
 describe('the summary', () => {
   it('shows counts per stage, PIC and source, the cost per lead and the quality of the data', async () => {
     const text = await show(RingkasanPage());

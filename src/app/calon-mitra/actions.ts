@@ -9,6 +9,7 @@ import { redirect } from 'next/navigation';
 
 import { requireSession } from '@/lib/auth/session';
 import { crmAccess } from '@/lib/crm/access';
+import { safeNext } from '@/lib/crm/board';
 import { prisma } from '@/lib/db';
 import { CONSENT_SOURCE, CONSENT_VERSION } from '@/lib/crm/consent';
 import { getAssumptions } from '@/lib/area/read';
@@ -93,13 +94,13 @@ function back(path: string, outcome: Outcome | null, done: string): never {
     q.set('e', outcome.error);
     if (outcome.earliestOn) q.set('d', outcome.earliestOn);
   }
-  redirect(`${path}?${q}`);
+  redirect(`${path}${path.includes('?') ? '&' : '?'}${q}`);
 }
 
-/** The shape every per-prospect action shares: open, call, redirect back to the prospect. */
-async function onProspect(form: FormData, done: string, call: (o: Opened, id: string) => Promise<Outcome>): Promise<void> {
+/** The shape every per-prospect action shares: open, call, redirect back to the prospect (or to `next`, when given and safe). */
+async function onProspect(form: FormData, done: string, call: (o: Opened, id: string) => Promise<Outcome>, next = false): Promise<void> {
   const id = text(form, 'id');
-  const path = here(id);
+  const path = (next ? safeNext(text(form, 'next')) : null) ?? here(id);
   const o = await open(path);
   back(path, o ? await attempt(() => call(o, id)) : null, done);
 }
@@ -145,7 +146,7 @@ export const changeStageAction = async (form: FormData) =>
       lostReason: text(form, 'lostReason') || undefined,
       agreementSignedOn: text(form, 'agreementSignedOn') || undefined,
     });
-  });
+  }, true);
 
 export const assignPicAction = async (form: FormData) =>
   onProspect(form, 'pic', (o, id) => assignPic(o.ctx, id, text(form, 'pic') || o.ctx.actor, text(form, 'note') || undefined));

@@ -1,11 +1,13 @@
 // AK-4c: the live blocks of the Calon mitra board. Each is a server component that reads for itself (inside its own
 // Suspense, see page.tsx), builds a view model (lib/crm/board.ts) and hands it to the presentational view. A read that
 // fails is that block's own state: never a crash, and never a 0 that was not read.
+import { cache } from 'react';
+
 import { CardState, Counters, Sentence, type Counter } from '../ringkasan/views';
 import { Link } from '@/components/ui';
 import type { DataStatus } from '@/components/data-state';
 import { prisma } from '@/lib/db';
-import { buildCard, headSentence, readBoard, readHead, readLost, readOnTime, readPics, readSources } from '@/lib/crm/board';
+import { boardHref, buildCard, headSentence, readBoard, readHead, readLost, readOnTime, readPics, readQueue, readSources } from '@/lib/crm/board';
 import { LABEL, SOURCE, STAGE } from '@/lib/crm/labels';
 import { picName, type PicPerson } from '@/lib/crm/pics';
 import type { ListFilter } from '@/lib/crm/queries';
@@ -16,13 +18,16 @@ import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from './views'
 import { CM } from './questions';
 import { Pick, Submit } from './ui';
 
+/** One read of the head per request: the sentence and the counters share it. */
+const headOf = cache((idsKey: string, nowMs: number) => readHead(prisma, idsKey.split(','), new Date(nowMs)));
+
 type Props = { ids: readonly string[]; now: Date };
 
 const unread = (what: string): DataStatus => ({ state: 'empty', reason: `${what} belum bisa dibaca sekarang. Ini bukan nol. Muat ulang sebentar lagi.` });
 
 /** Title, the sentence from the facts, the note and the add button. A failed read leaves the title and the note. */
 export async function HeadBlock({ ids, now, canAdd }: Props & { canAdd: boolean }) {
-  const head = await readHead(prisma, ids, now).catch(() => null);
+  const head = await headOf(ids.join(','), now.getTime()).catch(() => null);
   return head ? <HeadView sentence={headSentence(head)} canAdd={canAdd} /> : (
     <>
       <HeadView sentence={null} canAdd={canAdd} />
@@ -33,7 +38,7 @@ export async function HeadBlock({ ids, now, canAdd }: Props & { canAdd: boolean 
 
 /** "Lead baru bulan ini" and "Lewat SLA". */
 export async function CountersBlock({ ids, now }: Props) {
-  const head = await readHead(prisma, ids, now).catch(() => null);
+  const head = await headOf(ids.join(','), now.getTime()).catch(() => null);
   const items: Counter[] = [
     { value: head?.newThisMonth ?? null, label: 'Lead baru bulan ini' },
     { value: head?.slaLate ?? null, label: 'Lewat SLA', warn: true },
@@ -59,7 +64,7 @@ export async function BoardBlock({ ids, now, filter, people, me }: Props & { fil
     count: col.count,
     cards: col.cards.map((r) => buildCard(r, { now, picName: (id) => picName(people, id, me), duplicate: board.duplicates.get(r.id) ?? null })),
   }));
-  return <BoardView columns={columns} action={changeStageAction} take={takeFromQueueAction} />;
+  return <BoardView columns={columns} action={changeStageAction} take={takeFromQueueAction} next={boardHref(filter)} />;
 }
 
 export async function LostBlock({ ids, now }: Props) {
@@ -70,7 +75,7 @@ export async function LostBlock({ ids, now }: Props) {
 
 /** The filters (Tahap, Sumber, Label, PIC, Cari) as one compact row above the board. */
 export async function FiltersBlock({ ids, filter, people, me }: { ids: readonly string[]; filter: ListFilter; people: PicPerson[]; me: string }) {
-  const pics = await readPics(prisma, ids).catch(() => []);
+  const [pics, queue] = await Promise.all([readPics(prisma, ids).catch(() => []), readQueue(prisma, ids).catch(() => 0)]);
   return (
     <form method="get" action="/calon-mitra" role="search" aria-label="Cari dan saring calon mitra" className="grid grid-cols-1 gap-3 rounded-hm bg-paper p-4 @min-[40rem]:grid-cols-3 @min-[64rem]:grid-cols-6 @min-[64rem]:p-5">
       <label className="flex flex-col gap-1 @min-[64rem]:col-span-2">
@@ -86,6 +91,11 @@ export async function FiltersBlock({ ids, filter, people, me }: { ids: readonly 
         <Link variant="action" href="/calon-mitra">
           Hapus saringan
         </Link>
+        {queue > 0 || filter.antrean ? (
+          <Link variant="action" href="/calon-mitra?antrean=1">
+            Antrean formulir: {queue}
+          </Link>
+        ) : null}
       </div>
     </form>
   );

@@ -3,7 +3,7 @@
 // numbers are read here only for a person with full CRM access; the page never calls these for an
 // aggregate reader.
 import type { Prisma, PrismaClient, ProspectSource, ProspectStage, ScoreLabel, SourceBand, AttrChannel } from '@/generated/prisma/client';
-import { isQueue } from '@/lib/leads/queue';
+import { FORM_QUEUE_ACCOUNT, isQueue } from '@/lib/leads/queue';
 import { SLA_SOURCES, REMIND_MINUTES, workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, dayLabel, dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
@@ -57,6 +57,9 @@ const REASON: Record<string, Record<string, string>> = {
   respons: { FAST: 'respons cepat', SLOW: 'respons lambat', NONE: 'tidak menjawab', NOT_ASSESSED: 'respons belum dinilai' },
   sumber: { REFERRAL: 'direferensikan mitra aktif', AD: 'datang dari iklan', VIDEO: 'datang dari video', DIRECT: 'datang langsung' },
 };
+
+/** "Referral (kode mitra HM-0187)" with a code, the group alone without one. */
+export const sourceLine = (group: SourceGroup, code: string | null): string => (group === 'Referral (kode mitra)' && code ? `Referral (kode mitra ${code})` : group);
 
 /** "Alasan skor": the stored factors as plain phrases, the biggest first, at most four. A factor the table does not know is left out. */
 export function scoreReasons(factors: unknown): string[] {
@@ -138,6 +141,8 @@ export const BOARD_SELECT = {
   createdAt: true,
   wonAt: true,
   agreementSignedOn: true,
+  legacyApplicationId: true,
+  formConsentAt: true,
   phones: { select: { e164: true, isPrimary: true }, orderBy: [{ isPrimary: 'desc' }, { e164: 'asc' }] },
   followUps: { where: { doneAt: null }, select: { dueAt: true } },
   handovers: { where: { status: 'ACTIVE' }, select: { handedOn: true }, take: 1 },
@@ -169,9 +174,30 @@ export type Card = {
   moves: MoveOption[];
 };
 
-/** Open, public-door lead that has waited past the first reminder without leaving NEW. */
-export const slaLate = (r: { stage: ProspectStage; source: ProspectSource; createdAt: Date }, now: Date) =>
-  r.stage === 'NEW' && (SLA_SOURCES as readonly string[]).includes(r.source) && workingMinutesBetween(r.createdAt, now) >= REMIND_MINUTES;
+const DAY_MS = 86_400_000;
+/** Older leads are not chased (the sweep's horizon, sla.ts). */
+const HORIZON_DAYS = 30;
+
+/** The conditions of the SLA sweep (sla.ts): a NEW lead of a public door, consented, not imported, past the first reminder. */
+export const slaLate = (r: { stage: ProspectStage; source: ProspectSource; createdAt: Date; legacyApplicationId: string | null; formConsentAt: Date | null }, now: Date) =>
+  r.stage === 'NEW' &&
+  (SLA_SOURCES as readonly string[]).includes(r.source) &&
+  r.legacyApplicationId === null &&
+  r.formConsentAt !== null &&
+  now.getTime() - r.createdAt.getTime() <= HORIZON_DAYS * DAY_MS &&
+  workingMinutesBetween(r.createdAt, now) >= REMIND_MINUTES;
+
+/** The latest instant a lead could have arrived and still be past the first reminder (working time is monotonic, so a search finds it). */
+export function lateCutoff(now: Date): Date {
+  let late = now.getTime() - HORIZON_DAYS * DAY_MS; // late by construction when the horizon is long enough
+  let ok = now.getTime(); // never late: it has waited 0 minutes
+  while (ok - late > 60_000) {
+    const mid = Math.floor((late + ok) / 2);
+    if (workingMinutesBetween(new Date(mid), now) >= REMIND_MINUTES) late = mid;
+    else ok = mid;
+  }
+  return new Date(late);
+}
 
 export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) => string; duplicate: Card['duplicate'] }): Card {
   const { now } = ctx;
@@ -216,17 +242,23 @@ export type Head = { newThisMonth: number; slaLate: number; since: string; signT
 export async function readHead(db: PrismaClient, ids: readonly string[], now: Date): Promise<Head> {
   const today = wibDate(now);
   const since = monthStart(today);
+  const late: Prisma.ProspectWhereInput = {
+    stage: 'NEW',
+    source: { in: [...SLA_SOURCES] },
+    legacyApplicationId: null,
+    formConsentAt: { not: null },
+    createdAt: { gte: new Date(now.getTime() - HORIZON_DAYS * DAY_MS), lte: lateCutoff(now) },
+  };
   return withLegalEntities(db, ids, async (tx) => {
-    const [newThisMonth, fresh, sign] = await Promise.all([
+    const [newThisMonth, slaLateCount, first, sign] = await Promise.all([
       tx.prospect.count({ where: { createdAt: { gte: wibStart(since) } } }),
-      tx.prospect.findMany({ where: { stage: 'NEW', source: { in: [...SLA_SOURCES] } }, select: { fullName: true, source: true, stage: true, createdAt: true }, orderBy: { createdAt: 'asc' }, take: 500 }),
+      tx.prospect.count({ where: late }),
+      tx.prospect.findFirst({ where: late, select: { fullName: true, createdAt: true }, orderBy: { createdAt: 'asc' } }),
       tx.prospect.findFirst({ where: { stage: { in: ['PRESENTATION', 'NEGOTIATION'] }, handovers: { some: { status: 'ACTIVE', handedOn: addDays(today, -COOLING_OFF_DAYS) } } }, select: { fullName: true }, orderBy: { createdAt: 'asc' } }),
     ]);
-    const late = fresh.filter((r) => slaLate(r, now));
-    const first = late[0];
     return {
       newThisMonth,
-      slaLate: late.length,
+      slaLate: slaLateCount,
       since,
       signToday: sign?.fullName ?? null,
       oldest: first ? { name: first.fullName, hours: Math.floor(workingMinutesBetween(first.createdAt, now) / 60) } : null,
@@ -346,3 +378,18 @@ export function headSentence(h: Head): string {
   if (h.oldest) parts.push(`${h.oldest.name} belum dikontak setelah ${h.oldest.hours} jam`);
   return `${h.newThisMonth} lead baru sejak ${dayMonth(h.since)}.${parts.length > 0 ? ` ${parts.join('; ')}.` : ''}`;
 }
+
+/** Form leads nobody has taken yet (AI-14), for the "Antrean formulir" link. */
+export async function readQueue(db: PrismaClient, ids: readonly string[]): Promise<number> {
+  return withLegalEntities(db, ids, (tx) => tx.prospect.count({ where: { source: 'FORM_WARALABA', picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' } }));
+}
+
+/** The board's own address with the filter that is in force, for the action to come back to. Built from the validated filter only. */
+export function boardHref(f: ListFilter): string {
+  const enc = (v: string) => encodeURIComponent(v).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  const parts = Object.entries({ stage: f.stage, source: f.source, label: f.label, pic: f.pic, q: f.q, antrean: f.antrean ? '1' : undefined }).flatMap(([k, v]) => (v ? [`${k}=${enc(v)}`] : []));
+  return parts.length ? `/calon-mitra?${parts.join('&')}` : '/calon-mitra';
+}
+
+/** Where the board asked to come back to: only /calon-mitra with a plain query, never another site. */
+export const safeNext = (raw: string): string | null => (/^\/calon-mitra(\?[A-Za-z0-9=&%._~-]{0,300})?$/.test(raw) && !raw.includes('//') ? raw : null);

@@ -60,7 +60,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   id: '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a', fullName: 'Ibu Sri Wahyuni', city: 'Cikarang', stage: 'NEW', source: 'LEAD_ADS', picAccountId: ME,
   scoreValue: 55, scoreLabel: 'WARM', scoreLabelOverride: null, scoreFactors: [{ key: 'lokasi', input: 'NONE', points: 4 }, { key: 'modal', input: 'UNKNOWN', points: 0 }],
   nextFollowUpAt: null, createdAt: new Date('2026-11-18T01:00:00Z'), wonAt: null, agreementSignedOn: null,
-  phones: [{ e164: PHONE, isPrimary: true }], followUps: [], handovers: [], attributions: [], invoices: [], _count: { followUps: 0 }, ...over,
+  legacyApplicationId: null, formConsentAt: new Date('2026-11-18T01:00:00Z'), phones: [{ e164: PHONE, isPrimary: true }], followUps: [], handovers: [], attributions: [], invoices: [], _count: { followUps: 0 }, ...over,
 });
 
 beforeAll(() => {
@@ -135,8 +135,24 @@ describe('the board', () => {
   it('writes the referral code and takes the manual label over the computed one', async () => {
     db.rows = [row({ source: 'REFERRAL', scoreLabelOverride: 'HOT', attributions: [{ channel: 'FORM', sourceBand: 'REFERRAL', referralCode: { code: 'HM0187' } }] })];
     const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
-    expect(text).toContain('Sumber: Referral (kode mitra) (kode mitra HM0187)');
+    expect(text).toContain('Sumber: Referral (kode mitra HM0187)');
     expect(text).toContain('Skor AI: Panas');
+    expect(text).not.toContain('(kode mitra) (kode mitra');
+    db.rows = [row({ source: 'REFERRAL' })];
+    expect(await show(BoardBlock({ ...p, filter, people, me: ME }))).toContain('Sumber: Referral (kode mitra)');
+  });
+
+  it('does not flag an imported or unconsented lead as past the SLA, as the sweep would not', async () => {
+    const old = new Date('2026-11-17T01:00:00Z');
+    db.rows = [row({ picAccountId: QUEUE, createdAt: old, legacyApplicationId: 'x' }), row({ id: 'b', picAccountId: QUEUE, createdAt: old, formConsentAt: null })];
+    expect(await show(BoardBlock({ ...p, filter, people, me: ME }))).not.toContain('Lewat SLA kontak pertama');
+  });
+
+  it('writes the board address with the filter in force into each move form, and shows the queue link', async () => {
+    const f = { stage: 'NEW', q: 'Sri W' } as never;
+    await show(BoardBlock({ ...p, filter: f, people, me: ME }));
+    expect(document.querySelector('input[name="next"]')?.getAttribute('value')).toBe('/calon-mitra?stage=NEW&q=Sri%20W');
+    expect(await show(FiltersBlock({ ids: [ENTITY], filter: { antrean: true }, people, me: ME }))).toContain('Antrean formulir: 0');
   });
 
   it('is its own state when the read fails, never an empty board', async () => {

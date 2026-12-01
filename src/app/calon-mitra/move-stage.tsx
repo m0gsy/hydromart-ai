@@ -4,6 +4,7 @@
 // agreement date, a dialog asks for it before the form posts to the changeStage action. Locked stages are disabled and
 // their reason is written under the control. The server decides again (the action runs checkStageMove itself).
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import type { ProspectStage } from '@/generated/prisma/client';
 import type { MoveOption, Need } from '@/lib/crm/board';
@@ -11,7 +12,7 @@ import type { MoveOption, Need } from '@/lib/crm/board';
 const FIELD = 'min-h-12 w-full rounded-hm border border-ink bg-surface px-3 text-ink';
 const ASK: Record<Need, string> = { note: 'Catatan (wajib untuk mundur ke tahap sebelumnya)', lostReason: 'Alasan kalah (wajib)', agreementSignedOn: 'Tanggal perjanjian ditandatangani (wajib)' };
 
-export function MoveStage({ id, name, options, labels, action }: { id: string; name: string; options: MoveOption[]; labels: Record<ProspectStage, string>; action: ((form: FormData) => Promise<void>) | string }) {
+export function MoveStage({ id, name, options, labels, action, next }: { id: string; next?: string; name: string; options: MoveOption[]; labels: Record<ProspectStage, string>; action: ((form: FormData) => Promise<void>) | string }) {
   const form = useRef<HTMLFormElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const select = useRef<HTMLSelectElement>(null);
@@ -21,17 +22,24 @@ export function MoveStage({ id, name, options, labels, action }: { id: string; n
   const choose = (to: string) => {
     const option = options.find((o) => o.to === to);
     if (!option || option.locked) return;
-    setNeeds(option.needs);
-    if (option.needs.length === 0) form.current?.requestSubmit();
-    else dialog.current?.showModal();
+    if (option.needs.length === 0) {
+      // A field a cancelled dialog asked for must be gone before the form is submitted.
+      flushSync(() => setNeeds([]));
+      form.current?.requestSubmit();
+    } else {
+      setNeeds(option.needs);
+      dialog.current?.showModal();
+    }
   };
   const cancel = () => {
+    setNeeds([]);
     dialog.current?.close();
     if (select.current) select.current.value = '';
   };
   return (
     <form ref={form} action={action} className="flex flex-col gap-1">
       <input type="hidden" name="id" value={id} />
+      {next ? <input type="hidden" name="next" value={next} /> : null}
       <label className="flex flex-col gap-1">
         <span className="type-label text-ink">Pindah ke...</span>
         <select ref={select} name="to" defaultValue="" onChange={(e) => choose(e.target.value)} aria-label={`Pindah ${name} ke tahap lain`} className={FIELD}>
@@ -49,7 +57,7 @@ export function MoveStage({ id, name, options, labels, action }: { id: string; n
           {labels[o.to]}: {o.locked}
         </p>
       ))}
-      <dialog ref={dialog} aria-label={`Pindahkan ${name}`} className="m-auto w-[min(28rem,90vw)] rounded-hm border border-ink bg-paper p-5 text-ink">
+      <dialog ref={dialog} onClose={cancel} aria-label={`Pindahkan ${name}`} className="m-auto w-[min(28rem,90vw)] rounded-hm border border-ink bg-paper p-5 text-ink">
         <div className="flex flex-col gap-3">
           <h3 className="type-h3">Pindahkan {name}</h3>
           {needs.map((n) => (
