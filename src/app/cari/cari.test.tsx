@@ -131,18 +131,31 @@ describe('access per section', () => {
     for (const s of ['Depot', 'Agen', 'Calon mitra']) expect(heading(html, s)).toBe(true);
   });
 
-  it('shows no Agen section to a reader Tim AI does not let in, nor while its answer cannot be read', async () => {
-    for (const kind of ['none', 'unavailable']) {
+  it('shows no Agen section to a reader Tim AI does not let in', async () => {
+    for (const kind of ['none']) {
       db.team = { kind };
       expect(heading(await markup('budi'), 'Agen')).toBe(false);
     }
   });
 
-  it('shows no Calon mitra section without CRM access', async () => {
-    for (const kind of ['none', 'unavailable']) {
-      db.crm = { kind, legalEntities: [] };
-      expect(heading(await markup('budi'), 'Calon mitra')).toBe(false);
+  it('shows no Calon mitra section, and no count, to an aggregate reader or one without access, for a name or a phone suffix', async () => {
+    for (const kind of ['aggregate', 'none']) {
+      db.crm = { kind, legalEntities: full };
+      for (const q of ['budi', '2290']) {
+        const html = await markup(q);
+        expect(heading(html, 'Calon mitra')).toBe(false);
+        expect(html).not.toContain('cocok');
+        expect(html).not.toContain('belum bisa dicari: akses CRM');
+      }
     }
+  });
+
+  it('says so, instead of nothing, when an access check cannot be read', async () => {
+    db.crm = { kind: 'unavailable', legalEntities: [] };
+    db.team = { kind: 'unavailable' };
+    const html = await markup('budi');
+    expect(html).toContain('Calon mitra belum bisa dicari: akses CRM tidak terbaca.');
+    expect(html).toContain('Agen belum bisa dicari: akses Tim AI tidak terbaca.');
   });
 });
 
@@ -159,6 +172,13 @@ describe('Depot', () => {
     const t = await text(DepotSection({ run: run(), q: '<b>zzz' }));
     expect(t).toContain('Tidak ada yang cocok dengan "<b>zzz".');
     expect(document.querySelector('b')).toBeNull();
+  });
+
+  it('renders a state when the scope read throws', async () => {
+    fetchImpl = (() => {
+      throw new Error('boom');
+    }) as typeof fetch;
+    expect(await text(DepotSection({ run: run(), q: 'galaxy' }))).toContain('Depot');
   });
 
   it('renders a state when the scope cannot be read', async () => {
@@ -184,7 +204,7 @@ describe('Agen', () => {
 
 describe('Calon mitra', () => {
   it('gives full access name, city, stage and a masked phone, and no raw digits in the page', async () => {
-    const t = await text(ProspectSection({ q: 'budi', entities: full, full: true }));
+    const t = await text(ProspectSection({ q: 'budi', entities: full }));
     expect(t).toContain('Budi Santoso');
     expect(t).toContain('Bekasi');
     expect(t).toContain('Lead Baru');
@@ -195,31 +215,27 @@ describe('Calon mitra', () => {
   });
 
   it('matches the last digits of a phone, whole or partial', async () => {
-    expect(await text(ProspectSection({ q: '2290', entities: full, full: true }))).toContain('Budi Santoso');
-    expect(await text(ProspectSection({ q: '0813 1234 2290', entities: full, full: true }))).toContain('Budi Santoso');
-    expect(await text(ProspectSection({ q: '9999', entities: full, full: true }))).toContain('Tidak ada yang cocok');
-  });
-
-  it('gives aggregate access a count and no name', async () => {
-    const t = await text(ProspectSection({ q: 'budi', entities: full, full: false }));
-    expect(t).toBe('Calon mitra1 calon mitra cocok');
+    expect(await text(ProspectSection({ q: '2290', entities: full }))).toContain('Budi Santoso');
+    expect(await text(ProspectSection({ q: '0813 1234 2290', entities: full }))).toContain('Budi Santoso');
+    expect(await text(ProspectSection({ q: '9999', entities: full }))).toContain('Tidak ada yang cocok');
   });
 
   it('never shows a prospect of an entity the reader may not see (RLS)', async () => {
-    expect(await text(ProspectSection({ q: 'budi', entities: full, full: true }))).not.toContain('Hartono');
-    expect(await text(ProspectSection({ q: 'hartono', entities: full, full: false }))).toContain('Tidak ada yang cocok');
+    expect(await text(ProspectSection({ q: 'budi', entities: full }))).not.toContain('Hartono');
+    expect(await text(ProspectSection({ q: 'hartono', entities: full }))).toContain('Tidak ada yang cocok');
   });
 
   it('shows a state when the database fails', async () => {
     db.down = true;
-    expect(await text(ProspectSection({ q: 'budi', entities: full, full: true }))).toContain('Tidak bisa dibaca sekarang.');
+    expect(await text(ProspectSection({ q: 'budi', entities: full }))).toContain('Tidak bisa dibaca sekarang.');
   });
 
   it('shows at most 10 rows and says how many more', async () => {
     db.rows = Array.from({ length: 13 }, (_, i) => ({ id: `p${i}`, entity: E1, fullName: `Budi ${i}`, city: 'Bekasi', stage: 'NEW', e164: '+6281312340000' }));
-    const t = await text(ProspectSection({ q: 'budi', entities: full, full: true }));
+    const t = await text(ProspectSection({ q: 'budi', entities: full }));
     expect(document.querySelectorAll('li').length).toBe(10);
-    expect(t).toContain('3 lainnya, persempit pencarian');
+    expect(t).toContain('Lebih dari 10 hasil, persempit pencarian');
+    expect(t).not.toContain('Budi 10');
   });
 });
 
@@ -229,7 +245,7 @@ describe('privacy', () => {
     db.down = true;
     await markup('rahasia-budi');
     await text(AgentSection({ q: 'rahasia-budi' }));
-    await text(ProspectSection({ q: 'rahasia-budi', entities: full, full: true }));
+    await text(ProspectSection({ q: 'rahasia-budi', entities: full }));
     await text(DepotSection({ run: run(), q: 'rahasia-budi' }));
     for (const s of spies) expect(JSON.stringify(s.mock.calls)).not.toContain('rahasia');
   });

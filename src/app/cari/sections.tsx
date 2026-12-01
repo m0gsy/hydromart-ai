@@ -13,7 +13,7 @@ import { searchAgents, searchDepots, searchProspects, type Found } from '@/lib/s
 import { yesterdayOf, type Run } from '@/lib/read/load';
 
 const none = (q: string) => <p>{`Tidak ada yang cocok dengan "${q}".`}</p>;
-const more = (n: number) => (n > 0 ? <p className="type-caption mt-3 text-text-2">{n} lainnya, persempit pencarian</p> : null);
+const more = (yes: boolean) => (yes ? <p className="type-caption mt-3 text-text-2">Lebih dari 10 hasil, persempit pencarian</p> : null);
 const ROW = 'flex min-h-12 flex-col justify-center border-b border-rule py-2 last:border-b-0';
 
 const broke = (title: string) => (
@@ -42,7 +42,13 @@ function List<T extends { id: string }>({ found, q, row }: { found: Found<T>; q:
 }
 
 export async function DepotSection({ run, q }: { run: Run; q: string }) {
-  const { view } = await readScope(run, yesterdayOf(run.now));
+  let read: Awaited<ReturnType<typeof readScope>>;
+  try {
+    read = await readScope(run, yesterdayOf(run.now));
+  } catch {
+    return broke('Depot');
+  }
+  const { view } = read;
   if (view.data === null) return <CardState title="Depot" status={view.status} />;
   const found = searchDepots(view.data.depots ?? [], q);
   return (
@@ -85,18 +91,17 @@ export async function AgentSection({ q }: { q: string }) {
   );
 }
 
-export async function ProspectSection({ q, entities, full }: { q: string; entities: LegalEntity[]; full: boolean }) {
-  let r: Awaited<ReturnType<typeof searchProspects>>;
+export async function ProspectSection({ q, entities }: { q: string; entities: LegalEntity[] }) {
+  let found: Awaited<ReturnType<typeof searchProspects>>;
   try {
-    r = await searchProspects(prisma, entities.map((e) => e.id), q, full);
+    found = await searchProspects(prisma, entities.map((e) => e.id), q);
   } catch {
     return broke('Calon mitra');
   }
-  if (!full) return <Card title="Calon mitra">{r.total === 0 ? none(q) : <p>{r.total} calon mitra cocok</p>}</Card>;
   return (
     <Card title="Calon mitra">
       <List
-        found={{ rows: r.rows, more: r.more }}
+        found={found}
         q={q}
         row={(p) => (
           <>
@@ -110,3 +115,10 @@ export async function ProspectSection({ q, entities, full }: { q: string; entiti
     </Card>
   );
 }
+
+/** Shown in a section's place when its access could not be read: that is not the same as having no access. */
+export const Unreadable = ({ title, text }: { title: string; text: string }) => (
+  <Card title={title}>
+    <Note title={text} icon={<WarningIcon />} look="border-attention-fill bg-attention-bg" />
+  </Card>
+);
