@@ -41,7 +41,7 @@ function AiLabel() {
 function Logo() {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a fixed local PNG pair, nothing for the image optimizer to do
-    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className="h-[1.1em] w-auto max-w-none shrink-0" />
+    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className="h-[1.1em] w-auto max-w-none shrink-0 self-center" />
   );
 }
 
