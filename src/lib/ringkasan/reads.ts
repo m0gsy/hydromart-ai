@@ -1,0 +1,103 @@
+// AK-4a: the reads behind the Ringkasan and Depot blocks, each shared per page load (Run.memo) so that
+// the header sentence, the cards and the league ask for one answer and the API is called once.
+// Paths and params are the read API's own; every answer comes back as a View in its state.
+import type { Group } from '@/lib/access-request/target';
+import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
+import { splitOf, type Split } from '@/lib/read/league';
+import { PATHS, type Run } from '@/lib/read/load';
+import type { View } from '@/lib/read/status';
+import type { Answer } from '@/lib/read/types';
+
+import { cashByDepot, cashDay, type Cash } from './model';
+
+const SPLIT_PATH = { 'P-01': PATHS.P, 'P-04': PATHS.P, 'G-01': PATHS.G } as const;
+const GROUP: Record<string, Group> = { 'P-01': 'money', 'P-04': 'money', 'G-01': 'gallons', 'U-04': 'money', 'U-05': 'money', 'T-01': 'money', 'T-02': 'gallons', 'T-03': 'money', 'T-04': 'customers', 'C-01': 'customers' };
+const WHAT: Record<string, string> = { 'P-01': 'omzet', 'P-04': 'pesanan', 'G-01': 'galon terisi', 'U-04': 'kas COD', 'U-05': 'kas kasir', 'T-01': 'target omzet', 'T-02': 'target galon', 'T-03': 'target pesanan', 'T-04': 'target pelanggan baru', 'C-01': 'pelanggan baru' };
+
+export type SplitRead = { view: View<Answer>; split: Split | null };
+
+/** A metric for one day, split by depot (P-01, P-04, G-01). */
+export function readSplit(run: Run, metric: keyof typeof SPLIT_PATH, date: string): Promise<SplitRead> {
+  return run.memo(`split ${metric} ${date}`, async () => {
+    const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, SPLIT_PATH[metric], { metric, period: 'day', date, split: 'depot' }), `${WHAT[metric]} per depot`, GROUP[metric] as Group);
+    return { view, split: splitOf(view.data) };
+  });
+}
+
+/** A metric for one day, one number for the whole scope. */
+export function readTotal(run: Run, metric: 'P-01' | 'P-04' | 'G-01', date: string): Promise<View<Answer>> {
+  return run.memo(`total ${metric} ${date}`, async () =>
+    run.view(await run.answer(`${WHAT[metric]} (${metric})`, SPLIT_PATH[metric], { metric, period: 'day', date }), WHAT[metric] as string, GROUP[metric] as Group),
+  );
+}
+
+export const numberOf = (v: View<Answer>): number | null => (v.data && typeof v.data.value === 'number' ? v.data.value : null);
+
+export type TargetRead = { view: View<Answer>; byDepot: Map<string, number | null>; total: number | null };
+
+/** A month's target (T-01 omzet, T-02 galon, T-03 pesanan) per depot; a depot without one is null, never 0. Monthly: see dailyTarget. */
+export function readTargets(run: Run, metric: 'T-01' | 'T-02' | 'T-03', day: string): Promise<TargetRead> {
+  return run.memo(`target ${metric} ${day.slice(0, 7)}`, async () => {
+    const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, PATHS.T, { metric, period: 'month', date: day, split: 'depot' }), WHAT[metric] as string, GROUP[metric] as Group);
+    const v = view.data?.value as { target?: unknown; byDepot?: unknown } | null | undefined;
+    const byDepot = new Map<string, number | null>();
+    if (Array.isArray(v?.byDepot)) {
+      for (const e of v.byDepot as { depotId?: unknown; target?: unknown }[]) {
+        if (typeof e?.depotId === 'string') byDepot.set(e.depotId, typeof e.target === 'number' && e.target > 0 ? e.target : null);
+      }
+    }
+    return { view, byDepot, total: typeof v?.target === 'number' ? v.target : null };
+  });
+}
+
+/** The people target of a closed month (T-04, one number for the network). */
+export function readPeopleTarget(run: Run, month: string): Promise<{ view: View<Answer>; target: number | null }> {
+  return run.memo(`target T-04 ${month}`, async () => {
+    const view = run.view(await run.answer('target pelanggan baru (T-04)', PATHS.T, { metric: 'T-04', period: 'month', date: month }), 'target pelanggan baru', 'customers');
+    const t = (view.data?.value as { target?: unknown } | null | undefined)?.target;
+    return { view, target: typeof t === 'number' && t > 0 ? t : null };
+  });
+}
+
+export function readPeople(run: Run, month: string): Promise<View<Answer>> {
+  return run.memo(`people ${month}`, async () => run.view(await run.answer('pelanggan baru (C-01)', PATHS.C, { metric: 'C-01', period: 'month', date: month }), 'pelanggan baru bulan lalu', 'customers'));
+}
+
+export const settledMonth = (run: Run): string => lastSettledMonth(wibDate(run.now));
+
+/** U-04 and U-05 for one day, split by depot. `view` is the worse of the two for the state shown. */
+export function readCash(run: Run, date: string) {
+  return run.memo(`cash ${date}`, async () => {
+    const [a, b] = await Promise.all(
+      (['U-04', 'U-05'] as const).map(async (metric) => run.view(await run.answer(`${WHAT[metric]} (${metric})`, PATHS.P, { metric, period: 'day', date, split: 'depot' }), `${WHAT[metric]} per depot`, 'money')),
+    ) as [View<Answer>, View<Answer>];
+    const view = a.data === null ? a : b.data === null ? b : a.status.state === 'normal' ? b : a;
+    return { view, cash: cashByDepot(a.data, b.data) };
+  });
+}
+
+/** The network's cash for each of the 7 days ending at `day`, oldest first; null for a day not read. */
+export function readCashWeek(run: Run, day: string): Promise<(Cash | null)[]> {
+  const read = async (metric: 'U-04' | 'U-05', date: string) => {
+    const o = await run.answer(`${WHAT[metric]} (${metric})`, PATHS.P, { metric, period: 'day', date });
+    return o.kind === 'ok' || o.kind === 'cached' ? o.data : null;
+  };
+  return run.memo(`cashweek ${day}`, () =>
+    Promise.all(Array.from({ length: 7 }, (_, i) => addDays(day, i - 6)).map(async (date) => cashDay(...(await Promise.all([read('U-04', date), read('U-05', date)]))))),
+  );
+}
+
+/** The last seven days of one metric, oldest first; a day that cannot be read is a gap (null). */
+export function readWeek(run: Run, metric: 'P-01', day: string): Promise<(number | null)[]> {
+  return run.memo(`week ${metric} ${day}`, async () =>
+    Promise.all(
+      Array.from({ length: 7 }, (_, i) => addDays(day, i - 6)).map(async (date) => {
+        const o = await run.answer(`${WHAT[metric]} (${metric})`, SPLIT_PATH[metric], { metric, period: 'day', date });
+        return (o.kind === 'ok' || o.kind === 'cached') && o.data.status === 'ok' && typeof o.data.value === 'number' ? o.data.value : null;
+      }),
+    ),
+  );
+}
+
+export const readScope = (run: Run, day: string) => run.memo(`scope ${day}`, () => run.scope(day));
+export const readPending = (run: Run) => run.memo('pending', () => run.pending());

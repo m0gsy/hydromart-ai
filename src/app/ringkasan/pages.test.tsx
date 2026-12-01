@@ -1,0 +1,465 @@
+// @vitest-environment jsdom
+// AK-4a: the Ringkasan and Depot blocks against a fake read API and a fake database. A block is an async server
+// component, so each is awaited on its own (a Suspense with an async child renders its fallback in static markup).
+import axe from 'axe-core';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { envelope, fakeApi, healthyRoutes, split, APPROVALS, C, D1, D2, D3, D4, DEPOTS, NOW, P, SCOPE, T, type Route } from '@/lib/read/test-api';
+import type { InboxItem } from '@/lib/approvals/inbox';
+import { Run, readerFor } from '@/lib/read/load';
+
+const db = vi.hoisted(() => ({
+  down: false,
+  items: [] as unknown[],
+  flags: [] as unknown[],
+  hold: null as null | { status: string; changedAt: Date },
+}));
+vi.mock('@/lib/db', () => ({
+  prisma: {
+    financeFlag: { findMany: async () => (db.down ? Promise.reject(new Error('db down')) : db.flags) },
+    depotHoldState: { findUnique: async () => (db.down ? Promise.reject(new Error('db down')) : db.hold) },
+  },
+}));
+vi.mock('@/lib/approvals/inbox', () => ({ loadInbox: async () => (db.down ? Promise.reject(new Error('db down')) : db.items) }));
+vi.mock('@/lib/agents/access', () => ({ teamAccess: async () => ({ kind: 'ok', read: true, manage: true, stop: false, role: 'HEAD_OFFICE' }) }));
+vi.mock('@/lib/crm/access', () => ({ crmAccess: async () => ({ kind: 'full', settings: false, legalEntities: [] }) }));
+vi.mock('@/lib/auth/session', () => ({ requireSession: async () => ({ sub: 'x', role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => undefined }),
+  redirect: (to: string) => {
+    throw new Error(`REDIRECT ${to}`);
+  },
+}));
+vi.mock('@/app/asisten/actions', () => ({ askAction: async () => null }));
+
+import { DepotBody } from '../depot/[id]/depot-body';
+import { RingkasanBody } from '../ringkasan-body';
+import * as dep from './depot-blocks';
+import * as ring from './blocks';
+import { AskView } from './views';
+
+const session = { sub: 'staff', role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' };
+const ORIGIN = 'https://web.example.test';
+
+// 17 Nov: each depot's omzet; every depot has a monthly target of Rp30 jt (30 days: Rp1,00 jt a day), Kemang none.
+const YEST = { [D1]: 800_000, [D2]: 1_300_000, [D4]: 1_000_000 };
+const BASE = { [D1]: 700_000, [D2]: 700_000, [D3]: 700_000, [D4]: 700_000 };
+const TARGETS: Record<string, number | null> = { [D1]: 30_000_000, [D2]: 30_000_000, [D3]: null, [D4]: 30_000_000 };
+const cod = (expected: number, short: number) => ({ collectedIdr: expected, depositedIdr: expected - short, undepositedIdr: 0, expectedIdr: expected, shortfallIdr: short, surplusIdr: 0 });
+const till = (cash: number, short: number) => ({ cashIdr: cash, shiftVariance: { shifts: 1, shortfallIdr: short, surplusIdr: 0 } });
+
+let calls: ReturnType<typeof fakeApi>['calls'] = [];
+const money: Route = (q) => {
+  const metric = q.get('metric') as string;
+  const date = q.get('date') as string;
+  const rows = date === '2026-11-17' ? YEST : BASE;
+  if (metric === 'P-01' || metric === 'P-04') {
+    const scaled = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, metric === 'P-04' ? v / 10_000 : v]));
+    if (q.get('split')) return { body: split(metric, date, scaled) };
+    const today = date === '2026-11-18';
+    return { body: envelope({ metricId: metric, period: { unit: 'day', from: date, to: date }, value: today ? (metric === 'P-01' ? 1_660_000 : 252) : Object.values(scaled).reduce((a, b) => a + b, 0) }) };
+  }
+  // U-04 and U-05
+  const one = (id: string) => (metric === 'U-04' ? cod(id === D1 ? 400_000 : 100_000, id === D1 ? 100_000 : 0) : till(id === D1 ? 200_000 : 0, id === D1 ? 50_000 : 0));
+  if (q.get('split')) {
+    const byDepot = DEPOTS.map((d) => ({ depotId: d.depotId, code: d.code, value: one(d.depotId) }));
+    return { body: envelope({ metricId: metric, period: { unit: 'day', from: date, to: date }, value: { total: one(D1), byDepot } }) };
+  }
+  return { body: envelope({ metricId: metric, period: { unit: 'day', from: date, to: date }, value: one(D1) }) };
+};
+const gallons: Route = (q) => ({ body: split('G-01', q.get('date') as string, Object.fromEntries(Object.entries(q.get('date') === '2026-11-17' ? YEST : q.get('date') === '2025-11-17' ? { [D1]: 400_000, [D2]: 900_000 } : BASE).map(([k, v]) => [k, v / 1000]))) });
+const targets: Route = (q) => {
+  const metric = q.get('metric') as string;
+  const period = { unit: 'month', from: '2026-11-01', to: '2026-11-30' };
+  if (metric === 'T-04') return { body: envelope({ metricId: metric, period, unit: 'orang', value: { target: 25, actual: 21, pct: 84 } }) };
+  const scale = metric === 'T-01' ? 1 : metric === 'T-02' ? 1 / 1000 : 1 / 10_000;
+  const byDepot = Object.entries(TARGETS).map(([depotId, t]) => ({ depotId, target: t === null ? null : t * scale, actual: 0, pct: null }));
+  return { body: envelope({ metricId: metric, period, value: { target: null, actual: 0, pct: null, byDepot } }) };
+};
+const PENDING_OK = { queues: [{ key: 'priceOverrides', count: 3, oldestAt: '2026-11-16T03:00:00.000Z', href: '/hq/pricing' }, { key: 'leave', count: 2, oldestAt: '2026-11-17T03:00:00.000Z', href: '/hr/leave' }] };
+
+function serve(extra: Record<string, Route> = {}) {
+  const api = fakeApi({ ...healthyRoutes(YEST, BASE, { [P]: money, [T]: targets, '/dashboard/api/v1/ai/read/gallons': gallons, [APPROVALS]: () => ({ body: PENDING_OK }) }), ...extra });
+  calls = api.calls;
+  vi.stubGlobal('fetch', api.impl);
+}
+
+let n = 0;
+const run = () => {
+  const s = { ...session, sub: `staff-${(n += 1)}` };
+  return { run: new Run(readerFor(s).reader, Date.now(), s.role, '/'), s };
+};
+async function text(node: Promise<React.ReactNode> | React.ReactNode): Promise<string> {
+  document.body.innerHTML = renderToStaticMarkup(<>{await node}</>);
+  return document.body.textContent ?? '';
+}
+
+const item = (over: Partial<InboxItem>): InboxItem =>
+  ({ kind: 'FLAG', id: 'i', title: 'Item', createdAt: new Date('2026-11-17T01:00:00Z'), dueAt: new Date('2026-11-19T01:00:00Z'), href: '/x', depotId: null, overdue: false, escalatedTo: null, checks: [], ...over }) as InboxItem;
+const flag = (over: object = {}) => ({ id: 'f1', rule: 'LARGE_SHORTFALL', period: '2026-11-17..2026-11-17', severity: 'HIGH', createdAt: new Date('2026-11-18T00:55:00Z'), depotId: D1, ...over });
+
+beforeAll(() => {
+  process.env.AI_WEB_URL = 'https://ai.example.test';
+  process.env.HYDROMART_WEB_URL = ORIGIN;
+  process.env.HYDROMART_API_URL = 'https://api.example.test';
+  document.documentElement.lang = 'id';
+});
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+  db.down = false;
+  db.items = [];
+  db.flags = [];
+  db.hold = null;
+  serve();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('Ringkasan: the sentence, the bar and the counters', () => {
+  it('writes the omzet against the daily target (30 jt over 30 days = 1 jt a day, three depots)', async () => {
+    const { run: r } = run();
+    expect(await text(ring.SentenceBlock({ run: r }))).toBe('Omzet kemarin Rp3,10 jt atau 103% dari target Rp3,00 jt (3 depot).');
+    expect(calls.filter((c) => c.path === T).map((c) => [c.query.get('metric'), c.query.get('date'), c.query.get('split')])).toEqual([['T-01', '2026-11-17', 'depot']]);
+  });
+
+  it('names the omzet only when no depot has a target', async () => {
+    serve({ [T]: (q) => ({ body: envelope({ metricId: q.get('metric') as string, status: 'belum_ada', reason: 'Belum ada target bulan ini' }) }) });
+    const { run: r } = run();
+    expect(await text(ring.SentenceBlock({ run: r }))).toBe('Omzet kemarin Rp3,10 jt (4 depot).');
+  });
+
+  it('says "Data per HH.MM WIB, <date>", and basi once the API is gone for more than 15 minutes', async () => {
+    const mine = { ...session, sub: 'staff-basi' };
+    const first = new Run(readerFor(mine).reader, Date.now(), mine.role, '/');
+    expect(await text(ring.BarBlock({ run: first }))).toContain('Data per 09.30 WIB, Rabu, 18 Nov 2026');
+    // The API goes away; the remembered answers are an hour old by then.
+    vi.setSystemTime(NOW + 3_600_000);
+    serve({ [P]: () => 'network', [SCOPE]: () => 'network' });
+    const later = new Run(readerFor(mine).reader, Date.now(), mine.role, '/');
+    expect(await text(ring.BarBlock({ run: later }))).toContain('Data per 09.30 WIB, basi 1 jam');
+  });
+
+  it('says it has no data time, rather than the clock, when nothing could be read', async () => {
+    serve({ [P]: () => ({ status: 503, body: {} }), [SCOPE]: () => ({ status: 503, body: {} }) });
+    expect(await text(ring.BarBlock({ run: run().run }))).toContain('Data belum terbaca');
+  });
+
+  it('counts what waits: AI items plus every HYDROMART queue, and open Keuangan flags', async () => {
+    db.items = [item({ id: 'a' }), item({ id: 'b' })];
+    db.flags = [flag()];
+    const { run: r, s } = run();
+    const out = await text(ring.CountersBlock({ run: r, session: s as never }));
+    expect(out).toContain('Perlu keputusan7');
+    expect(out).toContain('Peringatan1');
+  });
+
+  it('gives no number, not 0, for a part it could not read', async () => {
+    serve({ [APPROVALS]: () => ({ body: { queues: [{ key: 'leave', count: null, oldestAt: null, href: '/hr/leave', error: 'unavailable' }] } }) });
+    db.down = true;
+    const { run: r, s } = run();
+    const out = await text(ring.CountersBlock({ run: r, session: s as never }));
+    expect(out.match(/belum terbaca/g)).toHaveLength(2);
+    expect(out).not.toContain('Perlu keputusan0');
+  });
+});
+
+describe('Ringkasan: decisions and follow-up', () => {
+  it('lists at most 3, overdue AI first, then HYDROMART queues oldest first, then the other AI items', async () => {
+    db.items = [item({ id: 'late', title: 'Terlambat', overdue: true }), item({ id: 'soon', title: 'Nanti', dueAt: new Date('2026-11-20T00:00:00Z') })];
+    const { run: r, s } = run();
+    const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
+    const titles = [...document.querySelectorAll('h3')].map((h) => h.textContent);
+    expect(titles).toEqual(['Terlambat', '3 permintaan perubahan harga', '2 permintaan pengajuan cuti']);
+    expect(out).toContain('Paling banyak 3, urut dari yang paling mendesak.');
+    expect(out).toContain('Yang paling lama diajukan 16 Nov.');
+    expect(document.querySelector(`a[href="${ORIGIN}/hq/pricing"]`)?.textContent).toContain('Setujui di HYDROMART');
+    expect(document.querySelector('a[href="/inbox"]')?.textContent).toContain('Buka inbox');
+    expect(out).toContain('Periksa di inbox');
+  });
+
+  it('says what it could not read instead of an empty list that reads as "nothing waits"', async () => {
+    db.down = true;
+    serve({ [APPROVALS]: () => ({ status: 503, body: {} }) });
+    const { run: r, s } = run();
+    const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
+    expect(out).toContain('Inbox AI belum bisa dibaca');
+    expect(out).toContain('Antrean persetujuan HYDROMART belum bisa dibaca');
+    expect(out).not.toContain('Tidak ada yang menunggu');
+  });
+
+  it('turns each open Keuangan flag into one alert with "Buka di Inbox"', async () => {
+    db.flags = [flag(), flag({ id: 'f2', rule: 'PAYMENT_AGE_8_PLUS', severity: 'MEDIUM', period: '2026-11' })];
+    const { run: r, s } = run();
+    const out = await text(ring.FollowUpBlock({ run: r, session: s as never }));
+    expect(out).toContain('Apa yang perlu ditindaklanjuti?');
+    expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Selisih kas besar dalam sehari', 'Pembayaran menunggu 8 hari atau lebih']);
+    expect(document.querySelectorAll('a[href="/inbox"]')).toHaveLength(2);
+    expect(out).toContain('Buka di Inbox');
+  });
+
+  it('renders nothing when no flag is open, and says so when the database is down', async () => {
+    const { run: r, s } = run();
+    expect(await text(ring.FollowUpBlock({ run: r, session: s as never }))).toBe('');
+    db.down = true;
+    const other = run();
+    expect(await text(ring.FollowUpBlock({ run: other.run, session: other.s as never }))).toContain('Tanda Keuangan belum bisa dibaca');
+  });
+});
+
+describe('Ringkasan: today and the five cards', () => {
+  it('shows today so far, always belum lengkap, with no comparison', async () => {
+    const { run: r } = run();
+    const out = await text(ring.TodayBlock({ run: r }));
+    expect(out).toContain('Bagaimana penjualan hari ini sampai 09.30?');
+    expect(out).toContain('Rp1,66 jt');
+    expect(out).toContain('252 transaksi');
+    expect(out).toContain('Hari berjalan, belum lengkap');
+    expect(out).toContain('Angka hari ini dihitung sampai 09.30 WIB dan akan terus bertambah sampai depot tutup.');
+  });
+
+  it('omzet: Rp3,10 jt, Target Rp3,00 jt, Selasa lalu with its change, a 7-day line', async () => {
+    const { run: r } = run();
+    const out = await text(ring.OmzetCard({ run: r }));
+    expect(out).toContain('Rp3,10 jt');
+    expect(out).toContain('Target Rp3,00 jt');
+    expect(out).toContain('Selasa lalu, 10 Nov');
+    expect(out).toContain('Rp2,80 jt');
+    expect(out).toContain('+10,7%');
+    expect(document.querySelector('svg path')).not.toBeNull();
+    // Yesterday and the Tuesday before, each split by depot, the month's target, and seven plain days.
+    expect(calls.filter((c) => c.path === P && c.query.get('metric') === 'P-01' && !c.query.get('split'))).toHaveLength(7);
+  });
+
+  it('pesanan: P-04 against T-03 with the depot median', async () => {
+    const { run: r } = run();
+    const out = await text(ring.PesananCard({ run: r }));
+    expect(out).toContain('310 pesanan');
+    expect(out).toContain('Target 300 pesanan');
+    expect(out).toContain('Median depot');
+    expect(out).toContain('100 pesanan per depot');
+    expect(calls.some((c) => c.path === T && c.query.get('metric') === 'T-03')).toBe(true);
+  });
+
+  it('galon: against T-02, last Tuesday, and the same date last year over the depots both days have', async () => {
+    const { run: r } = run();
+    const out = await text(ring.GalonCard({ run: r }));
+    expect(out).toContain('3.100 galon');
+    expect(out).toContain('17 Nov 2025, depot sebanding');
+    expect(calls.some((c) => c.path.endsWith('/gallons') && c.query.get('date') === '2025-11-17' && c.query.get('split') === 'depot')).toBe(true);
+  });
+
+  it('pelanggan baru is the last closed month, from the 8th, against T-04', async () => {
+    const { run: r } = run();
+    const out = await text(ring.PelangganCard({ run: r }));
+    expect(out).toContain('Berapa pelanggan baru bulan lalu?');
+    expect(out).toContain('Oktober 2026');
+    expect(out).toContain('21 orang');
+    expect(out).toContain('Target 25 orang');
+    expect(calls.filter((c) => c.path === C).map((c) => c.query.get('date'))).toEqual(['2026-10-01']);
+  });
+
+  it('before the 8th it shows the month before it, with its label', async () => {
+    vi.setSystemTime(Date.parse('2026-11-05T02:30:00Z'));
+    const { run: r } = run();
+    expect(await text(ring.PelangganCard({ run: r }))).toContain('September 2026');
+  });
+
+  it('kas: tercatat and selisih from U-04 and U-05, the unexplained chip while a flag is open', async () => {
+    db.flags = [flag()];
+    const { run: r, s } = run();
+    const out = await text(ring.KasCard({ run: r, session: s as never }));
+    // Recorded: D1 400.000 + 200.000, the three others 100.000 each = 900.000; short 100.000 + 50.000.
+    expect(out).toContain('Rp750.000');
+    expect(out).toContain('Target Rp900.000 tercatat');
+    expect(out).toContain('Rp150.000');
+    expect(out).toContain('1 depot');
+    expect(out).toContain('Ada selisih, belum dijelaskan');
+    expect(calls.filter((c) => c.path === P && ['U-04', 'U-05'].includes(c.query.get('metric') as string) && c.query.get('split')).map((c) => c.query.get('date'))).toEqual(['2026-11-17', '2026-11-17']);
+  });
+
+  it('kas says Lengkap when no open flag covers the shortfall', async () => {
+    const { run: r, s } = run();
+    expect(await text(ring.KasCard({ run: r, session: s as never }))).toContain('Lengkap');
+  });
+
+  it.each([
+    ['belum_ada', (q: URLSearchParams) => envelope({ metricId: q.get('metric') as string, status: 'belum_ada', reason: 'sumber pesanan tidak terbaca' }), 'sumber pesanan tidak terbaca'],
+    ['ditahan', (q: URLSearchParams) => envelope({ metricId: q.get('metric') as string, status: 'ditahan', reason: 'ditahan demi privasi' }), 'Disembunyikan demi privasi'],
+  ])('a %s answer is its own state in every card, never a number', async (_name, body, expected) => {
+    serve({ [P]: (q) => ({ body: body(q) }) });
+    const { run: r, s } = run();
+    for (const block of [ring.OmzetCard({ run: r }), ring.PesananCard({ run: r }), ring.KasCard({ run: r, session: s as never })]) {
+      const out = await text(block);
+      expect(out).toContain(expected);
+      expect(out).not.toMatch(/Rp0\b/);
+    }
+  });
+
+  it('a 503 is "Gagal dimuat, bukan nol" and a 403 is ditolak with the group to ask for', async () => {
+    serve({ [P]: () => ({ status: 503, body: {} }) });
+    const { run: r } = run();
+    expect(await text(ring.OmzetCard({ run: r }))).toContain('Gagal dimuat, bukan nol');
+    serve({ [P]: () => ({ status: 403, body: {} }) });
+    const other = run();
+    const out = await text(ring.OmzetCard({ run: other.run }));
+    expect(out).toContain('Akses ditolak untuk peran HEAD_OFFICE');
+    expect(document.querySelector('a[href="/minta-akses?untuk=money"]')).not.toBeNull();
+  });
+
+  it('a 401 sends the browser round the sign-in', async () => {
+    serve({ [P]: () => ({ status: 401, body: {} }) });
+    await expect(ring.OmzetCard({ run: run().run })).rejects.toThrow('REDIRECT /masuk/ulang?next=%2F');
+  });
+});
+
+describe('Ringkasan: the league against the daily target', () => {
+  it('ranks by percent of the daily target and lists a depot without a target apart', async () => {
+    const { run: r } = run();
+    const out = await text(ring.RankBlock({ run: r }));
+    expect(out).toContain('130%');
+    expect(out).toContain('80%');
+    expect(out).toContain('+Rp300.000');
+    expect(out).toContain('Belum punya target, tidak diperingkat: Depot Kemang.');
+    expect(out.indexOf('Depot Bintara')).toBeLessThan(out.indexOf('Depot Galaxy'));
+  });
+
+  it('is the target answer\'s state when the targets cannot be read', async () => {
+    serve({ [T]: () => ({ status: 503, body: {} }) });
+    const { run: r } = run();
+    expect(await text(ring.RankBlock({ run: r }))).toContain('Gagal dimuat, bukan nol');
+  });
+});
+
+describe('the Asisten block', () => {
+  it('is the state Mati, with no form, while the assistant key is not set', async () => {
+    const out = await text(ring.AskBlock({ session, title: 'Apa jawaban AI untuk pertanyaan Anda?' }));
+    expect(out).toContain('Mati');
+    expect(out).toContain('Tanya AI belum dinyalakan');
+    expect(document.querySelector('form')).toBeNull();
+  });
+
+  it('is a form for the supervisor assistant, as the signed-in person, with the depot in focus', async () => {
+    await text(<AskView title="t" ready depot={D1} />);
+    expect(document.querySelector('input[name="assistant"]')?.getAttribute('value')).toBe('supervisor');
+    expect(document.querySelector('input[name="depot"]')?.getAttribute('value')).toBe(D1);
+    expect(document.querySelector('input[name="text"]')?.getAttribute('maxlength')).toBe('500');
+  });
+
+  it('is not shown to a role the assistant is not for', async () => {
+    expect(await text(ring.AskBlock({ session: { role: 'MARKETING' }, title: 't' }))).toBe('');
+  });
+});
+
+describe('the page', () => {
+  it('shows the title at once and every block as its loading state until it has read', async () => {
+    const out = await text(RingkasanBody({ session }));
+    expect(out).toContain('Ringkasan jaringan depot');
+    expect(out).toContain('Sedang dimuat');
+    expect(out).toContain('Apakah depot mencapai target kemarin?');
+    expect(out).toContain('Depot mana yang di atas dan di bawah target?');
+  });
+});
+
+describe('Depot', () => {
+  it('names the depot, its code and its quality hold since when', async () => {
+    db.hold = { status: 'ACTIVE', changedAt: new Date('2026-11-16T07:20:00Z') };
+    const { run: r } = run();
+    const out = await text(dep.HeaderBlock({ run: r, id: D2 }));
+    expect(out).toContain('Depot Bintara');
+    expect(out).toContain('D02.');
+    expect(out).toContain('Quality hold sejak 16 Nov');
+    db.hold = null;
+    expect(await text(dep.HeaderBlock({ run: run().run, id: D2 }))).not.toContain('Quality hold');
+  });
+
+  it('shows no hold chip when the database does not answer', async () => {
+    db.down = true;
+    expect(await text(dep.HeaderBlock({ run: run().run, id: D2 }))).not.toContain('Quality hold');
+  });
+
+  it('writes its omzet against its own daily target', async () => {
+    expect(await text(dep.SentenceBlock({ run: run().run, id: D2 }))).toBe('Omzet kemarin Rp1,30 jt, 130% dari target.');
+  });
+
+  it('says a depot with no number yesterday has none, not 0', async () => {
+    const out = await text(dep.OmzetCard({ run: run().run, id: D3 }));
+    expect(out).toContain('Depot ini tidak ada di jawaban kemarin. Ini bukan nol.');
+    expect(out).not.toMatch(/Rp0\b/);
+  });
+
+  it('cards: omzet with the median of the other depots, galon, kas', async () => {
+    const o = await text(dep.OmzetCard({ run: run().run, id: D2 }));
+    expect(o).toContain('Rp1,30 jt');
+    expect(o).toContain('130% dari target Rp1,00 jt');
+    expect(o).toContain('Median depot sebanding');
+    expect(o).toContain('Rp0,90 jt');
+    expect(o).toContain('2 depot');
+    const g = await text(dep.GalonCard({ run: run().run, id: D2 }));
+    expect(g).toContain('1.300 galon');
+    db.flags = [flag({ depotId: D1 })];
+    const { run: r, s } = run();
+    const k = await text(dep.KasCard({ run: r, session: s as never, id: D1 }));
+    expect(k).toContain('Rp450.000');
+    expect(k).toContain('Target Rp600.000 tercatat');
+    expect(k).toContain('Ada selisih, belum dijelaskan');
+    expect(k).not.toContain('Selisih 30 hari');
+  });
+
+  it('shows only the inbox items of this depot, and nothing when there are none', async () => {
+    db.items = [item({ id: 'mine', title: 'Selisih kas depot ini', depotId: D1 }), item({ id: 'other', title: 'Punya depot lain', depotId: D2 })];
+    const { run: r, s } = run();
+    const out = await text(dep.DecideBlock({ run: r, session: s as never, id: D1 }));
+    expect(out).toContain('Selisih kas depot ini');
+    expect(out).not.toContain('Punya depot lain');
+    db.items = [];
+    const again = run();
+    expect(await text(dep.DecideBlock({ run: again.run, session: again.s as never, id: D1 }))).toBe('');
+  });
+
+  it('ranks the network with this depot marked', async () => {
+    const out = await text(dep.RankBlock({ run: run().run, id: D1 }));
+    expect(out).toContain('Depot Galaxy (depot ini)');
+    expect(out).toContain('80%');
+  });
+
+  it('is a denied state, not a crash, for a depot outside the scope or an id that is nothing, with the calls it needs', async () => {
+    for (const id of ['99999999-9999-4999-8999-999999999999', 'bukan-id', '../../etc']) {
+      const out = await text(DepotBody({ session: { ...session, sub: `staff-${(n += 1)}` }, id }));
+      expect(out).toContain('Depot ini di luar cakupan Anda');
+      expect(document.querySelector('a[href^="/minta-akses"]')?.getAttribute('href')).toBe('/minta-akses?untuk=scope');
+    }
+    expect(calls.filter((c) => c.path === SCOPE)).toHaveLength(1);
+  });
+
+  it('a depot in scope shows its frame at once with every block loading', async () => {
+    const out = await text(DepotBody({ session: { ...session, sub: `staff-${(n += 1)}` }, id: D1 }));
+    expect(out).toContain('Apakah depot ini mencapai target kemarin?');
+    expect(out).toContain('Di mana posisi depot ini di jaringan?');
+    expect(out).toContain('Sedang dimuat');
+  });
+});
+
+describe('accessibility', () => {
+  it('the blocks together have nothing axe-core reports', { timeout: 30_000 }, async () => {
+    db.items = [item({ id: 'a', title: 'Satu' })];
+    db.flags = [flag()];
+    const { run: r, s } = run();
+    const parts = [
+      await ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }),
+      await ring.FollowUpBlock({ run: r, session: s as never }),
+      await ring.TodayBlock({ run: r }),
+      await ring.OmzetCard({ run: r }),
+      await ring.KasCard({ run: r, session: s as never }),
+      await ring.RankBlock({ run: r }),
+      <AskView key="ask" title="Apa jawaban AI?" ready depot={D1} />,
+    ];
+    document.body.innerHTML = renderToStaticMarkup(<main><h1>Ringkasan jaringan depot</h1>{parts}</main>);
+    document.title = 'Ringkasan | HYDROMART AI';
+    const { violations } = await axe.run(document, { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
+    expect(violations.map((v) => `${v.id}: ${v.help} ${v.nodes[0]?.target.join(' ')}`)).toEqual([]);
+  });
+});
