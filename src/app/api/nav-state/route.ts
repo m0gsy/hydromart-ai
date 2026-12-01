@@ -12,32 +12,49 @@ import { authConfig } from '@/lib/auth/config';
 
 export const dynamic = 'force-dynamic';
 
+const HD_TTL_MS = 30_000;
+// ponytail: per process, per person; a restart empties it and a second replica keeps its own. Only a count that was read is kept.
+const hdCache = new Map<string, { at: number; count: number }>();
+
+/** The sum of every HD queue's count, or null when any part could not be read. */
+async function hdCount(session: { sub: string; role: string; depotId: string | null; exp: number; token: string }): Promise<number | null> {
+  const key = `${session.sub}|${session.role}`;
+  const hit = hdCache.get(key);
+  if (hit && Date.now() - hit.at < HD_TTL_MS) return hit.count;
+  const cfg = authConfig();
+  if (!cfg) return null;
+  const reader = createReader({ apiUrl: cfg.apiUrl, token: session.token, tokenId: session.exp, account: `${session.sub}|${session.role}|${session.depotId ?? ''}` });
+  const o = await reader.get(APPROVALS_PATH, {}, isPending).catch(() => null);
+  if (o?.kind !== 'ok' || !o.data.queues.every((q) => q.count !== null && !q.error)) return null;
+  const count = o.data.queues.reduce((sum, q) => sum + (q.count ?? 0), 0);
+  hdCache.set(key, { at: Date.now(), count });
+  return count;
+}
+
 /**
  * What the shell asks once per page, with the reader's own token: their role, whether the CRM lets them in
  * and the number behind "Inbox (n)". n is the open AI inbox items plus every HD queue's count; if any part
  * cannot be read it is null (the label then has no number), never 0.
  */
 export async function GET(): Promise<NextResponse> {
-  const none = (status: number) => NextResponse.json(null, { status, headers: { 'Cache-Control': 'no-store' } });
+  const headers = { 'Cache-Control': 'no-store' };
   let session;
   try {
     session = await requireSession('/');
   } catch {
-    return none(401); // requireSession redirects by throwing: not signed in
+    return NextResponse.json(null, { status: 401, headers }); // requireSession redirects by throwing: not signed in
   }
-  const cfg = authConfig();
-  const [crm, team] = await Promise.all([crmAccess(session.token), teamAccess(session.token)]);
-  const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
-
-  const ai = team.kind === 'ok' ? await loadInbox(prisma, team, new Date(), entityIds).then((r) => r.length, () => null) : team.kind === 'none' ? 0 : null;
-  let hd: number | null = null;
-  if (cfg) {
-    const reader = createReader({ apiUrl: cfg.apiUrl, token: session.token, tokenId: session.exp, account: `${session.sub}|${session.role}|${session.depotId ?? ''}` });
-    const o = await reader.get(APPROVALS_PATH, {}, isPending).catch(() => null);
-    if (o?.kind === 'ok' && o.data.queues.every((q) => q.count !== null && !q.error)) hd = o.data.queues.reduce((sum, q) => sum + (q.count ?? 0), 0);
+  let crmKind: 'full' | 'aggregate' | 'none' | null = null;
+  let inbox: number | null = null;
+  try {
+    const [crm, team] = await Promise.all([crmAccess(session.token), teamAccess(session.token)]);
+    crmKind = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.kind : crm.kind === 'none' ? 'none' : null;
+    const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
+    const ai = team.kind === 'ok' ? await loadInbox(prisma, team, new Date(), entityIds).then((r) => r.length, () => null) : team.kind === 'none' ? 0 : null;
+    const hd = ai === null ? null : await hdCount(session);
+    inbox = ai !== null && hd !== null ? ai + hd : null;
+  } catch {
+    // whatever failed, the shell still gets an answer: what is not known is null
   }
-  return NextResponse.json(
-    { role: session.role, crm: crm.kind === 'full' || crm.kind === 'aggregate' ? crm.kind : 'none', inbox: ai !== null && hd !== null ? ai + hd : null },
-    { headers: { 'Cache-Control': 'no-store' } },
-  );
+  return NextResponse.json({ role: session.role, crm: crmKind, inbox }, { headers });
 }

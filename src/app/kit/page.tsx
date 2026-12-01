@@ -98,7 +98,7 @@ function Preview({ label, phone = false, children }: { label: string; phone?: bo
 
 export default function KitPage() {
   return (
-    <Shell title="Kit desain" sample path="/kit" flags={NO_FLAGS_ENV}>
+    <Shell title="Kit desain" sample now={Date.parse('2026-11-18T03:00:00Z')} path="/kit" flags={NO_FLAGS_ENV}>
     <div className="@container mx-auto flex max-w-[100rem] flex-col gap-12 py-4">
       <header className="flex flex-col gap-3">
         <p className="type-kicker text-label">HYDROMART AI Company</p>

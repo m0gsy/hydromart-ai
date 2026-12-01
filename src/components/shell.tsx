@@ -97,7 +97,7 @@ function TabIcon({ name, className }: { name: IconName; className: string }) {
 export function Shell({
   title,
   subtitle,
-  now = Date.now(),
+  now,
   back,
   showRole = false,
   role,
@@ -114,7 +114,8 @@ export function Shell({
   title: string;
   /** Under the title; default the date. */
   subtitle?: string;
-  now?: number;
+  /** The page's time, from the server (never Date.now() here: server and client must print the same date). */
+  now: number;
   /** A detail page: the phone header shows an arrow to here instead of the mark. */
   back?: { href: string; label: string };
   /** Show "Dilihat sebagai <peran>". */
@@ -140,7 +141,7 @@ export function Shell({
   const here = usePathname();
   const current = path ?? here ?? '';
   const known = useNavState(embedded || (crm !== undefined && role !== undefined && inbox !== undefined));
-  const all: NavFlags = { ...flags, crm: crm ?? known.crm ?? 'none' };
+  const all: NavFlags = { ...flags, crm: crm ?? known.crm ?? 'full' };
   const tabs = navFor(all);
   const bar = barFor(all);
   const tab = tabs.find((t) => t.id === tabOf(current));
@@ -166,7 +167,7 @@ export function Shell({
             className={`flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 ${FOCUS} ${on ? 'font-bold text-accent' : 'font-semibold text-ink'}`}
           >
             <TabIcon name={b.icon} className="size-6" />
-            <span className="type-label">{b.id === 'inbox' && count !== null && count !== undefined ? `Inbox (${count})` : b.label}</span>
+            <span className="type-label inline-block min-w-[9ch] text-center tabular-nums">{b.id === 'inbox' && count !== null && count !== undefined ? `Inbox (${count})` : b.label}</span>
           </Link>
         );
       })}

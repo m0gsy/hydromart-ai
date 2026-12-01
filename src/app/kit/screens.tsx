@@ -12,6 +12,7 @@ import { ClosingFrame, OpeningFrame, StepsFrame } from '@/components/video';
 
 import { HREF } from './samples';
 
+const KIT_NOW = Date.parse('2026-11-18T03:00:00Z');
 const FLAGS = { wa2: false, attribution: true, booking: false, upsell: false };
 
 const DAILY = 'Penjualan harian · data per 09.30 WIB · garis = 7 hari terakhir';
@@ -52,7 +53,7 @@ function lost(galon: string) {
 /** Halaman depot: one franchise depot under a quality hold, the day before and this morning. */
 export function DepotScreen({ navLabel }: { navLabel: string }) {
   return (
-    <Shell title="Depot" embedded sample path="/depot/contoh" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={4} navLabel={navLabel} back={{ href: HREF, label: 'Semua depot' }}>
+    <Shell title="Depot" embedded sample now={KIT_NOW} path="/depot/contoh" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={4} navLabel={navLabel} back={{ href: HREF, label: 'Semua depot' }}>
       <p className="mt-4">
         <Link href={HREF}>Semua depot</Link> / Depot Contoh 09
       </p>
@@ -388,7 +389,7 @@ const CHECKS: RuleCheck[] = [
 /** Inbox persetujuan: the queue, and one AI-made video draft opened for a decision. */
 export function InboxScreen({ navLabel }: { navLabel: string }) {
   return (
-    <Shell title="Inbox" embedded sample path="/inbox" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={4} navLabel={navLabel}>
+    <Shell title="Inbox" embedded sample now={KIT_NOW} path="/inbox" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={4} navLabel={navLabel}>
       <div className="mt-6 grid gap-8 @min-[64rem]:grid-cols-[17rem_minmax(0,1fr)]">
         <div className="hidden flex-col gap-3 @min-[64rem]:flex">
           <h2 className="type-kicker text-label">Apa yang menunggu persetujuan Anda?</h2>

@@ -50,7 +50,7 @@ export function Frame({
     <Shell
       title={title}
       subtitle={subtitle ?? (run ? `${dayLabel(wibDate(run.now))} · data per ${wibClock(run.dataAt)}` : undefined)}
-      now={now ?? run?.now}
+      now={now ?? run?.now ?? Date.now()}
       back={back}
       showRole={showRole}
       role={run?.ctx.role}
