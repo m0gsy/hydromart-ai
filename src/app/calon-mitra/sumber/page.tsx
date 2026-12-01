@@ -42,7 +42,7 @@ export default async function SumberPage({ searchParams }: { searchParams?: Prom
       </p>
       <form method="get" className="mt-4 flex flex-wrap items-end gap-4">
         <Pick label="Bulan" name="bulan" options={Object.fromEntries(months.map((m) => [m, monthLabel(`${m}-01`)]))} defaultValue={month} />
-        <button type="submit" className="inline-flex min-h-11 items-center rounded-hm border border-ink px-5 font-semibold">
+        <button type="submit" className="inline-flex min-h-12 items-center rounded-hm border border-ink px-5 font-semibold">
           Terapkan
         </button>
       </form>

@@ -21,7 +21,7 @@ function NavList({ items, current, column = false }: { items: NavItem[]; current
             <Link
               href={item.href}
               aria-current={here ? 'page' : undefined}
-              className={`inline-flex min-h-11 cursor-pointer items-center underline-offset-4 ${FOCUS} ${here ? 'font-semibold text-data underline' : 'text-ink data-hovered:underline'}`}
+              className={`inline-flex min-h-12 cursor-pointer items-center underline-offset-4 ${FOCUS} ${here ? 'font-semibold text-accent underline' : 'text-ink data-hovered:underline'}`}
             >
               {item.label}
             </Link>
@@ -76,7 +76,7 @@ export function Masthead({
           <Button
             slot="trigger"
             aria-label="Menu bagian"
-            className={`flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-hm border border-rule text-ink ${FOCUS}`}
+            className={`flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-hm border border-rule text-ink ${FOCUS}`}
           >
             <MenuIcon className="size-5" />
           </Button>

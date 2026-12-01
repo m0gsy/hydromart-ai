@@ -25,7 +25,7 @@ export function RequestForm({
           type="submit"
           isPending={pending}
           isDisabled={done}
-          className={`inline-flex min-h-11 cursor-pointer items-center rounded-hm bg-data px-5 font-semibold text-surface data-hovered:bg-data-strong data-disabled:cursor-default data-disabled:bg-range data-disabled:text-text-2 data-pending:opacity-70 ${FOCUS}`}
+          className={`inline-flex min-h-12 cursor-pointer items-center rounded-hm bg-data px-5 font-semibold text-surface data-hovered:bg-data-strong data-disabled:cursor-default data-disabled:bg-range data-disabled:text-text-2 data-pending:opacity-70 ${FOCUS}`}
         >
           {pending ? 'Mengirim' : 'Kirim permintaan'}
         </Button>

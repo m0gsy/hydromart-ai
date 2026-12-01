@@ -36,7 +36,7 @@ export function ContentFields({ v, claims, cited = [] }: { v?: Partial<ContentIn
         <p className="type-caption text-label">Hanya klaim yang disetujui dan masih berlaku. Setiap angka di naskah harus ada di salah satu klaim yang dikutip.</p>
         {claims.length === 0 ? <p>Belum ada klaim yang disetujui.</p> : null}
         {claims.map((c) => (
-          <label key={c.id} className="flex min-h-11 items-start gap-2">
+          <label key={c.id} className="flex min-h-12 items-start gap-2">
             <input type="checkbox" name="klaim" value={c.id} defaultChecked={cited.includes(c.id)} className="mt-1" />
             <span>
               {c.text} <span className="type-caption text-label">(berlaku {c.validFrom}{c.validTo ? ` sampai ${c.validTo}` : ''})</span>

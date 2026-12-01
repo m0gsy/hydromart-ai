@@ -55,7 +55,7 @@ export default async function KontenBaruPage({ searchParams }: { searchParams?: 
                 <fieldset className="flex flex-col gap-2">
                   <legend className="type-label text-ink">Klaim (paling banyak 3)</legend>
                   {claims.map((c) => (
-                    <label key={c.id} className="flex min-h-11 items-start gap-2">
+                    <label key={c.id} className="flex min-h-12 items-start gap-2">
                       <input type="checkbox" name="klaim" value={c.id} className="mt-1" />
                       <span>{c.text}</span>
                     </label>

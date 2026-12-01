@@ -294,7 +294,7 @@ export default async function DetailPage({
           <Field label="ID pesan atau tanda terima" name="receiptRef" required maxLength={200} />
           <label className="flex flex-col gap-1">
             <span className="type-label text-ink">Berkas PDF prospektus</span>
-            <input name="pdf" type="file" accept="application/pdf" required className="min-h-11" />
+            <input name="pdf" type="file" accept="application/pdf" required className="min-h-12" />
           </label>
           <div>
             <Submit>{active ? 'Ajukan koreksi' : 'Catat serah terima'}</Submit>
@@ -454,7 +454,7 @@ export default async function DetailPage({
       ) : (
         <Act action={purgeAction} hidden={{ id: p.id }}>
           <p className="text-text-2">Menghapus calon mitra ini beserta nomor, catatan, riwayat, dan prospektusnya, saat itu juga. Tidak bisa dibatalkan.</p>
-          <label className="flex min-h-11 items-center gap-3">
+          <label className="flex min-h-12 items-center gap-3">
             <input type="checkbox" name="confirm" required className="size-5" />
             <span>Saya yakin, hapus sekarang</span>
           </label>

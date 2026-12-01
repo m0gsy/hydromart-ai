@@ -9,8 +9,8 @@ import { Area, Field, Pick } from '../calon-mitra/ui';
 import { LegalChip } from '../klaim/ui';
 import { faqText } from './form';
 
-const BTN = 'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-hm border border-ink bg-surface px-4 font-semibold text-ink hover:bg-paper focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
-const PRIMARY = 'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-hm bg-data px-5 font-semibold text-surface hover:bg-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+const BTN = 'inline-flex min-h-12 cursor-pointer items-center justify-center rounded-hm border border-ink bg-surface px-4 font-semibold text-ink hover:bg-paper focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+const PRIMARY = 'inline-flex min-h-12 cursor-pointer items-center justify-center rounded-hm bg-data px-5 font-semibold text-surface hover:bg-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 
 export const VersionChip = ({ status }: { status: string }) => (
   <Chip kind={status === 'LIVE' || status === 'APPROVED' ? 'complete' : status === 'PENDING' ? 'attention' : status === 'REJECTED' ? 'hold' : 'empty'}>{SITE_STATUS[status] ?? status}</Chip>

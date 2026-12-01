@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { addDays, change, count, dayLabel, lastSettledMonth, longDate, monthBounds, monthLabel, percent, rupiah, span, wibClock, wibDate } from './format';
+import { addDays, change, count, dayLabel, hariSingkat, lastSettledMonth, longDate, monthBounds, monthLabel, percent, persen, persenKata, rupiah, rupiahJt, rupiahKira, span, tanggalHeader, waktuPendek, wibClock, wibDate } from './format';
 
 describe('numbers the way the design writes them', () => {
   it('shortens rupiah', () => {
@@ -16,9 +16,29 @@ describe('numbers the way the design writes them', () => {
   });
   it('changes with one decimal and a sign, never dividing by zero', () => {
     expect(change(8.92, 8.4)).toBe('+6,2%');
-    expect(change(371, 386)).toBe('-3,9%');
+    expect(change(371, 386)).toBe('−3,9%');
     expect(change(5, 0)).toBeNull();
     expect(change(5, 5)).toBe('0,0%');
+  });
+  it('writes rupiah in millions, kira-kira and signed', () => {
+    expect(rupiah(940_000)).toBe('Rp940.000');
+    expect(rupiah(8_400_000)).toBe('Rp8,40 jt');
+    expect(rupiahJt(440_000)).toBe('Rp0,44 jt');
+    expect(rupiahJt(900_000)).toBe('Rp0,90 jt');
+    expect(rupiahJt(110_000)).toBe('Rp0,11 jt');
+    expect(rupiahJt(9_430_000)).toBe('Rp9,43 jt');
+    expect(rupiahKira(1_800_000)).toBe('Rp1,8 jt');
+    expect(rupiahKira(12_400_000)).toBe('Rp12,4 jt');
+    expect(rupiahKira(1_900_000, true)).toBe('+Rp1,9 jt');
+    expect(rupiahKira(-2_400_000, true)).toBe('−Rp2,4 jt');
+    expect(rupiahKira(150_000)).toBe('Rp150.000');
+  });
+  it('writes a fraction as a signed percent and as words', () => {
+    expect(persen(0.057)).toBe('+5,7%');
+    expect(persen(0.04)).toBe('+4,0%');
+    expect(persen(-0.057)).toBe('−5,7%');
+    expect(persenKata(-0.49)).toBe('turun 49%');
+    expect(persenKata(0.057)).toBe('naik 5,7%');
   });
   it('says how long ago', () => {
     expect(span(35 * 60_000)).toBe('35 menit');
@@ -49,5 +69,14 @@ describe('WIB days', () => {
     expect(lastSettledMonth('2026-11-08')).toBe('2026-10-01');
     expect(lastSettledMonth('2026-11-07')).toBe('2026-09-01');
     expect(lastSettledMonth('2026-01-03')).toBe('2025-11-01');
+  });
+});
+
+describe('short WIB dates', () => {
+  it('writes the design examples', () => {
+    expect(waktuPendek(Date.parse('2026-11-18T00:55:00Z'))).toBe('18 Nov 07.55 WIB');
+    expect(waktuPendek(Date.parse('2026-11-19T03:00:00Z'), true)).toBe('Kam 19 Nov 10.00');
+    expect(tanggalHeader(Date.parse('2026-11-18T02:30:00Z'))).toBe('Rabu, 18 Nov 2026');
+    expect(hariSingkat(Date.parse('2026-11-17T05:00:00Z'))).toBe('Sel 17 Nov');
   });
 });

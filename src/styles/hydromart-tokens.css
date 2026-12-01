@@ -1,40 +1,42 @@
 :root {
-  --hm-color-ink: #16282e; /* teks utama, garis bagian */
-  --hm-color-text-2: #5c6c73; /* teks kedua */
-  --hm-color-label: #5c6c73; /* label 12 px, sumber */
-  --hm-color-surface: #faf9f5; /* latar halaman */
+  --hm-color-ink: #10161f; /* teks utama, garis bagian */
+  --hm-color-text-2: #353f4c; /* teks kedua */
+  --hm-color-label: #424c5a; /* label 12 px, sumber */
+  --hm-color-surface: #f2f4f7; /* latar halaman */
   --hm-color-paper: #ffffff; /* latar info, memuat, kolom papan */
-  --hm-color-rule: #e9e7df; /* garis pemisah */
-  --hm-color-data: #0b4d57; /* aktual, tautan, tombol utama */
-  --hm-color-data-strong: #16282e; /* hover, sekuensial tergelap */
-  --hm-color-info-bg: #e4f5f7; /* latar terpilih, gerbang terbuka */
-  --hm-color-attention-text: #b3261e; /* teks peringatan, di bawah target */
-  --hm-color-attention-fill: #b97d10; /* batang di bawah target */
-  --hm-color-attention-bg: #faf1de; /* kartu perlu tindakan */
-  --hm-color-band: #e4f5f7; /* pita target 90 s.d. 110% */
-  --hm-color-range: #e9e7df; /* latar bullet, skeleton */
-  --hm-color-compare: #64757c; /* garis pembanding */
-  --hm-color-annot: #64757c; /* garis anotasi */
+  --hm-color-rule: #e1e5ea; /* garis pemisah */
+  --hm-color-data: #0066cc; /* aktual, tautan, tombol utama */
+  --hm-color-data-strong: #0060c2; /* hover tombol utama */
+  --hm-color-info-bg: #e8f1fc; /* latar terpilih, gerbang terbuka */
+  --hm-color-attention-text: #963c05; /* teks peringatan, di bawah target */
+  --hm-color-attention-fill: #d2671a; /* batang di bawah target */
+  --hm-color-attention-bg: #fff0e4; /* kartu perlu tindakan */
+  --hm-color-band: #d9e7fa; /* pita target 90 s.d. 110% */
+  --hm-color-range: #e4e8ed; /* latar bullet, skeleton */
+  --hm-color-compare: #10161f; /* garis pembanding */
+  --hm-color-annot: #424c5a; /* garis anotasi */
+  --hm-color-accent: #0060c2; /* tautan, tab aktif, teks biru */
   --hm-brand-blue: #0066CC; /* logo saja */
   --hm-brand-green: #67CB33; /* logo dan gelombang video saja */
-  --hm-seq-1: #e4f5f7;
-  --hm-seq-2: #e4f5f7;
-  --hm-seq-3: #0c97ac;
-  --hm-seq-4: #0c97ac;
-  --hm-seq-5: #0a7f92;
-  --hm-seq-6: #0a7f92;
-  --hm-seq-7: #0b4d57;
-  --hm-font-serif: 'Source Serif 4', Georgia, serif;
-  --hm-font-sans: 'Source Sans 3', 'Segoe UI', sans-serif;
-  --hm-type-display: 700 38px/1.1 var(--hm-font-sans); /* Judul halaman berupa kalimat jawaban */
-  --hm-type-h2-question: 700 24px/1.2 var(--hm-font-sans); /* Judul widget berupa pertanyaan */
-  --hm-type-h3: 700 20px/1.25 var(--hm-font-sans); /* Judul kartu */
-  --hm-type-kpi: 700 30px/1.15 var(--hm-font-sans); /* Angka utama */
-  --hm-type-kicker: 600 16px/1.3 var(--hm-font-sans); /* Penanda bagian */
-  --hm-type-body: 400 15px/1.5 var(--hm-font-sans); /* Isi */
-  --hm-type-table: 400 14px/1.4 var(--hm-font-sans); /* Tabel, angka tabular */
-  --hm-type-label: 700 13px/1.3 var(--hm-font-sans); /* Label kartu, chip */
-  --hm-type-caption: 400 12px/1.4 var(--hm-font-sans); /* Sumber dan data per */
+  --hm-seq-1: #e8f1fc;
+  --hm-seq-2: #d9e7fa;
+  --hm-seq-3: #a8c8f0;
+  --hm-seq-4: #6fa3e2;
+  --hm-seq-5: #3381d6;
+  --hm-seq-6: #0066cc;
+  --hm-seq-7: #004c99;
+  --hm-font-sans: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+  --hm-type-display: 800 30px/1.2 var(--hm-font-sans); /* Judul halaman berupa kalimat jawaban */
+  --hm-type-display-phone: 800 24px/1.25 var(--hm-font-sans); /* idem, di bawah 64rem */
+  --hm-type-h2-question: 800 20px/1.3 var(--hm-font-sans); /* Judul widget berupa pertanyaan */
+  --hm-type-h3: 700 16px/1.35 var(--hm-font-sans); /* Judul kartu */
+  --hm-type-kpi: 800 30px/1.15 var(--hm-font-sans); /* Angka utama */
+  --hm-type-kicker: 600 14px/1.35 var(--hm-font-sans); /* Penanda bagian */
+  --hm-type-body: 500 16px/1.5 var(--hm-font-sans); /* Isi */
+  --hm-type-body-phone: 500 17px/1.5 var(--hm-font-sans); /* idem, di bawah 64rem */
+  --hm-type-table: 500 16px/1.45 var(--hm-font-sans); /* Tabel, angka tabular */
+  --hm-type-label: 600 14px/1.35 var(--hm-font-sans); /* Label kartu, chip */
+  --hm-type-caption: 600 14px/1.4 var(--hm-font-sans); /* Sumber dan data per */
   --hm-space-1: 4px;
   --hm-space-2: 8px;
   --hm-space-3: 12px;
@@ -43,6 +45,10 @@
   --hm-space-6: 32px;
   --hm-space-7: 48px;
   --hm-radius: 12px;
-  --hm-touch-min: 44px;
+  --hm-radius-control: 10px; /* tombol, isian */
+  --hm-radius-pill: 9999px; /* chip */
+  --hm-control-h: 52px;
+  --hm-control-h-sm: 48px;
+  --hm-touch-min: 48px;
 }
 body { font-variant-numeric: tabular-nums lining-nums; }

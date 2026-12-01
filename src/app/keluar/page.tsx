@@ -14,7 +14,7 @@ export default function SignedOutPage() {
       </p>
       <a
         href="/masuk"
-        className="mt-6 inline-flex min-h-11 items-center text-data underline underline-offset-4 outline-none hover:text-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data"
+        className="mt-6 inline-flex min-h-12 items-center text-accent underline underline-offset-4 outline-none hover:text-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data"
       >
         Masuk lagi
       </a>

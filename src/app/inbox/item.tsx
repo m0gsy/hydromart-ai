@@ -68,7 +68,7 @@ export function InboxItem({ row }: { row: InboxRow }) {
           </Link>
         ) : (
           <>
-            <span aria-disabled="true" className="inline-flex min-h-11 items-center text-text-2">
+            <span aria-disabled="true" className="inline-flex min-h-12 items-center text-text-2">
               Buka dan putuskan (selesaikan pemeriksaan dulu)
             </span>
             {row.checks.some((c) => c.result === 'fail') ? (

@@ -51,7 +51,7 @@ export default async function BaruPage({ searchParams }: { searchParams?: Promis
               <div className="min-w-56 flex-1">
                 <Field label={`Nomor ${i + 1}`} name={`phone_${i}`} type="tel" required={i === 0} hint={i === 0 ? 'Contoh: 0812 3456 7890' : undefined} />
               </div>
-              <label className="flex min-h-11 items-center gap-3">
+              <label className="flex min-h-12 items-center gap-3">
                 <input type="checkbox" name={`consent_${i}`} className="size-5" />
                 <span>Orangnya setuju dihubungi di nomor {i + 1}</span>
               </label>

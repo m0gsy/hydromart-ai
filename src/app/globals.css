@@ -1,5 +1,5 @@
 @import 'tailwindcss';
-/* The tokens of the look "Fresh Flow" (teal on warm cream), chosen by the owner at gate G4 on 29 Nov 2026.
+/* The tokens of the look "Desain Akrab" (HYDROMART blue, Plus Jakarta Sans), chosen by the owner on 1 Dec 2026.
    hydromart-tokens.json is the palette that scripts/repo-rules.mjs checks. */
 @import '../styles/hydromart-tokens.css';
 
@@ -23,9 +23,9 @@
   --color-range: var(--hm-color-range);
   --color-compare: var(--hm-color-compare);
   --color-annot: var(--hm-color-annot);
+  --color-accent: var(--hm-color-accent);
 
   --font-*: initial;
-  --font-serif: var(--hm-font-serif);
   --font-sans: var(--hm-font-sans);
 
   --shadow-*: initial;
@@ -34,16 +34,21 @@
   --text-shadow-*: initial;
   --radius-*: initial;
   --radius-hm: var(--hm-radius);
+  --radius-control: var(--hm-radius-control);
+  --radius-pill: var(--hm-radius-pill);
 }
 
 /* next/font serves the files under generated names; point the tokens at them. */
 :root {
-  --hm-font-serif: var(--font-source-serif), Georgia, serif;
-  --hm-font-sans: var(--font-source-sans), 'Segoe UI', sans-serif;
+  --hm-font-sans: var(--font-jakarta), 'Segoe UI', sans-serif;
 }
 
+/* Below the shell's 64rem breakpoint the display and body sizes step to their phone tokens. */
 @utility type-display {
-  font: var(--hm-type-display);
+  font: var(--hm-type-display-phone);
+  @media (min-width: 64rem) {
+    font: var(--hm-type-display);
+  }
 }
 @utility type-h2 {
   font: var(--hm-type-h2-question);
@@ -58,7 +63,10 @@
   font: var(--hm-type-kicker);
 }
 @utility type-body {
-  font: var(--hm-type-body);
+  font: var(--hm-type-body-phone);
+  @media (min-width: 64rem) {
+    font: var(--hm-type-body);
+  }
 }
 @utility type-table {
   font: var(--hm-type-table);
@@ -71,7 +79,12 @@
 }
 
 body {
-  font: var(--hm-type-body);
+  font: var(--hm-type-body-phone);
   color: var(--hm-color-ink);
   background: var(--hm-color-surface);
+}
+@media (min-width: 64rem) {
+  body {
+    font: var(--hm-type-body);
+  }
 }

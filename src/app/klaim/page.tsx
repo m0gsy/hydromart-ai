@@ -56,7 +56,7 @@ export default async function KlaimPage({ searchParams }: { searchParams?: Promi
       <form method="get" className="mt-4 flex flex-wrap items-end gap-4">
         <Pick label="Status" name="status" options={STATUS_LABEL} defaultValue={status} empty="Semua" />
         <Pick label="Kategori" name="kategori" options={CATEGORY_LABEL} defaultValue={category} empty="Semua" />
-        <button type="submit" className="inline-flex min-h-11 items-center rounded-hm border border-ink px-5 font-semibold">
+        <button type="submit" className="inline-flex min-h-12 items-center rounded-hm border border-ink px-5 font-semibold">
           Terapkan
         </button>
       </form>
