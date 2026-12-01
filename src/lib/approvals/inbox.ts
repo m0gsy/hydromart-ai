@@ -8,6 +8,9 @@ import type { TeamAccess } from '@/lib/agents/rules';
 import { adChecks, adsOn, destinationUsable } from '@/lib/ads/rules';
 import { claimTextClean } from '@/lib/claims/rules';
 import { contentChecks, withVideo } from '@/lib/content/rules';
+import { invoicesEnabled, quotesEnabled } from '@/lib/docs/config';
+import { gbpConfig } from '@/lib/gbp/config';
+import { mayViewFlags } from '@/lib/agents/finance/view';
 import { templateChecks } from '@/lib/docs/rules';
 import { siteChecks } from '@/lib/site/rules';
 import { parseBlocks } from '@/site/blocks';
@@ -25,6 +28,8 @@ export type OpenItem = {
   /** The existing screen where it is decided today. */
   href: string;
   depotId: string | null;
+  /** A Google Business post: its screen is a 404 while GBP is off. */
+  google?: boolean;
   /** Automatic checks computed from the item itself (a claim's wording, a post's citations), AI-30. */
   auto?: RuleCheck[];
 };
@@ -87,6 +92,7 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         dueAt: dueAt('CONTENT', at, p.scheduledOn),
         href: `/konten/${p.id}`,
         depotId: null,
+        google: p.channel === 'GOOGLE_BUSINESS',
         auto: [
           { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true },
           { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
@@ -191,11 +197,8 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
   return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
 
-/** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */
-export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<InboxItem[]> {
-  const keuangan = await db.agent.findUnique({ where: { id: 'keuangan' }, select: { bossRole: true } });
-  const kinds = KINDS.filter((k) => mayDecide(k, access, keuangan?.bossRole ?? null));
-  const items = await openItems(db, kinds, entityIds);
+/** Each item with its overdue mark, escalation mark and checks. */
+async function marked(db: PrismaClient, items: OpenItem[], now: Date): Promise<InboxItem[]> {
   const marks = await db.approvalEscalation.findMany({ where: { itemId: { in: items.map((i) => i.id) } } });
   const escalated = new Map(marks.map((m) => [`${m.kind}:${m.itemId}`, m.escalatedTo]));
   return Promise.all(
@@ -206,6 +209,31 @@ export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date 
       checks: checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null, i.auto),
     })),
   );
+}
+
+const decidable = async (db: PrismaClient, access: TeamAccess) => {
+  const keuangan = await db.agent.findUnique({ where: { id: 'keuangan' }, select: { bossRole: true } });
+  return KINDS.filter((k) => mayDecide(k, access, keuangan?.bossRole ?? null));
+};
+
+/** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */
+export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<InboxItem[]> {
+  return marked(db, await openItems(db, await decidable(db, access), entityIds), now);
+}
+
+/**
+ * AK-4b: every open item this person may see, `mine` = they may decide it ("Menunggu Anda"); the rest is "Semua".
+ * An item a reader could not open on its own screen is not listed: flags need mayViewFlags (tim-ai/[id]), rekening and
+ * templat their feature switch (rekening also the CRM entity, via `entityIds`), a Google post the GBP switch, an ad ADS_ENABLED
+ * (openItems). Claims, posts, site pages, playbooks and targets are open to every team reader.
+ */
+export async function loadSeen(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<(InboxItem & { mine: boolean })[]> {
+  const mine = new Set(await decidable(db, access));
+  const seen = (i: OpenItem) =>
+    mine.has(i.kind) ||
+    (i.kind === 'FLAG' ? mayViewFlags(access.role) : i.kind === 'REKENING' ? invoicesEnabled() : i.kind === 'TEMPLAT' ? quotesEnabled() : !i.google || gbpConfig().enabled);
+  const open = (await openItems(db, KINDS, entityIds)).filter(seen);
+  return (await marked(db, open, now)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
 }
 
 /**

@@ -126,9 +126,9 @@ export function TextInput({
 }
 
 /** A note of several lines, such as what to change in a draft. */
-export function NoteField({ label, defaultValue }: { label: string; defaultValue?: string }) {
+export function NoteField({ label, defaultValue, name }: { label: string; defaultValue?: string; name?: string }) {
   return (
-    <TextField defaultValue={defaultValue} className="flex flex-col gap-2">
+    <TextField name={name} defaultValue={defaultValue} className="flex flex-col gap-2">
       <Label className="type-label text-ink">{label}</Label>
       <TextArea rows={3} className={`min-h-24 py-3 ${FIELD}`} />
     </TextField>

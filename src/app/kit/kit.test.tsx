@@ -100,6 +100,13 @@ describe('/kit', () => {
     expect(document.body.textContent).toContain('Data contoh');
   });
 
+  it('draws the inbox as PDF page 11 writes it, from the components of /inbox', () => {
+    const text = document.querySelector('#inbox')?.textContent ?? document.body.textContent ?? '';
+    for (const t of ['Inbox persetujuan', '3 permintaan menunggu Anda. Yang tertua dari 17 Nov 16.40.', 'Menunggu Anda, 3', 'Semua, 4', 'Setujui draft video franchise 15 detik?', 'Dari mana angka di video ini?', '6 lolos, 1 cek manual, 1 belum lolos.', 'Belum bisa disetujui: 1 butir aturan iklan belum lolos', 'Minta revisi', '4 permintaan di inbox']) {
+      expect(text, t).toContain(t);
+    }
+  });
+
   it('labels the examples as made up', () => {
     expect(document.body.textContent).toContain('Contoh tampilan, data rekaan');
   });

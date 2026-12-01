@@ -1,25 +1,51 @@
 import type { Metadata } from 'next';
 
-import { Note } from '@/components/data-state';
+import { DataState, EmptyNote, Note, type DataStatus } from '@/components/data-state';
+import { WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
-import { loadInbox } from '@/lib/approvals/inbox';
+import { loadSeen } from '@/lib/approvals/inbox';
+import type { ApprovalKind } from '@/lib/approvals/rules';
+import { authConfig } from '@/lib/auth/config';
+import type { Session } from '@/lib/auth/session';
 import { expiringClaims } from '@/lib/claims/read';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
-import { dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
+import { count, dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
+import { readerFor, Run } from '@/lib/read/load';
+import type { PendingApprovals } from '@/lib/read/types';
 
+import { QUEUES, webLink } from '../screens';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
-import { InboxItem, type InboxRow } from './item';
+import { Detail, type DetailRow } from './detail';
+import { BackToList, InboxHeader, InboxList, InboxTabs, PrimaryLink, type ListRow } from './view';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Inbox' };
 
-const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen', REKENING: 'Rekening resmi', IKLAN: 'Variasi iklan' } as const;
-const when = (d: Date) => `${dayMonth(wibDate(d))}, ${wibClock(d)}`;
+const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen', REKENING: 'Rekening resmi', IKLAN: 'Variasi iklan' } as const satisfies Record<ApprovalKind, string>;
+/** "17 Nov 16.40" */
+const short = (d: Date) => `${dayMonth(wibDate(d))} ${wibClock(d).replace(' WIB', '')}`;
+const one = (v: string | string[] | undefined) => (typeof v === 'string' ? v : '');
 
-/** AI-12b: everything waiting for the signed-in person's decision, with its due time and checks. */
-export default async function InboxPage() {
+type Row = DetailRow & { createdAt: number; overdue: boolean; count: number; link?: string | null };
+
+/** What waits in hydromart-digital's own queues (refunds, leave ...): counts and links only, read with the reader's own token. */
+async function hdQueues(session: Session, now: number): Promise<{ status: DataStatus; data: PendingApprovals | null; webOrigin: string } | null> {
+  if (!authConfig()) return null;
+  try {
+    const { reader, webOrigin } = readerFor(session);
+    const view = await new Run(reader, now, session.role, '/inbox').pending();
+    return { status: view.status, data: view.data, webOrigin };
+  } catch (e) {
+    if ((e as { digest?: string }).digest?.startsWith('NEXT_REDIRECT')) throw e; // the sign-in round, not a failure
+    return null;
+  }
+}
+
+/** AK-4b: everything waiting for a decision, as the Desain Akrab lists it (a list and one item opened). */
+export default async function InboxPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
+  const q = (await searchParams) ?? {};
   const { session, access } = await openTeam('/inbox');
   const stop = gate(access);
   if (stop || access.kind !== 'ok') {
@@ -30,35 +56,111 @@ export default async function InboxPage() {
     );
   }
   const now = new Date();
+  const at = wibClock(now);
   const crm = await crmAccess(session.token);
   const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
-  const rows: InboxRow[] = (await loadInbox(prisma, access, now, entityIds)).map((i) => ({
-    key: `${i.kind}:${i.id}`,
-    kindLabel: KIND_LABEL[i.kind],
-    title: i.title,
-    created: when(i.createdAt),
-    due: when(i.dueAt),
-    overdue: i.overdue,
-    escalatedTo: i.escalatedTo,
-    href: i.href,
-    checks: i.checks,
-  }));
+  const [seen, hd] = await Promise.all([loadSeen(prisma, access, now, entityIds).catch(() => null), hdQueues(session, now.getTime())]);
   // Reminders, computed on read: claims ending soon that live posts still cite. Not an approval: no due time, no escalation.
   const reminders = mayWriteClaim(access) ? (await expiringClaims(prisma, wibDate(now))).filter((c) => c.cited > 0) : [];
+
+  const aiRows: Row[] = (seen ?? []).map((i) => ({
+    key: `${i.kind}:${i.id}`,
+    kind: i.kind,
+    id: i.id,
+    kindLabel: KIND_LABEL[i.kind],
+    title: i.title,
+    meta: `diajukan ${short(i.createdAt)}, jatuh tempo ${short(i.dueAt)}${i.escalatedTo ? `, dieskalasi ke ${i.escalatedTo}` : ''}`,
+    mine: i.mine,
+    checks: i.checks,
+    href: i.href,
+    at,
+    createdAt: i.createdAt.getTime(),
+    overdue: i.overdue,
+    count: 1,
+  }));
+  const hdRows: Row[] = (hd?.data?.queues ?? [])
+    .filter((x) => (x.count ?? 0) > 0)
+    .map((x) => ({
+      key: `HD:${x.key}`,
+      kind: 'HD',
+      id: x.key,
+      kindLabel: 'Antrean HYDROMART',
+      title: `${count(x.count ?? 0, 'permintaan')} ${QUEUES[x.key] ?? x.key}`,
+      meta: x.oldestAt ? `yang tertua diajukan ${short(new Date(x.oldestAt))}` : '',
+      mine: true,
+      checks: [],
+      href: '',
+      at,
+      createdAt: x.oldestAt ? Date.parse(x.oldestAt) : now.getTime(),
+      overdue: false,
+      count: x.count ?? 0,
+      link: hd ? webLink(hd.webOrigin, x.href) : null,
+    }));
+  const everyRow = [...aiRows, ...hdRows];
+  const mineRows = everyRow.filter((r) => r.mine);
+  const sum = (rs: Row[]) => rs.reduce((n, r) => n + r.count, 0);
+  const mineN = sum(mineRows);
+  const allN = sum(everyRow);
+  const oldest = mineRows.length > 0 ? Math.min(...mineRows.map((r) => r.createdAt)) : now.getTime();
+
+  const tab = one(q.tampil) === 'semua' ? 'semua' : 'saya';
+  const shown = tab === 'semua' ? everyRow : mineRows;
+  const picked = everyRow.find((r) => r.key === one(q.item));
+  const asked = one(q.item) !== '';
+  // A named item that is not in what this reader sees gets a state, never another item; with none named, the first of this tab.
+  const current = asked ? picked : (shown[0] ?? null);
+  const listHref = tab === 'semua' ? '/inbox?tampil=semua' : '/inbox';
+  const list: ListRow[] = shown.map((r) => ({
+    key: r.key,
+    title: r.title,
+    meta: [r.kindLabel, r.meta].filter(Boolean).join(', '),
+    chip: r.mine ? { kind: r.overdue ? 'failed' : 'attention', text: r.overdue ? 'Menunggu Anda, lewat jatuh tempo' : 'Menunggu Anda' } : { kind: 'plain', text: 'Menunggu pemegang hak' },
+    href: `/inbox?${tab === 'semua' ? 'tampil=semua&' : ''}item=${encodeURIComponent(r.key)}`,
+    current: r.key === current?.key,
+  }));
+  const back = { count: allN, href: listHref };
+
+  // Called as a function, not as <Detail />: it reads the item from the database, and the page waits for it either way.
+  const opened = asked && !current ? <Missing back={back} /> : current ? current.kind === 'HD' ? <HdDetail row={current} back={back} /> : await Detail({ row: current, who: session.sub, access, back }) : null;
+  const hdNote =
+    hd === null ? (
+      <Note title="Antrean HYDROMART belum bisa dibaca" icon={<WarningIcon />} look="border-attention-fill bg-attention-bg">
+        Yang terlihat di sini hanya permintaan AI. Muat ulang sebentar lagi.
+      </Note>
+    ) : hd.data === null ? (
+      <DataState status={hd.status} />
+    ) : null;
+
+  const line =
+    seen === null
+      ? 'Daftar persetujuan tidak bisa dibaca sekarang.'
+      : mineN > 0
+        ? `${mineN} permintaan menunggu Anda. Yang tertua dari ${short(new Date(oldest))}.`
+        : 'Tidak ada permintaan yang menunggu Anda.';
   return (
     <TimFrame section="Inbox" now={now.getTime()}>
-      <h1 className="type-display mt-4">Inbox</h1>
-      <p className="mt-2 text-text-2">Yang menunggu keputusan Anda, yang paling cepat jatuh tempo di atas. Keputusannya dibuat di layar Tim AI, Klaim, atau Konten.</p>
-      {rows.length === 0 ? (
+      <InboxHeader line={line} at={at} />
+      {seen === null ? (
         <div className="mt-4">
-          <Note title="Tidak ada yang menunggu keputusan Anda">Persetujuan baru muncul di sini begitu diajukan.</Note>
+          <Note title="Daftar persetujuan tidak bisa dibaca sekarang" icon={<WarningIcon />} look="border-attention-fill bg-attention-bg">
+            Muat ulang sebentar lagi. Tidak ada yang diputuskan atas nama Anda.
+          </Note>
         </div>
       ) : (
-        <ul className="mt-4 divide-y divide-rule border-y border-rule">
-          {rows.map((row) => (
-            <InboxItem key={row.key} row={row} />
-          ))}
-        </ul>
+        <div className="mt-4 grid gap-6 @min-[64rem]:grid-cols-[22rem_minmax(0,1fr)]">
+          <div className={`flex min-w-0 flex-col gap-3 ${asked ? 'hidden @min-[64rem]:flex' : ''}`}>
+            <InboxTabs tab={tab} mine={mineN} all={allN} hrefs={{ saya: '/inbox', semua: '/inbox?tampil=semua' }} />
+            {hdNote}
+            {list.length > 0 ? (
+              <InboxList rows={list} label="Permintaan persetujuan" />
+            ) : (
+              <EmptyNote title="Tidak ada yang menunggu keputusan Anda">Persetujuan baru muncul di sini begitu diajukan.</EmptyNote>
+            )}
+          </div>
+          <div className={`min-w-0 ${asked ? '' : 'hidden @min-[64rem]:block'}`}>
+            {opened}
+          </div>
+        </div>
       )}
       {reminders.length > 0 ? (
         <>
@@ -76,5 +178,34 @@ export default async function InboxPage() {
         </>
       ) : null}
     </TimFrame>
+  );
+}
+
+/** An HYDROMART queue opened: a short card and the one button to where it is decided. No "Tolak": HYDROMART decides. */
+function HdDetail({ row, back }: { row: Row; back: { count: number; href: string } }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <BackToList {...back} />
+      <section className="flex flex-col gap-3 rounded-hm bg-paper p-4">
+        <h2 className="type-h2">{row.title}</h2>
+        <p className="type-caption text-text-2">{['Antrean HYDROMART', row.meta].filter(Boolean).join(', ')}</p>
+        <p>Antrean ini diputuskan di HYDROMART, bukan di AI web. Di sini Anda hanya melihat jumlahnya.</p>
+        {row.link ? <PrimaryLink href={row.link}>Setujui di HYDROMART</PrimaryLink> : <p>Tautan antrean ini tidak bisa dibuka dari sini.</p>}
+      </section>
+    </div>
+  );
+}
+
+/** ?item names nothing this reader sees: say so, and the way back. */
+function Missing({ back }: { back: { count: number; href: string } }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <BackToList {...back} />
+      <Note title="Permintaan tidak ditemukan atau sudah diputuskan" icon={<WarningIcon />}>
+        <Link variant="action" href={back.href}>
+          Kembali ke daftar
+        </Link>
+      </Note>
+    </div>
   );
 }

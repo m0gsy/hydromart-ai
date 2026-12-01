@@ -30,7 +30,7 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 const loadInbox = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/approvals/inbox', () => ({ loadInbox }));
+vi.mock('@/lib/approvals/inbox', () => ({ loadSeen: loadInbox }));
 
 import InboxPage from '../inbox/page';
 import KlaimPage from './page';
@@ -405,16 +405,18 @@ describe('/inbox with claims and posts', () => {
     access.mockResolvedValue(DIREKSI);
     const due = new Date('2026-12-05T00:00:00Z');
     loadInbox.mockResolvedValue([
-      { kind: 'CLAIM', id: CID, title: 'Klaim: Depot buka', createdAt: due, dueAt: due, href: `/klaim/${CID}`, depotId: null, overdue: false, escalatedTo: null, checks: [{ result: 'pass', text: 'Teks klaim tidak memuat kata terlarang', automatic: true }, { result: 'manual', text: 'Sumber klaim sudah dibuka dan isinya cocok' }] },
-      { kind: 'CONTENT', id: PID, title: 'Naskah INSTAGRAM, tayang 2026-12-10: Jam buka', createdAt: due, dueAt: due, href: `/konten/${PID}`, depotId: null, overdue: true, escalatedTo: 'DIREKTUR', checks: [{ result: 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true }, { result: 'manual', text: 'Naskah sudah dibaca dan sesuai aturan' }] },
+      { kind: 'CLAIM', id: CID, title: 'Klaim: Depot buka', createdAt: due, dueAt: due, href: `/klaim/${CID}`, depotId: null, mine: true, overdue: false, escalatedTo: null, checks: [{ result: 'pass', text: 'Teks klaim tidak memuat kata terlarang', automatic: true }, { result: 'manual', text: 'Sumber klaim sudah dibuka dan isinya cocok' }] },
+      { kind: 'CONTENT', id: PID, title: 'Naskah INSTAGRAM, tayang 2026-12-10: Jam buka', createdAt: due, dueAt: due, href: `/konten/${PID}`, depotId: null, mine: true, overdue: true, escalatedTo: 'DIREKTUR', checks: [{ result: 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true }, { result: 'manual', text: 'Naskah sudah dibaca dan sesuai aturan' }] },
     ]);
-    const text = await show(InboxPage());
+    const text = await show(InboxPage({}));
     expect(text).toContain('Klaim');
     expect(text).toContain('Naskah konten');
     expect(text).toContain('Teks klaim tidak memuat kata terlarang');
-    expect(text).toContain('Belum lolos:');
-    expect(text).toContain('Dieskalasi ke DIREKTUR');
-    expect(text).toContain('Ada pemeriksaan otomatis yang belum lolos');
+    expect(text).toContain('dieskalasi ke DIREKTUR');
+    db.contentItem.findUnique.mockResolvedValue(post({ status: 'PENDING', videoAsset: null }));
+    const opened = await show(InboxPage({ searchParams: q({ item: `CONTENT:${PID}` }) }));
+    expect(opened).toContain('Belum lolos');
+    expect(opened).toContain('Belum bisa disetujui');
   });
 });
 
@@ -446,14 +448,14 @@ describe('legal chips, expiry banner and reminders', () => {
   it('lists "Pengingat" in /inbox for Marketing only when a live post cites the claim', async () => {
     loadInbox.mockResolvedValue([]);
     db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-12', content: [{ content: { status: 'TAYANG' } }, { content: { status: 'APPROVED' } }] })]);
-    const text = await show(InboxPage());
+    const text = await show(InboxPage({}));
     expect(text).toContain('Pengingat');
     expect(text).toContain('Klaim berakhir Sabtu, 12 Desember 2026 dan dikutip 2 naskah. Ganti atau perpanjang sebelum hari itu.');
     db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-12', content: [{ content: { status: 'DRAFT' } }] })]);
-    expect(await show(InboxPage())).not.toContain('Pengingat');
+    expect(await show(InboxPage({}))).not.toContain('Pengingat');
     access.mockResolvedValue(FINANCE);
     db.claim.findMany.mockResolvedValue([money({ validTo: '2026-12-12', content: [{ content: { status: 'TAYANG' } }] })]);
-    expect(await show(InboxPage())).not.toContain('Pengingat');
+    expect(await show(InboxPage({}))).not.toContain('Pengingat');
   });
 });
 
