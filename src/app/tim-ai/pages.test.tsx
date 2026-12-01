@@ -84,6 +84,8 @@ const row = (o: Partial<TimRow> & { id: string }): TimRow => ({
   offSince: null,
   lockedAt: null,
   weekSpentIdr: 0,
+  lockUnreadable: false,
+  lastUnreadable: false,
   ...o,
 });
 const FAILED = { kind: 'AD_DRAFT', summary: 'n=1', outcome: 'FAILED', at: new Date('2026-11-18T00:40:00Z') };
@@ -370,7 +372,7 @@ describe('the agent page', () => {
   it('lists the versions with "Berlaku sejak", and keeps the draft out of the list (its approve action is the page\'s)', async () => {
     const t = await text(blocks.PlaybookBlock({ id: 'konten' }));
     expect(t).toContain('Playbook apa yang dipakai, versi berapa?');
-    expect(t).toContain('v3');
+    expect(t).toContain('Playbook Konten v3');
     expect(t).toContain('Berlaku sejak 10 Nov 2026.');
     expect(t).toContain('v2');
     expect(t).not.toContain('Draf berikutnya');
@@ -460,5 +462,123 @@ describe('what belongs to AI-AK9 is nowhere to be seen', () => {
   });
   it('the kit screens', () => {
     for (const S of [BriefingScreen, TimListScreen, AgentScreen]) check(renderToStaticMarkup(<S navLabel="x" />).replace(/<[^>]*>/g, ' '));
+  });
+});
+
+describe('the review round: switch captions, unreadable reads, rows and links', () => {
+  const sw = (n: string) => [...document.querySelectorAll('ul[aria-label="Daftar agen"] > li')].find((li) => li.querySelector('h3')?.textContent === n)!;
+  const only = (r: TimRow[]) => {
+    m.tim = tim({ rows: r });
+  };
+  const hr = { read: true, manage: false, stop: true, role: 'HEAD_OFFICE' };
+
+  it('writes "Dikunci <peran>" only when a lock row exists: a stop by a person without a lock is disabled with no caption', async () => {
+    only([row({ id: 'konten', chip: 'DIHENTIKAN', status: 'DIJEDA', lock: null, bossRole: 'MARKETING' })]);
+    await text(blocks.ListTable({ access: hr, filter: 'semua' }));
+    expect(sw('Konten').querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(true);
+    expect(sw('Konten').textContent).not.toContain('Dikunci');
+    only([row({ id: 'konten', chip: 'DIKUNCI_ATASAN', status: 'MATI', lock: { lockedByRole: 'MARKETING' }, bossRole: 'MARKETING' })]);
+    await text(blocks.ListTable({ access: hr, filter: 'semua' }));
+    expect(sw('Konten').textContent).toContain('Dikunci Pemasaran');
+  });
+
+  it('treats an unreadable lock table as locked: the switch is disabled, with no role invented', async () => {
+    only([row({ id: 'konten', lockUnreadable: true })]);
+    await text(blocks.ListTable({ access: m.access as never, filter: 'semua' }));
+    expect(sw('Konten').querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(true);
+    expect(sw('Konten').textContent).not.toContain('Dikunci');
+  });
+
+  it('never lets the switch word contradict the chip', async () => {
+    only([
+      row({ id: 'konten', chip: 'AKTIF', status: 'BERJALAN' }),
+      row({ id: 'iklan', chip: 'AKTIF', status: 'GAGAL', lastWork: FAILED }),
+      row({ id: 'riset', name: 'Riset', chip: 'BELUM_AKTIF', status: 'BELUM_AKTIF' }),
+      row({ id: 'plafon', name: 'Plafon', chip: 'PLAFON_TERCAPAI', status: 'PLAFON' }),
+      row({ id: 'mati', name: 'Mati', chip: 'DIBANGUN_MATI', status: 'MATI' }),
+      row({ id: 'jeda', name: 'Jeda', chip: 'DIHENTIKAN', status: 'DIJEDA', lock: { lockedByRole: 'DIREKTUR' } }),
+      row({ id: 'kunci', name: 'Kunci', chip: 'DIKUNCI_ATASAN', status: 'MATI', lock: { lockedByRole: 'MARKETING' } }),
+    ]);
+    await text(blocks.ListTable({ access: m.access as never, filter: 'semua' }));
+    const word = (n: string) => sw(n).querySelector('label')?.textContent?.replace('Agen ' + n + ': ', '');
+    expect(word('Konten')).toContain('Aktif');
+    expect(word('Iklan')).toContain('Aktif');
+    expect(word('Riset')).toContain('Menyala');
+    expect(word('Plafon')).toContain('Menyala');
+    expect(word('Mati')).toContain('Menyala');
+    expect(word('Jeda')).toContain('Dijeda');
+    expect(word('Kunci')).toContain('Mati');
+  });
+
+  it('says the last work could not be read, never "Belum ada kerja tercatat"', async () => {
+    only([row({ id: 'konten', lastWork: null, lastUnreadable: true })]);
+    const t = await text(blocks.ListTable({ access: m.access as never, filter: 'semua' }));
+    expect(t).toContain('Kerja terakhir tidak terbaca');
+    expect(t).not.toContain('Belum ada kerja tercatat');
+    expect(await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never }))).toContain('Kerja terakhir tidak terbaca.');
+  });
+
+  it('gives the agent page one state card ("Gagal memuat" with Muat ulang) when the team cannot be loaded', async () => {
+    m.tim = new Error('down');
+    const t = await text(AgentPage({ params: Promise.resolve({ id: 'konten' }) }));
+    expect(t).toContain('Gagal memuat');
+    expect(t).toContain('Muat ulang');
+  });
+
+  it('says the same period of last month could not be read, instead of dropping the line', async () => {
+    only([row({ id: 'konten', spentIdr: 1_180_000 })]);
+    m.db = { ...m.db, $queryRaw: fail };
+    expect(await text(blocks.CostBlock({ id: 'konten', now: NOW }))).toContain('Periode sama bulan lalu tidak terbaca.');
+  });
+
+  it('writes no "null%" and no pace line for a cap of 0', async () => {
+    only([row({ id: 'konten', capIdr: 0, spentIdr: 100_000 })]);
+    const t = await text(blocks.CostBlock({ id: 'konten', now: NOW }));
+    expect(t).not.toContain('null%');
+    expect(t).not.toContain('Plafon berjalan');
+    const list = await text(blocks.ListTable({ access: m.access as never, filter: 'semua' }));
+    expect(list).not.toContain('null%');
+    m.tim = tim({ teamCapIdr: 0 });
+    const k = await text(blocks.ListKpis());
+    expect(k).not.toContain('null%');
+    expect(k).not.toContain('laju plafon berjalan');
+  });
+
+  it('gives each agent its icon, the phone header row as the link, and the end-of-page stop card only to those who may stop', async () => {
+    only([row({ id: 'iklan' }), row({ id: 'tidak-dikenal' })]);
+    await text(blocks.ListTable({ access: hr, filter: 'semua' }));
+    expect(sw('Iklan').querySelector('a[href="/tim-ai/iklan"] svg')).not.toBeNull();
+    expect(sw('Tidak-dikenal').querySelector('a[href="/tim-ai/tidak-dikenal"] svg')).not.toBeNull();
+    expect(document.body.textContent).toContain('Perlu menghentikan semua agen?');
+    expect(document.body.textContent).toContain('Anda akan diminta konfirmasi sekali lagi.');
+    await text(blocks.ListTable({ access: { read: true, manage: false, stop: false, role: 'HR' }, filter: 'semua' }));
+    expect(document.body.textContent).not.toContain('Perlu menghentikan semua agen?');
+  });
+
+  it('puts the filter pills in the phone words and the KPI icons in front of the questions', async () => {
+    await text(blocks.ListTable({ access: m.access as never, filter: 'semua' }));
+    expect(document.querySelector('nav[aria-label="Saring agen"]')?.textContent).toContain('Perlu dicek, 2');
+    await text(blocks.ListKpis());
+    expect([...document.querySelectorAll('section h2')].every((h) => h.querySelector('svg'))).toBe(true);
+  });
+
+  it('makes the whole attention row the link to the agent, with no separate "Lihat agen" link', async () => {
+    const t = await text(blocks.BriefingAttention(b()));
+    expect(t).not.toContain('Lihat agen');
+    expect(document.querySelector('li > a[href="/tim-ai/iklan"] svg')).not.toBeNull();
+    expect(document.querySelector('li > a[href="/tim-ai/proposal"]')).not.toBeNull();
+  });
+
+  it('puts the decision button beside its words from 48rem, with the arrow', async () => {
+    await text(blocks.BriefingDecide(b()));
+    expect(document.querySelector('li')?.className).toContain('@min-[48rem]:flex-row');
+    expect(document.querySelector('li a svg')).not.toBeNull();
+  });
+
+  it('keeps the breadcrumb arrow and the cost bar narrow', async () => {
+    await text(blocks.AgentHeadBlock({ id: 'iklan', access: m.access as never }));
+    expect(document.querySelector('p svg')).not.toBeNull();
+    await text(blocks.CostBlock({ id: 'iklan', now: NOW }));
+    expect(document.querySelector('.max-w-\\[28rem\\]')).not.toBeNull();
   });
 });

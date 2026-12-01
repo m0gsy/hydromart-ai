@@ -17,15 +17,9 @@ import { HREF } from './samples';
 const NOW = new Date(KIT_NOW);
 
 const DECISIONS: DecisionRow[] = [
-  {
-    key: 'video',
-    title: 'Setujui draft video franchise 15 detik untuk Reels dan TikTok?',
-    body: 'Diajukan agen Konten; 1 butir aturan iklan belum lolos (nomor STPW).',
-    meta: 'Diajukan 18 Nov 08.45 · jatuh tempo 19 Nov 08.45',
-    action: { label: 'Buka di inbox', href: HREF },
-  },
-  { key: 'playbook', title: 'Setujui playbook Konten, versi 3?', meta: 'Diajukan 17 Nov 16.10 · jatuh tempo 19 Nov 16.10', action: { label: 'Buka di inbox', href: HREF } },
-  { key: 'target', title: 'Setujui target mingguan agen Penerima Lead, pekan 2026-11-16?', meta: 'Diajukan 16 Nov 07.00 · jatuh tempo 18 Nov 07.00', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'playbook', title: 'Playbook Konten, versi 3', meta: 'Diajukan 17 Nov 16.10 · jatuh tempo 19 Nov 16.10', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'target', title: 'Target mingguan Penerima Lead, pekan 2026-11-16', meta: 'Diajukan 16 Nov 07.00 · jatuh tempo 18 Nov 07.00', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'playbook-iklan', title: 'Playbook Iklan, versi 2', meta: 'Diajukan 17 Nov 14.30 · jatuh tempo 19 Nov 14.30', action: { label: 'Buka di inbox', href: HREF } },
 ];
 
 const ATTENTION: AlertRow[] = [
@@ -37,14 +31,14 @@ const ATTENTION: AlertRow[] = [
       return d ? `${Number(d.slice(8))} Nov` : '19 Nov';
     })()} dan agen berhenti otomatis.`,
     source: 'Sumber: log biaya platform agen. Data per 10.00 WIB.',
-    action: { label: 'Lihat agen Iklan', href: HREF },
+    action: { label: 'Iklan', href: HREF },
   },
   {
     key: 'proposal',
     title: 'Kerja terakhir agen Proposal gagal, 18 Nov 07.40 WIB.',
     body: 'Buka halaman agen untuk melihat log kerjanya.',
     source: 'Sumber: log kerja platform agen. Data per 10.00 WIB.',
-    action: { label: 'Lihat agen Proposal', href: HREF },
+    action: { label: 'Proposal', href: HREF },
   },
 ];
 
@@ -64,8 +58,8 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
             ]}
           />
         }
-        decide={<DecisionsView rows={DECISIONS} title="Perlu keputusan Anda" link={{ label: 'Lihat inbox', href: HREF }} />}
-        attention={<AlertsView rows={ATTENTION} title="Agen yang perlu dicek" link={{ label: 'Lihat tim agen', href: HREF }} />}
+        decide={<DecisionsView inline rows={DECISIONS} title="Perlu keputusan Anda" link={{ label: 'Lihat inbox', href: HREF }} />}
+        attention={<AlertsView linked rows={ATTENTION} title="Agen yang perlu dicek" link={{ label: 'Lihat tim agen', href: HREF }} />}
         results={
           <ResultsView
             caption="Selasa 17 Nov. Pembanding: hari yang sama minggu lalu, target, atau rata-rata bulan ini."
@@ -85,15 +79,15 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
 type Sample = { id: string; name: string; boss: string; status: StatusId; last: string | null; spent: number; cap: number | null; reasons: CheckReason[]; lock?: string };
 const SAMPLES: Sample[] = [
   { id: 'iklan', name: 'Iklan', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 07.55 WIB', spent: 1_420_000, cap: 1_500_000, reasons: [{ kind: 'cost', percent: 95 }] },
-  { id: 'follow-up', name: 'Follow-up', boss: 'Penjualan', status: 'DIJEDA', last: '17 Nov 16.00 WIB', spent: 260_000, cap: 400_000, reasons: [] },
-  { id: 'proposal', name: 'Proposal', boss: 'Penjualan', status: 'GAGAL', last: '18 Nov 07.40 WIB', spent: 380_000, cap: 600_000, reasons: [{ kind: 'failed' }] },
+  { id: 'follow-up', name: 'Follow-up', boss: 'Kantor pusat', status: 'DIJEDA', last: '17 Nov 16.00 WIB', spent: 260_000, cap: 400_000, reasons: [] },
+  { id: 'proposal', name: 'Proposal', boss: 'Pemasaran', status: 'GAGAL', last: '18 Nov 07.40 WIB', spent: 380_000, cap: 600_000, reasons: [{ kind: 'failed' }] },
   { id: 'konten', name: 'Konten', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.45 WIB', spent: 1_180_000, cap: 1_500_000, reasons: [] },
   { id: 'kepala-tim', name: 'Kepala Tim', boss: 'Direktur', status: 'BERJALAN', last: '18 Nov 06.30 WIB', spent: 520_000, cap: 600_000, reasons: [] },
   { id: 'riset-pasar', name: 'Riset Pasar', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 06.10 WIB', spent: 410_000, cap: 800_000, reasons: [] },
-  { id: 'penerima-lead', name: 'Penerima Lead', boss: 'Penjualan', status: 'BERJALAN', last: '18 Nov 09.12 WIB', spent: 150_000, cap: 400_000, reasons: [] },
-  { id: 'onboarding', name: 'Onboarding', boss: 'Penjualan', status: 'BERJALAN', last: '18 Nov 08.20 WIB', spent: 90_000, cap: 300_000, reasons: [] },
-  { id: 'account-manager', name: 'Account Manager mitra', boss: 'Hubungan mitra', status: 'BERJALAN', last: '18 Nov 07.15 WIB', spent: 310_000, cap: 500_000, reasons: [] },
-  { id: 'reputasi', name: 'Reputasi', boss: 'Layanan pelanggan', status: 'BERJALAN', last: '18 Nov 08.40 WIB', spent: 220_000, cap: 500_000, reasons: [] },
+  { id: 'penerima-lead', name: 'Penerima Lead', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.12 WIB', spent: 150_000, cap: 400_000, reasons: [] },
+  { id: 'onboarding', name: 'Onboarding', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.20 WIB', spent: 90_000, cap: 300_000, reasons: [] },
+  { id: 'account-manager', name: 'Account Manager mitra', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 07.15 WIB', spent: 310_000, cap: 500_000, reasons: [] },
+  { id: 'reputasi', name: 'Reputasi', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.40 WIB', spent: 220_000, cap: 500_000, reasons: [] },
   { id: 'penagihan', name: 'Penagihan', boss: 'Keuangan', status: 'MATI', last: null, spent: 40_000, cap: 300_000, reasons: [], lock: 'Keuangan' },
 ];
 
@@ -125,9 +119,9 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
           <>
             <KpiStrip
               items={[
-                { question: 'Berapa biaya tim agen bulan ini?', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over },
-                { question: 'Berapa agen yang bekerja normal?', value: `${listed.filter((s) => s.status === 'BERJALAN').length} dari ${listed.length}`, lines: [breakdown(listed)] },
-                { question: 'Agen mana yang perlu dicek?', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true },
+                { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over },
+                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${listed.filter((s) => s.status === 'BERJALAN').length} dari ${listed.length}`, lines: [breakdown(listed)] },
+                { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true },
               ]}
             />
             <p className="type-caption mt-2 text-text-2">Biaya: log platform agen, tanpa belanja iklan, 1 s.d. 18 Nov (hari ini belum lengkap). Data per 10.00 WIB.</p>
@@ -150,6 +144,17 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
             <TeamList rows={SAMPLES.map(rowView)} />
           </ListCard>
         }
+        more={
+          <section className="rounded-hm bg-paper p-4 @min-[64rem]:hidden">
+            <h2 className="type-h2">Perlu menghentikan semua agen?</h2>
+            <p className="mt-2">Setiap agen dimatikan lewat saklarnya sendiri. Tanya AI tetap berjalan. Anda akan diminta konfirmasi sekali lagi.</p>
+            <div className="mt-3">
+              <Link variant="secondary" href={HREF}>
+                Hentikan semua agen
+              </Link>
+            </div>
+          </section>
+        }
         assistants={null}
       />
     </Shell>
@@ -163,13 +168,14 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
       <AgentLayout
         head={
           <AgentHead
+            id="konten"
             crumb={
               <>
                 <Link href={HREF}>Tim agen AI</Link> / Agen Konten
               </>
             }
             name="Konten"
-            description="Draft video, feed, dan jadwal konten."
+            description="Draf konten untuk disetujui manusia."
             boss="Pemasaran"
             chips={<Chip kind={STATUS.BERJALAN.kind}>{STATUS.BERJALAN.text}</Chip>}
             headline={agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB' })}
@@ -198,16 +204,17 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
           <LogView
             stamp="Log kerja platform agen, 5 entri terakhir. Data per 10.00 WIB."
             rows={[
-              { id: '1', at: '18 Nov 08.45 WIB', text: 'Mengirim draft video franchise v2 ke inbox', outcome: { kind: 'complete', text: 'Selesai' } },
-              { id: '2', at: '18 Nov 08.10 WIB', text: 'Merevisi draft video v1 menjadi v2 sesuai catatan Rina', outcome: { kind: 'complete', text: 'Selesai' } },
-              { id: '3', at: '17 Nov 15.20 WIB', text: 'Draft iklan feed Paket 1', outcome: { kind: 'failed', text: 'Gagal' } },
-              { id: '4', at: '17 Nov 11.02 WIB', text: 'Jadwal konten 7 hari, 18 s.d. 24 Nov', outcome: { kind: 'complete', text: 'Selesai' } },
-              { id: '5', at: '17 Nov 09.30 WIB', text: 'Merangkum 12 komentar Instagram untuk Reputasi', outcome: { kind: 'complete', text: 'Selesai' } },
+              { id: '1', at: '18 Nov 08.45 WIB', text: 'CONTENT_DRAFT: n=1', outcome: { kind: 'complete', text: 'Selesai' } },
+              { id: '2', at: '18 Nov 08.10 WIB', text: 'CONTENT_REVISE: n=1', outcome: { kind: 'complete', text: 'Selesai' } },
+              { id: '3', at: '17 Nov 15.20 WIB', text: 'AD_DRAFT: campaign=c1', outcome: { kind: 'failed', text: 'Gagal' } },
+              { id: '4', at: '17 Nov 11.02 WIB', text: 'CONTENT_CALENDAR: days=7', outcome: { kind: 'complete', text: 'Selesai' } },
+              { id: '5', at: '17 Nov 09.30 WIB', text: 'CONTENT_DRAFT: n=2', outcome: { kind: 'complete', text: 'Selesai' } },
             ]}
           />
         }
         playbook={
           <PlaybookView
+            agent="Konten"
             empty={null}
             rows={[
               { id: 'a', version: 3, body: 'Menambah larangan testimoni yang menyebut angka hasil', since: 'Berlaku sejak 10 Nov 2026.' },

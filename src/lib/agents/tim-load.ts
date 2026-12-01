@@ -19,6 +19,10 @@ export type TimRow = TeamRow & {
   /** When a person last switched it off (the kill switch's own time), and when the boss's lock was set. */
   offSince: Date | null;
   lockedAt: Date | null;
+  /** The lock table could not be read: the switch is disabled (fail closed). */
+  lockUnreadable: boolean;
+  /** The last-work read failed: the page says "tidak terbaca", never "Belum ada kerja tercatat". */
+  lastUnreadable: boolean;
   weekSpentIdr: number;
 };
 export type Tim = Omit<Team, 'rows'> & { rows: TimRow[]; at: Date };
@@ -26,13 +30,15 @@ export type Tim = Omit<Team, 'rows'> & { rows: TimRow[]; at: Date };
 export async function loadTim(db: PrismaClient, now: Date = new Date()): Promise<Tim> {
   const [team, last, switches, locks, week] = await Promise.all([
     loadTeam(db, now),
-    db.agentWorkLog.findMany({ where: { kind: { notIn: [...CONTROL_KINDS] } }, orderBy: { at: 'desc' }, distinct: ['agentId'] }),
+    // An unreadable last-work read is told as such (null), never as "no work yet".
+    db.agentWorkLog.findMany({ where: { kind: { notIn: [...CONTROL_KINDS] } }, orderBy: { at: 'desc' }, distinct: ['agentId'] }).catch(() => null),
     db.killSwitch.findMany({ where: { engaged: true, scope: { startsWith: 'agent:' } } }).catch(() => []),
-    db.agentLock.findMany(),
+    // An unreadable lock table fails closed: every agent is treated as locked.
+    db.agentLock.findMany().catch(() => null),
     weekSpendByAgent(db, now),
   ]);
   const rows = team.rows.map((r): TimRow => {
-    const w = last.find((l) => l.agentId === r.id);
+    const w = last?.find((l) => l.agentId === r.id);
     const lastWork = w ? { kind: w.kind, summary: w.summary, outcome: w.outcome, at: w.at } : null;
     const reasons = checkReasons({ built: r.built, spentIdr: r.spentIdr, capIdr: r.capIdr, lastOutcome: lastWork?.outcome ?? null });
     return {
@@ -42,7 +48,9 @@ export async function loadTim(db: PrismaClient, now: Date = new Date()): Promise
       reasons,
       needsCheck: reasons.length > 0,
       offSince: switches.find((s) => s.scope === `agent:${r.id}`)?.changedAt ?? null,
-      lockedAt: locks.find((l) => l.agentId === r.id)?.lockedAt ?? null,
+      lockedAt: locks?.find((l) => l.agentId === r.id)?.lockedAt ?? null,
+      lockUnreadable: locks === null,
+      lastUnreadable: last === null,
       weekSpentIdr: fromMicro(week.get(r.id) ?? 0n),
     };
   });

@@ -96,7 +96,7 @@ export async function BriefingDecide(b: B) {
     meta: d.kind === 'ai' ? d.meta : '',
     action: { label: 'Buka di inbox', href: '/inbox' },
   }));
-  return <DecisionsView rows={rows} notes={notes} title={TQ.decide} link={{ label: 'Lihat inbox', href: '/inbox' }} />;
+  return <DecisionsView inline rows={rows} notes={notes} title={TQ.decide} link={{ label: 'Lihat inbox', href: '/inbox' }} />;
 }
 
 /** One card per agent that needs a check by today's rule: cost at 90 % of its cap, or its latest work failed. */
@@ -118,7 +118,7 @@ export async function BriefingAttention(b: B) {
         title: cost ? `Agen ${r.name} di ${capPercent(r.spentIdr, r.capIdr)}% plafon bulan ini` : failText,
         body: cost ? (failed ? `${costBody} ${failText}` : costBody) : 'Buka halaman agen untuk melihat log kerjanya.',
         source: [cost ? `Sumber: log biaya platform agen. ${stamp}` : '', failed ? `Sumber: log kerja platform agen. ${stamp}` : ''].filter(Boolean).join(' ') + '.',
-        action: { label: `Lihat agen ${r.name}`, href: `/tim-ai/${r.id}` },
+        action: { label: r.name, href: `/tim-ai/${r.id}` },
       };
     });
   const link = { label: 'Lihat tim agen', href: '/tim-ai' };
@@ -129,7 +129,7 @@ export async function BriefingAttention(b: B) {
       </Card>
     );
   }
-  return <AlertsView rows={rows} title={TQ.attention} link={link} />;
+  return <AlertsView linked rows={rows} title={TQ.attention} link={link} />;
 }
 
 /** "Hasil kerja tim kemarin": only the rows whose figures exist today. A row that could not be read is said, not left as 0. */
@@ -204,15 +204,16 @@ export async function ListKpis() {
         items={[
           {
             question: TQ.cost,
+            icon: 'coins',
             value: rupiah(tim.teamSpentIdr),
             lines: [
-              tim.teamCapIdr === null ? 'Plafon tim belum diatur' : `${capPercent(tim.teamSpentIdr, tim.teamCapIdr)}% dari plafon ${rupiah(tim.teamCapIdr)}`,
+              tim.teamCapIdr === null ? 'Plafon tim belum diatur' : capPercent(tim.teamSpentIdr, tim.teamCapIdr) === null ? `Plafon tim ${rupiah(tim.teamCapIdr)}` : `${capPercent(tim.teamSpentIdr, tim.teamCapIdr)}% dari plafon ${rupiah(tim.teamCapIdr)}`,
               ...(run ? [`${run.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run.runningCap)}`] : []),
             ],
             warn: run?.over === true,
           },
-          { question: TQ.normal, value: `${normal} dari ${built.length}`, lines: [breakdown(built) || 'Tidak ada yang bermasalah', ...(notBuilt > 0 ? [`${notBuilt} agen belum dibangun`] : [])] },
-          { question: TQ.check, value: `${check.length} agen`, lines: [check.map((r) => r.name).join(', ') || 'Tidak ada', 'Lihat daftar di bawah'], warn: check.length > 0 },
+          { question: TQ.normal, icon: 'play', value: `${normal} dari ${built.length}`, lines: [breakdown(built) || 'Tidak ada yang bermasalah', ...(notBuilt > 0 ? [`${notBuilt} agen belum dibangun`] : [])] },
+          { question: TQ.check, icon: 'warning', value: `${check.length} agen`, lines: [check.map((r) => r.name).join(', ') || 'Tidak ada', 'Lihat daftar di bawah'], warn: check.length > 0 },
         ]}
       />
       <p className="type-caption mt-2 text-text-2">
@@ -222,14 +223,24 @@ export async function ListKpis() {
   );
 }
 
-/** The switch of one agent, or what stands in for it. The rules are rules.ts's, asked again by the action. */
+/** What the switch says, so it never contradicts the status chip. */
+function switchWord(r: TimRow, stopped: boolean): string {
+  if (stopped) return r.chip === 'DIKUNCI_ATASAN' ? 'Mati' : 'Dijeda';
+  return r.chip === 'AKTIF' ? 'Aktif' : 'Menyala';
+}
+
+/**
+ * The switch of one agent, or what stands in for it. The rules are rules.ts's, asked again by the action. "Dikunci <peran>" is
+ * written only when a lock row exists; an unreadable lock table fails closed (disabled, no caption).
+ */
 export function controlFor(r: TimRow, access: TeamAccess): React.ReactNode {
   if (!r.built) return <span className="text-text-2">Belum ada saklar</span>;
   const stopped = r.chip === 'DIHENTIKAN' || r.chip === 'DIKUNCI_ATASAN';
   const agent = { id: r.id, bossRole: r.bossRole };
   const mayStart = canSwitchOn(access, agent, r.lock);
-  const may = stopped ? mayStart : canStop(access, agent);
-  return <AgentSwitch id={r.id} name={r.name} on={!stopped} canChange={may} locked={stopped && !mayStart ? roleName(r.lock?.lockedByRole ?? r.bossRole) : undefined} startAction={startAgentAction} stopAction={stopAgentAction} />;
+  const may = !r.lockUnreadable && (stopped ? mayStart : canStop(access, agent));
+  const caption = stopped && !mayStart && r.lock && !r.lockUnreadable ? roleName(r.lock.lockedByRole) : undefined;
+  return <AgentSwitch id={r.id} name={r.name} on={!stopped} word={switchWord(r, stopped)} canChange={may} locked={caption} startAction={startAgentAction} stopAction={stopAgentAction} />;
 }
 
 export function rowView(r: TimRow, access: TeamAccess, now: Date): AgentRowView {
@@ -240,6 +251,7 @@ export function rowView(r: TimRow, access: TeamAccess, now: Date): AgentRowView 
     boss: roleOf(r),
     status: r.status,
     lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null,
+    lastUnreadable: r.lastUnreadable,
     spent: rupiah(r.spentIdr),
     cap: r.capIdr === null ? null : rupiah(r.capIdr),
     percent: capPercent(r.spentIdr, r.capIdr),
@@ -260,9 +272,18 @@ export async function ListTable({ access, filter }: { access: TeamAccess; filter
       </Link>
     ) : null;
   return (
-    <ListCard bar={<FilterBar counts={counts} current={filter} stopAll={stopAll} />}>
-      <TeamList rows={shown.map((r) => rowView(r, access, tim.at))} />
-    </ListCard>
+    <>
+      <ListCard bar={<FilterBar counts={counts} current={filter} stopAll={stopAll} />}>
+        <TeamList rows={shown.map((r) => rowView(r, access, tim.at))} />
+      </ListCard>
+      {stopAll ? (
+        <section className="rounded-hm bg-paper p-4 @min-[64rem]:hidden">
+          <h2 className="type-h2">Perlu menghentikan semua agen?</h2>
+          <p className="mt-2">Setiap agen dimatikan lewat saklarnya sendiri. Tanya AI tetap berjalan. Anda akan diminta konfirmasi sekali lagi.</p>
+          <div className="mt-3">{stopAll}</div>
+        </section>
+      ) : null}
+    </>
   );
 }
 
@@ -275,9 +296,10 @@ export async function AgentHeadBlock({ id, access }: { id: string; access: TeamA
   const tim = await timOfRequest();
   const r = tim.rows.find((x) => x.id === id);
   if (!r) return null;
-  const headline = agentHeadline({ name: r.name, status: r.status, percent: capPercent(r.spentIdr, r.capIdr), lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null });
+  const headline = agentHeadline({ name: r.name, status: r.status, percent: capPercent(r.spentIdr, r.capIdr), lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null, lastUnreadable: r.lastUnreadable });
   return (
     <AgentHead
+      id={id}
       crumb={
         <>
           <Link href="/tim-ai">Tim agen AI</Link> / Agen {r.name}
@@ -308,7 +330,8 @@ export async function CostBlock({ id, now }: { id: string; now: Date }) {
   const prevStart = `${addDays(monthStart, -1).slice(0, 7)}-01`;
   const days = Number(today.slice(8, 10));
   const prevEnd = addDays(prevStart, days) < monthStart ? addDays(prevStart, days) : monthStart;
-  const prev = fromMicro(await agentSpendBetween(prisma, id, new Date(`${prevStart}T00:00:00+07:00`), new Date(`${prevEnd}T00:00:00+07:00`)).catch(() => 0n));
+  // A failed read is said so; a month without spend is simply not written.
+  const prev = await agentSpendBetween(prisma, id, new Date(`${prevStart}T00:00:00+07:00`), new Date(`${prevEnd}T00:00:00+07:00`)).then(fromMicro, () => null);
   const run = paceOf(r.spentIdr, r.capIdr, now);
   return (
     <CostView
@@ -317,7 +340,7 @@ export async function CostBlock({ id, now }: { id: string; now: Date }) {
         cap: r.capIdr === null ? null : rupiah(r.capIdr),
         percent: capPercent(r.spentIdr, r.capIdr),
         pacePct: run && r.capIdr ? (run.runningCap / r.capIdr) * 100 : null,
-        lastMonth: prev > 0 ? `${dayMonth(prevStart).split(' ')[1]} periode sama ${rupiah(prev)}.` : null,
+        lastMonth: prev === null ? 'Periode sama bulan lalu tidak terbaca.' : prev > 0 ? `${dayMonth(prevStart).split(' ')[1]} periode sama ${rupiah(prev)}.` : null,
         runningCap: run ? rupiah(run.runningCap) : null,
         over: run?.over ?? null,
         upTo: dayMonth(addDays(today, -1)),
@@ -356,7 +379,7 @@ const dayYear = (at: Date) => `${dayMonth(wibDate(at))} ${wibDate(at).slice(0, 4
 const short = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}...` : s);
 
 export async function PlaybookBlock({ id, children }: { id: string; children?: (p: { inForce: number | null; drafts: { id: string; version: number; body: string }[] }) => React.ReactNode }) {
-  const playbooks = await prisma.playbookVersion.findMany({ where: { agentId: id }, orderBy: { version: 'desc' }, take: 20 });
+  const [playbooks, tim] = await Promise.all([prisma.playbookVersion.findMany({ where: { agentId: id }, orderBy: { version: 'desc' }, take: 20 }), timOfRequest()]);
   const approved = playbooks.filter((p) => p.approvedAt);
   const inForce = approved[0] ?? null;
   const rows: PlaybookRow[] = approved.map((p) => ({
@@ -367,7 +390,7 @@ export async function PlaybookBlock({ id, children }: { id: string; children?: (
   }));
   const drafts = playbooks.filter((p) => !p.approvedAt).map((p) => ({ id: p.id, version: p.version, body: p.body }));
   return (
-    <PlaybookView rows={rows} empty={inForce ? null : 'Belum ada playbook yang disetujui.'}>
+    <PlaybookView agent={tim.rows.find((r) => r.id === id)?.name ?? id} rows={rows} empty={inForce ? null : 'Belum ada playbook yang disetujui.'}>
       {children?.({ inForce: inForce?.version ?? null, drafts })}
     </PlaybookView>
   );

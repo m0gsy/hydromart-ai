@@ -68,7 +68,7 @@ const dayOfMonth = (day: string): number => Number(day.slice(8, 10));
  * says nothing instead of comparing with 0.
  */
 export function pace(capIdr: number | null, now: Date | number): number | null {
-  if (capIdr === null) return null;
+  if (capIdr === null || capIdr <= 0) return null;
   const day = wibDate(now);
   const gone = dayOfMonth(day) - 1;
   return gone <= 0 ? null : Math.round((capIdr * gone) / daysIn(day));
@@ -126,10 +126,10 @@ export function listHeadline(rows: Headed[]): string {
 }
 
 /** The sentence under an agent's name, from the facts of today only. */
-export function agentHeadline(a: { name: string; status: StatusId; percent: number | null; lastAt: string | null }): string {
+export function agentHeadline(a: { name: string; status: StatusId; percent: number | null; lastAt: string | null; lastUnreadable?: boolean }): string {
   const parts = [`Agen ${a.name} ${lower(STATUS[a.status].text)}.`];
   if (a.percent !== null) parts.push(`Biaya bulan ini ${a.percent}% dari plafon.`);
-  parts.push(a.lastAt ? `Kerja terakhir ${a.lastAt}.` : 'Belum ada kerja tercatat.');
+  parts.push(a.lastUnreadable ? 'Kerja terakhir tidak terbaca.' : a.lastAt ? `Kerja terakhir ${a.lastAt}.` : 'Belum ada kerja tercatat.');
   return parts.join(' ');
 }
 

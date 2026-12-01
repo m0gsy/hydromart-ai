@@ -33,7 +33,7 @@ export function BriefingLayout(p: {
   );
 }
 
-export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactNode; confirm?: React.ReactNode; list: React.ReactNode; assistants: React.ReactNode }) {
+export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactNode; confirm?: React.ReactNode; list: React.ReactNode; assistants: React.ReactNode; more?: React.ReactNode }) {
   return (
     <>
       <h1 className="type-display mt-4">Tim agen AI</h1>
@@ -43,6 +43,7 @@ export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactN
         {p.confirm}
         {p.list}
         {p.assistants}
+        {p.more}
       </div>
     </>
   );

@@ -1,7 +1,8 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
-import { Wait } from '@/app/ringkasan/views';
+import { Card, Wait } from '@/app/ringkasan/views';
+import { Reload } from '@/components/reload';
 import { DenseTable } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
@@ -180,7 +181,22 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
     );
   }
   if (!AGENT.test(id)) notFound();
-  const tim = await timOfRequest();
+  // One failed query must not crash the page: it becomes a state card of its own, with "Muat ulang".
+  const tim = await timOfRequest().catch(() => null);
+  if (!tim) {
+    return (
+      <TimFrame>
+        <div className="mt-4">
+          <Card title="Gagal memuat">
+            <p>Data agen belum bisa dibaca sekarang. Ini bukan nol.</p>
+            <div className="mt-3">
+              <Reload>Muat ulang</Reload>
+            </div>
+          </Card>
+        </div>
+      </TimFrame>
+    );
+  }
   const row = tim.rows.find((r) => r.id === id);
   if (!row) notFound();
   const now = new Date();
