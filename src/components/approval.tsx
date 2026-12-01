@@ -2,7 +2,7 @@
 
 // The approval inbox's two interactive parts: the queue by category, and the checks a draft
 // must pass before "Setujui" can be pressed.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 
 import { Chip, Note, type ChipKind } from './data-state';
@@ -64,9 +64,48 @@ export function canApprove(checks: RuleCheck[], ticked: ReadonlySet<number>): bo
   return checks.every((c, i) => c.result === 'pass' || (c.result === 'manual' && ticked.has(i)));
 }
 
-/** The ad-rule checks, the revision note and the two answers. */
-export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[]; noteLabel: string; note?: string }) {
+/** Where the two answers post to. `hidden` goes to both forms; `approveHidden` only to "Setujui" (its version token). */
+export type Decide = {
+  approve: (form: FormData) => Promise<void>;
+  reject: (form: FormData) => Promise<void>;
+  hidden: Record<string, string>;
+  approveHidden?: Record<string, string>;
+};
+
+const Hidden = ({ fields }: { fields: Record<string, string> }) =>
+  Object.entries(fields).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />);
+
+/**
+ * The ad-rule checks, the revision note and the two answers. Without `decide` the answers are the kit's
+ * sample buttons; with it they post to the owner screens' server actions; `readOnly` (a sentence) hides
+ * the note and the buttons for a reader who may not decide.
+ */
+export function ApprovalForm({
+  checks,
+  noteLabel,
+  note,
+  decide,
+  readOnly,
+  rejectLabel = 'Minta revisi',
+  ruleName = 'aturan iklan',
+  dataAt,
+  hint,
+}: {
+  checks: RuleCheck[];
+  noteLabel: string;
+  note?: string;
+  decide?: Decide;
+  readOnly?: React.ReactNode;
+  rejectLabel?: string;
+  /** What the checks are of: "aturan iklan" for an ad or a video, another name for the other kinds. */
+  ruleName?: string;
+  /** "09.30 WIB": when the checks were run, written under the summary. */
+  dataAt?: string;
+  /** Under the attention box: what to do about it. */
+  hint?: string;
+}) {
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const noteId = useId();
   const tick = (i: number, on: boolean) =>
     setTicked((was) => {
       const next = new Set(was);
@@ -76,16 +115,17 @@ export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[];
     });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
   const ok = canApprove(checks, ticked);
-  // What still stands between the draft and "Setujui": failed checks and manual ones not ticked yet.
-  const blocking = checks.filter((c, i) => c.result === 'fail' || (c.result === 'manual' && !ticked.has(i))).length;
+  // What still stands between the draft and "Setujui": failed checks first (the design counts only those), else the manual ones not ticked yet.
+  const failed = count('fail');
+  const unticked = checks.filter((c, i) => c.result === 'manual' && !ticked.has(i)).length;
   return (
     <>
       <section className="flex flex-col gap-2 rounded-hm bg-paper p-4">
-        <h2 className="type-h3">Apakah draft lolos aturan iklan?</h2>
+        <h2 className="type-h3">Apakah sudah memenuhi {ruleName}?</h2>
         <p>
-          {count('pass')} lolos, {count('manual')} perlu cek manual, {count('fail')} belum lolos.
+          {count('pass')} lolos, {count('manual')} cek manual, {count('fail')} belum lolos.
         </p>
-        <p className="type-kicker text-text-2">Pemeriksaan otomatis oleh AI, data per 09.30 WIB. Anda yang memutuskan.</p>
+        <p className="type-kicker text-text-2">Pemeriksaan otomatis oleh AI{dataAt ? `, data per ${dataAt}` : ''}. Anda yang memutuskan.</p>
         <ul className="divide-y divide-rule border-t border-rule">
           {checks.map((c, i) => (
             <li key={`${i}:${c.text}`} className="py-2">
@@ -115,23 +155,47 @@ export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[];
           ))}
         </ul>
         {ok ? null : (
-          <p role="status" className="flex items-start gap-2 rounded-control bg-attention-bg p-3 font-bold text-attention-text">
-            <WarningIcon className="mt-0.5 shrink-0" />
-            <span className="min-w-0 flex-1">Belum bisa disetujui: {blocking} butir aturan iklan belum lolos</span>
-          </p>
+          <div role="status" className="flex flex-col gap-1 rounded-control bg-attention-bg p-3 text-attention-text">
+            <p className="flex items-start gap-2 font-bold">
+              <WarningIcon className="mt-0.5 shrink-0" />
+              <span className="min-w-0 flex-1">Belum bisa disetujui: {failed > 0 ? `${failed} butir ${ruleName} belum lolos` : `${unticked} butir cek manual belum dicek`}</span>
+            </p>
+            {hint ? <p>{hint}</p> : null}
+          </div>
         )}
       </section>
-      <section className="flex flex-col gap-4 rounded-hm bg-paper p-4">
-        <NoteField label={noteLabel} defaultValue={note} />
-        {/* Sending either answer belongs to the PR that owns approvals; the rule above is real. */}
-        <div className="grid grid-cols-2 gap-3 @min-[48rem]:flex">
-          <Button variant={ok ? 'primary' : 'locked'} isDisabled={!ok}>
-            Setujui
-          </Button>
-          <Button variant="secondary">Minta revisi</Button>
-        </div>
-        <p className="type-caption text-text-2">Tombol Setujui aktif setelah semua butir otomatis lolos dan butir manual sudah dicek.</p>
-      </section>
+      {readOnly !== undefined ? (
+        <section className="rounded-hm bg-paper p-4">{readOnly}</section>
+      ) : (
+        <section className="flex flex-col gap-4 rounded-hm bg-paper p-4">
+          {decide ? (
+            <form id={noteId} action={decide.reject}>
+              <Hidden fields={decide.hidden} />
+              <NoteField label={noteLabel} defaultValue={note} name="catatan" />
+            </form>
+          ) : (
+            <NoteField label={noteLabel} defaultValue={note} />
+          )}
+          <div className="grid grid-cols-2 gap-3 @min-[48rem]:flex">
+            {decide ? (
+              <form action={decide.approve} className="contents">
+                <Hidden fields={{ ...decide.hidden, ...decide.approveHidden }} />
+                <Button type="submit" variant={ok ? 'primary' : 'locked'} isDisabled={!ok}>
+                  Setujui
+                </Button>
+              </form>
+            ) : (
+              <Button variant={ok ? 'primary' : 'locked'} isDisabled={!ok}>
+                Setujui
+              </Button>
+            )}
+            <Button variant="secondary" type={decide ? 'submit' : 'button'} form={decide ? noteId : undefined}>
+              {rejectLabel}
+            </Button>
+          </div>
+          <p className="type-caption text-text-2">Tombol Setujui aktif setelah semua butir otomatis lolos dan butir manual sudah dicek.</p>
+        </section>
+      )}
     </>
   );
 }

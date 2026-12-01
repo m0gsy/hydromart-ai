@@ -191,11 +191,8 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
   return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
 
-/** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */
-export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<InboxItem[]> {
-  const keuangan = await db.agent.findUnique({ where: { id: 'keuangan' }, select: { bossRole: true } });
-  const kinds = KINDS.filter((k) => mayDecide(k, access, keuangan?.bossRole ?? null));
-  const items = await openItems(db, kinds, entityIds);
+/** Each item with its overdue mark, escalation mark and checks. */
+async function marked(db: PrismaClient, items: OpenItem[], now: Date): Promise<InboxItem[]> {
   const marks = await db.approvalEscalation.findMany({ where: { itemId: { in: items.map((i) => i.id) } } });
   const escalated = new Map(marks.map((m) => [`${m.kind}:${m.itemId}`, m.escalatedTo]));
   return Promise.all(
@@ -206,6 +203,22 @@ export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date 
       checks: checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null, i.auto),
     })),
   );
+}
+
+const decidable = async (db: PrismaClient, access: TeamAccess) => {
+  const keuangan = await db.agent.findUnique({ where: { id: 'keuangan' }, select: { bossRole: true } });
+  return KINDS.filter((k) => mayDecide(k, access, keuangan?.bossRole ?? null));
+};
+
+/** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */
+export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<InboxItem[]> {
+  return marked(db, await openItems(db, await decidable(db, access), entityIds), now);
+}
+
+/** AK-4b: every open item this person may see, `mine` = they may decide it ("Menunggu Anda"); the rest is "Semua". */
+export async function loadSeen(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<(InboxItem & { mine: boolean })[]> {
+  const mine = new Set(await decidable(db, access));
+  return (await marked(db, await openItems(db, KINDS, entityIds), now)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
 }
 
 /**

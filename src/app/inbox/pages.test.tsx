@@ -1,0 +1,285 @@
+// @vitest-environment jsdom
+import axe from 'axe-core';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const ME = '11111111-1111-4111-8111-111111111111';
+const OTHER = '22222222-2222-4222-8222-222222222222';
+const CID = '33333333-3333-4333-8333-333333333333';
+const PID = '44444444-4444-4444-8444-444444444444';
+const AID = '55555555-5555-4555-8555-555555555555';
+const CAMP = '66666666-6666-4666-8666-666666666666';
+
+vi.mock('next/navigation', () => ({
+  redirect: (to: string) => {
+    throw new Error(`REDIRECT ${to}`);
+  },
+  notFound: () => {
+    throw new Error('NOT_FOUND');
+  },
+}));
+vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: ME, role: 'DIREKTUR', depotId: null, exp: 0, token: 'jwt' })) }));
+const access = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
+vi.mock('@/lib/crm/access', () => ({ crmAccess: async () => ({ kind: 'none' }) }));
+const db = vi.hoisted(() => ({
+  claim: { findMany: vi.fn(async () => []) },
+  contentItem: { findUnique: vi.fn() },
+  adVariant: { findUnique: vi.fn() },
+}));
+vi.mock('@/lib/db', () => ({ prisma: db }));
+const loadSeen = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/approvals/inbox', () => ({ loadSeen }));
+const config = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/auth/config', () => ({ authConfig: config }));
+const pending = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/read/load', () => ({ readerFor: () => ({ reader: {}, webOrigin: 'https://hm.test' }), Run: class { pending = pending } }));
+
+import InboxPage from './page';
+
+const AXE = { rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } };
+const MANAGE = { kind: 'ok', read: true, manage: true, stop: true, role: 'DIREKTUR' };
+const READ = { kind: 'ok', read: true, manage: false, stop: false, role: 'MARKETING' };
+const q = (query: Record<string, string> = {}) => Promise.resolve(query);
+
+async function show(props: Parameters<typeof InboxPage>[0] = {}) {
+  document.body.innerHTML = renderToStaticMarkup(<>{await InboxPage(props)}</>);
+  return document.body.textContent ?? '';
+}
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+const created = new Date('2026-12-01T09:40:00Z');
+const item = (over: Record<string, unknown> = {}) => ({
+  kind: 'CLAIM',
+  id: CID,
+  title: 'Klaim: Depot buka',
+  createdAt: created,
+  dueAt: new Date('2026-12-04T09:40:00Z'),
+  href: `/klaim/${CID}`,
+  depotId: null,
+  mine: true,
+  overdue: false,
+  escalatedTo: null,
+  checks: [{ result: 'manual', text: 'Sumber klaim sudah dibuka dan isinya cocok' }],
+  ...over,
+});
+const claim = { id: CID, text: 'Prospektus 14 hari sebelum perjanjian.', category: 'KEMITRAAN', sourceKind: 'PROSPEKTUS', sourceRef: 'Bab cara kerja', status: 'APPROVED', validFrom: '2026-01-01', validTo: null, prospectusVersion: { label: '2026-11' } };
+const post = (over: Record<string, unknown> = {}) => ({
+  id: PID,
+  scheduledOn: '2026-12-10',
+  channel: 'INSTAGRAM',
+  title: 'Video franchise 15 detik',
+  body: 'Ingin punya depot?',
+  visualBrief: '',
+  status: 'PENDING',
+  author: 'AGENT_TEMPLATE',
+  topic: 'LAYANAN_DEPOT',
+  createdBy: null,
+  submittedBy: null,
+  lastEditedBy: null,
+  submittedAt: created,
+  claims: [{ claim }],
+  videoAsset: { shotList: 'Adegan 1: pembuka\nAdegan 2: lima tahap', onScreenText: 'Lima tahap', durationSec: 15 },
+  ...over,
+});
+const content = (over: Record<string, unknown> = {}) =>
+  item({
+    kind: 'CONTENT',
+    id: PID,
+    title: 'Naskah INSTAGRAM, tayang 2026-12-10: Video franchise 15 detik',
+    href: `/konten/${PID}`,
+    checks: [
+      { result: 'pass', text: 'Tidak ada kata terlarang', automatic: true },
+      { result: 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+      { result: 'manual', text: 'Naskah sudah dibaca dan sesuai aturan' },
+    ],
+    ...over,
+  });
+const ad = (over: Record<string, unknown> = {}) => ({
+  id: AID,
+  campaignId: CAMP,
+  campaign: { name: 'Kampanye Desember' },
+  code: 'IK-1',
+  format: 'GAMBAR',
+  headline: 'Punya depot sendiri?',
+  primaryText: 'Konsultasi gratis.',
+  description: '',
+  cta: 'DAFTAR',
+  destination: 'FORMULIR',
+  metaFormId: null,
+  visualBrief: '',
+  planStart: '2026-12-10',
+  planEnd: '2026-12-20',
+  status: 'PENDING',
+  createdBy: null,
+  submittedBy: null,
+  lastEditedBy: null,
+  submittedAt: created,
+  claims: [{ claim }],
+  ...over,
+});
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-02T03:00:00Z'));
+  access.mockResolvedValue(MANAGE);
+  config.mockReturnValue(null); // no hydromart-digital: no HD queues unless a test turns them on
+  db.contentItem.findUnique.mockResolvedValue(post());
+  db.adVariant.findUnique.mockResolvedValue(ad());
+  loadSeen.mockResolvedValue([item(), content(), item({ kind: 'FLAG', id: OTHER, title: 'Tanda Keuangan: selisih kas', mine: false, href: '/tim-ai/keuangan' })]);
+});
+
+describe('/inbox list', () => {
+  it('says how many wait for the reader, since when, and counts the two tabs', async () => {
+    const text = await show();
+    expect(text).toContain('Inbox persetujuan');
+    expect(text).toContain('2 permintaan menunggu Anda. Yang tertua dari 1 Des 16.40.');
+    expect(text).toContain('Data per 10.00 WIB');
+    expect(text).toContain('Menunggu Anda, 2');
+    expect(text).toContain('Semua, 3');
+    expect(document.querySelector('nav[aria-label="Saring permintaan"] [aria-current="page"]')?.getAttribute('href')).toBe('/inbox');
+  });
+
+  it('lists only what the reader may decide, and every open item under ?tampil=semua', async () => {
+    await show();
+    const mine = [...document.querySelectorAll('ul[aria-label="Permintaan persetujuan"] a')].map((a) => a.getAttribute('href'));
+    expect(mine).toEqual([`/inbox?item=CLAIM%3A${CID}`, `/inbox?item=CONTENT%3A${PID}`]);
+    const text = await show({ searchParams: q({ tampil: 'semua' }) });
+    expect(text).toContain('Tanda Keuangan: selisih kas');
+    expect(text).toContain('Menunggu pemegang hak');
+    expect(document.querySelector('nav[aria-label="Saring permintaan"] [aria-current="page"]')?.getAttribute('href')).toBe('/inbox?tampil=semua');
+    expect(document.querySelectorAll('ul[aria-label="Permintaan persetujuan"] a').length).toBe(3);
+  });
+
+  it('writes the kind, the time and the chip on each row', async () => {
+    const text = await show();
+    expect(text).toContain('Klaim, diajukan 1 Des 16.40, jatuh tempo 4 Des 16.40');
+    expect(text).toContain('Menunggu Anda');
+  });
+
+  it('says so when nothing waits', async () => {
+    loadSeen.mockResolvedValue([]);
+    const text = await show();
+    expect(text).toContain('Tidak ada permintaan yang menunggu Anda.');
+    expect(text).toContain('Tidak ada yang menunggu keputusan Anda');
+  });
+
+  it('shows a state, never a crash, when the list cannot be read', async () => {
+    loadSeen.mockRejectedValue(new Error('db down'));
+    const text = await show();
+    expect(text).toContain('Daftar persetujuan tidak bisa dibaca sekarang');
+    expect(button('Setujui')).toBeUndefined();
+  });
+});
+
+describe('/inbox HYDROMART queues', () => {
+  beforeEach(() => {
+    config.mockReturnValue({ apiUrl: 'https://api.test', webOrigin: 'https://hm.test' });
+    loadSeen.mockResolvedValue([]);
+  });
+
+  it('shows each queue as one row that links out, with no Tolak', async () => {
+    pending.mockResolvedValue({ status: { state: 'normal' }, data: { queues: [{ key: 'refunds', count: 3, oldestAt: '2026-12-01T09:40:00Z', href: '/refunds' }, { key: 'leave', count: 0, oldestAt: null, href: '/leave' }] }, asOf: 0, remembered: false });
+    const text = await show({ searchParams: q({ item: 'HD:refunds' }) });
+    expect(text).toContain('3 permintaan refund');
+    expect(text).toContain('Menunggu Anda, 3');
+    expect(text).not.toContain('permintaan pengajuan cuti');
+    expect([...document.querySelectorAll('a')].find((a) => a.textContent === 'Setujui di HYDROMART')?.getAttribute('href')).toBe('https://hm.test/refunds');
+    expect(button('Tolak')).toBeUndefined();
+  });
+
+  it('says the queues cannot be read instead of leaving them out silently', async () => {
+    pending.mockRejectedValue(new Error('down'));
+    expect(await show()).toContain('Antrean HYDROMART belum bisa dibaca');
+  });
+});
+
+describe('/inbox detail', () => {
+  it('opens the first waiting item when none is chosen, and the chosen one by ?item', async () => {
+    const first = await show();
+    expect(first).toContain('Setujui Klaim: Depot buka?');
+    const chosen = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(chosen).toContain('Setujui Video franchise 15 detik?');
+    expect(chosen).not.toContain('Setujui Klaim: Depot buka?');
+  });
+
+  it('sends the kinds decided on their own screen there, with a button', async () => {
+    await show({ searchParams: q({ item: `CLAIM:${CID}` }) });
+    expect([...document.querySelectorAll('a')].find((a) => a.textContent === 'Buka dan putuskan')?.getAttribute('href')).toBe(`/klaim/${CID}`);
+    expect(button('Setujui')).toBeUndefined();
+  });
+
+  it('draws a video post as the design does: the shots, where each figure comes from, the checks, the locked Setujui and Tolak', async () => {
+    const text = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    for (const t of ['Seperti apa videonya?', 'Adegan 2: lima tahap', 'Teks di layar', 'Dari mana angka di video ini?', 'Prospektus 14 hari sebelum perjanjian.', 'Prospektus: Bab cara kerja, prospektus versi 2026-11', 'Apakah sudah memenuhi aturan iklan?', '1 lolos, 1 cek manual, 1 belum lolos.', 'Belum bisa disetujui: 1 butir aturan iklan belum lolos', 'Catatan untuk revisi', 'Tombol Setujui aktif setelah semua butir otomatis lolos dan butir manual sudah dicek.', '3 permintaan di inbox']) {
+      expect(text, t).toContain(t);
+    }
+    expect(button('Setujui')?.disabled).toBe(true);
+    expect(button('Tolak')?.disabled).toBe(false);
+    expect(document.querySelector('textarea[name="catatan"]')).not.toBeNull();
+    expect(await axe.run(document.body, AXE).then((r) => r.violations.map((v) => v.id))).toEqual([]);
+  });
+
+  it('posts Tolak to the same action as the post screen, with the post id, and Setujui with the version token', async () => {
+    await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    const forms = [...document.querySelectorAll('form')];
+    expect(forms.length).toBe(2);
+    for (const f of forms) expect(f.querySelector('input[name="id"]')?.getAttribute('value')).toBe(PID);
+    expect(forms.some((f) => f.querySelector('input[name="v"]')?.getAttribute('value'))).toBe(true);
+  });
+
+  it('shows a text post as a post, not a video', async () => {
+    db.contentItem.findUnique.mockResolvedValue(post({ videoAsset: null }));
+    const text = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(text).toContain('Seperti apa naskahnya?');
+    expect(text).not.toContain('Seperti apa videonya?');
+  });
+
+  it('draws an ad with its figures and both answers', async () => {
+    loadSeen.mockResolvedValue([item({ kind: 'IKLAN', id: AID, title: 'Iklan IK-1', href: `/iklan/${CAMP}/varian/${AID}`, checks: [{ result: 'pass', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true }] })]);
+    const text = await show({ searchParams: q({ item: `IKLAN:${AID}` }) });
+    expect(text).toContain('Setujui Punya depot sendiri?');
+    expect(text).toContain('Dari mana angka di iklan ini?');
+    expect(button('Setujui')?.disabled).toBe(false);
+    const forms = [...document.querySelectorAll('form')];
+    expect(forms.every((f) => f.querySelector('input[name="kampanye"]')?.getAttribute('value') === CAMP)).toBe(true);
+    expect(button('Tolak')).not.toBeUndefined();
+  });
+
+  it('gives no answer buttons to a reader who may not decide, and says who does', async () => {
+    access.mockResolvedValue(READ);
+    loadSeen.mockResolvedValue([content({ mine: false })]);
+    const text = await show({ searchParams: q({ tampil: 'semua', item: `CONTENT:${PID}` }) });
+    expect(text).toContain('Menunggu persetujuan pemegang hak aiTeamManage.');
+    expect(button('Setujui')).toBeUndefined();
+    expect(button('Tolak')).toBeUndefined();
+    expect(document.querySelector('textarea')).toBeNull();
+    expect(text).toContain('Seperti apa videonya?');
+  });
+
+  it('gives no answer buttons to the person who wrote it', async () => {
+    db.contentItem.findUnique.mockResolvedValue(post({ createdBy: ME }));
+    const text = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(text).toContain('Anda penulis, pengaju, atau penyunting item ini');
+    expect(button('Setujui')).toBeUndefined();
+  });
+
+  it('sends a Google Business post to its own screen, which picks the places', async () => {
+    db.contentItem.findUnique.mockResolvedValue(post({ channel: 'GOOGLE_BUSINESS' }));
+    await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(button('Setujui')).toBeUndefined();
+    expect([...document.querySelectorAll('a')].some((a) => a.textContent === 'Buka dan putuskan')).toBe(true);
+  });
+
+  it('says an item is gone when it was decided meanwhile, and a state when its content cannot be read', async () => {
+    db.contentItem.findUnique.mockResolvedValue(post({ status: 'APPROVED' }));
+    expect(await show({ searchParams: q({ item: `CONTENT:${PID}` }) })).toContain('Item ini sudah tidak menunggu keputusan');
+    db.contentItem.findUnique.mockRejectedValue(new Error('db down'));
+    expect(await show({ searchParams: q({ item: `CONTENT:${PID}` }) })).toContain('Isi item ini tidak bisa dibaca sekarang');
+  });
+
+  it('keeps the list when ?item names nothing, so a phone shows the list', async () => {
+    await show({ searchParams: q({ item: 'CLAIM:00000000-0000-4000-8000-000000000000' }) });
+    expect(document.querySelector('ul[aria-label="Permintaan persetujuan"]')?.closest('div')?.className).not.toContain('hidden ');
+  });
+});

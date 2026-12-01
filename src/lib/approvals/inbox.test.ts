@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { canApprove } from '@/components/approval';
 
-import { escalateOverdue, loadInbox } from './inbox';
+import { escalateOverdue, loadInbox, loadSeen } from './inbox';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const DEPOT = ID(9);
@@ -42,6 +42,16 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
 }
 
 const me = (role: string, manage: boolean) => ({ read: true, manage, stop: false, role });
+
+describe('loadSeen', () => {
+  it('gives a reader every open item, and marks the ones they may decide', async () => {
+    const boss = await loadSeen(fakeDb().db, me('FINANCE', false), NOW);
+    expect(boss.length).toBe(3);
+    expect(boss.filter((i) => i.mine).map((i) => i.kind)).toEqual(['FLAG']);
+    expect((await loadSeen(fakeDb().db, me('HEAD_OFFICE', false), NOW)).some((i) => i.mine)).toBe(false);
+    expect((await loadSeen(fakeDb().db, me('DIREKTUR', true), NOW)).every((i) => i.mine)).toBe(true);
+  });
+});
 
 describe('loadInbox', () => {
   it('lists a manager every open kind, hides a superseded playbook version, and marks what is overdue', async () => {

@@ -1,0 +1,191 @@
+// AK-4b: the right column of /inbox, one item opened. Every kind gets the question, its meta line, its checks and the
+// way to decide; a post (CONTENT) and an ad (IKLAN) are decided right here by the same server actions as their own
+// screens (same version token, same rules), the other kinds by a button to the screen where they are decided today.
+import type { RuleCheck } from '@/components/approval';
+import { ApprovalForm } from '@/components/approval';
+import { Chip, Note } from '@/components/data-state';
+import { WarningIcon } from '@/components/icons';
+import { Link } from '@/components/ui';
+import type { TeamAccess } from '@/lib/agents/rules';
+import { AD_FORMAT } from '@/lib/ads/labels';
+import { adVersion } from '@/lib/ads/rules';
+import { citedOf } from '@/lib/ads/service';
+import { CATEGORY_LABEL, SOURCE_LABEL } from '@/lib/claims/labels';
+import { AUTHOR_TEXT, CHANNEL_TEXT } from '@/lib/content/labels';
+import { contentVersion, withVideo } from '@/lib/content/rules';
+import { prisma } from '@/lib/db';
+
+import { approveVariantAction, rejectVariantAction } from '../iklan/varian-actions';
+import { approveContentAction, rejectContentAction } from '../konten/actions';
+import { BackToList, DetailHead, FigureTable, PrimaryLink, Section, type FigureRow } from './view';
+
+export type DetailRow = {
+  key: string;
+  kind: string;
+  id: string;
+  kindLabel: string;
+  title: string;
+  /** "diajukan 18 Nov 08.45", "jatuh tempo ..." and who it went to. */
+  meta: string;
+  mine: boolean;
+  checks: RuleCheck[];
+  href: string;
+  /** "09.30 WIB": when the checks were read. */
+  at: string;
+};
+
+type Cited = { id: string; text: string; category: string; sourceKind: string; sourceRef: string; figureKey?: string | null; prospectusVersion?: { label: string } | null };
+
+const figures = (claims: Cited[]): FigureRow[] =>
+  claims.map((c) => ({
+    id: c.id,
+    angka: c.text,
+    nilai: CATEGORY_LABEL[c.category] ?? c.category,
+    sumber: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}${c.prospectusVersion ? `, prospektus versi ${c.prospectusVersion.label}` : ''}`,
+  }));
+
+const WAITING = <p>Menunggu persetujuan pemegang hak aiTeamManage. Anda bisa membaca isinya di sini.</p>;
+const OWN = <p>Anda penulis, pengaju, atau penyunting item ini, jadi orang lain yang menyetujuinya.</p>;
+
+function Gone({ href }: { href: string }) {
+  return (
+    <Note title="Item ini sudah tidak menunggu keputusan" icon={<WarningIcon />}>
+      Sudah diputuskan, ditarik, atau tidak bisa dibaca sekarang. <Link href={href}>Buka halamannya</Link>.
+    </Note>
+  );
+}
+
+const Lines = ({ text }: { text: string }) => (
+  <p className="max-w-3xl whitespace-pre-line">{text}</p>
+);
+
+/** The post or ad opened: what it looks like, where its figures come from, the checks and the two answers. */
+async function Opened({ row, who, access }: { row: DetailRow; who: string; access: TeamAccess }) {
+  const head = (question: string, meta: string) => (
+    <DetailHead chips={<Chip kind={row.mine ? 'attention' : 'plain'}>{row.mine ? 'Menunggu Anda' : 'Menunggu pemegang hak'}</Chip>} question={question} meta={meta} />
+  );
+  const mayAct = row.mine && access.manage;
+  if (row.kind === 'CONTENT') {
+    const item = await prisma.contentItem.findUnique({ where: { id: row.id }, include: { claims: { include: { claim: { include: { prospectusVersion: true } } } }, videoAsset: true } });
+    if (!item || item.status !== 'PENDING') return <Gone href={row.href} />;
+    const claims = item.claims.map(({ claim }) => claim);
+    const video = item.videoAsset;
+    const own = [item.createdBy, item.submittedBy, item.lastEditedBy].includes(who);
+    // A Google Business post also needs its places picked: only its own screen has that.
+    const here = mayAct && !own && item.channel !== 'GOOGLE_BUSINESS';
+    return (
+      <>
+        {head(`Setujui ${item.title}?`, `${row.kindLabel}, ${CHANNEL_TEXT[item.channel] ?? item.channel}, tayang ${item.scheduledOn}. ${row.meta}. ${AUTHOR_TEXT[item.author] ?? ''}`.trim())}
+        <Section question={video ? 'Seperti apa videonya?' : 'Seperti apa naskahnya?'}>
+          {video ? (
+            <>
+              <h3 className="type-label text-ink">Adegan</h3>
+              <Lines text={video.shotList} />
+              {video.onScreenText ? (
+                <>
+                  <h3 className="type-label text-ink">Teks di layar</h3>
+                  <Lines text={video.onScreenText} />
+                </>
+              ) : null}
+              <h3 className="type-label text-ink">Narasi</h3>
+            </>
+          ) : null}
+          <Lines text={item.body} />
+          {item.visualBrief ? <p className="type-caption text-text-2">Brief visual: {item.visualBrief}</p> : null}
+        </Section>
+        <Section question={video ? 'Dari mana angka di video ini?' : 'Dari mana angka di naskah ini?'}>
+          {claims.length > 0 ? <FigureTable rows={figures(claims)} /> : <p>Naskah ini tidak mengutip klaim.</p>}
+        </Section>
+        <ApprovalForm
+          checks={row.checks}
+          noteLabel="Catatan untuk revisi"
+          rejectLabel="Tolak"
+          dataAt={row.at}
+          decide={here ? { approve: approveContentAction, reject: rejectContentAction, hidden: { id: item.id }, approveHidden: { v: contentVersion(withVideo(item, video), claims) } } : undefined}
+          readOnly={here ? undefined : <Elsewhere row={row} text={own ? OWN : mayAct ? undefined : WAITING} />}
+        />
+      </>
+    );
+  }
+  const v = await prisma.adVariant.findUnique({ where: { id: row.id }, include: { campaign: true, claims: { include: { claim: { include: { prospectusVersion: true } } } } } });
+  if (!v || v.status !== 'PENDING') return <Gone href={row.href} />;
+  const claims = v.claims.map(({ claim }) => claim);
+  const own = [v.createdBy, v.submittedBy, v.lastEditedBy].includes(who);
+  const here = mayAct && !own;
+  return (
+    <>
+      {head(`Setujui ${v.headline}?`, `${row.kindLabel}, kampanye ${v.campaign.name}, ${AD_FORMAT[v.format] ?? v.format}, rencana ${v.planStart} sampai ${v.planEnd}. ${row.meta}`)}
+      <Section question="Seperti apa iklannya?">
+        <p className="max-w-3xl font-semibold">{v.headline}</p>
+        <Lines text={v.primaryText} />
+        {v.description ? <p className="text-text-2">{v.description}</p> : null}
+        {v.visualBrief ? <p className="type-caption text-text-2">Brief visual: {v.visualBrief}</p> : null}
+      </Section>
+      <Section question="Dari mana angka di iklan ini?">
+        {claims.length > 0 ? <FigureTable rows={figures(claims)} /> : <p>Iklan ini tidak mengutip klaim.</p>}
+      </Section>
+      <ApprovalForm
+        checks={row.checks}
+        noteLabel="Catatan untuk revisi"
+        rejectLabel="Tolak"
+        dataAt={row.at}
+        decide={here ? { approve: approveVariantAction, reject: rejectVariantAction, hidden: { id: v.id, kampanye: v.campaignId }, approveHidden: { v: adVersion(v, citedOf(v)) } } : undefined}
+        readOnly={here ? undefined : <Elsewhere row={row} text={own ? OWN : mayAct ? undefined : WAITING} />}
+      />
+    </>
+  );
+}
+
+/** Why there are no answer buttons here, and the way to the screen that has them. */
+function Elsewhere({ row, text }: { row: DetailRow; text?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3">
+      {text ?? <p>Naskah dengan lokasi tujuan diputuskan di halamannya.</p>}
+      {row.mine && text !== OWN ? <PrimaryLink href={row.href}>Buka dan putuskan</PrimaryLink> : null}
+    </div>
+  );
+}
+
+/** One item opened. */
+export async function Detail({ row, who, access, back }: { row: DetailRow; who: string; access: TeamAccess; back: { count: number; href: string } }) {
+  let body: React.ReactNode;
+  if (row.kind === 'CONTENT' || row.kind === 'IKLAN') {
+    try {
+      body = await Opened({ row, who, access });
+    } catch {
+      body = (
+        <Note title="Isi item ini tidak bisa dibaca sekarang" icon={<WarningIcon />} look="border-attention-fill bg-attention-bg">
+          Muat ulang sebentar lagi, atau <Link href={row.href}>buka halamannya</Link>.
+        </Note>
+      );
+    }
+  } else {
+    body = (
+      <>
+        <DetailHead
+          chips={<Chip kind={row.mine ? 'attention' : 'plain'}>{row.mine ? 'Menunggu Anda' : 'Menunggu pemegang hak'}</Chip>}
+          question={`Setujui ${row.title}?`}
+          meta={`${row.kindLabel}. ${row.meta}`}
+        />
+        <ApprovalForm
+          checks={row.checks}
+          noteLabel="Catatan"
+          ruleName="aturan persetujuan"
+          dataAt={row.at}
+          readOnly={
+            <div className="flex flex-col gap-3">
+              {row.mine ? <p>Keputusan ini dibuat di halamannya, dengan isi lengkap di depan Anda.</p> : WAITING}
+              {row.mine ? <PrimaryLink href={row.href}>Buka dan putuskan</PrimaryLink> : null}
+            </div>
+          }
+        />
+      </>
+    );
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-4">
+      <BackToList {...back} />
+      {body}
+    </div>
+  );
+}
