@@ -232,7 +232,7 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
         <section className="flex flex-col gap-2">
           <h2 className="type-h3">Berapa hari stok bahan habis pakai cukup?</h2>
           <DataPanel
-            status={{ state: 'stale', label: 'Basi: data per 08.55 WIB, 35 menit' }}
+            status={{ state: 'stale', label: 'Data per 08.55 WIB, basi 35 menit' }}
             source="Stok gudang depot · sinkron stok tertunda sejak 08.55 WIB · ambang 3 hari"
           >
             <DenseTable

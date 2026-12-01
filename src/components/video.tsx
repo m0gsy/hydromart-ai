@@ -3,6 +3,8 @@
 // 1080 x 1920 frame keep the same proportions. Static assets: the seven data states do not
 // apply to them.
 
+import { useId } from 'react';
+
 const BASE = {
   // The subtitle size: 60 px on 1080 x 1920, 48 px on 1920 x 1080.
   portrait: { aspect: 'aspect-[9/16]', font: '5.556cqw' },
@@ -12,52 +14,74 @@ const BASE = {
 type Orientation = keyof typeof BASE;
 
 // Under 1080 x 1920 the subtitle sits just above the app buttons (the bottom 420 px, 38.9% of
-// the width, which is what a vertical margin in % is measured against) and left of the right
-// column (140 px, 2.33 em).
-const SUBTITLE_PORTRAIT = 'mb-[40%] pr-[2.6em] pl-[0.6em]';
+// the width, which is what a vertical margin in % is measured against) and inside the sides' 6%.
+const SUBTITLE_PORTRAIT = 'mb-[40%] px-[1.1em]';
 
-/** The subtitle box: Plus Jakarta Sans 800, sentence case, white on ink, no radius, no shadow. */
+/**
+ * The subtitle box: Plus Jakarta Sans 800, sentence case, white on ink at 86 %, radius 24 px,
+ * at most two lines of about 32 characters, centred.
+ */
 export function Subtitle({ children }: { children: React.ReactNode }) {
-  return <p className="mx-auto max-w-[16em] bg-ink px-[0.47em] py-[0.33em] text-center leading-tight font-extrabold text-surface">{children}</p>;
-}
-
-function AiLabel() {
-  return <p className="inline-block border border-ink bg-surface px-[0.4em] text-[0.45em] text-ink">Dibuat dengan AI</p>;
-}
-
-/** The logo goes here; this repository holds no logo file yet. */
-function LogoSlot() {
   return (
-    <p className="inline-flex border border-dashed border-ink px-[0.5em] py-[0.25em] text-[0.5em] font-semibold text-ink">
-      [LOGO HYDROMART]
+    <p className="mx-auto max-w-[18em] rounded-[0.4em] bg-ink/86 px-[0.47em] py-[0.33em] text-center leading-tight font-extrabold text-paper">
+      {children}
     </p>
   );
 }
 
-/** The brand waves: the one place besides the logo where the brand blue and green appear. */
+/** "Dibuat dengan AI", top left on every frame. */
+function AiLabel() {
+  return (
+    <p className="absolute top-[0.6em] left-[0.6em] z-10 rounded-[0.3em] bg-ink px-[0.45em] py-[0.1em] text-[0.45em] font-bold text-paper">
+      Dibuat dengan AI
+    </p>
+  );
+}
+
+function Logo() {
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- a fixed local PNG pair, nothing for the image optimizer to do
+    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className="h-[1.1em] w-auto max-w-none shrink-0 self-center" />
+  );
+}
+
+/** The brand waves, blue over green, along the bottom of every frame. */
 function Waves() {
   return (
-    <svg viewBox="0 0 120 16" preserveAspectRatio="none" aria-hidden="true" focusable="false" className="h-[1.6em] w-full">
-      <path d="M0 6 C20 0 40 12 60 6 S100 0 120 6" fill="none" className="stroke-(--hm-brand-blue)" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
-      <path d="M0 9 C20 3 40 15 60 9 S100 3 120 9" fill="none" className="stroke-data" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
-      <path d="M0 12 C20 6 40 18 60 12 S100 6 120 12" fill="none" className="stroke-(--hm-brand-green)" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />
+    <svg
+      viewBox="0 0 120 16"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      focusable="false"
+      className="absolute inset-x-0 bottom-0 h-[1.6em] w-full"
+    >
+      <path d="M0 6 C20 0 40 12 60 6 S100 0 120 6" fill="none" className="stroke-(--hm-brand-blue)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+      <path d="M0 11 C20 5 40 17 60 11 S100 5 120 11" fill="none" className="stroke-(--hm-brand-green)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
 
-/** A dashed safe zone that stays empty of words, named in small type. */
-function Zone({ label, className }: { label: string; className: string }) {
+/** The app buttons' zone as an attention hatch: no words go here. */
+function Hatch({ label, className }: { label: string; className: string }) {
+  const id = useId().replace(/[^a-zA-Z0-9]/g, '');
   return (
-    <div aria-hidden="true" className={`absolute border border-dashed border-annot bg-paper ${className}`}>
-      <span className="absolute right-[0.3em] bottom-[0.2em] text-[0.35em] text-label">{label}</span>
+    <div aria-hidden="true" className={`absolute ${className}`}>
+      <svg className="absolute inset-0 size-full opacity-40" focusable="false">
+        <defs>
+          <pattern id={id} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <path d="M0 0V8" className="stroke-attention-fill" strokeWidth="1.5" />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill={`url(#${id})`} />
+      </svg>
+      <span className="absolute right-[0.3em] bottom-[0.2em] text-[0.35em] text-attention-text">{label}</span>
     </div>
   );
 }
 
 /**
- * One frame. `zones` draws the safe zones of the spec: under 1080 x 1920 the app buttons
- * (bottom 420 px) and the right column (140 px); under 1920 x 1080 the player's title and
- * controls.
+ * One frame. `zones` draws the spec's zones in the kit: the safe zone (6 % of the sides, 18 % of
+ * the bottom) as a dashed accent line, and the app buttons' zone as a hatch.
  */
 export function VideoFrame({
   orientation,
@@ -73,54 +97,54 @@ export function VideoFrame({
 }) {
   const base = BASE[orientation];
   return (
-    <div role="img" aria-label={label} className={`@container relative overflow-hidden border border-ink bg-surface ${base.aspect}`}>
+    <div role="img" aria-label={label} className={`@container relative max-w-full overflow-hidden rounded-hm border border-rule bg-paper ${base.aspect}`}>
       <div className="absolute inset-0" style={{ fontSize: base.font }}>
         {zones && orientation === 'portrait' ? (
           <>
-            <Zone label="zona tombol aplikasi" className="inset-x-0 bottom-0 h-[21.875%]" />
-            <Zone label="zona kanan" className="top-0 right-0 bottom-[21.875%] w-[12.963%] border-b-0" />
+            <div aria-hidden="true" className="absolute inset-x-[6%] top-[6%] bottom-[18%] border border-dashed border-accent" />
+            <Hatch label="zona tombol aplikasi" className="inset-x-0 bottom-0 h-[21.875%]" />
+            <Hatch label="zona kanan" className="top-0 right-0 bottom-[21.875%] w-[12.963%]" />
           </>
         ) : null}
         {zones && orientation === 'landscape' ? (
           <>
-            <Zone label="zona judul pemutar" className="inset-x-0 top-0 h-[11%]" />
-            <Zone label="zona kontrol pemutar" className="inset-x-0 bottom-0 h-[12%]" />
+            <div aria-hidden="true" className="absolute inset-x-[6%] top-[11%] bottom-[18%] border border-dashed border-accent" />
+            <Hatch label="zona judul pemutar" className="inset-x-0 top-0 h-[11%]" />
+            <Hatch label="zona kontrol pemutar" className="inset-x-0 bottom-0 h-[12%]" />
           </>
         ) : null}
-        <div className="relative flex size-full flex-col">{children}</div>
+        <AiLabel />
+        <Waves />
+        <div className="relative flex size-full flex-col pb-[1.2em]">{children}</div>
       </div>
     </div>
   );
 }
 
-/** The closing frame: one call to action, the legal name and STPW, the AI label. */
-export function ClosingFrame({ orientation, zones = false }: { orientation: Orientation; zones?: boolean }) {
+/**
+ * The closing frame: the logo, hydromart.id, one button, "atau Lanjut di WhatsApp", and the legal
+ * line with the STPW number from the first frame on. Without a number the line says so, and the
+ * frame does not pass.
+ */
+export function ClosingFrame({ orientation, zones = false, stpw }: { orientation: Orientation; zones?: boolean; stpw?: string }) {
   const portrait = orientation === 'portrait';
   return (
     <VideoFrame
       orientation={orientation}
       zones={zones}
-      label="Frame penutup: Jadwalkan konsultasi di hydromart.id atau lanjut di WhatsApp, dengan label Dibuat dengan AI"
+      label="Frame penutup: Jadwalkan konsultasi di hydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
     >
-      <div className={`flex flex-1 flex-col gap-[0.6em] px-[0.6em] ${portrait ? 'pt-[3em] pr-[2.6em]' : 'pt-[2.5em]'}`}>
-        <div>
-          <AiLabel />
-        </div>
-        <Waves />
-        <div>
-          <LogoSlot />
-        </div>
-        <div className={portrait ? 'mt-[2em]' : 'mt-[0.5em] flex items-end justify-between gap-[1em]'}>
-          <div className="flex flex-col items-start gap-[0.3em]">
-            <p className="bg-data px-[0.8em] py-[0.5em] text-[0.9em] font-semibold text-surface">Jadwalkan konsultasi</p>
-            <p className="font-extrabold text-[1.2em] text-ink">
-              hydromart.id <span className="font-sans text-[0.45em] font-normal">atau lanjut di WhatsApp</span>
-            </p>
-          </div>
-          <p className="text-[0.3em] text-text-2">[NAMA BADAN USAHA] · STPW [NOMOR STPW]</p>
-        </div>
+      <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
+        <Logo />
+        <p className="text-[1.15em] font-extrabold text-ink">hydromart.id</p>
+        <p className="rounded-control bg-data px-[0.8em] py-[0.45em] text-[0.7em] font-bold text-paper">Jadwalkan konsultasi</p>
+        <p className="text-[0.4em] font-semibold text-ink">atau Lanjut di WhatsApp</p>
+        <p className="text-[0.3em] font-semibold text-text-2">
+          PT Indowater Air Minum. STPW:{' '}
+          {stpw ? stpw : <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>}
+        </p>
       </div>
-      <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[7%] px-[0.6em]'}>
+      <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[3%] px-[2em]'}>
         <Subtitle>Jadwalkan konsultasi di hydromart.id</Subtitle>
       </div>
     </VideoFrame>
@@ -131,13 +155,9 @@ export function ClosingFrame({ orientation, zones = false }: { orientation: Orie
 export function OpeningFrame() {
   return (
     <VideoFrame orientation="portrait" label="Frame 1: Depot air minum isi ulang HYDROMART, dengan label Dibuat dengan AI">
-      <div className="flex flex-1 flex-col gap-[0.6em] px-[0.6em] pt-[3em]">
-        <div>
-          <AiLabel />
-        </div>
-        <LogoSlot />
-        <Waves />
-        <p className="mt-auto font-extrabold text-[1.25em] leading-tight text-ink">Depot air minum isi ulang HYDROMART</p>
+      <div className="flex flex-1 flex-col gap-[0.6em] px-[1.1em] pt-[3em]">
+        <Logo />
+        <p className="mt-auto text-[1.25em] leading-tight font-extrabold text-ink">Depot air minum isi ulang HYDROMART</p>
       </div>
       <div className={`mt-[0.5em] ${SUBTITLE_PORTRAIT}`}>
         <Subtitle>Ingin punya depot air minum isi ulang di lingkungan Anda?</Subtitle>
@@ -148,27 +168,46 @@ export function OpeningFrame() {
 
 const STEPS = ['Konsultasi', 'Survei lokasi', 'Prospektus diserahkan', 'Perjanjian dan pembangunan', 'Pelatihan dan buka'];
 
+function Steps({ className }: { className: string }) {
+  return (
+    <ol className={`flex flex-col gap-[0.25em] font-bold text-ink ${className}`}>
+      {STEPS.map((step, i) => (
+        <li key={step} className="flex items-center gap-[0.5em]">
+          <span aria-hidden="true" className="grid size-[1.4em] shrink-0 place-items-center rounded-full bg-data text-[0.8em] text-paper">
+            {i + 1}
+          </span>
+          {step}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** The middle frame: the five steps and the 14 days to study the prospectus. */
 export function StepsFrame() {
   return (
     <VideoFrame orientation="portrait" label="Frame 2: lima tahap waralaba dan 14 hari masa mempelajari prospektus">
-      <div className="flex flex-1 flex-col gap-[0.4em] px-[0.6em] pt-[3em]">
-        <div>
-          <AiLabel />
-        </div>
-        <ol className="flex flex-col text-[0.45em] text-ink">
-          {STEPS.map((step, i) => (
-            <li key={step} className="border-b border-rule py-[0.2em]">
-              <span className="font-semibold text-data">{i + 1}</span> {step}
-            </li>
-          ))}
-        </ol>
-        <p className="font-extrabold text-[1.5em] leading-none text-data">14 hari</p>
-        <p className="text-[0.4em] text-ink">masa mempelajari prospektus</p>
+      <div className="flex flex-1 flex-col justify-end gap-[0.4em] px-[1.1em] pt-[3em]">
+        <Steps className="text-[0.5em]" />
         <p className="text-[0.4em] font-semibold text-ink">Biaya paket: [ANGKA PROSPEKTUS]</p>
       </div>
       <div className={SUBTITLE_PORTRAIT}>
         <Subtitle>Lima tahap. Prospektus Anda terima paling lambat 14 hari sebelum perjanjian.</Subtitle>
+      </div>
+    </VideoFrame>
+  );
+}
+
+/** The 16:9 frame (1920 x 1080): the headline on the left, the five steps on the right. */
+export function WideFrame() {
+  return (
+    <VideoFrame orientation="landscape" label="Frame 16:9: Dari konsultasi sampai depot buka, lima tahap, dengan label Dibuat dengan AI">
+      <div className="grid flex-1 grid-cols-2 items-start gap-[1em] px-[1.5em] pt-[2.4em]">
+        <p className="text-[1.5em] leading-tight font-extrabold text-ink">Dari konsultasi sampai depot buka</p>
+        <Steps className="text-[0.6em]" />
+      </div>
+      <div className="mb-[2%] px-[1.5em]">
+        <Subtitle>Lima tahap dari konsultasi sampai depot buka. Jadwalkan konsultasi di hydromart.id</Subtitle>
       </div>
     </VideoFrame>
   );

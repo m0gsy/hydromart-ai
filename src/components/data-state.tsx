@@ -8,18 +8,33 @@
 // - Belum lengkap (partial): the day has not closed, or a source has a gap.
 // - Disembunyikan (hidden): the data exists but is closed to this role for privacy.
 // - Ditolak (denied): this role has no access; there is a button to ask for it.
-import { ClockIcon, CheckIcon, EyeOffIcon, LockIcon, PauseIcon } from './icons';
-import { Button, Link } from './ui';
+import {
+  ArrowClockwiseIcon,
+  CheckCircleIcon,
+  CircleHalfIcon,
+  ClockIcon,
+  EyeOffIcon,
+  InfoIcon,
+  LockIcon,
+  PauseCircleIcon,
+  PlayCircleIcon,
+  PowerIcon,
+  ProhibitIcon,
+  WarningIcon,
+  XIcon,
+} from './icons';
+import { Reload } from './reload';
+import { Link } from './ui';
 
 export type DataStatus =
   | { state: 'normal' }
   | { state: 'loading'; label: string; sources?: string }
   | { state: 'empty'; title?: string; reason: React.ReactNode }
-  | { state: 'stale'; label: string; action?: string; /** Where "Muat ulang" goes: the page itself. */ href?: string }
+  | { state: 'stale'; label: string; action?: string; /** Kept for callers; "Muat ulang" now refreshes the page itself. */ href?: string }
   | { state: 'partial'; label: string }
   /** `partial`: only some fields are closed; the component shows the rest with those masked. */
   | { state: 'hidden'; title?: string; reason?: React.ReactNode; partial?: boolean }
-  | { state: 'denied'; role: string; title?: string; reason: React.ReactNode; /** Where "Minta akses" goes; without it the kit shows a button only. */ requestHref?: string | null };
+  | { state: 'denied'; role: string; title?: string; reason: React.ReactNode; /** Where "Minta akses" goes (default /minta-akses); `null` = a denial a request cannot lift, no button. */ requestHref?: string | null };
 
 export const NORMAL: DataStatus = { state: 'normal' };
 
@@ -36,18 +51,33 @@ export const STATES: readonly { id: StateId; name: string }[] = [
   { id: 'denied', name: 'Ditolak' },
 ];
 
-/** A status chip: icon and text, never colour alone. */
+// A chip is a full pill, always icon + text, 14 px 600 (never colour alone). Attention chips are
+// attention-text on attention-bg; info chips accent on info-bg; the rest are ink on white or range.
+const INFO = 'border-transparent bg-info-bg text-accent';
+const ATTENTION = 'border-transparent bg-attention-bg text-attention-text';
+const NEUTRAL = 'border-ink bg-paper text-ink';
+const DASHED = 'border-dashed border-ink bg-paper text-ink';
+
+/** The 12 status chips of the kit, then the variants the pages already use. */
 const CHIPS = {
-  complete: { icon: CheckIcon, look: 'border-data text-data' },
-  hold: { icon: PauseIcon, look: 'border-ink bg-ink text-surface' },
-  note: { icon: null, look: 'border-data text-data' },
-  loading: { icon: ClockIcon, look: 'border-rule text-ink' },
-  empty: { icon: null, look: 'border-rule bg-paper text-ink' },
-  stale: { icon: ClockIcon, look: 'border-ink bg-range text-ink' },
-  attention: { icon: ClockIcon, look: 'border-attention-fill bg-attention-bg text-attention-text' },
-  hidden: { icon: EyeOffIcon, look: 'border-rule text-ink' },
-  denied: { icon: LockIcon, look: 'border-dashed border-ink text-ink' },
-  plain: { icon: null, look: 'border-ink text-ink' },
+  complete: { icon: CheckCircleIcon, look: INFO },
+  partial: { icon: CircleHalfIcon, look: ATTENTION },
+  stale: { icon: ClockIcon, look: ATTENTION },
+  loading: { icon: ArrowClockwiseIcon, look: 'border-transparent bg-range text-ink' },
+  empty: { icon: InfoIcon, look: DASHED },
+  hidden: { icon: EyeOffIcon, look: NEUTRAL },
+  denied: { icon: LockIcon, look: NEUTRAL },
+  running: { icon: PlayCircleIcon, look: INFO },
+  waiting: { icon: ClockIcon, look: ATTENTION },
+  failed: { icon: WarningIcon, look: ATTENTION },
+  hold: { icon: PauseCircleIcon, look: 'border-ink bg-ink text-paper' },
+  off: { icon: PowerIcon, look: DASHED },
+  attention: { icon: WarningIcon, look: ATTENTION },
+  note: { icon: InfoIcon, look: INFO },
+  plain: { icon: InfoIcon, look: NEUTRAL },
+  rejected: { icon: XIcon, look: ATTENTION },
+  ignored: { icon: ProhibitIcon, look: 'border-transparent bg-range text-ink' },
+  cool: { icon: ClockIcon, look: 'border-transparent bg-range text-ink' },
 } as const;
 
 export type ChipKind = keyof typeof CHIPS;
@@ -55,19 +85,61 @@ export type ChipKind = keyof typeof CHIPS;
 export function Chip({ kind, children }: { kind: ChipKind; children: React.ReactNode }) {
   const { icon: Icon, look } = CHIPS[kind];
   return (
-    <span className={`type-label inline-flex min-h-6 w-fit items-center gap-1.5 rounded-hm border px-2 py-0.5 ${look}`}>
-      {Icon ? <Icon /> : null}
-      {children}
+    <span className={`type-label inline-flex min-h-8 w-fit max-w-full items-center gap-1.5 rounded-pill border px-3 py-1 ${look}`}>
+      <Icon />
+      <span className="min-w-0">{children}</span>
     </span>
   );
 }
 
-/** A static frame where the data will be: never animated, never mistaken for a value. */
+/** The 12 status chips of kit page 4, in the PDF's order. */
+export const STATUS_CHIPS: readonly [ChipKind, string][] = [
+  ['complete', 'Lengkap'],
+  ['partial', 'Belum lengkap'],
+  ['stale', 'Data per 09.05 WIB, basi 25 menit'],
+  ['loading', 'Sedang dimuat'],
+  ['empty', 'Belum ada data, bukan nol'],
+  ['hidden', 'Disembunyikan demi privasi'],
+  ['denied', 'Akses ditolak'],
+  ['running', 'Berjalan'],
+  ['waiting', 'Menunggu persetujuan'],
+  ['failed', 'Gagal'],
+  ['hold', 'Dijeda oleh manusia'],
+  ['off', 'Mati'],
+];
+
+/** The domain chips of the plan: what the CRM, the approvals and the AI team write. */
+export const DOMAIN_CHIPS: readonly [ChipKind, string][] = [
+  ['attention', 'Quality hold sejak 16 Nov'],
+  ['waiting', 'Revisi diminta'],
+  ['complete', 'Menang'],
+  ['complete', 'Skor AI: Panas'],
+  ['stale', 'Skor AI: Hangat'],
+  ['cool', 'Skor AI: Dingin'],
+  ['empty', 'Skor ditunda'],
+  ['failed', 'Lewat SLA kontak pertama'],
+  ['attention', 'Kemungkinan duplikat'],
+  ['partial', 'Data belum cukup'],
+  ['partial', 'Hari berjalan belum lengkap'],
+  ['failed', 'Ada selisih belum dijelaskan'],
+  ['complete', 'Diterima'],
+  ['ignored', 'Diabaikan'],
+  ['complete', 'Selesai'],
+  ['rejected', 'Ditolak'],
+  ['complete', 'Disetujui'],
+  ['off', 'Belum dibangun'],
+  ['plain', 'Dilihat sebagai'],
+  ['note', 'Data contoh'],
+];
+
+/** A static frame in the shape of the final block, in the range colour: never animated, never a value. */
 export function Skeleton() {
   return (
-    <div aria-hidden="true" className="flex flex-col gap-2">
-      {['w-11/12', 'w-2/3', 'w-4/5', 'w-1/2'].map((width) => (
-        <div key={width} className={`h-3 bg-range ${width}`} />
+    <div aria-hidden="true" className="flex flex-col gap-3">
+      <div className="h-8 w-1/3 rounded-control bg-range" />
+      <div className="h-5 w-full rounded-control bg-range" />
+      {['w-11/12', 'w-2/3', 'w-4/5'].map((width) => (
+        <div key={width} className={`h-3 rounded-control bg-range ${width}`} />
       ))}
     </div>
   );
@@ -76,14 +148,16 @@ export function Skeleton() {
 export function Loading({ label, sources }: { label: string; sources?: string }) {
   return (
     <div className="flex flex-col gap-3">
-      <Chip kind="loading">{label}</Chip>
+      <Chip kind="loading">Sedang dimuat</Chip>
+      <p className="type-kicker text-text-2">{label}</p>
       <Skeleton />
-      {sources ? <p className="type-caption mt-6 text-label">{sources}</p> : null}
+      <p className="type-caption text-label">Kerangka mengikuti bentuk akhir. Angka lama tidak ditampilkan.</p>
+      {sources ? <p className="type-caption text-label">{sources}</p> : null}
     </div>
   );
 }
 
-/** A plain bordered note. The others below are its variants for one state each. */
+/** A bordered block with a chip and a body. The notes below are its variants, one per state. */
 export function Note({
   title,
   icon,
@@ -96,7 +170,7 @@ export function Note({
   children?: React.ReactNode;
 }) {
   return (
-    <div className={`rounded-hm border p-4 ${look}`}>
+    <div className={`rounded-hm border bg-paper p-4 ${look}`}>
       <p className="flex items-center gap-2 font-semibold text-ink">
         {icon}
         {title}
@@ -108,37 +182,34 @@ export function Note({
 
 export function EmptyNote({ title = 'Belum ada data, bukan nol', children }: { title?: string; children?: React.ReactNode }) {
   return (
-    <Note title={title} look="border-dashed border-rule">
-      {children}
-    </Note>
+    <div className="flex flex-col gap-2">
+      <Chip kind="empty">{title}</Chip>
+      {children ? <div className="text-text-2">{children}</div> : null}
+    </div>
   );
 }
 
 export function HiddenNote({ title = 'Disembunyikan demi privasi', children }: { title?: string; children?: React.ReactNode }) {
   return (
-    <Note title={title} icon={<EyeOffIcon />} look="border-rule bg-paper">
-      {children}
-    </Note>
+    <div className="flex flex-col gap-2">
+      <Chip kind="hidden">{title}</Chip>
+      {children ? <div className="text-text-2">{children}</div> : null}
+    </div>
   );
 }
 
 export function DeniedNote({ title, children, requestHref }: { title: string; children: React.ReactNode; requestHref?: string | null }) {
   return (
-    <Note title={title} icon={<LockIcon />} look="border-dashed border-ink">
-      {children}
+    <div className="flex flex-col items-start gap-2">
+      <Chip kind="denied">{title}</Chip>
+      <div className="text-text-2">{children}</div>
       {/* `null`: a denial a request cannot lift (hydromart's own approval rights), so no button. */}
       {requestHref === null ? null : (
-      <div className="mt-4">
-        {requestHref ? (
-          <Link variant="action" arrow href={requestHref}>
-            Minta akses
-          </Link>
-        ) : (
-          <Button variant="secondary">Minta akses</Button>
-        )}
-      </div>
+        <Link variant="secondary" href={requestHref ?? '/minta-akses'}>
+          Minta akses
+        </Link>
       )}
-    </Note>
+    </div>
   );
 }
 
@@ -170,20 +241,15 @@ export function DataState({ status, children }: { status: DataStatus; children?:
         <div className="flex flex-col gap-3">
           <Chip kind="stale">{status.label}</Chip>
           {children}
-          {/* Fetching again is the page's job (a refresh); the kit shows where it sits. */}
           <div>
-            {status.href ? (
-              <Link href={status.href}>{status.action ?? 'Muat ulang'}</Link>
-            ) : (
-              <Button variant="link">{status.action ?? 'Muat ulang'}</Button>
-            )}
+            <Reload>{status.action ?? 'Muat ulang'}</Reload>
           </div>
         </div>
       );
     case 'partial':
       return (
         <div className="flex flex-col gap-3">
-          <Chip kind="attention">{status.label}</Chip>
+          <Chip kind="partial">{status.label}</Chip>
           {children}
         </div>
       );
@@ -191,7 +257,7 @@ export function DataState({ status, children }: { status: DataStatus; children?:
       if (!status.partial) return <HiddenNote title={status.title}>{status.reason}</HiddenNote>;
       return (
         <div className="flex flex-col gap-3">
-          <Chip kind="hidden">{status.title ?? 'Disembunyikan'}</Chip>
+          <Chip kind="hidden">{status.title ?? 'Disembunyikan demi privasi'}</Chip>
           {children}
           {status.reason ? <p className="type-caption text-label">{status.reason}</p> : null}
         </div>

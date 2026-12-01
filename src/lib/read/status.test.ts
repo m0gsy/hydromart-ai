@@ -38,7 +38,7 @@ describe('answerView: the seven states', () => {
     const young = answerView({ kind: 'cached', at: NOW, why: 'timeout', data: envelope({ metricId: 'P-01', value: 5, asOf: asOf(14 * 60_000), ...yesterday }) }, ctx);
     expect(young.status.state).toBe('normal');
     const old = answerView({ kind: 'cached', at: NOW, why: 'timeout', data: envelope({ metricId: 'P-01', value: 5, asOf: asOf(STALE_AFTER_MS + 20 * 60_000), ...yesterday }) }, ctx);
-    expect(old.status).toEqual({ state: 'stale', label: 'Basi: data per 08.55 WIB, 35 menit', href: '/' });
+    expect(old.status).toEqual({ state: 'stale', label: 'Data per 08.55 WIB, basi 35 menit', href: '/' });
     expect(old.remembered).toBe(true);
     expect(old.data?.value).toBe(5);
   });

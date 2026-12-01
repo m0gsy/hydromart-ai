@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import axe from 'axe-core';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { canApprove, type RuleCheck } from '@/components/approval';
-import { STATES } from '@/components/data-state';
+import { STATES, STATUS_CHIPS } from '@/components/data-state';
 
 import KitPage from './page';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 
 beforeAll(() => {
   // What the root layout adds around every page.
@@ -16,12 +18,47 @@ beforeAll(() => {
 });
 
 describe('/kit', () => {
-  it('shows every data and AI component in the seven states, in the kit order', () => {
+  it('shows the 10 data components in the seven states, in the kit order', () => {
     const rows = [...document.querySelectorAll('[data-kit-component]')];
-    expect(rows.length).toBe(14);
+    expect(rows.length).toBe(10);
     for (const row of rows) {
       const shown = [...row.querySelectorAll('figure[data-state]')].map((cell) => cell.getAttribute('data-state'));
       expect(shown, row.getAttribute('data-kit-component') ?? '').toEqual(STATES.map((s) => s.id));
+    }
+    // The states are written as the PDF writes them.
+    const text = document.querySelector('#komponen-data')?.textContent ?? '';
+    for (const t of ['Sedang dimuat', 'Belum ada data, bukan nol', 'Data per 08.55 WIB, basi 35 menit', 'Muat ulang', 'Disembunyikan demi privasi', 'Akses ditolak untuk peran Sales', 'Minta akses', 'Belum lengkap, 9 dari 10 depot']) {
+      expect(text, t).toContain(t);
+    }
+    expect(document.querySelector('#komponen-data a[href="/minta-akses"]')).not.toBeNull();
+  });
+
+  it('shows the 12 status chips and the domain chips', () => {
+    const chips = [...document.querySelectorAll('[aria-label="Dua belas chip status"] li')].map((li) => li.textContent);
+    expect(chips).toEqual(STATUS_CHIPS.map(([, text]) => text));
+    expect(chips.length).toBe(12);
+    // Every chip carries an icon next to its text, never colour alone.
+    for (const li of document.querySelectorAll('#chip li')) expect(li.querySelector('svg'), li.textContent ?? '').not.toBeNull();
+    expect(document.querySelector('[aria-label="Chip domain"]')?.textContent).toContain('Lewat SLA kontak pertama');
+  });
+
+  it('shows the AI components with their own states, the regions, the subtitle and the frames', () => {
+    const leads = document.querySelector('#lead')?.textContent ?? '';
+    for (const t of ['Skor AI: Panas', 'Skor AI: Hangat', 'Skor AI: Dingin', 'Skor ditunda', 'Alasan skor']) expect(leads, t).toContain(t);
+    expect(document.querySelectorAll('#lead h3').length).toBe(4 + 1);
+    const states = [...document.querySelectorAll('#saran figure[data-suggestion]')].map((f) => f.getAttribute('data-suggestion'));
+    expect(states).toEqual(['Baru', 'Diterima', 'Diabaikan', 'Data belum cukup']);
+    const saran = document.querySelector('#saran')?.textContent ?? '';
+    for (const t of ['Saran AI, bukan keputusan', 'Terima', 'Abaikan', 'Diterima Dimas 09.12, jadi tugas', 'Diabaikan Sinta 08.50: sudah ditelepon']) expect(saran, t).toContain(t);
+    expect(document.querySelector('#wilayah')?.textContent).toContain('2.400 galon per hari');
+    expect(document.querySelector('#wilayah')?.textContent).toContain('Data belum cukup');
+    expect(document.querySelector('#subtitle')?.textContent).toContain('86%');
+    expect(document.querySelector('#penutup')?.textContent).toContain('Contoh ini belum lolos: nomor STPW kosong');
+    expect(document.querySelector('#penutup')?.textContent).toContain('PT Indowater Air Minum. STPW:');
+    expect(document.querySelector('#frame-169')).not.toBeNull();
+    // "Dibuat dengan AI" is on every frame: closing x3 (spec, passing, failing), subtitle preview, 16:9, plus the screens' frames.
+    for (const frame of document.querySelectorAll('[role="img"][aria-label^="Frame"]')) {
+      expect(frame.textContent, frame.getAttribute('aria-label') ?? '').toContain('Dibuat dengan AI');
     }
   });
 

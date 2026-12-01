@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 
 import { Chip, Note, type ChipKind } from './data-state';
-import { CheckIcon, WarningIcon } from './icons';
+import { CheckCircleIcon, InfoIcon, WarningIcon } from './icons';
 import { Button, Checkbox, FOCUS, NoteField } from './ui';
 
 export type QueueItem = { title: string; meta: string; status: { kind: ChipKind; text: string }; open?: boolean };
@@ -75,9 +75,12 @@ export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[];
       return next;
     });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
+  const ok = canApprove(checks, ticked);
+  // What still stands between the draft and "Setujui": failed checks and manual ones not ticked yet.
+  const blocking = checks.filter((c, i) => c.result === 'fail' || (c.result === 'manual' && !ticked.has(i))).length;
   return (
     <>
-      <section className="flex flex-col gap-2 border-t border-ink pt-4">
+      <section className="flex flex-col gap-2 rounded-hm bg-paper p-4">
         <h2 className="type-h3">Apakah draft lolos aturan iklan?</h2>
         <p>
           {count('pass')} lolos, {count('manual')} perlu cek manual, {count('fail')} belum lolos.
@@ -88,36 +91,46 @@ export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[];
             <li key={`${i}:${c.text}`} className="py-2">
               {c.result === 'manual' ? (
                 <Checkbox isSelected={ticked.has(i)} onChange={(on) => tick(i, on)}>
-                  <strong>Cek manual:</strong> {c.text}
+                  <span className="inline-flex items-center gap-1.5 font-bold text-accent">
+                    <InfoIcon /> Cek manual
+                  </span>{' '}
+                  {c.text}
                 </Checkbox>
               ) : (
                 <p className="flex items-start gap-2">
                   {c.result === 'pass' ? (
-                    <CheckIcon className="mt-1 size-4 text-data" />
+                    <CheckCircleIcon className="mt-1 size-4 text-accent" />
                   ) : (
                     <WarningIcon className="mt-1 size-4 text-attention-text" />
                   )}
                   <span>
-                    <strong className={c.result === 'pass' ? 'text-data' : 'text-attention-text'}>
-                      {c.result === 'pass' ? 'Lolos:' : 'Belum lolos:'}
+                    <strong className={c.result === 'pass' ? 'text-accent' : 'text-attention-text'}>
+                      {c.result === 'pass' ? (c.automatic ? 'Lolos, otomatis' : 'Lolos') : 'Belum lolos'}
                     </strong>{' '}
                     {c.text}
-                    {c.automatic ? <span className="type-caption text-label"> · otomatis</span> : null}
                   </span>
                 </p>
               )}
             </li>
           ))}
         </ul>
+        {ok ? null : (
+          <p role="status" className="flex items-start gap-2 rounded-control bg-attention-bg p-3 font-bold text-attention-text">
+            <WarningIcon className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1">Belum bisa disetujui: {blocking} butir aturan iklan belum lolos</span>
+          </p>
+        )}
       </section>
-      <section className="flex flex-col gap-4 border-t border-ink pt-4">
+      <section className="flex flex-col gap-4 rounded-hm bg-paper p-4">
         <NoteField label={noteLabel} defaultValue={note} />
         {/* Sending either answer belongs to the PR that owns approvals; the rule above is real. */}
         <div className="grid grid-cols-2 gap-3 @min-[48rem]:flex">
-          <Button isDisabled={!canApprove(checks, ticked)}>Setujui</Button>
-          <Button>Minta revisi</Button>
+          <Button variant={ok ? 'primary' : 'locked'} isDisabled={!ok}>
+            Setujui
+          </Button>
+          <Button variant="secondary">Minta revisi</Button>
         </div>
-        <p className="type-caption text-text-2">Setujui aktif setelah semua butir lolos dan cek manual dicentang.</p>
+        <p className="type-caption text-text-2">Tombol Setujui aktif setelah semua butir otomatis lolos dan butir manual sudah dicek.</p>
       </section>
     </>
   );

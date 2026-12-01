@@ -10,6 +10,7 @@ vi.mock('@/lib/auth/session', () => ({
   requireSession: async () => ({ sub: account, role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' }),
 }));
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => undefined }),
   redirect: (to: string) => {
     throw new Error(`REDIRECT ${to}`);
   },
@@ -174,7 +175,7 @@ describe('Ringkasan', () => {
     serve({ [P]: () => 'network', [SCOPE]: () => 'network', [APPROVALS]: () => 'network', [C]: () => 'network', [G_ALL]: () => 'network' });
     const text = await html(Home());
     expect(text).toContain('Mode gangguan');
-    expect(text).toContain('Basi: data per 09.30 WIB, 1 jam');
+    expect(text).toContain('Data per 09.30 WIB, basi 1 jam');
     // The numbers stay, marked basi; the headline is not built from them.
     expect(text).not.toContain('Omzet kemarin, Selasa 17 Nov,');
     expect(text).toContain('Ringkasan kemarin, Selasa 17 Nov.');

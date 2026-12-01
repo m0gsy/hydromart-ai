@@ -44,7 +44,7 @@ export const TROUBLE_TEXT: Record<Trouble, string> = {
 
 export const requestHref = (group: Group) => `/minta-akses?${new URLSearchParams({ untuk: group })}`;
 
-export const staleLabel = (readAt: number, now: number) => `Basi: data per ${wibClock(readAt)}, ${span(now - readAt)}`;
+export const staleLabel = (readAt: number, now: number) => `Data per ${wibClock(readAt)}, basi ${span(now - readAt)}`;
 
 /** The states that have no data: denied, and nothing to show while the API is down. */
 function without<T>(o: Outcome<T>, ctx: Ctx): View<T> {
