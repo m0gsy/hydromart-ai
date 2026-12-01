@@ -39,6 +39,28 @@ describe('/kit', () => {
     expect(passes.length).toBeGreaterThan(10);
   });
 
+  it('opens with the identity sections of the Akrab kit, computed from the tokens', () => {
+    const headings = [...document.querySelectorAll('h2')].map((h) => h.textContent);
+    for (const h of ['Bagaimana logo dipakai?', 'Warna apa untuk apa?', 'Ukuran huruf berapa?', 'Jarak', 'Bentuk dan sentuhan', 'Ikon', 'Tombol, saklar, menu bawah', 'Cara menulis']) {
+      expect(headings, h).toContain(h);
+    }
+    // Three logo forms plus the shell's own two logos, and the dashed partner slot.
+    expect(document.querySelectorAll('#logo img[alt="HYDROMART"]').length).toBe(3);
+    expect(document.querySelector('#logo')?.textContent).toContain('logo mitra');
+    // Contrast is computed, not typed: ink on white is 18,2:1 and on the page background 16,5:1.
+    expect(document.querySelector('#warna')?.textContent).toContain('ink #10161f');
+    expect(document.querySelector('#warna')?.textContent).toContain('Kontras di putih 18,2:1, di latar 16,5:1');
+    expect(document.querySelectorAll('#ikon li').length).toBe(16);
+    expect(document.querySelector('#menulis')?.textContent).toContain('Belum ada data, bukan nol');
+    expect(document.body.textContent).toContain('Semua angka dan nama adalah data contoh.');
+  });
+
+  it('shows the shell with Ringkasan active and the sample chip', () => {
+    expect(document.querySelector('nav[aria-label="Bagian"] [aria-current="page"]')?.textContent?.trim()).toBe('Ringkasan');
+    expect(document.querySelector('header')?.textContent).toContain('Ringkasan');
+    expect(document.body.textContent).toContain('Data contoh');
+  });
+
   it('labels the examples as made up', () => {
     expect(document.body.textContent).toContain('Contoh tampilan, data rekaan');
   });

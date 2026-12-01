@@ -1,10 +1,12 @@
 import type { Metadata } from 'next';
 
 import { Chip, STATES } from '@/components/data-state';
+import { Shell } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { ClosingFrame, Subtitle } from '@/components/video';
 import tokens from '@/styles/hydromart-tokens.json';
 
+import { Identitas } from './identitas';
 import { AI_ROWS, DATA_ROWS, type KitRow } from './samples';
 import { DepotScreen, InboxScreen } from './screens';
 
@@ -12,6 +14,9 @@ import { DepotScreen, InboxScreen } from './screens';
 // made-up examples in this folder, so it is prerendered at build time. The whole app is
 // noindex (src/app/layout.tsx), this page included.
 export const metadata: Metadata = { title: 'Kit desain' };
+
+// The page is prerendered at build time, so what the env switches on is not known here: the kit's shell shows the base tabs.
+const NO_FLAGS_ENV = { wa2: false, attribution: false, booking: false, upsell: false };
 
 const DEFINITIONS: [string, string][] = [
   ['Memuat', 'data sedang diambil, tampil kerangka statis tanpa animasi.'],
@@ -57,8 +62,6 @@ const SUBTITLE_SPEC: [string, string][] = [
   ['Isi', 'Semua pesan ada di subtitle; angka format Indonesia; angka paket [ANGKA PROSPEKTUS]'],
 ];
 
-const ratio = (n: number) => `${n.toFixed(1).replace('.', ',')}:1`;
-
 function Row({ row }: { row: KitRow }) {
   return (
     <article data-kit-component={row.name} className="border-t border-rule pt-4">
@@ -95,10 +98,11 @@ function Preview({ label, phone = false, children }: { label: string; phone?: bo
 
 export default function KitPage() {
   return (
-    <main className="@container mx-auto flex max-w-[100rem] flex-col gap-12 px-4 py-8 @min-[48rem]:px-8">
+    <Shell title="Kit desain" sample path="/kit" flags={NO_FLAGS_ENV}>
+    <div className="@container mx-auto flex max-w-[100rem] flex-col gap-12 py-4">
       <header className="flex flex-col gap-3">
-        <p className="type-kicker text-label">Kit desain Desain Akrab</p>
-        <h1 className="type-h2 @min-[48rem]:type-display">Komponen dan layar kunci web AI HYDROMART</h1>
+        <p className="type-kicker text-label">HYDROMART AI Company</p>
+        <h1 className="type-h2 @min-[48rem]:type-display">Desain Akrab: web internal, CRM calon mitra, tim agen AI, dan hydromart.id</h1>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Chip kind="plain">Contoh tampilan, data rekaan</Chip>
           <span>
@@ -108,6 +112,7 @@ export default function KitPage() {
         <nav aria-label="Isi kit">
           <ul className="flex flex-wrap gap-x-6">
             {[
+              ['#logo', 'Logo, warna, huruf, ikon'],
               ['#keadaan', 'Tujuh keadaan'],
               ['#token', 'Token'],
               ['#komponen-data', 'Komponen data'],
@@ -123,6 +128,8 @@ export default function KitPage() {
           </ul>
         </nav>
       </header>
+
+      <Identitas />
 
       <section id="keadaan" className="grid gap-8 border-t border-ink pt-4 @min-[64rem]:grid-cols-2">
         <div>
@@ -150,20 +157,9 @@ export default function KitPage() {
       <section id="token" className="flex flex-col gap-6 border-t border-ink pt-4">
         <h2 className="type-h2">Token</h2>
         <p>
-          Dari src/styles/hydromart-tokens.json, palet tunggal tampilan Desain Akrab. Kontras terhadap putih dihitung
-          dengan rumus WCAG 2.x.
+          Dari src/styles/hydromart-tokens.json, palet tunggal tampilan Desain Akrab. Warnanya ada di “Warna apa untuk apa?”;
+          di sini deret heat grid dan ukuran huruf.
         </p>
-        <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">
-          {Object.entries(tokens.color).map(([name, c]) => (
-            <li key={name} className="flex items-start gap-3">
-              <span aria-hidden="true" className="size-10 shrink-0 rounded-hm border border-rule" style={{ background: c.value }} />
-              <span className="type-caption">
-                <strong>color.{name}</strong> · {c.value} · {ratio(c.contrast_on_white)}
-                <span className="block text-text-2">{c.use}</span>
-              </span>
-            </li>
-          ))}
-        </ul>
         <div>
           <p className="type-label">Sekuensial heat grid, seq.1 s.d. seq.7</p>
           <div aria-hidden="true" className="mt-2 flex">
@@ -263,7 +259,8 @@ export default function KitPage() {
         </Preview>
       </section>
 
-      <p className="type-caption text-label">Semua angka dan nama di halaman ini adalah data rekaan.</p>
-    </main>
+      <p className="type-caption text-label">Semua angka dan nama adalah data contoh.</p>
+    </div>
+    </Shell>
   );
 }
