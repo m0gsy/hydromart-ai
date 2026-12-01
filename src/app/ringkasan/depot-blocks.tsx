@@ -1,6 +1,6 @@
 // AK-4a: the blocks of one depot's page (Desain Akrab pages 9 and 10). They share the reads of Ringkasan
 // (lib/ringkasan/reads.ts), narrowed to one depot, and the same views.
-import { DataPanel, KpiCard } from '@/components/cards';
+import { KpiCard } from '@/components/cards';
 import type { DataStatus } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
@@ -8,19 +8,19 @@ import { addDays, dayLabel, dayMonth, waktuPendek, weekdayName, wibClock, wibDat
 import { yesterdayOf, type Run } from '@/lib/read/load';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
-import { depotSentence, median, rankVsTarget, vsTarget } from '@/lib/ringkasan/model';
+import { depotSentence, median, rankVsTarget, shortfallExplained, vsTarget } from '@/lib/ringkasan/model';
 import { readInbox } from '@/lib/ringkasan/inbox';
 import { readCash, readScope, readSplit, readTargets } from '@/lib/ringkasan/reads';
 
 import { cashCard, galonFmt, lastWeekLabel, omzetFmt, sourceLine, targetCard } from './cards';
-import { DecisionsView, DepotHeader, RankView, Sentence, type DecisionRow } from './views';
+import { Q } from './questions';
+import { CardState, DecisionsView, DepotHeader, RankView, Sentence, type DecisionRow } from './views';
 
 type P = { run: Run; id: string };
 
 const at = (v: { asOf: number | null }, run: Run) => wibClock(v.asOf ?? run.now);
 const missing = (v: View<Answer>, why: string): DataStatus => (v.status.state === 'normal' || v.status.state === 'stale' || v.status.state === 'partial' ? { state: 'empty', reason: why } : v.status);
 const NOT_THERE = 'Depot ini tidak ada di jawaban kemarin. Ini bukan nol.';
-const CASH_FLAGS = ['REPEATED_SHORTFALL', 'LARGE_SHORTFALL'];
 
 /** Name, code and, while the depot is on quality hold, since when. A database that does not answer shows no chip. */
 export async function HeaderBlock({ run, id }: P) {
@@ -44,8 +44,7 @@ export async function SentenceBlock({ run, id }: P) {
 /** AI inbox items tied to this depot (Keuangan flags carry a depotId); omitted when there are none. */
 export async function DecideBlock({ run, session, id }: P & { session: Session }) {
   const { ai } = await readInbox(run, session);
-  const title = 'Apa yang perlu Anda putuskan untuk depot ini?';
-  if (ai === 'failed') return <DecisionsView title={title} rows={[]} notes={['Inbox AI belum bisa dibaca']} />;
+  if (ai === 'failed') return <DecisionsView depot rows={[]} notes={['Inbox AI belum bisa dibaca']} />;
   const rows: DecisionRow[] = ai
     .filter((i) => i.depotId === id)
     .slice(0, 3)
@@ -56,7 +55,7 @@ export async function DecideBlock({ run, session, id }: P & { session: Session }
       meta: `Diajukan ${waktuPendek(i.createdAt)} · jatuh tempo ${waktuPendek(i.dueAt)}`,
       action: { label: 'Periksa di inbox', href: '/inbox' },
     }));
-  return rows.length === 0 ? null : <DecisionsView title={title} rows={rows} />;
+  return rows.length === 0 ? null : <DecisionsView depot rows={rows} />;
 }
 
 /** The other depots' values: the "sebanding" median. */
@@ -65,7 +64,7 @@ const others = (m: ReadonlyMap<string, number>, id: string) => [...m].filter(([k
 export async function OmzetCard({ run, id }: P) {
   const day = yesterdayOf(run.now);
   const [cur, past, tg] = await Promise.all([readSplit(run, 'P-01', day), readSplit(run, 'P-01', addDays(day, -7)), readTargets(run, 'T-01', day)]);
-  const question = 'Apakah omzet kemarin mencapai target?';
+  const question = Q.omzet;
   const label = `Omzet, ${dayLabel(day)}`;
   const mine = cur.split?.byDepot.get(id);
   if (!cur.split || mine === undefined) return <KpiCard question={question} label={label} status={missing(cur.view, NOT_THERE)} />;
@@ -94,7 +93,7 @@ export async function OmzetCard({ run, id }: P) {
 export async function GalonCard({ run, id }: P) {
   const day = yesterdayOf(run.now);
   const [cur, past, tg] = await Promise.all([readSplit(run, 'G-01', day), readSplit(run, 'G-01', addDays(day, -7)), readTargets(run, 'T-02', day)]);
-  const question = 'Berapa galon terisi kemarin?';
+  const question = Q.galon;
   const label = `Galon, ${dayLabel(day)}`;
   const mine = cur.split?.byDepot.get(id);
   if (!cur.split || mine === undefined) return <KpiCard question={question} label={label} status={missing(cur.view, NOT_THERE)} />;
@@ -123,11 +122,12 @@ export async function GalonCard({ run, id }: P) {
 export async function KasCard({ run, session, id }: P & { session: Session }) {
   const day = yesterdayOf(run.now);
   const [cash, inbox] = await Promise.all([readCash(run, day), readInbox(run, session)]);
-  const question = 'Apakah kas kemarin disetor penuh?';
+  const question = Q.kasDepot;
   const label = `Kas tunai, ${dayLabel(day)}`;
   const mine = cash.cash?.byDepot.get(id);
   if (!mine) return <KpiCard question={question} label={label} status={missing(cash.view, 'Kas depot ini belum terbaca. Ini bukan nol.')} />;
-  const explained = Array.isArray(inbox.flags) ? inbox.flags.some((f) => f.depotId === id && CASH_FLAGS.includes(f.rule)) : null;
+  // This depot's own open cash flag for yesterday, and only while it came up short.
+  const explained = mine.shortfall > 0 && Array.isArray(inbox.flags) && shortfallExplained(inbox.flags, day, new Set([id]), false);
   // "Selisih 30 hari" waits for AI-AK6 (it needs a month of daily answers).
   return <KpiCard {...cashCard({ question, label, status: cash.view.status, cash: mine, explained, source: sourceLine('U-04, U-05', day, at(cash.view, run)) })} />;
 }
@@ -136,8 +136,8 @@ export async function KasCard({ run, session, id }: P & { session: Session }) {
 export async function RankBlock({ run, id }: P) {
   const day = yesterdayOf(run.now);
   const [omzet, tg, scope] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readScope(run, day)]);
-  if (!omzet.split) return <DataPanel status={missing(omzet.view, 'Jawaban tidak memuat angkanya. Ini bukan nol.')} />;
-  if (!tg.view.data) return <DataPanel status={missing(tg.view, 'Target omzet belum terbaca. Ini bukan nol.')} />;
+  if (!omzet.split) return <CardState title={Q.rankDepot} status={missing(omzet.view, 'Jawaban tidak memuat angkanya. Ini bukan nol.')} />;
+  if (!tg.view.data) return <CardState title={Q.rankDepot} status={missing(tg.view, 'Target omzet belum terbaca. Ini bukan nol.')} />;
   const model = { ...rankVsTarget(scope.depots, omzet.split.byDepot, tg.byDepot, day), current: id };
   return <RankView model={model} source={`Sumber: Aplikasi Ops HYDROMART, ${dayLabel(day)}. Data per ${at(omzet.view, run)}. Target harian = target bulanan dibagi jumlah hari bulan itu.`} />;
 }

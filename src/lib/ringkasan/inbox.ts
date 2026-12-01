@@ -15,13 +15,15 @@ export type InboxRead = {
   ai: InboxItem[] | 'failed';
   /** Open Keuangan flags; 'none' when this role does not see them. */
   flags: FlagRow[] | 'failed' | 'none';
+  /** How many Keuangan flags are open (a count query: the list above stops at 50). */
+  flagCount: number | 'failed' | 'none';
 };
 
 export const readCrm = (run: Run, session: Pick<Session, 'token'>) => run.memo('crm', () => crmAccess(session.token));
 
 export function readInbox(run: Run, session: Pick<Session, 'token' | 'role'>): Promise<InboxRead> {
   return run.memo('inbox', async () => {
-    const [ai, flags] = await Promise.all([
+    const [ai, flags, flagCount] = await Promise.all([
       (async (): Promise<InboxRead['ai']> => {
         try {
           const access = await teamAccess(session.token);
@@ -47,7 +49,15 @@ export function readInbox(run: Run, session: Pick<Session, 'token' | 'role'>): P
           return 'failed';
         }
       })(),
+      (async (): Promise<InboxRead['flagCount']> => {
+        if (!mayViewFlags(session.role)) return 'none';
+        try {
+          return await prisma.financeFlag.count({ where: { status: 'OPEN' } });
+        } catch {
+          return 'failed';
+        }
+      })(),
     ]);
-    return { ai, flags };
+    return { ai, flags, flagCount };
   });
 }

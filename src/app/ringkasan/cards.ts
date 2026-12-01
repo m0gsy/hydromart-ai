@@ -66,8 +66,8 @@ export type CashCardInput = {
   cash: Cash;
   /** Depots that came up short; the network card says how many. */
   shortDepots?: number;
-  /** An open Keuangan flag covers the shortfall: true, false, or null when the flags could not be read. */
-  explained?: boolean | null;
+  /** An open Keuangan flag covers the shortfall of that day (shortfallExplained): false when none, or when the flags could not be read. */
+  explained?: boolean;
   trend?: (number | null)[];
   source: string;
 };
@@ -85,7 +85,8 @@ export function cashCard(i: CashCardInput): CardProps {
     bullet: recorded > 0 ? { value: recorded - shortfall, target: recorded, max: recorded * 1.1 } : undefined,
     trend: points.length >= 2 ? points : undefined,
     comparisons: [{ label: 'Selisih', value: shortfall === 0 ? 'Rp0' : rupiah(shortfall), note: shortfall > 0 && i.shortDepots ? `${i.shortDepots} depot` : undefined }],
-    badge: shortfall > 0 && i.explained === true ? { kind: 'failed', text: 'Ada selisih, belum dijelaskan' } : shortfall === 0 || i.explained === false ? { kind: 'complete', text: 'Lengkap' } : undefined,
+    // Complete only when nothing is short; a shortfall is never "Lengkap", explained by an open flag or not.
+    badge: shortfall === 0 ? { kind: 'complete', text: 'Lengkap' } : i.explained === true ? { kind: 'failed', text: 'Ada selisih, belum dijelaskan' } : { kind: 'attention', text: 'Ada selisih' },
     source: i.source,
   };
 }

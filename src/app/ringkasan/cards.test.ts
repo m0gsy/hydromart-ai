@@ -73,8 +73,9 @@ describe('cashCard', () => {
     expect(c.badge).toEqual({ kind: 'complete', text: 'Lengkap' });
   });
 
-  it('says Lengkap when no open flag covers a shortfall, and no chip when the flags could not be read', () => {
-    expect(cashCard({ question: 'q', label: 'l', cash: { recorded: 100, shortfall: 10 }, explained: false, source: 's' }).badge?.text).toBe('Lengkap');
-    expect(cashCard({ question: 'q', label: 'l', cash: { recorded: 100, shortfall: 10 }, explained: null, source: 's' }).badge).toBeUndefined();
+  it('never says Lengkap for a shortfall: a neutral "Ada selisih" when no flag explains it', () => {
+    expect(cashCard({ question: 'q', label: 'l', cash: { recorded: 100, shortfall: 10 }, explained: false, source: 's' }).badge).toEqual({ kind: 'attention', text: 'Ada selisih' });
+    expect(cashCard({ question: 'q', label: 'l', cash: { recorded: 100, shortfall: 10 }, source: 's' }).badge?.text).toBe('Ada selisih');
+    expect(cashCard({ question: 'q', label: 'l', cash: { recorded: 100, shortfall: 0 }, source: 's' }).badge?.text).toBe('Lengkap');
   });
 });

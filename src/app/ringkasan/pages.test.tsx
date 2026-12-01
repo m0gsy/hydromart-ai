@@ -13,11 +13,15 @@ const db = vi.hoisted(() => ({
   down: false,
   items: [] as unknown[],
   flags: [] as unknown[],
+  flagCount: null as number | null,
   hold: null as null | { status: string; changedAt: Date },
 }));
 vi.mock('@/lib/db', () => ({
   prisma: {
-    financeFlag: { findMany: async () => (db.down ? Promise.reject(new Error('db down')) : db.flags) },
+    financeFlag: {
+      findMany: async () => (db.down ? Promise.reject(new Error('db down')) : db.flags),
+      count: async () => (db.down ? Promise.reject(new Error('db down')) : db.flagCount ?? db.flags.length),
+    },
     depotHoldState: { findUnique: async () => (db.down ? Promise.reject(new Error('db down')) : db.hold) },
   },
 }));
@@ -37,6 +41,7 @@ import { DepotBody } from '../depot/[id]/depot-body';
 import { RingkasanBody } from '../ringkasan-body';
 import * as dep from './depot-blocks';
 import * as ring from './blocks';
+import { worseOf } from '@/lib/ringkasan/reads';
 import { AskView } from './views';
 
 const session = { sub: 'staff', role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' };
@@ -111,6 +116,7 @@ beforeEach(() => {
   db.down = false;
   db.items = [];
   db.flags = [];
+  db.flagCount = null;
   db.hold = null;
   serve();
 });
@@ -157,6 +163,13 @@ describe('Ringkasan: the sentence, the bar and the counters', () => {
     expect(out).toContain('Peringatan1');
   });
 
+  it('counts Peringatan with a count query, not the first 50 rows', async () => {
+    db.flags = [flag()];
+    db.flagCount = 73;
+    const { run: r, s } = run();
+    expect(await text(ring.CountersBlock({ run: r, session: s as never }))).toContain('Peringatan73');
+  });
+
   it('gives no number, not 0, for a part it could not read', async () => {
     serve({ [APPROVALS]: () => ({ body: { queues: [{ key: 'leave', count: null, oldestAt: null, href: '/hr/leave', error: 'unavailable' }] } }) });
     db.down = true;
@@ -187,7 +200,15 @@ describe('Ringkasan: decisions and follow-up', () => {
     const { run: r, s } = run();
     const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
     expect(out).toContain('Inbox AI belum bisa dibaca');
-    expect(out).toContain('Antrean persetujuan HYDROMART belum bisa dibaca');
+    expect(out).toContain('Gagal dimuat, bukan nol');
+    expect(out).not.toContain('Tidak ada yang menunggu');
+  });
+
+  it('shows the state of the approvals read when it is denied, with the way to ask for access', async () => {
+    serve({ [APPROVALS]: () => ({ status: 403, body: {} }) });
+    const { run: r, s } = run();
+    const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
+    expect(out).toContain('Akses ditolak untuk peran HEAD_OFFICE');
     expect(out).not.toContain('Tidak ada yang menunggu');
   });
 
@@ -281,9 +302,33 @@ describe('Ringkasan: today and the five cards', () => {
     expect(calls.filter((c) => c.path === P && ['U-04', 'U-05'].includes(c.query.get('metric') as string) && c.query.get('split')).map((c) => c.query.get('date'))).toEqual(['2026-11-17', '2026-11-17']);
   });
 
-  it('kas says Lengkap when no open flag covers the shortfall', async () => {
+  it('kas never says Lengkap for a shortfall: "Ada selisih" when no open flag covers it', async () => {
     const { run: r, s } = run();
-    expect(await text(ring.KasCard({ run: r, session: s as never }))).toContain('Lengkap');
+    const out = await text(ring.KasCard({ run: r, session: s as never }));
+    expect(out).toContain('Ada selisih');
+    expect(out).not.toContain('belum dijelaskan');
+    expect(out).not.toContain('Lengkap');
+  });
+
+  it('kas: only an open cash flag of yesterday, on a depot that is short, explains it', async () => {
+    const chip = async (flags: unknown[]) => {
+      db.flags = flags;
+      const { run: r, s } = run();
+      return (await text(ring.KasCard({ run: r, session: s as never }))).includes('Ada selisih, belum dijelaskan');
+    };
+    expect(await chip([flag({ period: '2026-11-17..2026-11-17' })])).toBe(true);
+    expect(await chip([flag({ period: '2026-11' })])).toBe(true);
+    expect(await chip([flag({ period: '2026-11-10..2026-11-12' })])).toBe(false); // another day
+    expect(await chip([flag({ depotId: D2 })])).toBe(false); // a depot that is not short
+    expect(await chip([flag({ rule: 'PAYMENT_AGE_8_PLUS' })])).toBe(false); // not a cash rule
+    expect(await chip([flag({ depotId: null })])).toBe(true); // a whole-scope flag covers the network figure
+  });
+
+  it('the depot card needs a flag of this depot', async () => {
+    const run1 = run();
+    db.flags = [flag({ depotId: D2 })];
+    expect(await text(dep.KasCard({ run: run1.run, session: run1.s as never, id: D1 }))).toContain('Ada selisih');
+    expect(document.body.textContent).not.toContain('belum dijelaskan');
   });
 
   it.each([
@@ -334,23 +379,33 @@ describe('Ringkasan: the league against the daily target', () => {
   });
 });
 
+describe('worseOf', () => {
+  it('prefers hidden or denied over stale, so a held answer is not shown as merely old', () => {
+    const stale = { state: 'stale', label: 'x' } as const;
+    const hidden = { state: 'hidden' } as const;
+    expect(worseOf(stale, hidden).state).toBe('hidden');
+    expect(worseOf(hidden, stale).state).toBe('hidden');
+    expect(worseOf({ state: 'normal' }, stale).state).toBe('stale');
+  });
+});
+
 describe('the Asisten block', () => {
   it('is the state Mati, with no form, while the assistant key is not set', async () => {
-    const out = await text(ring.AskBlock({ session, title: 'Apa jawaban AI untuk pertanyaan Anda?' }));
+    const out = await text(ring.AskBlock({ session }));
     expect(out).toContain('Mati');
     expect(out).toContain('Tanya AI belum dinyalakan');
     expect(document.querySelector('form')).toBeNull();
   });
 
   it('is a form for the supervisor assistant, as the signed-in person, with the depot in focus', async () => {
-    await text(<AskView title="t" ready depot={D1} />);
+    await text(<AskView ready depot={D1} />);
     expect(document.querySelector('input[name="assistant"]')?.getAttribute('value')).toBe('supervisor');
     expect(document.querySelector('input[name="depot"]')?.getAttribute('value')).toBe(D1);
     expect(document.querySelector('input[name="text"]')?.getAttribute('maxlength')).toBe('500');
   });
 
   it('is not shown to a role the assistant is not for', async () => {
-    expect(await text(ring.AskBlock({ session: { role: 'MARKETING' }, title: 't' }))).toBe('');
+    expect(await text(ring.AskBlock({ session: { role: 'MARKETING' } }))).toBe('');
   });
 });
 
@@ -455,7 +510,7 @@ describe('accessibility', () => {
       await ring.OmzetCard({ run: r }),
       await ring.KasCard({ run: r, session: s as never }),
       await ring.RankBlock({ run: r }),
-      <AskView key="ask" title="Apa jawaban AI?" ready depot={D1} />,
+      <AskView key="ask" ready depot={D1} />,
     ];
     document.body.innerHTML = renderToStaticMarkup(<main><h1>Ringkasan jaringan depot</h1>{parts}</main>);
     document.title = 'Ringkasan | HYDROMART AI';

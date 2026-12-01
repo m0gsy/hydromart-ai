@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Answer } from '@/lib/read/types';
 
-import { cashByDepot, cashDay, cashOf, dailyTarget, depotSentence, median, networkSentence, orderDecisions, rankVsTarget, vsTarget, weekChange, type AiDecision, type HdDecision } from './model';
+import { cashByDepot, cashDay, cashOf, dailyTarget, depotSentence, median, networkSentence, orderDecisions, rankVsTarget, shortfallExplained, vsTarget, weekChange, type AiDecision, type HdDecision } from './model';
 
 const answer = (value: unknown, status: Answer['status'] = 'ok'): Answer => ({
   metricId: 'x',
@@ -137,5 +137,22 @@ describe('rankVsTarget', () => {
     const r = rankVsTarget(depots.slice(0, 2), new Map([['a', 1]]), new Map([['a', 31], ['b', 31]]), '2026-10-17');
     expect(r.ranked.map((x) => x.name)).toEqual(['Depot A']);
     expect(r.noData).toEqual(['Depot B']);
+  });
+});
+
+describe('shortfallExplained', () => {
+  const f = (over: object = {}) => ({ rule: 'LARGE_SHORTFALL', period: '2026-11-17..2026-11-17', depotId: 'a', ...over });
+  const short = new Set(['a']);
+  it('needs a cash rule, a period that includes the day, and a depot that is short', () => {
+    expect(shortfallExplained([f()], '2026-11-17', short, true)).toBe(true);
+    expect(shortfallExplained([f({ period: '2026-11' })], '2026-11-17', short, true)).toBe(true);
+    expect(shortfallExplained([f({ period: '2026-10' })], '2026-11-17', short, true)).toBe(false);
+    expect(shortfallExplained([f({ period: '2026-11-01..2026-11-16' })], '2026-11-17', short, true)).toBe(false);
+    expect(shortfallExplained([f({ depotId: 'b' })], '2026-11-17', short, true)).toBe(false);
+    expect(shortfallExplained([f({ rule: 'AGENT_SPEND_PACE' })], '2026-11-17', short, true)).toBe(false);
+  });
+  it('a flag for the whole scope covers the network figure only', () => {
+    expect(shortfallExplained([f({ depotId: null })], '2026-11-17', short, true)).toBe(true);
+    expect(shortfallExplained([f({ depotId: null })], '2026-11-17', short, false)).toBe(false);
   });
 });

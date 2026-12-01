@@ -5,6 +5,7 @@ import type { Group } from '@/lib/access-request/target';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
 import { splitOf, type Split } from '@/lib/read/league';
 import { PATHS, type Run } from '@/lib/read/load';
+import type { DataStatus } from '@/components/data-state';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
 
@@ -65,13 +66,18 @@ export function readPeople(run: Run, month: string): Promise<View<Answer>> {
 
 export const settledMonth = (run: Run): string => lastSettledMonth(wibDate(run.now));
 
+const WORSE: DataStatus['state'][] = ['normal', 'partial', 'stale', 'empty', 'hidden', 'denied'];
+
+/** The state of two answers shown as one: the more serious one wins, so a held answer is never hidden behind a stale one. */
+export const worseOf = (a: DataStatus, b: DataStatus): DataStatus => (WORSE.indexOf(b.state) > WORSE.indexOf(a.state) ? b : a);
+
 /** U-04 and U-05 for one day, split by depot. `view` is the worse of the two for the state shown. */
 export function readCash(run: Run, date: string) {
   return run.memo(`cash ${date}`, async () => {
     const [a, b] = await Promise.all(
       (['U-04', 'U-05'] as const).map(async (metric) => run.view(await run.answer(`${WHAT[metric]} (${metric})`, PATHS.P, { metric, period: 'day', date, split: 'depot' }), `${WHAT[metric]} per depot`, 'money')),
     ) as [View<Answer>, View<Answer>];
-    const view = a.data === null ? a : b.data === null ? b : a.status.state === 'normal' ? b : a;
+    const view = { ...a, status: worseOf(a.status, b.status) };
     return { view, cash: cashByDepot(a.data, b.data) };
   });
 }

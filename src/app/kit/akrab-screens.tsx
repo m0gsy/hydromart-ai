@@ -8,7 +8,9 @@ import { rupiahKira } from '@/lib/read/format';
 import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/lib/ringkasan/model';
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
-import { AlertsView, AskView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, SECTION, TodayView, type AlertRow, type DecisionRow } from '../ringkasan/views';
+import { DepotLayout, RingkasanLayout } from '../ringkasan/compose';
+import { Q } from '../ringkasan/questions';
+import { AlertsView, AskView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, TodayView, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { FLAGS, KIT_NOW } from './screens';
 import { HREF } from './samples';
 
@@ -95,94 +97,86 @@ const ANSWER = (
 export function RingkasanScreen({ navLabel }: { navLabel: string }) {
   return (
     <Shell title="Ringkasan" embedded sample now={KIT_NOW} path="/" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel}>
-      <h1 className="type-display mt-4">Ringkasan jaringan depot</h1>
-      <Sentence sentence={networkSentence(9_430_000, NETWORK, 9)} />
-      <DataBar stale={false} label="Data per 09.30 WIB, Rabu, 18 Nov 2026" />
-      <Counters items={[{ value: 3, label: 'Perlu keputusan' }, { value: 2, label: 'Peringatan' }]} />
-      <div className="mt-6 grid gap-8 @min-[64rem]:grid-cols-2">
-        <DecisionsView title="Apa yang perlu Anda putuskan?" rows={DECISIONS} />
-        <AlertsView title="Apa yang perlu ditindaklanjuti?" rows={ALERTS} />
-      </div>
-      <div className="mt-8">
-        <TodayView title="Bagaimana penjualan hari ini sampai 09.30?" model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi', at: '09.30 WIB' }} />
-      </div>
-      <section className={`mt-8 ${SECTION}`}>
-        <h2 className="type-h2">Apakah depot mencapai target kemarin?</h2>
-        <p className="type-caption mt-1 text-text-2">Selasa 17 Nov. Target harian = target bulanan dibagi jumlah hari bulan itu.</p>
-        <div className="mt-4 grid gap-6 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-5">
-          <KpiCard
-            {...targetCard({
-              question: 'Apakah omzet kemarin mencapai target?',
-              label: 'Omzet, Selasa 17 Nov',
-              fmt: omzetFmt,
-              value: 9_430_000,
-              target: 9_500_000,
-              pastLabel: 'Selasa lalu, 10 Nov',
-              past: 8_920_000,
-              trend: [9_100_000, 9_300_000, 9_000_000, 9_600_000, 9_200_000, 9_900_000, 9_430_000],
-              source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
-            })}
-          />
-          <KpiCard
-            {...targetCard({
-              question: 'Berapa pesanan kemarin?',
-              label: 'Pesanan, Selasa 17 Nov',
-              fmt: pesananFmt,
-              value: 386,
-              target: 400,
-              pastLabel: 'Selasa lalu, 10 Nov',
-              past: 371,
-              extra: [{ label: 'Median depot', value: '42 pesanan per depot' }],
-              source: `${SRC} (P-04, T-03). Data per 09.30 WIB.`,
-            })}
-          />
-          <KpiCard
-            {...targetCard({
-              question: 'Berapa galon terisi kemarin?',
-              label: 'Galon, Selasa 17 Nov',
-              fmt: galonFmt,
-              value: 1428,
-              target: 1440,
-              pastLabel: 'Selasa lalu, 10 Nov',
-              past: 1351,
-              extra: [{ label: '17 Nov 2025, depot sebanding', value: galonFmt(1302), note: change(1428, 1302) ?? undefined }],
-              source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
-            })}
-          />
-          <KpiCard
-            {...targetCard({
-              question: 'Berapa pelanggan baru bulan lalu?',
-              label: 'Pelanggan baru, Oktober 2026',
-              fmt: (n) => `${n} orang`,
-              value: 21,
-              target: 25,
-              source: `${SRC} (C-01, T-04), Oktober 2026. Data per 09.30 WIB.`,
-            })}
-          />
-          <KpiCard
-            {...cashCard({
-              question: 'Apakah kas tunai kemarin sudah disetor penuh?',
-              label: 'Kas tunai, Selasa 17 Nov',
-              cash: { recorded: 6_120_000, shortfall: 150_000 },
-              shortDepots: 1,
-              explained: true,
-              trend: [0, 0, 80_000, 0, 0, 120_000, 150_000],
-              source: `${SRC} (U-04, U-05). Data per 09.30 WIB.`,
-            })}
-          />
-        </div>
-      </section>
-      <section className={`mt-8 ${SECTION}`}>
-        <h2 className="type-h2">Depot mana yang di atas dan di bawah target?</h2>
-        <div className="mt-4">
-          <RankView model={RANK()} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />
-        </div>
-      </section>
-      <section className={`mt-8 ${SECTION}`}>
-        <h2 className="type-h2">Apa jawaban AI untuk pertanyaan Anda?</h2>
-        <div className="mt-3 flex flex-col gap-4">{ANSWER}</div>
-      </section>
-      <AskView title="Tanya AI dalam keadaan mati" ready={false} />
+      <RingkasanLayout
+        sentence={<Sentence sentence={networkSentence(9_430_000, NETWORK, 9)} />}
+        bar={<DataBar stale={false} label="Data per 09.30 WIB, Rabu, 18 Nov 2026" />}
+        counters={<Counters items={[{ value: 3, label: 'Perlu keputusan' }, { value: 2, label: 'Peringatan', warn: true }]} />}
+        decide={<DecisionsView rows={DECISIONS} />}
+        followUp={<AlertsView rows={ALERTS} />}
+        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi', at: '09.30 WIB' }} />}
+        day="Selasa 17 Nov"
+        cards={
+          <>
+            <KpiCard
+              {...targetCard({
+                question: Q.omzet,
+                label: 'Omzet, Selasa 17 Nov',
+                fmt: omzetFmt,
+                value: 9_430_000,
+                target: 9_500_000,
+                pastLabel: 'Selasa lalu, 10 Nov',
+                past: 8_920_000,
+                trend: [9_100_000, 9_300_000, 9_000_000, 9_600_000, 9_200_000, 9_900_000, 9_430_000],
+                source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              {...targetCard({
+                question: Q.pesanan,
+                label: 'Pesanan, Selasa 17 Nov',
+                fmt: pesananFmt,
+                value: 386,
+                target: 400,
+                pastLabel: 'Selasa lalu, 10 Nov',
+                past: 371,
+                extra: [{ label: 'Median depot', value: '42 pesanan per depot' }],
+                source: `${SRC} (P-04, T-03). Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              {...targetCard({
+                question: Q.galon,
+                label: 'Galon, Selasa 17 Nov',
+                fmt: galonFmt,
+                value: 1428,
+                target: 1440,
+                pastLabel: 'Selasa lalu, 10 Nov',
+                past: 1351,
+                extra: [{ label: '17 Nov 2025, depot sebanding', value: galonFmt(1302), note: change(1428, 1302) ?? undefined }],
+                source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              {...targetCard({
+                question: Q.pelanggan,
+                label: 'Pelanggan baru, Oktober 2026',
+                fmt: (n) => `${n} orang`,
+                value: 21,
+                target: 25,
+                source: `${SRC} (C-01, T-04), Oktober 2026. Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              {...cashCard({
+                question: Q.kas,
+                label: 'Kas tunai, Selasa 17 Nov',
+                cash: { recorded: 6_120_000, shortfall: 150_000 },
+                shortDepots: 1,
+                explained: true,
+                trend: [0, 0, 80_000, 0, 0, 120_000, 150_000],
+                source: `${SRC} (U-04, U-05). Data per 09.30 WIB.`,
+              })}
+            />
+          </>
+        }
+        rank={<RankView model={RANK()} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
+        ask={
+          <>
+            <AskView ready sample={ANSWER} />
+            <AskView ready={false} />
+          </>
+        }
+      />
     </Shell>
   );
 }
@@ -191,64 +185,56 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
 export function DepotScreen({ navLabel }: { navLabel: string }) {
   return (
     <Shell title="Depot" embedded sample now={KIT_NOW} path="/depot/contoh" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel} back={{ href: '/', label: 'Ringkasan' }}>
-      <p className="mt-4">Ringkasan / Depot Contoh 09</p>
-      <DepotHeader name="Depot Contoh 09" code="D09" holdSince="16 Nov" />
-      <Sentence sentence={depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 })} />
-      <div className="mt-6">
-        <DecisionsView title="Apa yang perlu Anda putuskan untuk depot ini?" rows={DECISIONS.slice(0, 1)} />
-      </div>
-      <section className={`mt-8 ${SECTION}`}>
-        <h2 className="type-h2">Apakah depot ini mencapai target kemarin?</h2>
-        <div className="mt-4 grid gap-6 @min-[48rem]:grid-cols-3">
-          <KpiCard
-            {...targetCard({
-              question: 'Apakah omzet kemarin mencapai target?',
-              label: 'Omzet, Selasa 17 Nov',
-              fmt: omzetFmt,
-              value: 440_000,
-              target: 900_000,
-              showPct: true,
-              pastLabel: 'Selasa lalu, 10 Nov',
-              past: 862_745,
-              extra: [{ label: 'Median depot sebanding', value: omzetFmt(980_000), note: '9 depot' }],
-              source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
-            })}
-          />
-          <KpiCard
-            {...targetCard({
-              question: 'Berapa galon terisi kemarin?',
-              label: 'Galon, Selasa 17 Nov',
-              fmt: galonFmt,
-              value: 66,
-              target: 136,
-              showPct: true,
-              pastLabel: 'Selasa lalu, 10 Nov',
-              past: 131,
-              extra: [{ label: 'Median depot sebanding', value: galonFmt(158), note: '9 depot' }],
-              source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
-            })}
-          />
-          <KpiCard
-            {...cashCard({
-              question: 'Apakah kas kemarin disetor penuh?',
-              label: 'Kas tunai, Selasa 17 Nov',
-              cash: { recorded: 288_000, shortfall: 0 },
-              explained: false,
-              source: `${SRC} (U-04, U-05). Data per 09.30 WIB.`,
-            })}
-          />
-        </div>
-      </section>
-      <section className={`mt-8 ${SECTION}`}>
-        <h2 className="type-h2">Di mana posisi depot ini di jaringan?</h2>
-        <div className="mt-4">
-          <RankView model={RANK('depot-8')} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />
-        </div>
-      </section>
-      <section className={`mt-8 ${SECTION}`}>
-        <h2 className="type-h2">Apa jawaban AI tentang depot ini?</h2>
-        <div className="mt-3">{ANSWER}</div>
-      </section>
+      <DepotLayout
+        crumb="Ringkasan / Depot Contoh 09"
+        header={<DepotHeader name="Depot Contoh 09" code="D09" holdSince="16 Nov" />}
+        sentence={<Sentence sentence={depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 })} />}
+        decide={<DecisionsView depot rows={DECISIONS.slice(0, 1)} />}
+        day="Selasa 17 Nov"
+        cards={
+          <>
+            <KpiCard
+              {...targetCard({
+                question: Q.omzet,
+                label: 'Omzet, Selasa 17 Nov',
+                fmt: omzetFmt,
+                value: 440_000,
+                target: 900_000,
+                showPct: true,
+                pastLabel: 'Selasa lalu, 10 Nov',
+                past: 862_745,
+                extra: [{ label: 'Median depot sebanding', value: omzetFmt(980_000), note: '9 depot' }],
+                source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              {...targetCard({
+                question: Q.galon,
+                label: 'Galon, Selasa 17 Nov',
+                fmt: galonFmt,
+                value: 66,
+                target: 136,
+                showPct: true,
+                pastLabel: 'Selasa lalu, 10 Nov',
+                past: 131,
+                extra: [{ label: 'Median depot sebanding', value: galonFmt(158), note: '9 depot' }],
+                source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              {...cashCard({
+                question: Q.kasDepot,
+                label: 'Kas tunai, Selasa 17 Nov',
+                cash: { recorded: 288_000, shortfall: 0 },
+                explained: false,
+                source: `${SRC} (U-04, U-05). Data per 09.30 WIB.`,
+              })}
+            />
+          </>
+        }
+        rank={<RankView model={RANK('depot-8')} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
+        ask={<AskView depot="depot-8" ready sample={ANSWER} />}
+      />
     </Shell>
   );
 }

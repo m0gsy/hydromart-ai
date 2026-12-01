@@ -147,3 +147,27 @@ export function rankVsTarget(
   ranked.sort((x, y) => y.pct - x.pct || x.name.localeCompare(y.name, 'id'));
   return { ranked, noTarget, noData };
 }
+
+// ---- which Keuangan flag explains a cash shortfall ----
+
+export const CASH_FLAG_RULES: readonly string[] = ['REPEATED_SHORTFALL', 'LARGE_SHORTFALL'];
+
+/** A flag's period is "YYYY-MM-DD..YYYY-MM-DD" or the month "YYYY-MM": does it include `day`? */
+export function periodCovers(period: string, day: string): boolean {
+  const [from, to] = period.split('..');
+  if (to !== undefined) return from !== undefined && from <= day && day <= to;
+  return period.length === 7 && day.startsWith(period);
+}
+
+/**
+ * Whether an open flag about cash covers the shortfall of `day`: a cash rule, a period that includes the day, and a depot
+ * that is one of those that came up short. A flag for the whole scope (no depot) covers only the network figure (`wide`).
+ */
+export function shortfallExplained(
+  flags: readonly { rule: string; period: string; depotId: string | null }[],
+  day: string,
+  shortDepots: ReadonlySet<string>,
+  wide: boolean,
+): boolean {
+  return flags.some((f) => CASH_FLAG_RULES.includes(f.rule) && periodCovers(f.period, day) && (f.depotId === null ? wide : shortDepots.has(f.depotId)));
+}
