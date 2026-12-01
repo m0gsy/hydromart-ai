@@ -7,7 +7,7 @@ import { Suspense } from 'react';
 import { Loading, Chip, DataState, type DataStatus } from '@/components/data-state';
 import { DivergingBars, RankedBars } from '@/components/charts';
 import { Reload } from '@/components/reload';
-import { StorefrontIcon, WarningIcon } from '@/components/icons';
+import { CaretRightIcon, StorefrontIcon, WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import { percent, rupiahKira } from '@/lib/read/format';
 import type { TargetRow } from '@/lib/ringkasan/model';
@@ -67,7 +67,7 @@ export function DataBar({ label, stale }: { label: string; stale: boolean }) {
   );
 }
 
-export type Counter = { value: number | null; label: string; /** Orange while above 0 (what needs attention); else the data blue. */ warn?: boolean };
+export type Counter = { value: number | string | null; label: string; /** Orange while above 0 (what needs attention); else the data blue. */ warn?: boolean };
 
 /** One white strip of equal cells; a count that could not be read is a dash with its reason, never 0. */
 export function Counters({ items }: { items: Counter[] }) {
@@ -76,7 +76,7 @@ export function Counters({ items }: { items: Counter[] }) {
       {items.map((c) => (
         <div key={c.label} className="flex min-w-0 flex-col-reverse gap-1 p-3">
           <dt className="type-caption text-text-2">{c.label}</dt>
-          <dd className={`type-kpi ${c.warn && (c.value ?? 0) > 0 ? 'text-attention-text' : 'text-data'}`}>
+          <dd className={`type-kpi ${c.warn && typeof c.value === 'number' && c.value > 0 ? 'text-attention-text' : 'text-data'}`}>
             {c.value === null ? (
               <>
                 <span aria-hidden="true">{'–'}</span>
@@ -95,9 +95,9 @@ export function Counters({ items }: { items: Counter[] }) {
 export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; action: { label: string; href: string } };
 
 /** What waits for a decision: one card, each item a bold title, its body, its source and one primary button. */
-export function DecisionsView({ rows, depot = false, notes = [], states = [] }: { rows: DecisionRow[]; depot?: boolean; notes?: string[]; states?: DataStatus[] }) {
+export function DecisionsView({ rows, depot = false, notes = [], states = [], title, link, inline = false }: { rows: DecisionRow[]; depot?: boolean; /** From 48rem each item is a row: words on the left, the button on the right (the briefing, PDF page 21). */ inline?: boolean; notes?: string[]; states?: DataStatus[]; /** Another title and link (the briefing's own). */ title?: string; link?: { label: string; href: string } }) {
   return (
-    <Card title={depot ? Q.decideDepot : Q.decide} caption={Q.decideCaption} link={depot ? undefined : { label: 'Buka inbox', href: '/inbox' }}>
+    <Card title={title ?? (depot ? Q.decideDepot : Q.decide)} caption={Q.decideCaption} link={link ?? (depot ? undefined : { label: 'Buka inbox', href: '/inbox' })}>
       <div className="flex flex-col gap-3">
         {notes.map((n) => (
           <Chip key={n} kind="empty">
@@ -111,17 +111,20 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [] }: 
       </div>
       <ul className="divide-y divide-rule">
         {rows.map((r) => (
-          <li key={r.key} className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0">
-            <h3 className="type-h3">{r.title}</h3>
-            {r.body ? <div>{r.body}</div> : null}
-            <p className="type-caption text-label">{r.meta}</p>
-            <div className="mt-1">
-              <Link variant="primary" href={r.action.href}>
+          <li key={r.key} className={`flex flex-col gap-2 py-4 first:pt-0 last:pb-0 ${inline ? '@min-[48rem]:flex-row @min-[48rem]:items-start @min-[48rem]:justify-between @min-[48rem]:gap-4' : ''}`}>
+            <div className="flex min-w-0 flex-col gap-2">
+              <h3 className="type-h3">{r.title}</h3>
+              {r.body ? <div>{r.body}</div> : null}
+              <p className="type-caption text-label">{r.meta}</p>
+            </div>
+            <div className={inline ? 'mt-1 @min-[48rem]:shrink-0' : 'mt-1'}>
+              <Link variant="primary" href={r.action.href} arrow={inline}>
                 {r.action.label}
               </Link>
             </div>
           </li>
-        ))}
+          ),
+        )}
       </ul>
     </Card>
   );
@@ -130,12 +133,27 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [] }: 
 export type AlertRow = { key: string; title: string; body: string; source: string; action: { label: string; href: string } };
 
 /** One white card of rows, each with the orange warning icon, a source line and a text action. */
-export function AlertsView({ rows, note }: { rows: AlertRow[]; note?: string }) {
+export function AlertsView({ rows, note, title, link, linked = false }: { rows: AlertRow[]; note?: string; title?: string; link?: { label: string; href: string }; /** The whole row is the link (the action's href), with a chevron and the icon in a circle (the briefing, PDF page 21). */ linked?: boolean }) {
   return (
-    <Card title={Q.followUp}>
+    <Card title={title ?? Q.followUp} link={link}>
       {note ? <Chip kind="empty">{note}</Chip> : null}
       <ul className="divide-y divide-rule">
-        {rows.map((a) => (
+        {rows.map((a) =>
+          linked ? (
+            <li key={a.key}>
+              <a href={a.action.href} className="flex items-center gap-3 py-4 text-ink no-underline outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-pill bg-attention-bg text-attention-text">
+                  <WarningIcon className="size-6" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                  <span className="type-h3">{a.title}</span>
+                  <span>{a.body}</span>
+                  <span className="type-label text-label">{a.source}</span>
+                </span>
+                <CaretRightIcon className="size-6 text-text-2" />
+              </a>
+            </li>
+          ) : (
           <li key={a.key} className="flex gap-3 py-4 first:pt-0 last:pb-0">
             <WarningIcon className="mt-0.5 size-6 shrink-0 text-attention-text" />
             <div className="flex min-w-0 flex-col gap-1">

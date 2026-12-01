@@ -11,6 +11,7 @@ import { Leads, Regions, Suggestions } from './ai-samples';
 import { DATA_ROWS, type KitRow } from './samples';
 import { CalonMitraScreen, DepotScreen, RingkasanScreen } from './akrab-screens';
 import { InboxScreen } from './screens';
+import { AgentScreen, BriefingScreen, TimListScreen } from './tim-ai-screens';
 
 // AI-6: the kit in code, in the look Desain Akrab. Public on purpose: it reads no session and no data, only the
 // made-up examples in this folder, so it is prerendered at build time. The whole app is
@@ -322,6 +323,27 @@ export default function KitPage() {
         </Preview>
         <Preview label="Inbox persetujuan, ponsel 390 px" phone>
           <InboxScreen navLabel="Contoh navigasi, inbox ponsel" />
+        </Preview>
+        <h3 className="type-h3">Briefing pagi</h3>
+        <Preview label="Briefing pagi, desktop 1440 px">
+          <BriefingScreen navLabel="Contoh navigasi, briefing desktop" />
+        </Preview>
+        <Preview label="Briefing pagi, ponsel 390 px" phone>
+          <BriefingScreen navLabel="Contoh navigasi, briefing ponsel" />
+        </Preview>
+        <h3 className="type-h3">Tim agen AI</h3>
+        <Preview label="Tim agen AI, desktop 1440 px">
+          <TimListScreen navLabel="Contoh navigasi, tim agen desktop" />
+        </Preview>
+        <Preview label="Tim agen AI, ponsel 390 px" phone>
+          <TimListScreen navLabel="Contoh navigasi, tim agen ponsel" />
+        </Preview>
+        <h3 className="type-h3">Detail agen</h3>
+        <Preview label="Detail agen, desktop 1440 px">
+          <AgentScreen navLabel="Contoh navigasi, detail agen desktop" />
+        </Preview>
+        <Preview label="Detail agen, ponsel 390 px" phone>
+          <AgentScreen navLabel="Contoh navigasi, detail agen ponsel" />
         </Preview>
       </section>
 

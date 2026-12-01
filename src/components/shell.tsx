@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Disclosure, DisclosurePanel, Link } from 'react-aria-components';
 
+import { roleName } from '@/lib/role-name';
 import { activeSub, barFor, barOf, navFor, tabOf, type IconName, type NavFlags } from '@/lib/nav';
 import { tanggalHeader } from '@/lib/read/format';
 
@@ -39,19 +40,6 @@ export const ICON: Record<IconName, (p: { className?: string }) => React.ReactEl
   'chat-circle-text': ChatCircleTextIcon,
 };
 
-/** Roles as the business says them; any other role is shown as its own name, readable. */
-const ROLE_NAME: Record<string, string> = {
-  SUPER_ADMIN: 'Super admin',
-  DIREKTUR: 'Direktur',
-  HEAD_OFFICE: 'Kantor pusat',
-  MANAGER: 'Manajer',
-  SUPERVISOR: 'Supervisor',
-  ASSISTANT_SUPERVISOR: 'Asisten supervisor',
-  FINANCE: 'Keuangan',
-  HR: 'SDM',
-  MARKETING: 'Pemasaran',
-};
-export const roleName = (role: string): string => ROLE_NAME[role] ?? role.charAt(0) + role.slice(1).toLowerCase().replace(/_/g, ' ');
 
 type NavState = { role: string | null; crm: 'full' | 'aggregate' | 'none' | null; inbox: number | null };
 const UNKNOWN: NavState = { role: null, crm: null, inbox: null };
