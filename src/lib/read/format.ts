@@ -86,27 +86,38 @@ export function rupiah(n: number): string {
   return `${sign}Rp${int.format(a)}`;
 }
 
+/** The sign of what is printed, not of the raw value: a value that rounds to zero carries none. */
+const signOf = (shown: number, raw: number, plus: boolean): string => (shown === 0 ? '' : raw < 0 ? MINUS : plus && raw > 0 ? '+' : '');
+
 /** "Rp0,44 jt": always millions, two decimals. */
-export const rupiahJt = (n: number): string => `${n < 0 ? MINUS : ''}Rp${two.format(Math.abs(n) / 1e6)} jt`;
+export function rupiahJt(n: number): string {
+  const jt = Math.round(Math.abs(n) / 1e4) / 100;
+  return `${signOf(jt, n, false)}Rp${two.format(jt)} jt`;
+}
 
 /** "Rp12,4 jt" (one decimal) from a million up, full rupiah below; `signed` writes "+Rp1,9 jt" / "−Rp2,4 jt". */
 export function rupiahKira(n: number, signed = false): string {
   const a = Math.abs(n);
-  const body = a >= 1e6 ? `Rp${one.format(a / 1e6)} jt` : `Rp${int.format(a)}`;
-  return `${n < 0 ? MINUS : signed && n > 0 ? '+' : ''}${body}`;
+  const shown = a >= 1e6 ? Math.round(a / 1e5) / 10 : Math.round(a);
+  const body = a >= 1e6 ? `Rp${one.format(shown)} jt` : `Rp${int.format(shown)}`;
+  return `${signOf(shown, n, signed)}${body}`;
 }
 
 export const percent = (n: number): string => `${int.format(n)}%`;
 
-/** "+5,7%" or "-4,0%": the change from `from` to `to`; null when `from` is 0. */
+/** "+5,7%" or "−4,0%": the change from `from` to `to`; null when `from` is 0. */
 export function change(to: number, from: number): string | null {
   if (from === 0) return null;
   const pct = ((to - from) / from) * 100;
-  return `${pct > 0 ? '+' : pct < 0 ? MINUS : ''}${one.format(Math.abs(pct))}%`;
+  const shown = Math.round(Math.abs(pct) * 10) / 10;
+  return `${signOf(shown, pct, true)}${one.format(shown)}%`;
 }
 
 /** A fraction as a signed one-decimal percent: 0.057 -> "+5,7%", -0.057 -> "−5,7%". */
-export const persen = (f: number): string => `${f > 0 ? '+' : f < 0 ? MINUS : ''}${one.format(Math.abs(f) * 100)}%`;
+export function persen(f: number): string {
+  const shown = Math.round(Math.abs(f) * 1000) / 10;
+  return `${signOf(shown, f, true)}${one.format(shown)}%`;
+}
 
 /** The same change in a sentence: -0.49 -> "turun 49%", 0.057 -> "naik 5,7%" (a whole percent has no decimal). */
 export function persenKata(f: number): string {

@@ -80,3 +80,15 @@ describe('short WIB dates', () => {
     expect(hariSingkat(Date.parse('2026-11-17T05:00:00Z'))).toBe('Sel 17 Nov');
   });
 });
+
+describe('a value that rounds to zero carries no sign', () => {
+  it('prints no minus or plus for a rounded zero', () => {
+    expect(persen(-0.0004)).toBe('0,0%');
+    expect(persen(0.0004)).toBe('0,0%');
+    expect(change(99_999, 100_000)).toBe('0,0%');
+    expect(rupiahJt(-1_000)).toBe('Rp0,00 jt');
+    expect(rupiahKira(-0.4, true)).toBe('Rp0');
+    expect(rupiahKira(-2_400_000, true)).toBe('−Rp2,4 jt');
+    expect(persen(-0.057)).toBe('−5,7%');
+  });
+});

@@ -36,7 +36,7 @@ const BUTTONS = {
     'justify-center rounded-hm border border-ink bg-surface px-5 text-ink data-hovered:bg-paper data-pressed:bg-paper data-disabled:border-rule data-disabled:text-text-2',
   dark: 'justify-center rounded-hm bg-ink px-5 text-surface data-pressed:bg-text-2',
   // An action that reads like a link, such as "Muat ulang".
-  link: 'text-accent underline underline-offset-4 data-hovered:text-data-strong',
+  link: 'text-accent underline underline-offset-4 data-hovered:decoration-2',
 } as const;
 
 export type ButtonProps = Omit<AriaButtonProps, 'className'> & {
@@ -67,7 +67,7 @@ export function Link({ variant = 'inline', arrow = false, className = '', childr
   return (
     <AriaLink
       {...props}
-      className={`cursor-pointer text-accent underline data-hovered:text-data-strong ${FOCUS} ${look} ${className}`}
+      className={`cursor-pointer text-accent underline data-hovered:decoration-2 ${FOCUS} ${look} ${className}`}
     >
       {children}
       {arrow ? <ArrowIcon /> : null}

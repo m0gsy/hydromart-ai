@@ -275,7 +275,7 @@ export function TrendChart({
         <path d={path(points.map((v, i) => ({ x: x(i), y: y(v) })))} fill="none" className="stroke-data" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="absolute size-2.5 -translate-1/2 rounded-full bg-data" style={{ left: '100%', top: `${y(points[end] ?? 0)}%` }} />
-      <span className="type-caption absolute right-0 -translate-y-full text-data" style={{ top: `${y(110)}%` }}>
+      <span className="type-caption absolute right-0 -translate-y-full text-accent" style={{ top: `${y(110)}%` }}>
         pita target 90 s.d. 110%
       </span>
       <span className="type-kicker absolute -translate-x-full pr-2 whitespace-nowrap text-ink" style={{ left: `${x(marker.at)}%`, top: '-2rem' }}>

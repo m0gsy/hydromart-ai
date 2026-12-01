@@ -283,7 +283,7 @@ export function leagueOf(series: Series, depots: { depotId: string; name: string
 }
 
 const PLAIN_LINK =
-  'inline-flex min-h-12 items-center text-accent underline underline-offset-4 outline-none hover:text-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data';
+  'inline-flex min-h-12 items-center text-accent underline underline-offset-4 outline-none hover:decoration-2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data';
 
 /** Who is signed in, and the way out. */
 export function Footer({ role }: { role: string }) {

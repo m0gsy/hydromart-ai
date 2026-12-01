@@ -18,7 +18,7 @@ const SUBTITLE_PORTRAIT = 'mb-[40%] pr-[2.6em] pl-[0.6em]';
 
 /** The subtitle box: Plus Jakarta Sans 800, sentence case, white on ink, no radius, no shadow. */
 export function Subtitle({ children }: { children: React.ReactNode }) {
-  return <p className="mx-auto max-w-[16em] bg-ink px-[0.47em] py-[0.33em] text-center leading-tight font-semibold text-surface">{children}</p>;
+  return <p className="mx-auto max-w-[16em] bg-ink px-[0.47em] py-[0.33em] text-center leading-tight font-extrabold text-surface">{children}</p>;
 }
 
 function AiLabel() {
