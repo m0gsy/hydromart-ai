@@ -116,8 +116,8 @@ export function ApprovalForm({ checks, noteLabel, note }: { checks: RuleCheck[];
         </ul>
         {ok ? null : (
           <p role="status" className="flex items-start gap-2 rounded-control bg-attention-bg p-3 font-bold text-attention-text">
-            <WarningIcon className="mt-0.5" />
-            <span>Belum bisa disetujui: {blocking} butir aturan iklan belum lolos</span>
+            <WarningIcon className="mt-0.5 shrink-0" />
+            <span className="min-w-0 flex-1">Belum bisa disetujui: {blocking} butir aturan iklan belum lolos</span>
           </p>
         )}
       </section>

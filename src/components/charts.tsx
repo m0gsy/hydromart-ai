@@ -121,7 +121,7 @@ export function RankedBars({
                   className={`h-4 shrink-0 rounded-sm ${league && !item.current ? 'bg-band' : 'bg-data'}`}
                   style={{ width: at(item.value) }}
                 />
-                <span className="type-label min-w-0 shrink-0 text-ink">{item.label}</span>
+                <span className="type-label min-w-0 break-words text-ink">{item.label}</span>
                 <span aria-hidden="true" className="absolute inset-y-0 border-l-2 border-dashed border-ink" style={{ left: at(100) }} />
               </span>
               {item.note ? <span className="type-caption block text-text-2">{item.note}</span> : null}
@@ -318,7 +318,7 @@ export function TrendChart({
         pita target 90 s.d. 110%
       </span>
       <span
-        className={`type-kicker absolute whitespace-nowrap text-ink ${x(marker.at) > 50 ? '-translate-x-full pr-2' : 'pl-2'}`}
+        className={`type-kicker absolute max-w-[60%] break-words text-ink ${x(marker.at) > 50 ? '-translate-x-full pr-2' : 'pl-2'}`}
         style={{ left: `${x(marker.at)}%`, top: '-2rem' }}
       >
         {marker.label}

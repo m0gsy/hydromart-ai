@@ -10,6 +10,7 @@ vi.mock('@/lib/auth/session', () => ({
   requireSession: async () => ({ sub: account, role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' }),
 }));
 vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: () => undefined }),
   redirect: (to: string) => {
     throw new Error(`REDIRECT ${to}`);
   },

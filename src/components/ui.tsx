@@ -184,16 +184,13 @@ export function Switch({
         aria-describedby={locked ? caption : undefined}
         className={`group inline-flex min-h-12 w-fit max-w-full cursor-pointer items-center gap-3 rounded-control border px-3 text-ink data-disabled:cursor-not-allowed ${locked ? 'border-dashed border-ink bg-range' : 'border-rule bg-paper'} ${FOCUS}`}
       >
-        {locked ? (
-          <LockSimpleIcon />
-        ) : (
-          <span
-            aria-hidden="true"
-            className="flex h-6 w-11 shrink-0 items-center rounded-pill border-2 border-ink bg-paper p-0.5 group-data-selected:border-data group-data-selected:bg-data"
-          >
-            <span className="size-4 rounded-pill bg-ink transition-transform group-data-selected:translate-x-5 group-data-selected:bg-paper" />
-          </span>
-        )}
+        {locked ? <LockSimpleIcon /> : null}
+        <span
+          aria-hidden="true"
+          className="flex h-6 w-11 shrink-0 items-center rounded-pill border-2 border-ink bg-paper p-0.5 group-data-selected:border-data group-data-selected:bg-data"
+        >
+          <span className="size-4 rounded-pill bg-ink transition-transform group-data-selected:translate-x-5 group-data-selected:bg-paper" />
+        </span>
         <span className="font-semibold">{children}</span>
       </AriaSwitch>
       {locked ? (

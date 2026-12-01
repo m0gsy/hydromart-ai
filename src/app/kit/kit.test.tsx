@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import axe from 'axe-core';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { canApprove, type RuleCheck } from '@/components/approval';
 import { STATES, STATUS_CHIPS } from '@/components/data-state';
 
 import KitPage from './page';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 
 beforeAll(() => {
   // What the root layout adds around every page.
