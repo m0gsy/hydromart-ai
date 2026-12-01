@@ -26,7 +26,7 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
   const ranked = rows.filter((r) => r.pct !== null);
 
   return (
-    <Frame section="Depot" run={run} navLabel="Bagian">
+    <Frame title="Depot" run={run} back={{ href: '/liga', label: 'Semua depot' }}>
       <p className="mt-4">
         <Link href="/liga">Semua depot</Link> / {depot?.name ?? 'Depot'}
       </p>

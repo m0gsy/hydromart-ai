@@ -2,7 +2,6 @@
 // Server components: forms post to server actions (actions.ts) and read nothing in the browser.
 import { Note } from '@/components/data-state';
 import { LockIcon, WarningIcon } from '@/components/icons';
-import { Masthead } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
 import { attributionOn } from '@/lib/attribution/rules';
@@ -12,9 +11,9 @@ import { DONE, REFUSAL } from '@/lib/crm/labels';
 import { QUEUE_NAME, isQueue } from '@/lib/leads/queue';
 import { shortId, type PicPerson } from '@/lib/crm/pics';
 import { bookingOn } from '@/lib/wa/sales/booking';
-import { longDate, wibDate } from '@/lib/read/format';
+import { longDate } from '@/lib/read/format';
 
-import { CRM_NAV, NAV } from '../screens';
+import { Frame } from '../screens';
 
 export async function openCrm(here: string) {
   const session = await requireSession(here);
@@ -25,16 +24,9 @@ export async function openCrm(here: string) {
 /** The Calon mitra link is in the navigation only for someone the CRM lets in (access is not none or unavailable). */
 export function CrmFrame({ access, children, now = Date.now() }: { access: CrmAccess; children: React.ReactNode; now?: number }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section="Calon mitra"
-        items={access.kind === 'full' || access.kind === 'aggregate' ? CRM_NAV : NAV}
-        meta={`${longDate(wibDate(now))} · sumber: database AI web, hanya untuk badan hukum Anda`}
-        metaShort={longDate(wibDate(now))}
-        navLabel="Bagian"
-      />
-      <main>{children}</main>
-    </div>
+    <Frame title="Calon mitra" now={now} crm={access.kind === 'full' || access.kind === 'aggregate' ? access.kind : 'none'}>
+      {children}
+    </Frame>
   );
 }
 

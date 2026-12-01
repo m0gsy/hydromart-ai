@@ -1,4 +1,7 @@
-import { afterEach, expect } from 'vitest';
+import { afterEach, expect, vi } from 'vitest';
+
+// The shell asks the router for the current path; a page test has none (see src/components/pathname.ts).
+vi.mock('@/components/pathname', () => ({ usePathname: () => null }));
 
 // AI-8: no test may reach an LLM vendor. A call to one of their hosts through the global fetch
 // is refused here, and the test that made it fails afterwards even when the code under test

@@ -1,15 +1,13 @@
 // AREA-4: the frame, the access gate and the pieces the Data pasar screens share. Server components.
 import { Note } from '@/components/data-state';
 import { LockIcon, WarningIcon } from '@/components/icons';
-import { Masthead } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { teamAccess, type TeamAccessResult } from '@/lib/agents/access';
 import { requireSession } from '@/lib/auth/session';
 import { KEY_BY_NAME, shownBound } from '@/lib/area/assumptions';
 import { detailFrom, doneText, errorText } from '@/lib/area/labels';
-import { longDate, wibDate } from '@/lib/read/format';
 
-import { NAV } from '../screens';
+import { Frame } from '../screens';
 
 export async function openPasar(here: string) {
   const session = await requireSession(here);
@@ -18,14 +16,7 @@ export async function openPasar(here: string) {
 
 export function PasarFrame({ children, now = Date.now() }: { children: React.ReactNode; now?: number }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section="Data pasar"
-        items={NAV}
-        meta={`${longDate(wibDate(now))} · sumber: data terbuka (Overture, OpenStreetMap, Foursquare, BPS) dan asumsi yang diketik`}
-        metaShort={longDate(wibDate(now))}
-        navLabel="Bagian"
-      />
+    <Frame title="Data pasar" now={now}>
       <nav aria-label="Data pasar" className="mt-3 flex flex-wrap gap-x-6 gap-y-1">
         <Link href="/data-pasar">Data terkini</Link>
         <Link href="/data-pasar/asumsi">Asumsi harga dan biaya</Link>
@@ -33,8 +24,8 @@ export function PasarFrame({ children, now = Date.now() }: { children: React.Rea
         <Link href="/wilayah">Wilayah</Link>
         <Link href="/pesaing">Pesaing</Link>
       </nav>
-      <main>{children}</main>
-    </div>
+      {children}
+    </Frame>
   );
 }
 

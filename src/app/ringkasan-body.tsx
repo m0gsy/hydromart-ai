@@ -30,7 +30,7 @@ export async function RingkasanBody({ session }: { session: Session }) {
   const ranked = rows.filter((r) => r.pct !== null).length;
 
   return (
-    <Frame section="Ringkasan" run={run} navLabel="Bagian" crm={crm.kind === 'full' || crm.kind === 'aggregate'}>
+    <Frame title="Ringkasan" run={run} showRole crm={crm.kind === 'full' || crm.kind === 'aggregate' ? crm.kind : 'none'}>
       <h1 className="type-display mt-4">
         {net === null ? `Ringkasan kemarin, ${dayLabel(d.day)}.` : `Omzet kemarin, ${dayLabel(d.day)}, ${percent(net)} dari biasanya.`}
       </h1>

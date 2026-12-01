@@ -3,14 +3,12 @@ import { notFound } from 'next/navigation';
 
 import { Chip, Note, type ChipKind } from '@/components/data-state';
 import { LockIcon, WarningIcon } from '@/components/icons';
-import { Masthead } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { requireSession } from '@/lib/auth/session';
-import { longDate, wibDate } from '@/lib/read/format';
 import { csAccess, waOn, type CsAccessResult } from '@/lib/wa/access';
 import { DONE, ERROR, TAB_LABEL, TABS, type Tab } from '@/lib/wa/cs-rules';
 
-import { NAV } from '../screens';
+import { Frame } from '../screens';
 
 /** Every CS screen is a 404 while WA2_ENABLED is blank, before anything is read. */
 export async function openCs(here: string) {
@@ -21,16 +19,9 @@ export async function openCs(here: string) {
 
 export function CsFrame({ children, now = Date.now() }: { children: React.ReactNode; now?: number }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section="CS"
-        items={NAV}
-        meta={`${longDate(wibDate(now))} · sumber: database AI web, percakapan WhatsApp nomor 2`}
-        metaShort={longDate(wibDate(now))}
-        navLabel="Bagian"
-      />
-      <main>{children}</main>
-    </div>
+    <Frame title="Inbox CS" now={now}>
+      {children}
+    </Frame>
   );
 }
 

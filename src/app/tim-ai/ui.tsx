@@ -1,15 +1,13 @@
 // AI-29: the frame, the access gate and the status chip the Tim AI screens share. Server components.
 import { Chip, Note, type ChipKind } from '@/components/data-state';
 import { LockIcon, WarningIcon } from '@/components/icons';
-import { Masthead } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { teamAccess, type TeamAccessResult } from '@/lib/agents/access';
 import { DONE, ERROR } from '@/lib/agents/labels';
 import { CHIP_TEXT, type Chip as AgentChip } from '@/lib/agents/rules';
 import { requireSession } from '@/lib/auth/session';
-import { longDate, wibDate } from '@/lib/read/format';
 
-import { NAV } from '../screens';
+import { Frame } from '../screens';
 
 export async function openTeam(here: string) {
   const session = await requireSession(here);
@@ -18,16 +16,9 @@ export async function openTeam(here: string) {
 
 export function TimFrame({ children, now = Date.now(), section = 'Tim AI' }: { children: React.ReactNode; now?: number; section?: string }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section={section}
-        items={NAV}
-        meta={`${longDate(wibDate(now))} · sumber: database AI web · semua saran agen bukan keputusan`}
-        metaShort={longDate(wibDate(now))}
-        navLabel="Bagian"
-      />
-      <main>{children}</main>
-    </div>
+    <Frame title={section} now={now}>
+      {children}
+    </Frame>
   );
 }
 
