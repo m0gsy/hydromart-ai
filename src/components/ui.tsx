@@ -168,11 +168,14 @@ export function Checkbox({
 export function Switch({
   children,
   locked,
+  isDisabled,
   ...props
 }: {
   children: React.ReactNode;
   /** Who locked it, e.g. "Hadi (Finance)"; the control is then disabled. */
   locked?: string;
+  /** Disabled without a lock caption (a reader who may only look). */
+  isDisabled?: boolean;
   isSelected?: boolean;
   defaultSelected?: boolean;
   onChange?: (selected: boolean) => void;
@@ -182,7 +185,7 @@ export function Switch({
     <div className="flex flex-col gap-1">
       <AriaSwitch
         {...props}
-        isDisabled={Boolean(locked)}
+        isDisabled={Boolean(locked) || isDisabled}
         aria-describedby={locked ? caption : undefined}
         className={`group inline-flex min-h-12 w-fit max-w-full cursor-pointer items-center gap-3 rounded-control border px-3 text-ink data-disabled:cursor-not-allowed ${locked ? 'border-dashed border-ink bg-range' : 'border-rule bg-paper'} ${FOCUS}`}
       >

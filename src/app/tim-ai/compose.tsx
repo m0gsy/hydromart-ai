@@ -1,0 +1,67 @@
+// AK-4d: the composition of the three Tim AI screens, once: the order of the blocks and the grid they sit in. The live pages
+// (briefing, tim-ai, tim-ai/[id]) and the kit's samples (kit/tim-ai-screens.tsx) both fill these slots.
+
+/** The cards stand on the grey page with 16 px between them, or 8 px and edge to edge on a phone. */
+const STACK = '-mx-4 mt-4 flex flex-col gap-2 @min-[64rem]:mx-0 @min-[64rem]:gap-4';
+
+export function BriefingLayout(p: {
+  headline: React.ReactNode;
+  bar: React.ReactNode;
+  counters: React.ReactNode;
+  decide: React.ReactNode;
+  attention: React.ReactNode;
+  results: React.ReactNode;
+  other: React.ReactNode;
+}) {
+  return (
+    <>
+      <h1 className="type-display mt-4">Briefing pagi</h1>
+      {p.headline}
+      {p.bar}
+      {p.counters}
+      <div className={`${STACK} @min-[64rem]:grid @min-[64rem]:grid-cols-2 @min-[64rem]:items-start`}>
+        <div className="flex flex-col gap-2 @min-[64rem]:gap-4">
+          {p.decide}
+          {p.attention}
+        </div>
+        <div className="flex flex-col gap-2 @min-[64rem]:gap-4">
+          {p.results}
+          {p.other}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactNode; confirm?: React.ReactNode; list: React.ReactNode; assistants: React.ReactNode }) {
+  return (
+    <>
+      <h1 className="type-display mt-4">Tim agen AI</h1>
+      {p.headline}
+      {p.kpis}
+      <div className={STACK}>
+        {p.confirm}
+        {p.list}
+        {p.assistants}
+      </div>
+    </>
+  );
+}
+
+export function AgentLayout(p: { head: React.ReactNode; tabs: React.ReactNode; cost: React.ReactNode; log: React.ReactNode; playbook: React.ReactNode; examples?: React.ReactNode; more?: React.ReactNode }) {
+  return (
+    <>
+      {p.head}
+      {p.tabs}
+      <div className={STACK}>
+        {p.cost}
+        {p.log}
+        <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
+          {p.playbook}
+          {p.examples}
+        </div>
+        {p.more}
+      </div>
+    </>
+  );
+}

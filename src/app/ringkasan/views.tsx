@@ -67,7 +67,7 @@ export function DataBar({ label, stale }: { label: string; stale: boolean }) {
   );
 }
 
-export type Counter = { value: number | null; label: string; /** Orange while above 0 (what needs attention); else the data blue. */ warn?: boolean };
+export type Counter = { value: number | string | null; label: string; /** Orange while above 0 (what needs attention); else the data blue. */ warn?: boolean };
 
 /** One white strip of equal cells; a count that could not be read is a dash with its reason, never 0. */
 export function Counters({ items }: { items: Counter[] }) {
@@ -76,7 +76,7 @@ export function Counters({ items }: { items: Counter[] }) {
       {items.map((c) => (
         <div key={c.label} className="flex min-w-0 flex-col-reverse gap-1 p-3">
           <dt className="type-caption text-text-2">{c.label}</dt>
-          <dd className={`type-kpi ${c.warn && (c.value ?? 0) > 0 ? 'text-attention-text' : 'text-data'}`}>
+          <dd className={`type-kpi ${c.warn && typeof c.value === 'number' && c.value > 0 ? 'text-attention-text' : 'text-data'}`}>
             {c.value === null ? (
               <>
                 <span aria-hidden="true">{'–'}</span>
@@ -95,9 +95,9 @@ export function Counters({ items }: { items: Counter[] }) {
 export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; action: { label: string; href: string } };
 
 /** What waits for a decision: one card, each item a bold title, its body, its source and one primary button. */
-export function DecisionsView({ rows, depot = false, notes = [], states = [] }: { rows: DecisionRow[]; depot?: boolean; notes?: string[]; states?: DataStatus[] }) {
+export function DecisionsView({ rows, depot = false, notes = [], states = [], title, link }: { rows: DecisionRow[]; depot?: boolean; notes?: string[]; states?: DataStatus[]; /** Another title and link (the briefing's own). */ title?: string; link?: { label: string; href: string } }) {
   return (
-    <Card title={depot ? Q.decideDepot : Q.decide} caption={Q.decideCaption} link={depot ? undefined : { label: 'Buka inbox', href: '/inbox' }}>
+    <Card title={title ?? (depot ? Q.decideDepot : Q.decide)} caption={Q.decideCaption} link={link ?? (depot ? undefined : { label: 'Buka inbox', href: '/inbox' })}>
       <div className="flex flex-col gap-3">
         {notes.map((n) => (
           <Chip key={n} kind="empty">
@@ -130,9 +130,9 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [] }: 
 export type AlertRow = { key: string; title: string; body: string; source: string; action: { label: string; href: string } };
 
 /** One white card of rows, each with the orange warning icon, a source line and a text action. */
-export function AlertsView({ rows, note }: { rows: AlertRow[]; note?: string }) {
+export function AlertsView({ rows, note, title, link }: { rows: AlertRow[]; note?: string; title?: string; link?: { label: string; href: string } }) {
   return (
-    <Card title={Q.followUp}>
+    <Card title={title ?? Q.followUp} link={link}>
       {note ? <Chip kind="empty">{note}</Chip> : null}
       <ul className="divide-y divide-rule">
         {rows.map((a) => (

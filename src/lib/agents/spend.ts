@@ -29,3 +29,35 @@ export async function logWork(
     data: { agentId: entry.agentId, kind: entry.kind, summary: entry.summary, outcome: entry.outcome, costMicroIdr: entry.costMicroIdr ?? 0n, ...(entry.at ? { at: entry.at } : {}) },
   });
 }
+
+
+/** Spent per agent id over the 7 days before `now` (the rate behind "plafon terlewati sekitar"). */
+export async function weekSpendByAgent(db: Pick<PrismaClient, '$queryRaw'>, now: Date = new Date()): Promise<Map<string, bigint>> {
+  const from = new Date(now.getTime() - 7 * 86_400_000);
+  const rows = await db.$queryRaw<{ purpose: string; spent: string }[]>`
+    SELECT purpose, SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END)::text AS spent
+    FROM llm_spend
+    WHERE scope = ${LLM_SCOPE} AND purpose LIKE 'agent:%' AND status IN ('SETTLED', 'RESERVED') AND created_at >= ${from} AND created_at <= ${now}
+    GROUP BY purpose`;
+  return new Map(rows.map((r) => [r.purpose.slice('agent:'.length), BigInt(r.spent)]));
+}
+
+/** The whole team's spend per WIB day in [from, to): `day` is YYYY-MM-DD. */
+export async function teamSpendByDay(db: Pick<PrismaClient, '$queryRaw'>, from: Date, to: Date): Promise<Map<string, bigint>> {
+  const rows = await db.$queryRaw<{ day: string; spent: string }[]>`
+    SELECT ((created_at AT TIME ZONE 'Asia/Jakarta')::date)::text AS day,
+           SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END)::text AS spent
+    FROM llm_spend
+    WHERE scope = ${LLM_SCOPE} AND purpose LIKE 'agent:%' AND status IN ('SETTLED', 'RESERVED') AND created_at >= ${from} AND created_at < ${to}
+    GROUP BY 1`;
+  return new Map(rows.map((r) => [r.day, BigInt(r.spent)]));
+}
+
+/** One agent's spend in [from, to), micro-rupiah. */
+export async function agentSpendBetween(db: Pick<PrismaClient, '$queryRaw'>, agentId: string, from: Date, to: Date): Promise<bigint> {
+  const [row] = await db.$queryRaw<{ spent: string | null }[]>`
+    SELECT SUM(CASE WHEN status = 'SETTLED' THEN actual_micro_idr ELSE reserved_micro_idr END)::text AS spent
+    FROM llm_spend
+    WHERE scope = ${LLM_SCOPE} AND purpose = ${`agent:${agentId}`} AND status IN ('SETTLED', 'RESERVED') AND created_at >= ${from} AND created_at < ${to}`;
+  return BigInt(row?.spent ?? '0');
+}
