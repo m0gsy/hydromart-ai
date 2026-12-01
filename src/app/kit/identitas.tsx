@@ -20,7 +20,7 @@ import {
   WarningIcon,
   WhatsappLogoIcon,
 } from '@/components/icons';
-import { Button } from '@/components/ui';
+import { Button, NoteField, RadioGroup, Select, Switch } from '@/components/ui';
 import tokens from '@/styles/hydromart-tokens.json';
 
 const channel = (v: number) => {
@@ -108,28 +108,6 @@ const BOTTOM: [string, (p: { className?: string }) => React.ReactElement, boolea
 ];
 
 const CARD = 'min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6';
-
-function Switch({ on, label, locked }: { on: boolean; label: string; locked?: string }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <div
-        role="img"
-        aria-label={`Saklar ${label}, ${locked ? 'terkunci' : on ? 'menyala' : 'mati'}`}
-        className={`flex min-h-12 items-center gap-3 rounded-control px-4 ${locked ? 'border border-dashed border-ink bg-range' : 'border border-rule bg-paper'}`}
-      >
-        {locked ? (
-          <LockSimpleIcon className="size-5" />
-        ) : (
-          <span aria-hidden="true" className={`flex h-6 w-11 items-center rounded-pill p-0.5 ${on ? 'justify-end bg-data' : 'justify-start bg-label'}`}>
-            <span className="size-5 rounded-pill bg-paper" />
-          </span>
-        )}
-        <span className="type-label">{label}</span>
-      </div>
-      {locked ? <span className="type-caption text-label">{locked}</span> : null}
-    </div>
-  );
-}
 
 /** Everything of the kit's first page, from "Bagaimana logo dipakai?" to "Cara menulis". */
 export function Identitas() {
@@ -272,17 +250,33 @@ export function Identitas() {
         <div className="flex flex-wrap items-start gap-3">
           <Button>Setujui pembelian</Button>
           <Button variant="secondary">Tolak</Button>
-          <Button variant="link">
+          <Button variant="text">
             Muat ulang <ArrowClockwiseIcon className="size-4" />
           </Button>
-          <Button variant="secondary" isDisabled className="border-dashed bg-range">
-            <LockSimpleIcon className="size-4" /> Setujui
-          </Button>
+          <Button variant="locked">Setujui</Button>
         </div>
         <div className="flex flex-wrap items-start gap-3">
-          <Switch on label="Aktif" />
-          <Switch on={false} label="Dijeda" />
-          <Switch on={false} label="Mati" locked="Dikunci Hadi (Finance)" />
+          <Switch defaultSelected>Aktif</Switch>
+          <Switch>Dijeda</Switch>
+          <Switch locked="Hadi (Finance)">Mati</Switch>
+        </div>
+        <div className="grid gap-4 @min-[48rem]:grid-cols-3">
+          <Select
+            label="Pindahkan draf"
+            items={[
+              { id: 'inbox', name: 'Inbox persetujuan' },
+              { id: 'pemasaran', name: 'Pemasaran' },
+            ]}
+          />
+          <RadioGroup
+            label="Jalur persetujuan"
+            defaultValue="cepat"
+            options={[
+              { value: 'cepat', label: 'Jalur cepat' },
+              { value: 'biasa', label: 'Jalur biasa' },
+            ]}
+          />
+          <NoteField label="Catatan revisi" />
         </div>
         <nav aria-label="Contoh menu bawah" className="flex h-16 max-w-md rounded-hm border border-rule bg-paper">
           {BOTTOM.map(([label, Icon, on]) => (

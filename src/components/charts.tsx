@@ -33,7 +33,7 @@ function path(scaled: ({ x: number; y: number } | null)[]) {
 }
 
 /** Seven days as a line without axes; the dot is the last day. */
-export function Sparkline({ points }: { points: number[] }) {
+export function Sparkline({ points, delta }: { points: number[]; /** The change, written out: "naik 5,7% dari Selasa lalu". */ delta?: string }) {
   // No points: nothing to draw (Math.min of nothing is Infinity, and the path would be NaN).
   if (points.length === 0) return null;
   const lo = Math.min(...points);
@@ -42,19 +42,41 @@ export function Sparkline({ points }: { points: number[] }) {
   const scaled = scale(points, 72, 24, hi === lo ? lo - 1 : lo, hi === lo ? hi + 1 : hi, 3);
   const last = scaled.at(-1);
   return (
-    <svg viewBox="0 0 72 24" aria-hidden="true" focusable="false" className="h-6 w-18 shrink-0">
-      <path d={path(scaled)} fill="none" className="stroke-data" strokeWidth="1.5" strokeLinejoin="round" />
-      {last ? <circle cx={last.x} cy={last.y} r="2.5" className="fill-data" /> : null}
-    </svg>
+    <span className={`inline-flex items-center gap-2 ${delta ? 'min-w-0' : 'shrink-0'}`}>
+      <svg viewBox="0 0 72 24" aria-hidden="true" focusable="false" className="h-6 w-18 shrink-0">
+        <path d={path(scaled)} fill="none" className="stroke-data" strokeWidth="1.5" strokeLinejoin="round" />
+        {last ? <circle cx={last.x} cy={last.y} r="2.5" className="fill-data" /> : null}
+      </svg>
+      {delta ? <span className="type-label min-w-0 text-ink">{delta}</span> : null}
+    </span>
   );
 }
 
-/** Bar = actual, upright line = target, ground = the range up to `max`. */
-export function Bullet({ value, target, max }: { value: number; target: number; max: number }) {
+/**
+ * Bar = actual, upright line = target, ground = the range from 0 to `max`. The scale is the
+ * largest of the three, so neither the bar nor the target line can leave the track.
+ */
+export function Bullet({
+  value,
+  target,
+  max,
+  maxLabel = 'max',
+}: {
+  value: number;
+  target: number;
+  max: number;
+  /** What the grey track ends at, in words: "Rp11 jt". */
+  maxLabel?: string;
+}) {
+  const top = Math.max(max, target, value) || 1;
   return (
-    <div aria-hidden="true" className="relative h-5 bg-range">
-      <div className="absolute inset-y-1.5 left-0 bg-data" style={{ width: pct((value / max) * 100) }} />
-      <div className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 bg-ink" style={{ left: pct((target / max) * 100) }} />
+    <div className="min-w-0">
+      <div aria-hidden="true" className="relative h-5 w-full overflow-hidden rounded-sm bg-range">
+        <div className="absolute inset-y-1.5 left-0 bg-data" style={{ width: pct((value / top) * 100) }} />
+        {/* The target line stays inside the track, even at the very end of it. */}
+        <div className="absolute inset-y-0 w-0.5 bg-ink" style={{ left: `min(${pct((target / top) * 100)}, calc(100% - 2px))` }} />
+      </div>
+      <p className="type-caption mt-1 text-label">Batang biru: aktual. Garis hitam: target. Jalur abu: 0 s.d. {maxLabel}.</p>
     </div>
   );
 }
@@ -85,21 +107,21 @@ export function RankedBars({
 }) {
   const top = Math.max(100, ...items.map((i) => i.value));
   // The bar may use the row less the room its label needs.
-  const at = (v: number) => `calc((100% - 3.5rem) * ${v / top})`;
+  const at = (v: number) => `calc((100% - 5rem) * ${v / top})`;
   return (
     <div className="@container">
-      <ol className="flex flex-col gap-3">
+      <ol className="flex min-w-0 flex-col gap-3">
         {items.map((item) => (
-          <li key={item.name} className="grid gap-1 @min-[30rem]:grid-cols-[minmax(0,14rem)_1fr] @min-[30rem]:gap-4">
+          <li key={item.name} className="grid min-w-0 gap-1 @min-[30rem]:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] @min-[30rem]:gap-4">
             <span className="type-label text-ink">{item.name}</span>
             <span>
               <span className="relative flex items-center gap-2 py-1">
                 <span
                   aria-hidden="true"
-                  className={`h-4 ${league && !item.current ? 'bg-band' : 'bg-data'}`}
+                  className={`h-4 shrink-0 rounded-sm ${league && !item.current ? 'bg-band' : 'bg-data'}`}
                   style={{ width: at(item.value) }}
                 />
-                <span className="type-label text-ink">{item.label}</span>
+                <span className="type-label min-w-0 shrink-0 text-ink">{item.label}</span>
                 <span aria-hidden="true" className="absolute inset-y-0 border-l-2 border-dashed border-ink" style={{ left: at(100) }} />
               </span>
               {item.note ? <span className="type-caption block text-text-2">{item.note}</span> : null}
@@ -121,9 +143,9 @@ export type DivergingItem = { name: string; value: number | null; label: string 
 export function DivergingBars({ items }: { items: DivergingItem[] }) {
   const top = Math.max(...items.map((i) => Math.abs(i.value ?? 0)), 1);
   return (
-    <div>
+    <div className="min-w-0">
       <div className="relative">
-        <span aria-hidden="true" className="absolute inset-y-0 left-1/2 border-l border-ink" />
+        <span aria-hidden="true" className="absolute inset-y-0 left-1/2 border-l-2 border-ink" />
         <ul className="flex flex-col gap-2">
           {items.map((item) => {
             const v = item.value;
@@ -132,21 +154,21 @@ export function DivergingBars({ items }: { items: DivergingItem[] }) {
               <li key={item.name}>
                 <span className="type-label block text-ink">{item.name}</span>
                 {v === null ? (
-                  <span className="type-caption block text-attention-text">{item.label}</span>
+                  <span className="type-caption block rounded-control border border-dashed border-attention-fill px-2 py-1 text-attention-text">{item.label}</span>
                 ) : (
                   <span className="grid grid-cols-2 items-center">
                     <span className="flex justify-end">
                       {v < 0 ? (
-                        <span aria-hidden="true" className="h-3 bg-attention-fill" style={{ width }} />
+                        <span aria-hidden="true" className="h-3 rounded-l-sm bg-attention-fill" style={{ width }} />
                       ) : (
-                        <span className="type-label pr-1 text-data">{item.label}</span>
+                        <span className="type-label min-w-0 pr-1 text-data">{item.label}</span>
                       )}
                     </span>
                     <span className="flex">
                       {v < 0 ? (
-                        <span className="type-label pl-1 text-attention-text">{item.label}</span>
+                        <span className="type-label min-w-0 pl-1 text-attention-text">{item.label}</span>
                       ) : (
-                        <span aria-hidden="true" className="h-3 bg-data" style={{ width }} />
+                        <span aria-hidden="true" className="h-3 rounded-r-sm bg-data" style={{ width }} />
                       )}
                     </span>
                   </span>
@@ -157,7 +179,7 @@ export function DivergingBars({ items }: { items: DivergingItem[] }) {
         </ul>
       </div>
       <p aria-hidden="true" className="type-caption text-center text-label">
-        target
+        garis tegak = target
       </p>
     </div>
   );
@@ -169,12 +191,12 @@ export type Multiple = { name: string; points: (number | null)[]; last: string; 
 export function SmallMultiples({ items, lo = 30, hi = 130 }: { items: Multiple[]; lo?: number; hi?: number }) {
   const y = (v: number) => 40 - ((v - lo) / (hi - lo)) * 40;
   return (
-    <div className="grid grid-cols-2 gap-4">
+    <div className="grid min-w-0 grid-cols-2 gap-4">
       {items.map((item) => {
         const scaled = scale(item.points, 120, 40, lo, hi);
         const last = scaled.at(-1);
         return (
-          <div key={item.name}>
+          <div key={item.name} className="min-w-0">
             <p className="type-label text-ink">{item.name}</p>
             <svg viewBox="0 0 120 40" aria-hidden="true" focusable="false" className="my-1 h-10 w-full" preserveAspectRatio="none">
               <rect x="0" y={y(110)} width="120" height={y(90) - y(110)} className="fill-band" />
@@ -210,27 +232,44 @@ export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours:
   const level = (v: number) => Math.min(6, Math.floor(((v - lo) / (hi - lo || 1)) * 7));
   const peakAt = flat.indexOf(hi);
   const peak = `${days[Math.floor(peakAt / hours.length)]} ${hours[peakAt % hours.length]}`;
+  // Axis labels sit inside the plot: the first at its left edge, the last at its right edge.
+  const shown = hours.map((_, i) => i).filter((i) => i % 3 === 0);
+  const first = shown[0];
+  const last = shown.at(-1);
   return (
-    <div
-      role="img"
-      aria-label={`${lo} s.d. ${hi} ${unit} per jam; paling ramai ${peak}, ${hi} ${unit}`}
-      className="grid gap-px"
-      style={{ gridTemplateColumns: `2.25rem repeat(${hours.length}, minmax(0, 1fr))` }}
-    >
-      <span />
-      {hours.map((hour, i) => (
-        <span key={hour} className="type-caption overflow-visible whitespace-nowrap text-label">
-          {i % 3 === 0 ? hour : ''}
-        </span>
-      ))}
-      {days.map((day, d) => (
-        <div key={day} className="contents">
-          <span className="type-caption text-label">{day}</span>
-          {hours.map((hour, h) => (
-            <span key={hour} className={`h-4 ${SEQ[level(values[d]?.[h] ?? lo)]}`} />
+    <div className="min-w-0">
+      <div role="img" aria-label={`${lo} s.d. ${hi} ${unit} per jam; paling ramai ${peak}, ${hi} ${unit}`} className="flex flex-col gap-px">
+        <div className="relative ml-9 h-5" aria-hidden="true">
+          {shown.map((i) => (
+            <span
+              key={hours[i]}
+              className={`type-caption absolute top-0 whitespace-nowrap text-label ${i === first || i === last ? '' : '-translate-x-1/2'}`}
+              style={i === first ? { left: 0 } : i === last ? { right: 0 } : { left: `${((i + 0.5) / hours.length) * 100}%` }}
+            >
+              {hours[i]}
+            </span>
           ))}
         </div>
-      ))}
+        {days.map((day, d) => (
+          <div key={day} className="flex gap-px" aria-hidden="true">
+            <span className="type-caption w-9 shrink-0 text-label">{day}</span>
+            <div className="grid min-w-0 flex-1 gap-px" style={{ gridTemplateColumns: `repeat(${hours.length}, minmax(0, 1fr))` }}>
+              {hours.map((hour, h) => (
+                <span key={hour} className={`h-4 ${SEQ[level(values[d]?.[h] ?? lo)]}`} />
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <p aria-hidden="true" className="type-caption mt-2 flex items-center gap-2 text-label">
+        Lebih sepi
+        <span className="flex h-3 min-w-0 flex-1 overflow-hidden rounded-sm">
+          {SEQ.map((c) => (
+            <span key={c} className={`flex-1 ${c}`} />
+          ))}
+        </span>
+        Lebih ramai
+      </p>
     </div>
   );
 }
@@ -262,7 +301,7 @@ export function TrendChart({
   const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * 100 : 0);
   const end = points.length - 1;
   return (
-    <div aria-hidden="true" className="relative mt-8 mb-6 ml-10 h-44">
+    <div aria-hidden="true" className="relative mt-8 mr-3 mb-6 ml-10 h-44">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false" className="absolute inset-0 size-full overflow-visible">
         <rect x="0" y={y(110)} width="100" height={y(90) - y(110)} className="fill-band" />
         <path d={`M0 ${y(50)} H100`} className="stroke-rule" vectorEffect="non-scaling-stroke" />
@@ -275,10 +314,13 @@ export function TrendChart({
         <path d={path(points.map((v, i) => ({ x: x(i), y: y(v) })))} fill="none" className="stroke-data" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </svg>
       <span className="absolute size-2.5 -translate-1/2 rounded-full bg-data" style={{ left: '100%', top: `${y(points[end] ?? 0)}%` }} />
-      <span className="type-caption absolute right-0 -translate-y-full text-accent" style={{ top: `${y(110)}%` }}>
+      <span className="type-caption absolute right-0 max-w-full -translate-y-full text-right text-accent" style={{ top: `${y(110)}%` }}>
         pita target 90 s.d. 110%
       </span>
-      <span className="type-kicker absolute -translate-x-full pr-2 whitespace-nowrap text-ink" style={{ left: `${x(marker.at)}%`, top: '-2rem' }}>
+      <span
+        className={`type-kicker absolute whitespace-nowrap text-ink ${x(marker.at) > 50 ? '-translate-x-full pr-2' : 'pl-2'}`}
+        style={{ left: `${x(marker.at)}%`, top: '-2rem' }}
+      >
         {marker.label}
       </span>
       <span className="type-label absolute right-1 translate-y-2 text-attention-text" style={{ top: `${y(points[end] ?? 0)}%` }}>
@@ -290,7 +332,11 @@ export function TrendChart({
         </span>
       ))}
       {ticks.map((t) => (
-        <span key={t.label} className="type-caption absolute top-full mt-1 -translate-x-1/2 whitespace-nowrap text-label" style={{ left: `${x(t.at)}%` }}>
+        <span
+          key={t.label}
+          className={`type-caption absolute top-full mt-1 whitespace-nowrap text-label ${x(t.at) >= 90 ? '-translate-x-full' : x(t.at) <= 10 ? '' : '-translate-x-1/2'}`}
+          style={{ left: `${x(t.at)}%` }}
+        >
           {t.label}
         </span>
       ))}

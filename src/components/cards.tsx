@@ -18,8 +18,8 @@ export function DataPanel({
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-2">
-      {title ? <h3 className="font-semibold">{title}</h3> : null}
+    <div className="flex min-w-0 flex-col gap-3 rounded-hm border border-rule bg-paper p-4">
+      {title ? <h3 className="type-h3">{title}</h3> : null}
       <DataState status={status}>
         {children}
         {source ? <p className="type-caption text-label">{source}</p> : null}
@@ -55,18 +55,26 @@ export function KpiCard({
   source?: string;
 }) {
   return (
-    <div className="flex flex-col gap-2 border-t border-ink pt-3">
-      <h3 className="font-semibold">{question}</h3>
+    <div className="flex min-w-0 flex-col gap-3 rounded-hm border border-rule bg-paper p-4">
+      <h3 className="type-h3">{question}</h3>
       <DataState status={status}>
         <div>
-          <div className="flex items-start justify-between gap-3">
-            <p className="text-text-2">{label}</p>
-            {trend ? <Sparkline points={trend} /> : null}
-          </div>
+          <p className="type-kicker text-text-2">{label}</p>
           <p className="type-kpi mt-1">{value}</p>
-          {target ? <p className="mt-1">{target}</p> : null}
+          {target ? (
+            <p className="mt-1 flex items-center gap-2">
+              <span aria-hidden="true" className="size-3 shrink-0 rounded-sm bg-band" />
+              {target}
+            </p>
+          ) : null}
         </div>
         {bullet ? <Bullet {...bullet} /> : null}
+        {trend ? (
+          <div className="flex items-center gap-3">
+            <Sparkline points={trend} />
+            <p className="type-caption text-label">7 hari terakhir, garis tipis = tren</p>
+          </div>
+        ) : null}
         {comparisons.length > 0 ? (
           <dl className="type-table divide-y divide-rule border-t border-rule">
             {comparisons.map((c) => (
@@ -80,7 +88,7 @@ export function KpiCard({
           </dl>
         ) : null}
         {badge ? <Chip kind={badge.kind}>{badge.text}</Chip> : null}
-        {source ? <p className="type-caption text-label">{source}</p> : null}
+        {source ? <p className="type-label text-label">{source}</p> : null}
       </DataState>
     </div>
   );
@@ -101,21 +109,20 @@ export function AlertCard({
   action?: { label: string; href: string };
 }) {
   return (
-    <div className={`flex flex-col gap-1 rounded-hm p-4 ${tone === 'action' ? 'bg-attention-bg' : 'bg-paper'}`}>
-      <p className={`type-label flex items-center gap-1.5 ${tone === 'action' ? 'text-attention-text' : 'text-ink'}`}>
-        {tone === 'action' ? <WarningIcon /> : <ClockIcon />}
-        {tone === 'action' ? 'Perlu tindakan' : 'Info data'}
-      </p>
-      <h3 className="font-semibold">{title}</h3>
-      <div>{children}</div>
-      <p className="type-caption text-label">{source}</p>
-      {action ? (
-        <div>
-          <Link variant="action" arrow href={action.href}>
-            {action.label}
-          </Link>
-        </div>
-      ) : null}
+    <div className={`flex min-w-0 gap-3 rounded-hm p-4 ${tone === 'action' ? 'bg-attention-bg' : 'bg-paper'}`}>
+      {tone === 'action' ? <WarningIcon className="mt-0.5 size-6 text-attention-text" /> : <ClockIcon className="mt-0.5 size-6 text-ink" />}
+      <div className="flex min-w-0 flex-col gap-1">
+        <h3 className="type-h3">{title}</h3>
+        <div>{children}</div>
+        <p className="type-label text-label">{source}</p>
+        {action ? (
+          <div>
+            <Link variant="action" arrow href={action.href} className="no-underline">
+              {action.label}
+            </Link>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -166,7 +173,7 @@ export function DenseTable({ columns, rows }: { columns: [Column, ...Column[]]; 
     <>
       <table className="type-table hidden w-full @min-[40rem]:table">
         <thead>
-          <tr className="border-b border-ink">
+          <tr className="border-b border-rule bg-surface">
             {columns.map((c) => (
               <th key={c.key} scope="col" className={`type-caption px-2 py-2 text-label ${align(c)}`}>
                 {c.label}

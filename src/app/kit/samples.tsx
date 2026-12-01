@@ -1,7 +1,7 @@
 // Every component of the Desain Akrab kit in each of its seven states, with made-up data. Names are
 // fictional on purpose (Depot Contoh 01, Calon mitra A): a screenshot of this page must never
 // pass for a real depot, a real person or a real figure.
-import { AiAnswer, AiSuggestion, LeadCard, Ref, RegionList, type Region } from '@/components/ai';
+import { AiAnswer, Ref } from '@/components/ai';
 import { AlertCard, DataPanel, DenseTable, KpiCard, type Column, type Row } from '@/components/cards';
 import {
   DivergingBars,
@@ -14,7 +14,8 @@ import {
   type Multiple,
   type RankedItem,
 } from '@/components/charts';
-import { Chip, DataState, DeniedNote, EmptyNote, Masked, Note, type DataStatus, type StateId } from '@/components/data-state';
+import { DataState, EmptyNote, Masked, Note, type DataStatus, type StateId } from '@/components/data-state';
+import { persen, rupiahJt, rupiahKira } from '@/lib/read/format';
 import { Button } from '@/components/ui';
 
 /** Where every link of the examples goes: back here, since the pages they name do not exist yet. */
@@ -22,7 +23,7 @@ export const HREF = '/kit';
 
 export type KitRow = { name: string; description: string; cells: Record<StateId, React.ReactNode> };
 
-const STALE: DataStatus = { state: 'stale', label: 'Basi: data per 08.55 WIB, 35 menit' };
+const STALE: DataStatus = { state: 'stale', label: 'Data per 08.55 WIB, basi 35 menit' };
 const SOURCES_SALES = 'Penjualan harian, 2 dari 3 sumber masuk';
 const SOURCES_TARGET = 'Target vs aktual, 2 dari 3 sumber masuk';
 const denied = (role: string, what: string, who: string): DataStatus => ({
@@ -43,16 +44,16 @@ const attention = (text: string) => <span className="text-attention-text">{text}
 const KPI = {
   question: 'Apakah omzet kemarin mencapai target?',
   label: 'Omzet',
-  value: 'Rp9,43 jt',
-  target: '99% dari target Rp9,50 jt',
+  value: rupiahJt(9_430_000),
+  target: `Target ${rupiahJt(9_500_000)}`,
   bullet: { value: 9.43, target: 9.5, max: 11 },
   trend: [8.2, 8.3, 8.6, 9.1, 9.8, 9.2, 9.43],
   comparisons: [
-    { label: 'Selasa lalu, 10 Nov', value: 'Rp8,92 jt', note: '+5,7%' },
-    { label: 'Tanpa lonjakan acara', value: 'Rp8,40 jt', note: '88% target' },
+    { label: 'Selasa lalu, 10 Nov', value: rupiahJt(8_920_000), note: persen(0.057) },
+    { label: 'Tanpa lonjakan acara', value: rupiahJt(8_400_000), note: '88% target' },
   ],
-  badge: { kind: 'attention', text: '9 dari 10 depot' },
-  source: 'Selasa 17 Nov · sumber: penjualan harian · data per 09.30 WIB · garis = 7 hari terakhir',
+  badge: { kind: 'partial', text: 'Belum lengkap, 9 dari 10 depot' },
+  source: 'Aplikasi Ops HYDROMART. Sel 17 Nov. Data per 09.30 WIB.',
 } as const;
 
 const kpi = (status?: DataStatus) => <KpiCard {...KPI} comparisons={[...KPI.comparisons]} trend={[...KPI.trend]} status={status} />;
@@ -66,15 +67,15 @@ const RANKED: RankedItem[] = [
 ];
 
 const DIVERGING: DivergingItem[] = [
-  { name: 'Contoh 09', value: -460000, label: '−Rp460.000' },
-  { name: 'Contoh 08', value: -280000, label: '−Rp280.000' },
-  { name: 'Contoh 07', value: -140000, label: '−Rp140.000' },
-  { name: 'Contoh 06', value: -90000, label: '−Rp90.000' },
-  { name: 'Contoh 05', value: -80000, label: '−Rp80.000' },
-  { name: 'Contoh 04 (Waralaba)', value: -60000, label: '−Rp60.000' },
-  { name: 'Contoh 03', value: -20000, label: '−Rp20.000' },
-  { name: 'Contoh 02', value: 120000, label: '+Rp120.000' },
-  { name: 'Contoh 01', value: 940000, label: '+Rp940.000' },
+  { name: 'Contoh 09', value: -460000, label: rupiahKira(-460000, true) },
+  { name: 'Contoh 08', value: -280000, label: rupiahKira(-280000, true) },
+  { name: 'Contoh 07', value: -140000, label: rupiahKira(-140000, true) },
+  { name: 'Contoh 06', value: -90000, label: rupiahKira(-90000, true) },
+  { name: 'Contoh 05', value: -80000, label: rupiahKira(-80000, true) },
+  { name: 'Contoh 04 (Waralaba)', value: -60000, label: rupiahKira(-60000, true) },
+  { name: 'Contoh 03', value: -20000, label: rupiahKira(-20000, true) },
+  { name: 'Contoh 02', value: 120000, label: rupiahKira(120000, true) },
+  { name: 'Contoh 01', value: 940000, label: rupiahKira(940000, true) },
   { name: 'Contoh 10', value: null, label: 'belum lengkap, tidak dihitung' },
 ];
 
@@ -124,35 +125,9 @@ const cashAlert = (
 
 const SPIKE_QUESTION = 'Kenapa omzet kemarin hampir sesuai target padahal 3 depot di bawah 90%?';
 
-// Kartu skor lead and saran AI
-
-// Never a real number; non-breaking spaces keep it on one line.
-const PHONE = '0800 •••• 0000';
-const LEAD_STALE = (
-  <LeadCard
-    name="Calon mitra D"
-    meta={`Kota Contoh · Iklan · ${PHONE}`}
-    score="hangat"
-    reasons={['survei lokasi terjadwal', 'modal belum dikonfirmasi']}
-  />
-);
-const SUGGESTION = {
-  title: 'Kirim draf perjanjian, jadwalkan tanda tangan Kam 19 Nov 10.00.',
-  basis: 'Dasar: masa 14 hari selesai 18 Nov; lokasi lolos survei · Calon mitra E, Negosiasi',
-};
-
-// Daftar wilayah peluang
-
-const REGIONS: Region[] = [
-  { name: 'Kecamatan Contoh A', area: 'Kab. Contoh', estimate: { value: 2400, label: '2.400 galon/hari' }, detail: 'depot terdekat 7,8 km · lead aktif 1' },
-  { name: 'Kecamatan Contoh B', area: 'Kab. Contoh', estimate: { value: 2150, label: '2.150 galon/hari' }, detail: 'depot terdekat 9,4 km · lead aktif 2' },
-  { name: 'Kecamatan Contoh C', area: 'Kab. Contoh', estimate: { value: 1900, label: '1.900 galon/hari' }, detail: 'depot terdekat 5,1 km · lead aktif 0' },
-];
-const REGION_SOURCE = 'Perkiraan, bukan penjualan · versi 17 Nov · data per 09.30 WIB';
-
 const bullet = (status?: DataStatus, note?: string) => (
   <DataPanel title="Omzet 1 s.d. 17 Nov vs target" status={status} source="Penjualan harian · data per 09.30 WIB">
-    <Bullet value={170.5} target={178.5} max={200} />
+    <Bullet value={170.5} target={178.5} max={200} maxLabel="Rp200 jt" />
     <p>Rp170,5 jt · 96% dari target berjalan Rp178,5 jt</p>
     {note ? <p className="type-caption text-text-2">{note}</p> : null}
   </DataPanel>
@@ -160,8 +135,8 @@ const bullet = (status?: DataStatus, note?: string) => (
 const spark = (status?: DataStatus) => (
   <DataPanel status={status} source="Omzet harian 11 s.d. 17 Nov · titik = hari terakhir · data per 09.30 WIB">
     <p className="flex items-center gap-3">
-      <span className="type-kpi">Rp9,43 jt</span>
-      <Sparkline points={[...KPI.trend]} />
+      <span className="type-kpi">{rupiahJt(9_430_000)}</span>
+      <Sparkline points={[...KPI.trend]} delta="naik 5,7% dari Selasa lalu, 10 Nov" />
     </p>
   </DataPanel>
 );
@@ -201,7 +176,7 @@ export const DATA_ROWS: KitRow[] = [
       loading: kpi({ state: 'loading', label: 'Memuat omzet', sources: SOURCES_SALES }),
       empty: kpi({ state: 'empty', reason: 'Depot ini belum mencatat penjualan pada Selasa 17 Nov. Sinkron terakhir 17 Nov 13.10.' }),
       stale: kpi(STALE),
-      partial: kpi({ state: 'partial', label: 'Belum lengkap: 9 dari 10 depot' }),
+      partial: kpi({ state: 'partial', label: 'Belum lengkap, 9 dari 10 depot' }),
       hidden: kpi({
         state: 'hidden',
         reason: 'Angka omzet per operator memuat data kinerja perorangan. Terlihat oleh HQ dan pemilik data.',
@@ -218,7 +193,7 @@ export const DATA_ROWS: KitRow[] = [
         empty: bullet({ state: 'empty', reason: 'Target November belum diisi HQ, jadi tidak ada pembanding.' }),
         stale: bullet(STALE),
         partial: bullet(
-          { state: 'partial', label: 'Belum lengkap: 17 dari 30 hari' },
+          { state: 'partial', label: 'Belum lengkap, 17 dari 30 hari' },
           'Batang belum mencakup 13 hari tersisa; garis tegak = target berjalan, bukan target bulan.',
         ),
         hidden: bullet({ state: 'hidden', reason: 'Target per operator bersifat pribadi.' }),
@@ -233,7 +208,7 @@ export const DATA_ROWS: KitRow[] = [
         loading: spark({ state: 'loading', label: 'Memuat tren 7 hari', sources: SOURCES_SALES }),
         empty: spark({ state: 'empty', reason: 'Depot baru buka 16 Nov; garis butuh minimal 3 hari data.' }),
         stale: spark(STALE),
-        partial: spark({ state: 'partial', label: 'Belum lengkap: titik 17 Nov tanpa Depot Contoh 10' }),
+        partial: spark({ state: 'partial', label: 'Belum lengkap, titik 17 Nov tanpa Depot Contoh 10' }),
         hidden: spark({ state: 'hidden', reason: 'Tren per pelanggan tidak ditampilkan.' }),
         denied: spark(denied('Sales', 'Data tren 7 hari', 'HQ')),
       },
@@ -246,7 +221,7 @@ export const DATA_ROWS: KitRow[] = [
         loading: ranked({ state: 'loading', label: 'Memuat liga depot', sources: SOURCES_TARGET }),
         empty: ranked({ state: 'empty', reason: 'Belum ada depot dengan data lengkap kemarin; liga tidak dibuat.' }),
         stale: ranked(STALE),
-        partial: ranked({ state: 'partial', label: 'Belum lengkap: Depot Contoh 10 tidak diperingkat' }),
+        partial: ranked({ state: 'partial', label: 'Belum lengkap, Depot Contoh 10 tidak diperingkat' }),
         hidden: ranked({ state: 'hidden', reason: 'Liga per operator memuat kinerja perorangan.' }),
         denied: ranked(denied('Sales', 'Data liga depot', 'HQ')),
       },
@@ -259,7 +234,7 @@ export const DATA_ROWS: KitRow[] = [
         loading: diverging({ state: 'loading', label: 'Memuat selisih per depot', sources: SOURCES_TARGET }),
         empty: diverging({ state: 'empty', reason: 'Target harian depot belum diatur; selisih tidak bisa dihitung.' }),
         stale: diverging(STALE),
-        partial: diverging({ state: 'partial', label: 'Belum lengkap: Depot Contoh 10 tidak dihitung' }),
+        partial: diverging({ state: 'partial', label: 'Belum lengkap, Depot Contoh 10 tidak dihitung' }),
         hidden: diverging({ state: 'hidden', reason: 'Selisih per operator memuat kinerja perorangan.' }),
         denied: diverging(denied('Sales', 'Data selisih per depot', 'HQ')),
       },
@@ -273,7 +248,7 @@ export const DATA_ROWS: KitRow[] = [
         empty: multiples({ state: 'empty', reason: 'Depot belum punya 14 hari data; small multiple muncul setelah hari ke-3.' }),
         stale: multiples(STALE),
         partial: multiples(
-          { state: 'partial', label: 'Belum lengkap: celah 17 Nov = data bolong' },
+          { state: 'partial', label: 'Belum lengkap, celah 17 Nov = data bolong' },
           [
             { name: 'Depot Contoh 10', points: [...STEADY.slice(0, 13), null], last: '17 Nov: belum lengkap', below: true },
             MULTIPLES[0]!,
@@ -292,7 +267,7 @@ export const DATA_ROWS: KitRow[] = [
         loading: heat({ state: 'loading', label: 'Memuat galon per jam', sources: 'Penjualan per jam, 2 dari 3 sumber masuk' }),
         empty: heat({ state: 'empty', reason: 'Belum ada 4 minggu data; heat grid butuh minimal 7 hari.' }),
         stale: heat(STALE),
-        partial: heat({ state: 'partial', label: 'Belum lengkap: minggu ini baru Sen s.d. Sel' }),
+        partial: heat({ state: 'partial', label: 'Belum lengkap, minggu ini baru Sen s.d. Sel' }),
         hidden: heat({ state: 'hidden', reason: 'Pola jam per pelanggan tidak ditampilkan.' }),
         denied: heat(denied('Sales', 'Data galon per jam', 'HQ')),
       },
@@ -305,7 +280,7 @@ export const DATA_ROWS: KitRow[] = [
         loading: table({ state: 'loading', label: 'Memuat rincian depot', sources: 'Penjualan dan kas harian, 2 dari 3 sumber masuk' }),
         empty: table({ state: 'empty', reason: 'Belum ada transaksi tercatat untuk tanggal yang dipilih.' }),
         stale: table(STALE),
-        partial: table({ state: 'partial', label: 'Belum lengkap: 1 depot' }, [
+        partial: table({ state: 'partial', label: 'Belum lengkap, 1 depot' }, [
           ...tableRows().slice(0, 2),
           { id: '10', cells: { depot: 'Depot Contoh 10', omzet: 'Rp0,41 jt', pct: attention('belum lengkap'), kas: attention('belum lengkap') } },
         ]),
@@ -321,25 +296,6 @@ export const DATA_ROWS: KitRow[] = [
         denied: table(denied('Sales', 'Data rincian depot', 'Finance')),
       },
     },
-  {
-    name: 'Chip status',
-    description: 'Ikon + teks, radius 2 px; tidak pernah warna saja.',
-    cells: {
-      normal: (
-        <div className="flex flex-wrap gap-2">
-          <Chip kind="complete">Lengkap</Chip>
-          <Chip kind="hold">Quality hold</Chip>
-          <Chip kind="note">Lonjakan acara</Chip>
-        </div>
-      ),
-      loading: <Chip kind="loading">Memuat</Chip>,
-      empty: <Chip kind="empty">Kosong, bukan nol</Chip>,
-      stale: <Chip kind="stale">Basi 35 menit</Chip>,
-      partial: <Chip kind="attention">Belum lengkap</Chip>,
-      hidden: <Chip kind="hidden">Disembunyikan</Chip>,
-      denied: <Chip kind="denied">Akses ditolak</Chip>,
-    },
-  },
   {
     name: 'Kartu peringatan',
     description: 'Latar oranye muda untuk tindakan, kertas untuk info.',
@@ -451,158 +407,6 @@ export const DATA_ROWS: KitRow[] = [
             role: 'Sales',
             title: 'AI tidak menjawab: akses ditolak',
             reason: 'Data gaji hanya untuk HR dan Finance. AI tidak menjawab dari data yang tidak boleh Anda lihat.',
-          }}
-        />
-      ),
-    },
-  },
-];
-
-/** Kit page "Komponen AI, wilayah, dan video", the components with data. */
-export const AI_ROWS: KitRow[] = [
-  {
-    name: 'Kartu skor lead dengan alasan',
-    description: 'Panas, Hangat, Dingin: ikon 1 s.d. 3 batang + teks + 2 s.d. 3 alasan.',
-    cells: {
-      normal: (
-        <div className="flex flex-col gap-2">
-          <LeadCard
-            name="Calon mitra A"
-            meta={`Kota Contoh · Referral (kode mitra HM-0001) · ${PHONE}`}
-            score="panas"
-            reasons={['direferensikan mitra aktif', 'lokasi milik sendiri', 'rencana mulai 1 s.d. 3 bulan']}
-          />
-          <LeadCard
-            name="Calon mitra B"
-            meta={`Kota Contoh · Iklan · ${PHONE}`}
-            score="hangat"
-            reasons={['isi formulir lengkap', 'modal Rp150 s.d. 300 jt, sesuai paket']}
-          />
-          <LeadCard
-            name="Calon mitra C"
-            meta={`Kota Contoh · WhatsApp · ${PHONE}`}
-            score="dingin"
-            reasons={['kisaran modal belum diisi', 'belum punya lokasi']}
-          />
-        </div>
-      ),
-      loading: <DataState status={{ state: 'loading', label: 'Memuat skor lead', sources: 'AI pencari mitra, 2 dari 3 sumber masuk' }} />,
-      empty: <EmptyNote>Lead masuk 2 menit lalu; skor dihitung setelah formulir tersimpan lengkap.</EmptyNote>,
-      stale: <DataState status={{ state: 'stale', label: 'Skor dihitung 15 Nov, sebelum survei' }}>{LEAD_STALE}</DataState>,
-      partial: (
-        <LeadCard
-          name="Calon mitra D"
-          meta={`Kota Contoh · Iklan · ${PHONE}`}
-          score="ditunda"
-          reasons={['nomor sama dengan lead lain; gabungkan dulu', 'kisaran modal belum diisi']}
-        />
-      ),
-      hidden: (
-        <LeadCard
-          name="Calon mitra F"
-          meta={
-            <>
-              Kota Contoh · Referral (kode mitra HM-0002) · <Masked>nomor disembunyikan</Masked>
-            </>
-          }
-          score="panas"
-          reasons={['modal sesuai paket', 'lokasi milik sendiri']}
-          footer="Nomor terlihat oleh PIC lead saja"
-        />
-      ),
-      denied: (
-        <DeniedNote title="Akses ditolak untuk peran Finance">
-          Data skor lead hanya untuk tim waralaba. Permintaan akses dicatat dan dikirim ke tim waralaba.
-        </DeniedNote>
-      ),
-    },
-  },
-  {
-    name: 'Kartu saran AI',
-    description: 'Garis putus, label miring “Saran AI, bukan keputusan”, Terima/Abaikan 48 px.',
-    cells: {
-      normal: (
-        <div className="flex flex-col gap-2">
-          <AiSuggestion {...SUGGESTION} />
-          <AiSuggestion {...SUGGESTION} outcome={{ kind: 'accepted', by: 'Sales A', at: '10.02 WIB' }} />
-          <AiSuggestion
-            {...SUGGESTION}
-            outcome={{ kind: 'dismissed', by: 'Sales A', at: '10.04 WIB', reason: 'sudah dijadwalkan lewat telepon' }}
-          />
-        </div>
-      ),
-      loading: <AiSuggestion {...SUGGESTION} status={{ state: 'loading', label: 'Memuat saran AI', sources: 'AI pencari mitra, 2 dari 3 sumber masuk' }} />,
-      empty: (
-        <AiSuggestion
-          {...SUGGESTION}
-          status={{ state: 'empty', title: 'Tidak ada saran', reason: 'Tidak ada saran untuk lead ini. Tindak lanjut berikutnya sudah dijadwalkan PIC.' }}
-        />
-      ),
-      stale: <AiSuggestion {...SUGGESTION} status={{ state: 'stale', label: 'Saran dibuat 16 Nov; lead berubah sejak itu' }} />,
-      partial: (
-        <Note title="Saran ditunda: data belum cukup">
-          Nomor lead ini sama dengan lead lain. AI menunggu Sales menggabungkan keduanya.
-        </Note>
-      ),
-      hidden: (
-        <AiSuggestion
-          title="Hubungi lewat WhatsApp sore ini."
-          basis="Nomor tidak ditampilkan di saran; buka kartu lead bila Anda PIC-nya."
-        />
-      ),
-      denied: (
-        <AiSuggestion
-          {...SUGGESTION}
-          status={{
-            state: 'denied',
-            role: 'Finance',
-            reason: 'Data saran AI hanya untuk tim waralaba. Permintaan akses dicatat dan dikirim ke tim waralaba.',
-          }}
-        />
-      ),
-    },
-  },
-  {
-    name: 'Daftar wilayah peluang',
-    description: 'Berperingkat; perkiraan, jarak, lead aktif.',
-    cells: {
-      normal: (
-        <DataPanel source={REGION_SOURCE}>
-          <RegionList items={REGIONS} />
-        </DataPanel>
-      ),
-      loading: <DataState status={{ state: 'loading', label: 'Memuat wilayah peluang', sources: 'Model wilayah AI, 2 dari 3 sumber masuk' }} />,
-      empty: <EmptyNote>Kab. Contoh belum dinilai; data rumah tangga kecamatan belum masuk.</EmptyNote>,
-      stale: (
-        <DataPanel status={{ state: 'stale', label: 'Basi: model versi 10 Nov, sebelum 2 depot baru' }} source={REGION_SOURCE}>
-          <RegionList items={REGIONS} />
-        </DataPanel>
-      ),
-      partial: (
-        <DataPanel status={{ state: 'partial', label: '1 kecamatan belum dinilai' }} source="Kecamatan Contoh D tidak diperingkat">
-          <RegionList
-            items={[REGIONS[0]!, { name: 'Kecamatan Contoh D', area: 'Kab. Contoh', detail: 'depot terdekat 14,0 km · lead aktif 1' }]}
-          />
-        </DataPanel>
-      ),
-      hidden: (
-        <DataPanel
-          status={{
-            state: 'hidden',
-            partial: true,
-            title: 'Jumlah lead kecil disamarkan',
-            reason: 'Di luar tim waralaba, jumlah lead di bawah 3 ditulis “kurang dari 3” agar calon mitra tidak bisa ditebak.',
-          }}
-        >
-          <RegionList items={REGIONS.map((r) => ({ ...r, detail: `${r.detail.split(' · ')[0]} · lead aktif kurang dari 3` }))} />
-        </DataPanel>
-      ),
-      denied: (
-        <DataState
-          status={{
-            state: 'denied',
-            role: 'Finance',
-            reason: 'Data wilayah peluang hanya untuk tim waralaba. Permintaan akses dicatat dan dikirim ke tim waralaba.',
           }}
         />
       ),

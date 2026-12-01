@@ -1,13 +1,14 @@
 import type { Metadata } from 'next';
 
-import { Chip, STATES } from '@/components/data-state';
+import { Chip, DOMAIN_CHIPS, STATES, STATUS_CHIPS } from '@/components/data-state';
 import { Shell } from '@/components/shell';
 import { Link } from '@/components/ui';
-import { ClosingFrame, Subtitle } from '@/components/video';
+import { ClosingFrame, Subtitle, WideFrame } from '@/components/video';
 import tokens from '@/styles/hydromart-tokens.json';
 
 import { Identitas } from './identitas';
-import { AI_ROWS, DATA_ROWS, type KitRow } from './samples';
+import { Leads, Regions, Suggestions } from './ai-samples';
+import { DATA_ROWS, type KitRow } from './samples';
 import { DepotScreen, InboxScreen } from './screens';
 
 // AI-6: the kit in code, in the look Desain Akrab. Public on purpose: it reads no session and no data, only the
@@ -51,29 +52,45 @@ const TYPE: Record<keyof typeof tokens.type, string> = {
   caption: 'type-caption',
 };
 
-const SUBTITLE_SPEC: [string, string][] = [
-  ['Huruf', 'Plus Jakarta Sans, tebal 800, huruf kalimat (bukan kapital semua)'],
-  ['Ukuran', '60 px pada 1080×1920; 48 px pada 1920×1080'],
-  ['Panjang', 'Maksimal 2 baris, sekitar 32 karakter per baris'],
-  ['Warna', 'Putih di atas kotak tinta (color.ink), kontras 17,8:1'],
-  ['Kotak', 'Padding 20 × 28 px pada 1080, radius 0, tanpa bayangan'],
-  ['Posisi', 'Tengah, tepat di atas zona tombol bawah (420 px) dan di kiri zona kanan (140 px)'],
-  ['Waktu', 'Tampil minimal 3 detik; muncul utuh, tanpa efek ketik atau karaoke'],
-  ['Isi', 'Semua pesan ada di subtitle; angka format Indonesia; angka paket [ANGKA PROSPEKTUS]'],
+const SUBTITLE_RULES = [
+  'Huruf Plus Jakarta Sans tebal 800, 56 px pada frame 1080×1920 (setara 17 px pada pratinjau 270 px).',
+  'Kotak tinta 86% di belakang teks, sudut 24 px; teks putih, kontras di atas 12:1.',
+  'Maksimal 2 baris, sekitar 32 karakter per baris; rata tengah.',
+  'Di dalam zona aman (garis biru): 6% dari sisi, 18% dari bawah; tidak menabrak zona tombol aplikasi (arsir oranye).',
+  'Muncul utuh tanpa efek ketik; tetap di tempat selama frame.',
+  'Label “Dibuat dengan AI” di kiri atas setiap frame.',
+];
+
+const CLOSING_RULES = [
+  'Logo mendatar, alamat hydromart.id, tombol Jadwalkan konsultasi, lalu Lanjut di WhatsApp.',
+  'Nama PT Indowater Air Minum dan nomor STPW wajib tampil sejak awal frame.',
+  'Tombol diam minimal 3 detik.',
 ];
 
 function Row({ row }: { row: KitRow }) {
+  const [normal, ...others] = STATES;
   return (
-    <article data-kit-component={row.name} className="border-t border-rule pt-4">
-      <h3 className="type-h3">{row.name}</h3>
+    <article data-kit-component={row.name} className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+      <h3 className="type-h2">{row.name}</h3>
       <p className="text-text-2">{row.description}</p>
-      <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-x-6 gap-y-8">
-        {STATES.map((s) => (
-          <figure key={s.id} data-state={s.id} className="flex min-w-0 flex-col gap-2">
-            <figcaption className="type-kicker text-label">{s.name}</figcaption>
-            {row.cells[s.id]}
+      <div className="mt-4 grid min-w-0 grid-cols-1 gap-6 @min-[64rem]:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        {normal ? (
+          <figure data-state={normal.id} className="flex min-w-0 flex-col gap-2">
+            <figcaption className="type-kicker text-label">{normal.name}</figcaption>
+            {row.cells[normal.id]}
           </figure>
-        ))}
+        ) : null}
+        <div className="min-w-0">
+          <p className="type-kicker mb-2 text-label">Keadaan lain</p>
+          <div className="grid min-w-0 grid-cols-1 gap-4 @min-[48rem]:grid-cols-2">
+            {others.map((s) => (
+              <figure key={s.id} data-state={s.id} className="flex min-w-0 flex-col gap-2">
+                <figcaption className="type-kicker text-label">{s.name}</figcaption>
+                {row.cells[s.id]}
+              </figure>
+            ))}
+          </div>
+        </div>
       </div>
     </article>
   );
@@ -181,6 +198,25 @@ export default function KitPage() {
         </ul>
       </section>
 
+      <section id="chip" data-kit-chips className="flex min-w-0 flex-col gap-4 border-t border-ink pt-4">
+        <h2 className="type-h2">Chip status</h2>
+        <p>Bentuk pil penuh, selalu ikon dan teks, 14 px tebal 600. Atas: 12 chip status. Bawah: chip yang dipakai CRM, persetujuan, dan tim AI.</p>
+        <ul aria-label="Dua belas chip status" className="flex flex-wrap gap-2">
+          {STATUS_CHIPS.map(([kind, text]) => (
+            <li key={text} className="max-w-full">
+              <Chip kind={kind}>{text}</Chip>
+            </li>
+          ))}
+        </ul>
+        <ul aria-label="Chip domain" className="flex flex-wrap gap-2">
+          {DOMAIN_CHIPS.map(([kind, text]) => (
+            <li key={text} className="max-w-full">
+              <Chip kind={kind}>{text}</Chip>
+            </li>
+          ))}
+        </ul>
+      </section>
+
       <section id="komponen-data" className="flex flex-col gap-8 border-t border-ink pt-4">
         <h2 className="type-h2">Komponen data dalam tujuh keadaan</h2>
         {DATA_ROWS.map((row) => (
@@ -188,56 +224,70 @@ export default function KitPage() {
         ))}
       </section>
 
-      <section id="komponen-ai" className="flex flex-col gap-8 border-t border-ink pt-4">
+      <section id="komponen-ai" className="flex min-w-0 flex-col gap-8 border-t border-ink pt-4">
         <h2 className="type-h2">Komponen AI, wilayah, dan video</h2>
-        <p>Komponen AI selalu menulis bahwa itu saran; keputusan tetap pada orang.</p>
-        {AI_ROWS.map((row) => (
-          <Row key={row.name} row={row} />
-        ))}
-        <article className="border-t border-rule pt-4">
-          <h3 className="type-h3">Gaya subtitle video</h3>
-          <p className="text-text-2">Aset video statis: tujuh keadaan data tidak berlaku. Yang dijaga adalah keterbacaan tanpa suara.</p>
-          <div className="mt-4 grid grid-cols-1 gap-6 @min-[64rem]:grid-cols-2">
-            <figure className="flex flex-col gap-2">
-              <div className="bg-paper p-6 text-[24px]">
-                <Subtitle>Prospektus Anda terima paling lambat 14 hari sebelum perjanjian.</Subtitle>
-              </div>
-              <figcaption className="type-caption text-label">Skala 40%: 24 px di sini = 60 px pada 1080×1920</figcaption>
-            </figure>
-            <dl className="type-table divide-y divide-rule border-y border-rule">
-              {SUBTITLE_SPEC.map(([name, text]) => (
-                <div key={name} className="grid grid-cols-[6rem_1fr] gap-3 py-2">
-                  <dt className="font-semibold">{name}</dt>
-                  <dd>{text}</dd>
-                </div>
-              ))}
-            </dl>
+        <p>AI pencari mitra memberi skor dan saran. Saran selalu berlabel “bukan keputusan” dan butuh Terima atau Abaikan dari manusia.</p>
+        <article id="lead" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+          <h3 className="type-h2">Kartu skor lead</h3>
+          <div className="mt-4">
+            <Leads />
           </div>
         </article>
-        <article className="border-t border-rule pt-4">
-          <h3 className="type-h3">Frame penutup video</h3>
-          <p className="text-text-2">
-            Satu ajakan, nama badan usaha dan STPW, label “Dibuat dengan AI”, zona aman bergaris putus. Tanpa orang, depot, atau
-            testimoni. Aset statis: tujuh keadaan data tidak berlaku.
-          </p>
-          <div className="mt-4 flex flex-wrap items-start gap-6">
-            <figure className="flex w-56 flex-col gap-2">
-              <ClosingFrame orientation="portrait" zones />
-              <figcaption className="type-caption text-label">1080×1920, zona tombol aplikasi dan zona kanan</figcaption>
+        <article id="saran" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+          <h3 className="type-h2">Kartu saran AI</h3>
+          <div className="mt-4">
+            <Suggestions />
+          </div>
+        </article>
+        <div className="grid min-w-0 grid-cols-1 gap-6 @min-[64rem]:grid-cols-2">
+          <article id="wilayah" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+            <h3 className="type-h2">Daftar wilayah peluang</h3>
+            <p className="mt-1 mb-4 text-text-2">Perkiraan permintaan galon, bukan penjualan. Kecamatan dengan permintaan tinggi dan jauh dari depot di atas.</p>
+            <Regions />
+          </article>
+          <article id="subtitle" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+            <h3 className="type-h2">Gaya subtitle video</h3>
+            <figure className="mt-4 flex w-full max-w-[17rem] flex-col gap-2">
+              <ClosingFrame orientation="portrait" zones stpw="[NOMOR STPW]" />
+              <figcaption className="type-caption text-label">Pratinjau 270 px: garis biru = zona aman, arsir oranye = zona tombol aplikasi</figcaption>
             </figure>
-            <figure className="flex w-full max-w-[32rem] flex-col gap-2">
-              <ClosingFrame orientation="landscape" zones />
-              <figcaption className="type-caption text-label">1920×1080, zona judul dan kontrol pemutar</figcaption>
+            <div className="mt-4 rounded-control bg-surface p-4 text-[17px]">
+              <Subtitle>Lima tahap. Prospektus Anda terima paling lambat 14 hari sebelum perjanjian.</Subtitle>
+            </div>
+            <ul className="mt-4 list-disc pl-5">
+              {SUBTITLE_RULES.map((rule) => (
+                <li key={rule}>{rule}</li>
+              ))}
+            </ul>
+          </article>
+        </div>
+        <article id="penutup" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+          <h3 className="type-h2">Frame penutup video</h3>
+          <div className="mt-4 grid min-w-0 grid-cols-1 gap-6 @min-[48rem]:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+            <figure className="flex min-w-0 flex-col gap-2">
+              <ClosingFrame orientation="portrait" stpw="[NOMOR STPW]" />
+              <figcaption className="type-caption text-label">1080×1920 dengan nomor STPW</figcaption>
             </figure>
-            <div className="max-w-sm">
-              <p className="type-kicker">Catatan gerak frame penutup</p>
-              <ul className="mt-2 list-disc pl-5">
-                <li>0,0 s.d. 0,4 detik: tombol Jadwalkan konsultasi naik 24 px dan muncul.</li>
-                <li>0,8 detik: alamat hydromart.id dan WhatsApp muncul.</li>
-                <li>Tombol diam minimal 3 detik; nama badan usaha dan STPW tampil sejak awal.</li>
+            <div className="flex min-w-0 flex-col gap-3">
+              <ul className="list-disc pl-5">
+                {CLOSING_RULES.map((rule) => (
+                  <li key={rule}>{rule}</li>
+                ))}
               </ul>
+              <Chip kind="failed">Contoh ini belum lolos: nomor STPW kosong</Chip>
+              <figure className="flex w-full max-w-[17rem] flex-col gap-2">
+                <ClosingFrame orientation="portrait" />
+                <figcaption className="type-caption text-label">Contoh yang belum lolos: nomor STPW kosong</figcaption>
+              </figure>
             </div>
           </div>
+        </article>
+        <article id="frame-169" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
+          <h3 className="type-h2">Frame 16:9</h3>
+          <figure className="mt-4 flex w-full max-w-[40rem] flex-col gap-2">
+            <WideFrame />
+            <figcaption className="type-caption text-label">1920×1080: Dari konsultasi sampai depot buka</figcaption>
+          </figure>
         </article>
       </section>
 
