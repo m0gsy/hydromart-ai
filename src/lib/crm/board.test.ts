@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agoLabel, headSentence, maskPhone, moveOptions, scoreReasons, sourceGroup } from './board';
+import { agoLabel, coolingNote, headSentence, maskPhone, moveOptions, scoreReasons, sourceGroup } from './board';
 
 describe('the words of a card', () => {
   it('groups a lead by the PDF labels, from its attribution first and its source second', () => {
@@ -48,6 +48,16 @@ describe('the words of a card', () => {
     expect(headSentence({ ...base, signToday: 'Bpk. Bambang Sutrisno', oldest: { name: 'Bpk. Agus Pranoto', hours: 5 } })).toBe(
       '46 lead baru sejak 1 Nov. Bpk. Bambang Sutrisno boleh tanda tangan hari ini; Bpk. Agus Pranoto belum dikontak setelah 5 jam.',
     );
+  });
+});
+
+describe('the 14 days after the prospectus', () => {
+  it('says when signing may start, and says "hari ini" on the day itself (PDF page 14)', () => {
+    expect(coolingNote('2026-11-12', '2026-11-18')).toEqual({ lead: 'Prospektus diserahkan 12 Nov.', rule: 'Boleh tanda tangan mulai 26 Nov', ready: false });
+    expect(coolingNote('2026-11-04', '2026-11-18')).toEqual({ lead: 'Prospektus diserahkan 4 Nov.', rule: 'Boleh tanda tangan mulai hari ini, 18 Nov', ready: true });
+    expect(coolingNote('2026-11-01', '2026-11-18')).toEqual({ lead: 'Prospektus diserahkan 1 Nov.', rule: 'Boleh tanda tangan sejak 15 Nov', ready: true });
+    // one day before the end is still waiting
+    expect(coolingNote('2026-11-05', '2026-11-18').ready).toBe(false);
   });
 });
 

@@ -167,8 +167,8 @@ export type Card = {
   score: { label: ScoreLabel | null; value: number | null; deferred: boolean };
   reasons: string[];
   next: string;
-  /** "Prospektus diserahkan 12 Nov. Boleh tanda tangan mulai 26 Nov." */
-  cooling: string | null;
+  /** The 14 days after the prospectus: "Prospektus diserahkan 12 Nov." and "Boleh tanda tangan mulai 26 Nov"; ready once the day has come. */
+  cooling: Cooling | null;
   /** "Menang 10 Nov, menunggu pembayaran biaya waralaba". */
   won: string | null;
   moves: MoveOption[];
@@ -199,6 +199,17 @@ export function lateCutoff(now: Date): Date {
   return new Date(late);
 }
 
+export type Cooling = { lead: string; rule: string; ready: boolean };
+
+/** What a card says about the 14 days after the prospectus handover, as seen on `today` (WIB dates). */
+export function coolingNote(handedOn: string, today: string): Cooling {
+  const from = addDays(handedOn, COOLING_OFF_DAYS);
+  const lead = `Prospektus diserahkan ${dayMonth(handedOn)}.`;
+  if (from > today) return { lead, rule: `Boleh tanda tangan mulai ${dayMonth(from)}`, ready: false };
+  if (from === today) return { lead, rule: `Boleh tanda tangan mulai hari ini, ${dayMonth(from)}`, ready: true };
+  return { lead, rule: `Boleh tanda tangan sejak ${dayMonth(from)}`, ready: true };
+}
+
 export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) => string; duplicate: Card['duplicate'] }): Card {
   const { now } = ctx;
   const today = wibDate(now);
@@ -222,10 +233,7 @@ export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) =
     score: { label, value: r.scoreValue, deferred: ctx.duplicate?.newer === true },
     reasons: ctx.duplicate?.newer ? ['skor ditunda: nomor sama dengan lead lain'] : scoreReasons(r.scoreFactors),
     next: r.nextFollowUpAt ? `Tindak lanjut ${dayLabel(wibDate(r.nextFollowUpAt))}, ${wibClock(r.nextFollowUpAt)}` : (advice ?? 'belum ada langkah berikutnya'),
-    cooling:
-      (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn
-        ? `Prospektus diserahkan ${dayMonth(handedOn)}. Boleh tanda tangan mulai ${dayMonth(addDays(handedOn, COOLING_OFF_DAYS))}.`
-        : null,
+    cooling: (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn ? coolingNote(handedOn, today) : null,
     won: r.stage === 'WON' ? `Menang${wonDay ? ` ${dayMonth(wonDay)}` : ''}${r.invoices.length > 0 ? ', menunggu pembayaran biaya waralaba' : ''}` : null,
     moves: moveOptions(r.stage, handedOn, today),
   };

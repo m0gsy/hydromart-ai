@@ -1,6 +1,6 @@
 // The kit's Calon mitra board (Desain Akrab page 14): made-up cards in the shape the live board builds, so the same views draw both.
 import type { ProspectStage } from '@/generated/prisma/client';
-import { moveOptions, type Card } from '@/lib/crm/board';
+import { coolingNote, moveOptions, type Card } from '@/lib/crm/board';
 
 import type { Column, LostRow } from '../calon-mitra/views';
 
@@ -32,8 +32,8 @@ const NEW: Card[] = [
     name: 'Ibu Sri Wahyuni',
     city: 'Cikarang',
     score: { label: 'WARM', value: 55, deferred: false },
-    reasons: ['rencana mulai 1 s.d. 3 bulan', 'lokasi sewa', 'belum punya lokasi'],
-    next: 'Kontak pertama sebelum 11.30 (SLA 2 jam)',
+    reasons: ['isi formulir lengkap', 'modal Rp150 s.d. 300 jt, sesuai paket', 'belum punya lokasi'],
+    next: 'Kontak pertama s.d. 11.30 (SLA 2 jam)',
   }),
   card('NEW', {
     id: 'cm-2',
@@ -52,6 +52,7 @@ const NEW: Card[] = [
     id: 'cm-3',
     name: 'Ibu Lestari',
     city: 'Karawang',
+    ago: '1 hari lalu',
     phone: '0812 •••• 4471',
     duplicate: { name: 'L. Lestari', stage: 'CONSULTATION', newer: true },
     score: { label: null, value: null, deferred: true },
@@ -66,7 +67,7 @@ export const CM_COLUMNS: Column[] = [
     stage: 'CONTACTED',
     count: 2,
     cards: [
-      card('CONTACTED', { id: 'cm-4', name: 'Bpk. Yusuf Hamdani', city: 'Bogor', group: 'Pameran', ago: '3 hari lalu', reasons: ['minta rincian paket', 'lokasi sewa'], next: 'Kirim daftar pertanyaan kualifikasi, Kam 19 Nov' }),
+      card('CONTACTED', { id: 'cm-4', name: 'Bpk. Yusuf Hamdani', city: 'Bogor', group: 'Pameran', pic: 'Sinta', ago: '3 hari lalu', phone: '0821 •••• 7712', reasons: ['minta rincian paket', 'lokasi sewa'], next: 'Kirim daftar pertanyaan kualifikasi, Kam 19 Nov' }),
       card('CONTACTED', {
         id: 'cm-12',
         name: 'Ibu Ratna Sari',
@@ -92,6 +93,9 @@ export const CM_COLUMNS: Column[] = [
         city: 'Tangerang Selatan',
         group: 'Referral (kode mitra)',
         referralCode: 'HM-0187',
+        pic: 'Sinta',
+        ago: '6 hari lalu',
+        phone: '0819 •••• 3321',
         score: { label: 'HOT', value: 82, deferred: false },
         reasons: ['modal sesuai paket', 'lokasi milik sendiri'],
         next: 'Jadwalkan konsultasi minggu ini',
@@ -102,7 +106,6 @@ export const CM_COLUMNS: Column[] = [
     stage: 'CONSULTATION',
     count: 2,
     cards: [
-      card('CONSULTATION', { id: 'cm-6', name: 'Bpk. Hendra Gunawan', city: 'Cileungsi', group: 'WhatsApp', reasons: ['Cileungsi peringkat 1 wilayah peluang', 'modal belum dikonfirmasi'], next: 'Survei lokasi Sab 21 Nov' }),
       card('CONSULTATION', {
         id: 'cm-13',
         name: 'L. Lestari',
@@ -113,6 +116,16 @@ export const CM_COLUMNS: Column[] = [
         duplicate: { name: 'Ibu Lestari', stage: 'NEW', newer: false },
         reasons: ['survei lokasi terjadwal', 'modal belum dikonfirmasi'],
         next: 'Survei lokasi Sab 21 Nov',
+      }),
+      card('CONSULTATION', {
+        id: 'cm-6',
+        name: 'Bpk. Hendra Gunawan',
+        city: 'Cileungsi',
+        group: 'WhatsApp',
+        ago: '11 hari lalu',
+        phone: '0858 •••• 6610',
+        reasons: ['Cileungsi peringkat 1 wilayah peluang', 'modal belum dikonfirmasi'],
+        next: 'Kirim hasil survei lokasi, Jum 20 Nov',
       }),
     ],
   },
@@ -128,10 +141,13 @@ export const CM_COLUMNS: Column[] = [
           city: 'Bekasi Utara',
           group: 'Referral (kode mitra)',
           referralCode: 'HM-0187',
+          pic: 'Sinta',
+          ago: '12 hari lalu',
+          phone: '0812 •••• 9087',
           score: { label: 'HOT', value: 78, deferred: false },
           reasons: ['prospektus diterima', 'pertanyaan aktif 2 hari terakhir'],
           next: 'Jawab pertanyaan prospektus',
-          cooling: 'Prospektus diserahkan 12 Nov. Boleh tanda tangan mulai 26 Nov.',
+          cooling: coolingNote('2026-11-12', TODAY),
         },
         '2026-11-12',
       ),
@@ -144,6 +160,22 @@ export const CM_COLUMNS: Column[] = [
       card(
         'NEGOTIATION',
         {
+          id: 'cm-8',
+          name: 'Bpk. Bambang Sutrisno',
+          city: 'Cibitung',
+          group: 'Pameran',
+          ago: '21 hari lalu',
+          phone: '0815 •••• 2246',
+          score: { label: 'HOT', value: 85, deferred: false },
+          reasons: ['masa 14 hari selesai hari ini', 'lokasi lolos survei'],
+          next: 'Tanda tangan perjanjian, jadwalkan hari ini',
+          cooling: coolingNote('2026-11-04', TODAY),
+        },
+        '2026-11-04',
+      ),
+      card(
+        'NEGOTIATION',
+        {
           id: 'cm-14',
           name: 'Ibu Fitri Anggraini',
           city: 'Jatibening',
@@ -153,23 +185,9 @@ export const CM_COLUMNS: Column[] = [
           phone: '0813 •••• 8854',
           reasons: ['membandingkan 2 lokasi', 'modal sesuai paket'],
           next: 'Bahas lokasi kedua, Sen 23 Nov',
-          cooling: 'Prospektus diserahkan 9 Nov. Boleh tanda tangan mulai 23 Nov.',
+          cooling: coolingNote('2026-11-09', TODAY),
         },
         '2026-11-09',
-      ),
-      card(
-        'NEGOTIATION',
-        {
-          id: 'cm-8',
-          name: 'Bpk. Bambang Sutrisno',
-          city: 'Cibitung',
-          group: 'Pameran',
-          score: { label: 'HOT', value: 85, deferred: false },
-          reasons: ['masa 14 hari selesai hari ini', 'lokasi lolos survei'],
-          next: 'Tanda tangan perjanjian, Kam 19 Nov 10.00',
-          cooling: 'Prospektus diserahkan 4 Nov. Boleh tanda tangan mulai hari ini, 18 Nov.',
-        },
-        '2026-11-04',
       ),
     ],
   },

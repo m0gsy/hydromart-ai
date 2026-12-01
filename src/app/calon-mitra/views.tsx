@@ -2,7 +2,7 @@
 // the live blocks (blocks.tsx) and the kit's samples draw the same thing. Every block is a white card on the grey page whose
 // title is the question (questions.ts).
 import { Chip } from '@/components/data-state';
-import { EyeOffIcon } from '@/components/icons';
+import { CheckCircleIcon, ClockIcon, EyeOffIcon } from '@/components/icons';
 import { FOCUS, Link } from '@/components/ui';
 import type { ProspectStage } from '@/generated/prisma/client';
 import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
@@ -95,16 +95,33 @@ export function OnTimeView({ m }: { m: OnTime }) {
 
 const SCORE: Record<'HOT' | 'WARM' | 'COLD', 'complete' | 'stale' | 'cool'> = { HOT: 'complete', WARM: 'stale', COLD: 'cool' };
 
+/** A lead's name: bold ink, underlined on hover and focus (PDF page 14), still the link to its page. */
+const NAME = `text-ink no-underline hover:underline focus-visible:underline ${FOCUS}`;
+
 export function LeadCardView({ c, action, take, next }: { c: CardModel; action: Action | null; take?: Action; next?: string }) {
+  const title = (
+    <h4 className="font-bold">
+      <a href={`/calon-mitra/${c.id}`} className={NAME}>
+        {c.name}
+      </a>
+    </h4>
+  );
+  // A won lead is the short card of PDF page 14: the chip, the name, where it came from and what it waits for.
+  if (c.won) {
+    return (
+      <li className="flex min-w-0 flex-col items-start gap-2 rounded-hm border border-rule bg-paper p-3">
+        <Chip kind="complete">{WON_CHIP}</Chip>
+        {title}
+        <p className="type-caption text-text-2">
+          {c.city}. {sourceLine(c.group, c.referralCode)}
+        </p>
+        <p className="text-ink">{c.won}</p>
+      </li>
+    );
+  }
   return (
     <li className="flex min-w-0 flex-col gap-2 rounded-hm border border-rule bg-paper p-3">
-      <h4 className="font-bold">
-        <a href={`/calon-mitra/${c.id}`} className={`text-ink no-underline hover:underline focus-visible:underline ${FOCUS}`}>
-          {c.name}
-        </a>
-      </h4>
-      {c.won ? <Chip kind="complete">{WON_CHIP}</Chip> : null}
-      {c.won ? <p>{c.won}</p> : null}
+      {title}
       <p className="type-caption text-text-2">
         {c.city}. Sumber: {sourceLine(c.group, c.referralCode)}
       </p>
@@ -127,8 +144,15 @@ export function LeadCardView({ c, action, take, next }: { c: CardModel; action: 
           </p>
         </>
       ) : null}
+      {c.cooling ? (
+        <p className="type-caption flex gap-2 rounded-hm border border-rule p-3 text-ink">
+          {c.cooling.ready ? <CheckCircleIcon className="mt-0.5 size-4 shrink-0 text-accent" /> : <ClockIcon className="mt-0.5 size-4 shrink-0 text-attention-text" />}
+          <span>
+            {c.cooling.lead} <strong>{c.cooling.rule}</strong>.
+          </span>
+        </p>
+      ) : null}
       {c.score.deferred ? <Chip kind="empty">Skor ditunda</Chip> : c.score.label ? <Chip kind={SCORE[c.score.label]}>Skor AI: {LABEL[c.score.label]}</Chip> : null}
-      {c.cooling ? <p className="type-caption text-ink">{c.cooling}</p> : null}
       {c.reasons.length > 0 ? (
         <>
           <p className="type-label text-ink">Alasan skor</p>
@@ -165,7 +189,7 @@ export function LeadCardView({ c, action, take, next }: { c: CardModel; action: 
 
 export type Column = { stage: ProspectStage; count: number; cards: CardModel[] };
 
-/** The board: on a phone the stage chips (scrollable) above stacked columns; from 1024 px eight columns side by side. */
+/** The board: on a phone the stage chips (scrollable) above stacked columns; from 64rem a grid of four columns in two rows. */
 export function BoardView({ columns, action, take, next }: { columns: Column[]; action: Action | null; take?: Action; next?: string }) {
   return (
     <Card title={CM.board} caption={CM.boardCaption}>
@@ -222,7 +246,9 @@ export function LostView({ rows }: { rows: LostRow[] }) {
           {rows.map((r) => (
             <li key={r.id} className="py-3 first:pt-0 last:pb-0">
               <p className="font-bold">
-                <Link href={`/calon-mitra/${r.id}`}>{r.name}</Link>
+                <a href={`/calon-mitra/${r.id}`} className={NAME}>
+                  {r.name}
+                </a>
               </p>
               <p className="type-caption text-text-2">
                 {r.city}. {r.group}. Kalah {r.lostDay}, {r.reason ?? 'alasan belum dicatat'}
