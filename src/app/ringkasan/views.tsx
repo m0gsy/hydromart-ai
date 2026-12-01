@@ -1,0 +1,240 @@
+// AK-4a: the presentational pieces of the Ringkasan and Depot screens (Desain Akrab pages 7 to 10). They take
+// ready view models, so the live blocks (blocks.tsx, depot-blocks.tsx) and the kit's samples draw the same thing.
+// Every block is one white card on the grey page: its title is the question (questions.ts), with an optional link on
+// the right and a caption under it.
+import { Suspense } from 'react';
+
+import { Loading, Chip, DataState, type DataStatus } from '@/components/data-state';
+import { DivergingBars, RankedBars } from '@/components/charts';
+import { Reload } from '@/components/reload';
+import { StorefrontIcon, WarningIcon } from '@/components/icons';
+import { Link } from '@/components/ui';
+import { percent, rupiahKira } from '@/lib/read/format';
+import type { TargetRow } from '@/lib/ringkasan/model';
+
+import { AskBox } from './ask-box';
+import { Q } from './questions';
+
+/** A white card, 16 px padded on a phone and 20 px on a desktop; no shadow. */
+export const CARD = 'min-w-0 rounded-hm bg-paper p-4 @min-[64rem]:p-5';
+
+export function Card({ title, caption, link, children }: { title: string; caption?: string; link?: { label: string; href: string }; children?: React.ReactNode }) {
+  return (
+    <section className={CARD}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 className="type-h2">{title}</h2>
+        {link ? (
+          <Link variant="action" href={link.href}>
+            {link.label}
+          </Link>
+        ) : null}
+      </div>
+      {caption ? <p className="type-caption mt-1 text-text-2">{caption}</p> : null}
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+/** A card whose block could not give its figures: the state stands in for them. */
+export const CardState = ({ title, status }: { title: string; status: DataStatus }) => (
+  <Card title={title}>
+    <DataState status={status} />
+  </Card>
+);
+
+/** A block's own Suspense: its loading state is the fallback, so a slow read never holds the page. */
+export function Wait({ title, card = true, children }: { title: string; card?: boolean; children: React.ReactNode }) {
+  const loading = <Loading label={title} sources="Aplikasi Ops HYDROMART" />;
+  return <Suspense fallback={card ? <Card title={title}>{loading}</Card> : loading}>{children}</Suspense>;
+}
+
+/** The sentence under the title: the figure of yesterday, or the state that stands in for it. */
+export function Sentence({ sentence, status }: { sentence: string | null; status?: DataStatus }) {
+  return <div className="mt-2 max-w-3xl text-text-2">{status && status.state !== 'normal' ? <DataState status={status} /> : sentence ? <p>{sentence}</p> : null}</div>;
+}
+
+/** "Data per 09.30 WIB, Rabu, 18 Nov 2026": basi (older than 15 minutes) is said in its own words. One row, on a phone too. */
+export function DataBar({ label, stale }: { label: string; stale: boolean }) {
+  return (
+    <div className="mt-4 flex items-center justify-between gap-3 rounded-hm bg-info-bg p-3">
+      <div className="min-w-0">
+        <Chip kind={stale ? 'stale' : 'note'}>{label}</Chip>
+      </div>
+      <div className="shrink-0">
+        <Reload>Muat ulang</Reload>
+      </div>
+    </div>
+  );
+}
+
+export type Counter = { value: number | null; label: string; /** Orange while above 0 (what needs attention); else the data blue. */ warn?: boolean };
+
+/** One white strip of equal cells; a count that could not be read is a dash with its reason, never 0. */
+export function Counters({ items }: { items: Counter[] }) {
+  return (
+    <dl className="mt-3 grid auto-cols-fr grid-flow-col divide-x divide-rule rounded-hm bg-paper">
+      {items.map((c) => (
+        <div key={c.label} className="flex min-w-0 flex-col-reverse gap-1 p-3">
+          <dt className="type-caption text-text-2">{c.label}</dt>
+          <dd className={`type-kpi ${c.warn && (c.value ?? 0) > 0 ? 'text-attention-text' : 'text-data'}`}>
+            {c.value === null ? (
+              <>
+                <span aria-hidden="true">{'–'}</span>
+                <span className="sr-only">belum terbaca</span>
+              </>
+            ) : (
+              c.value
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; action: { label: string; href: string } };
+
+/** What waits for a decision: one card, each item a bold title, its body, its source and one primary button. */
+export function DecisionsView({ rows, depot = false, notes = [], states = [] }: { rows: DecisionRow[]; depot?: boolean; notes?: string[]; states?: DataStatus[] }) {
+  return (
+    <Card title={depot ? Q.decideDepot : Q.decide} caption={Q.decideCaption} link={depot ? undefined : { label: 'Buka inbox', href: '/inbox' }}>
+      <div className="flex flex-col gap-3">
+        {notes.map((n) => (
+          <Chip key={n} kind="empty">
+            {n}
+          </Chip>
+        ))}
+        {states.map((s, i) => (
+          <DataState key={i} status={s} />
+        ))}
+        {rows.length === 0 && notes.length === 0 && states.length === 0 ? <p className="text-text-2">Tidak ada yang menunggu keputusan Anda.</p> : null}
+      </div>
+      <ul className="divide-y divide-rule">
+        {rows.map((r) => (
+          <li key={r.key} className="flex flex-col gap-2 py-4 first:pt-0 last:pb-0">
+            <h3 className="type-h3">{r.title}</h3>
+            {r.body ? <div>{r.body}</div> : null}
+            <p className="type-caption text-label">{r.meta}</p>
+            <div className="mt-1">
+              <Link variant="primary" href={r.action.href}>
+                {r.action.label}
+              </Link>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export type AlertRow = { key: string; title: string; body: string; source: string; action: { label: string; href: string } };
+
+/** One white card of rows, each with the orange warning icon, a source line and a text action. */
+export function AlertsView({ rows, note }: { rows: AlertRow[]; note?: string }) {
+  return (
+    <Card title={Q.followUp}>
+      {note ? <Chip kind="empty">{note}</Chip> : null}
+      <ul className="divide-y divide-rule">
+        {rows.map((a) => (
+          <li key={a.key} className="flex gap-3 py-4 first:pt-0 last:pb-0">
+            <WarningIcon className="mt-0.5 size-6 shrink-0 text-attention-text" />
+            <div className="flex min-w-0 flex-col gap-1">
+              <h3 className="type-h3">{a.title}</h3>
+              <p>{a.body}</p>
+              <p className="type-label text-label">{a.source}</p>
+              <div>
+                <Link variant="action" arrow href={a.action.href}>
+                  {a.action.label}
+                </Link>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+export type TodayModel = { omzet: string; orders: string; at: string };
+
+/** Today so far: always "belum lengkap", never a closed figure, with no comparison line (that comes with AI-AK6). */
+export function TodayView({ model }: { model: TodayModel }) {
+  return (
+    <Card title={Q.today(model.at.replace(' WIB', ''))}>
+      <p className="type-kpi">{model.omzet}</p>
+      <p className="type-caption text-text-2">{model.orders}</p>
+      <div className="mt-3 flex flex-col gap-2 rounded-hm bg-attention-bg p-3 text-attention-text">
+        <Chip kind="partial">Hari berjalan, belum lengkap</Chip>
+        <p>Angka hari ini dihitung sampai {model.at} dan akan terus bertambah sampai depot tutup.</p>
+      </div>
+    </Card>
+  );
+}
+
+/** "Apakah depot mencapai target kemarin?": the card around the target cards. */
+export function TargetsView({ day, depot = false, children }: { day: string; depot?: boolean; children: React.ReactNode }) {
+  return (
+    <Card title={depot ? Q.targetsDepot : Q.targets} caption={Q.targetsCaption(day)}>
+      <div className={`grid gap-4 @min-[48rem]:grid-cols-2 ${depot ? '@min-[48rem]:grid-cols-3' : '@min-[80rem]:grid-cols-5'}`}>{children}</div>
+    </Card>
+  );
+}
+
+export type RankModel = { ranked: TargetRow[]; noTarget: string[]; noData: string[]; current?: string };
+
+/** The league against each depot's daily target, in percent and in rupiah; depots without a target are named under it. */
+export function RankView({ model, source }: { model: RankModel; source: string }) {
+  const { ranked, noTarget, noData, current } = model;
+  return (
+    <Card title={current ? Q.rankDepot : Q.rank}>
+      <div className="flex flex-col gap-6">
+        {ranked.length > 0 ? (
+          <div className="grid min-w-0 gap-8 @min-[64rem]:grid-cols-2">
+            <RankedBars league items={ranked.map((r) => ({ name: r.depotId === current ? `${r.name} (depot ini)` : r.name, value: r.pct, label: percent(r.pct), current: r.depotId === current }))} />
+            {current ? null : <DivergingBars items={ranked.map((r) => ({ name: r.name, value: r.gap, label: rupiahKira(r.gap, true) }))} />}
+          </div>
+        ) : (
+          <Chip kind="empty">Belum ada depot yang bisa diperingkat</Chip>
+        )}
+        {noTarget.length > 0 ? <p className="type-caption text-text-2">Belum punya target, tidak diperingkat: {noTarget.join(', ')}.</p> : null}
+        {noData.length > 0 ? <p className="type-caption text-text-2">Belum ada data kemarin: {noData.join(', ')}.</p> : null}
+        <p className="type-caption text-label">{source}</p>
+      </div>
+    </Card>
+  );
+}
+
+/**
+ * "Apa jawaban AI ...?": the question box, or the Mati state while the assistant's key is not set. `sample` (the kit)
+ * stands in for the box with a made-up answer.
+ */
+export function AskView({ depot, ready, sample }: { depot?: string; ready: boolean; sample?: React.ReactNode }) {
+  return (
+    <Card title={depot ? Q.askDepot : Q.ask}>
+      {ready ? (
+        (sample ?? <AskBox depot={depot} />)
+      ) : (
+        <div className="flex flex-col items-start gap-2">
+          <Chip kind="off">Mati</Chip>
+          <p>Tanya AI belum dinyalakan</p>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/** The depot's name block: storefront icon, name, "<kode>." and the hold chip (shown only while held). */
+export function DepotHeader({ name, code, holdSince }: { name: string; code: string | null; holdSince: string | null }) {
+  return (
+    <div className={`flex flex-wrap items-center gap-4 ${CARD}`}>
+      <span className="flex size-12 shrink-0 items-center justify-center rounded-control bg-info-bg text-accent">
+        <StorefrontIcon className="size-7" />
+      </span>
+      <div className="flex min-w-0 flex-col gap-1">
+        <h1 className="type-display">{name}</h1>
+        {code ? <p className="type-caption text-text-2">{code}.</p> : null}
+        {holdSince ? <Chip kind="attention">Quality hold sejak {holdSince}</Chip> : null}
+      </div>
+    </div>
+  );
+}

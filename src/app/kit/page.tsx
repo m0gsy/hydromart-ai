@@ -9,7 +9,8 @@ import tokens from '@/styles/hydromart-tokens.json';
 import { Identitas } from './identitas';
 import { Leads, Regions, Suggestions } from './ai-samples';
 import { DATA_ROWS, type KitRow } from './samples';
-import { DepotScreen, InboxScreen } from './screens';
+import { DepotScreen, RingkasanScreen } from './akrab-screens';
+import { InboxScreen } from './screens';
 
 // AI-6: the kit in code, in the look Desain Akrab. Public on purpose: it reads no session and no data, only the
 // made-up examples in this folder, so it is prerendered at build time. The whole app is
@@ -293,7 +294,14 @@ export default function KitPage() {
 
       <section id="layar" className="flex flex-col gap-6 border-t border-ink pt-4">
         <h2 className="type-h2">Layar kunci</h2>
-        <p>Halaman depot dan inbox persetujuan, masing-masing selebar desktop (1440 px) dan ponsel (390 px).</p>
+        <p>Ringkasan, halaman depot, dan inbox persetujuan, masing-masing selebar desktop (1440 px) dan ponsel (390 px).</p>
+        <h3 className="type-h3">Ringkasan</h3>
+        <Preview label="Ringkasan, desktop 1440 px">
+          <RingkasanScreen navLabel="Contoh navigasi, ringkasan desktop" />
+        </Preview>
+        <Preview label="Ringkasan, ponsel 390 px" phone>
+          <RingkasanScreen navLabel="Contoh navigasi, ringkasan ponsel" />
+        </Preview>
         <h3 className="type-h3">Halaman depot</h3>
         <Preview label="Halaman depot, desktop 1440 px">
           <DepotScreen navLabel="Contoh navigasi, halaman depot desktop" />

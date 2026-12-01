@@ -99,6 +99,7 @@ describe('the guard is the only way to a vendor', () => {
       'src/app/masuk/kode/code-step.test.ts',
       'src/app/masuk/sign-in.test.ts',
       'src/app/read-pages.test.tsx',
+      'src/app/ringkasan/pages.test.tsx',
       'src/app/asisten/pages.test.tsx',
       'src/app/wilayah/pages.test.tsx',
       'src/components/shell.test.tsx',

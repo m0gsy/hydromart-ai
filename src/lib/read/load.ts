@@ -1,8 +1,6 @@
 // What each page reads from the API, and in how many calls (per page load, all in parallel):
-//   Ringkasan  20  scope 1, three metrics x (yesterday + 4 same weekdays) = 15, omzet target 1, today so far 1,
-//                  pelanggan baru for the last settled month 1, pending approvals 1.
 //   Liga        7  scope 1, omzet x 5, omzet target 1.
-//   Depot      17  scope 1, three metrics x 5, omzet target 1 (1 for an id outside the scope, 0 for a bad id).
+// Ringkasan and Depot read per block through lib/ringkasan/reads.ts (shared per page with Run.memo).
 // A day that has ended is reused for 5 minutes (client.ts), so a tour of the pages repeats little.
 // Nothing here is cached except the last-good answer a failed call falls back to (client.ts).
 import { redirect } from 'next/navigation';
@@ -11,14 +9,14 @@ import { authConfig } from '@/lib/auth/config';
 import type { Session } from '@/lib/auth/session';
 
 import { createReader, type Outcome, type Reader, type Trouble } from './client';
-import { addDays, isUuid, lastSettledMonth, wibDate } from './format';
+import { addDays, wibDate } from './format';
 import { comparisonDays, isRunningMonth, monthShare, splitOf, targetsOf, type Split, type Targets } from './league';
 import type { Group } from '@/lib/access-request/target';
 import { answerView, plainView, type Ctx, type View } from './status';
 import { isPending, type Answer, type PendingApprovals } from './types';
 
 const BASE = '/dashboard/api/v1';
-const PATHS = { P: `${BASE}/ai/read/money`, G: `${BASE}/ai/read/gallons`, C: `${BASE}/ai/read/customers`, T: `${BASE}/ai/read/targets` } as const;
+export const PATHS = { P: `${BASE}/ai/read/money`, G: `${BASE}/ai/read/gallons`, C: `${BASE}/ai/read/customers`, T: `${BASE}/ai/read/targets` } as const;
 export const SCOPE_PATH = `${BASE}/ai/read/scope`;
 export const APPROVALS_PATH = `${BASE}/dashboard/pending-approvals`;
 
@@ -52,6 +50,8 @@ export class Run {
   /** What could not be read (the API in trouble), for the banner. */
   readonly troubles = new Set<string>();
   readonly asOfs: number[] = [];
+  /** One read shared by the blocks of a page: each block asks, the first one reads. */
+  private readonly memos = new Map<string, Promise<unknown>>();
   /** The first trouble this load met, and when: the banner is about this load, not the process. */
   firstTrouble: { why: Trouble; at: number } | null = null;
   readonly ctx: Omit<Ctx, 'asking'>;
@@ -62,6 +62,11 @@ export class Run {
     private here: string,
   ) {
     this.ctx = { now, role, here };
+  }
+
+  memo<T>(key: string, make: () => Promise<T>): Promise<T> {
+    if (!this.memos.has(key)) this.memos.set(key, make());
+    return this.memos.get(key) as Promise<T>;
   }
 
   private check<T>(what: string, o: Outcome<T>): Outcome<T> {
@@ -153,46 +158,8 @@ export function readerFor(session: Session, fetchImpl?: typeof fetch): { reader:
 /** Yesterday in WIB. */
 export const yesterdayOf = (now: number) => addDays(wibDate(now), -1);
 
-export async function loadRingkasan(run: Run) {
-  const today = wibDate(run.now);
-  const day = yesterdayOf(run.now);
-  const month = lastSettledMonth(today);
-  const [scope, omzet, pesanan, galon, sofar, customers, approvals] = await Promise.all([
-    run.scope(day),
-    run.series('P-01', day),
-    run.series('P-07', day),
-    run.series('G-01', day),
-    run.answer('omzet hari ini', PATHS.P, { metric: 'P-01', period: 'day', date: today }),
-    run.answer('pelanggan baru (C-01)', PATHS.C, { metric: 'C-01', period: 'month', date: month }),
-    run.pending(),
-  ]);
-  return {
-    day,
-    month,
-    scope,
-    series: { 'P-01': omzet, 'P-07': pesanan, 'G-01': galon },
-    sofar: run.view(sofar, 'omzet hari ini', 'money'),
-    customers: run.view(customers, 'pelanggan baru bulan lalu', 'customers'),
-    approvals,
-  };
-}
-
 export async function loadLeague(run: Run) {
   const day = yesterdayOf(run.now);
   const [scope, omzet] = await Promise.all([run.scope(day), run.series('P-01', day)]);
   return { day, scope, omzet };
-}
-
-/**
- * One depot: the scope first, and the 15 split calls only for a depot the person may read. An id
- * that is not a UUID makes no call at all.
- */
-export async function loadDepot(run: Run, id: string) {
-  const day = yesterdayOf(run.now);
-  if (!isUuid(id)) return { day, scope: null, depot: null, series: null };
-  const scope = await run.scope(day);
-  const depot = scope.depots.find((d) => d.depotId === id.toLowerCase()) ?? null;
-  if (!depot) return { day, scope, depot: null, series: null };
-  const [omzet, pesanan, galon] = await Promise.all([run.series('P-01', day), run.series('P-07', day), run.series('G-01', day)]);
-  return { day, scope, depot, series: { 'P-01': omzet, 'P-07': pesanan, 'G-01': galon } };
 }

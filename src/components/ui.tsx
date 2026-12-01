@@ -80,7 +80,7 @@ export function Button({ variant = 'primary', size = 'default', className = '', 
 export type LinkProps = Omit<AriaLinkProps, 'className' | 'children'> & {
   children: React.ReactNode;
   /** `action`: a link of its own, 48 px tall, with an arrow when `arrow`. `secondary`: looks like the secondary button. `inline`: in a sentence. */
-  variant?: 'action' | 'inline' | 'secondary';
+  variant?: 'action' | 'inline' | 'secondary' | 'primary';
   arrow?: boolean;
   className?: string;
 };
@@ -89,7 +89,9 @@ export function Link({ variant = 'inline', arrow = false, className = '', childr
   const look =
     variant === 'action'
       ? 'inline-flex min-h-12 items-center gap-2 font-semibold underline underline-offset-4'
-      : variant === 'secondary'
+      : variant === 'primary'
+        ? 'inline-flex min-h-13 items-center justify-center rounded-control bg-data px-5 font-semibold text-paper! no-underline data-hovered:bg-data-strong'
+        : variant === 'secondary'
         ? 'inline-flex min-h-13 items-center justify-center rounded-control border border-ink bg-paper px-5 font-semibold text-ink! no-underline data-hovered:bg-surface'
         : 'underline underline-offset-2';
   return (
