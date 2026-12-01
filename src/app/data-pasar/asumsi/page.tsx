@@ -25,8 +25,8 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Asumsi harga dan biaya' };
 
 const FILE =
-  'min-h-11 w-full rounded-hm border border-ink bg-surface px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
-const INPUT = 'min-h-11 w-40 rounded-hm border border-ink bg-surface px-3 text-right text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+  'min-h-12 w-full rounded-hm border border-ink bg-surface px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+const INPUT = 'min-h-12 w-40 rounded-hm border border-ink bg-surface px-3 text-right text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 const GROUPS: Group[] = ['volume', 'harga', 'biaya', 'b2c', 'pesaing', 'simulasi'];
 const when = (at: Date) => `${longDate(wibDate(at))}, ${wibClock(at)}`;
 
@@ -138,7 +138,7 @@ export default async function AsumsiPage({ searchParams }: { searchParams?: Prom
           <div className="grid max-w-xl gap-3">
             <Field label="Berlaku mulai" name="bulan" type="month" defaultValue={month} required />
             <Area label="Alasan" name="alasan" required maxLength={300} />
-            <label className="flex min-h-11 items-center gap-3">
+            <label className="flex min-h-12 items-center gap-3">
               <input type="checkbox" name="survei" value="ya" className="size-6" />
               <span>Nilai yang saya ubah berasal dari survei Tahap 1</span>
             </label>

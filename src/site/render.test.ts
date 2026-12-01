@@ -104,7 +104,7 @@ describe('the document', () => {
     const html = renderPage(ctx([]), '/');
     expect(html).not.toMatch(/<img|<svg|style=/);
     expect(CSS).not.toMatch(/url\(|@font-face|@import/);
-    expect(CSS).toContain('min-height:44px');
+    expect(CSS).toContain('min-height:48px');
     expect(CSS).toContain('prefers-reduced-motion');
   });
 

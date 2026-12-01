@@ -1,6 +1,6 @@
 'use client';
 
-// React Aria's interactive pieces in the Fresh Flow look. Client components, so a server component
+// React Aria's interactive pieces in the Desain Akrab look. Client components, so a server component
 // can place them with string props; anything that reacts to a press lives in a client parent.
 //
 // Text here inherits the body type (preflight makes controls inherit the font). A type-*
@@ -36,7 +36,7 @@ const BUTTONS = {
     'justify-center rounded-hm border border-ink bg-surface px-5 text-ink data-hovered:bg-paper data-pressed:bg-paper data-disabled:border-rule data-disabled:text-text-2',
   dark: 'justify-center rounded-hm bg-ink px-5 text-surface data-pressed:bg-text-2',
   // An action that reads like a link, such as "Muat ulang".
-  link: 'text-data underline underline-offset-4 data-hovered:text-data-strong',
+  link: 'text-accent underline underline-offset-4 data-hovered:decoration-2',
 } as const;
 
 export type ButtonProps = Omit<AriaButtonProps, 'className'> & {
@@ -48,14 +48,14 @@ export function Button({ variant = 'primary', className = '', ...props }: Button
   return (
     <AriaButton
       {...props}
-      className={`inline-flex min-h-11 cursor-pointer items-center gap-2 text-center font-semibold data-disabled:cursor-default ${FOCUS} ${BUTTONS[variant]} ${className}`}
+      className={`inline-flex min-h-12 cursor-pointer items-center gap-2 text-center font-semibold data-disabled:cursor-default ${FOCUS} ${BUTTONS[variant]} ${className}`}
     />
   );
 }
 
 export type LinkProps = Omit<AriaLinkProps, 'className' | 'children'> & {
   children: React.ReactNode;
-  /** `action`: a link of its own, 44 px tall, with an arrow when `arrow`. `inline`: in a sentence. */
+  /** `action`: a link of its own, 48 px tall, with an arrow when `arrow`. `inline`: in a sentence. */
   variant?: 'action' | 'inline';
   arrow?: boolean;
   className?: string;
@@ -63,11 +63,11 @@ export type LinkProps = Omit<AriaLinkProps, 'className' | 'children'> & {
 
 export function Link({ variant = 'inline', arrow = false, className = '', children, ...props }: LinkProps) {
   const look =
-    variant === 'action' ? 'inline-flex min-h-11 items-center gap-2 font-semibold underline-offset-4' : 'underline-offset-2';
+    variant === 'action' ? 'inline-flex min-h-12 items-center gap-2 font-semibold underline-offset-4' : 'underline-offset-2';
   return (
     <AriaLink
       {...props}
-      className={`cursor-pointer text-data underline data-hovered:text-data-strong ${FOCUS} ${look} ${className}`}
+      className={`cursor-pointer text-accent underline data-hovered:decoration-2 ${FOCUS} ${look} ${className}`}
     >
       {children}
       {arrow ? <ArrowIcon /> : null}
@@ -93,7 +93,7 @@ export function TextInput({
   return (
     <TextField className={`flex flex-col gap-2 ${className}`}>
       <Label className={hideLabel ? 'sr-only' : 'type-label text-ink'}>{label}</Label>
-      <Input placeholder={placeholder} className={`min-h-11 ${FIELD}`} />
+      <Input placeholder={placeholder} className={`min-h-12 ${FIELD}`} />
     </TextField>
   );
 }
@@ -121,7 +121,7 @@ export function Checkbox({
     <AriaCheckbox
       isSelected={isSelected}
       onChange={onChange}
-      className="group flex min-h-11 cursor-pointer items-start gap-3 py-2 outline-none"
+      className="group flex min-h-12 cursor-pointer items-start gap-3 py-2 outline-none"
     >
       <span
         aria-hidden="true"

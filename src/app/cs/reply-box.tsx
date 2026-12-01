@@ -4,9 +4,9 @@ import { useState } from 'react';
 import { useFormStatus } from 'react-dom';
 
 const FIELD =
-  'min-h-11 w-full rounded-hm border border-ink bg-surface px-3 py-3 text-ink placeholder:text-label focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+  'min-h-12 w-full rounded-hm border border-ink bg-surface px-3 py-3 text-ink placeholder:text-label focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 const BUTTON =
-  'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-hm px-5 font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+  'inline-flex min-h-12 cursor-pointer items-center justify-center rounded-hm px-5 font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 
 function Send() {
   const { pending } = useFormStatus();

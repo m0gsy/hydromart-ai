@@ -87,7 +87,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
       <form method="get" action="/calon-mitra" role="search" aria-label="Cari dan saring calon mitra" className="mt-5 grid grid-cols-1 gap-3 @min-[40rem]:grid-cols-3">
         <label className="flex flex-col gap-1 @min-[40rem]:col-span-3">
           <span className="type-label text-ink">Cari nama, kota, atau nomor WhatsApp</span>
-          <input name="q" type="search" defaultValue={filter.q} maxLength={80} className="min-h-11 w-full rounded-hm border border-ink bg-surface px-3 text-ink" />
+          <input name="q" type="search" defaultValue={filter.q} maxLength={80} className="min-h-12 w-full rounded-hm border border-ink bg-surface px-3 text-ink" />
         </label>
         <Pick label="Tahap" name="stage" options={STAGE} defaultValue={filter.stage ?? ''} empty="Semua tahap" />
         <Pick label="Sumber" name="source" options={SOURCE} defaultValue={filter.source ?? ''} empty="Semua sumber" />

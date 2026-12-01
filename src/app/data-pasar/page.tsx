@@ -137,7 +137,7 @@ export default async function DataPasarPage({ searchParams }: { searchParams?: P
         <Pick label="Kategori" name="kategori" options={CATEGORY_OPTIONS} defaultValue={category} />
         <label className="flex flex-col gap-1">
           <span className="type-label text-ink">Depot (kode, atau luar)</span>
-          <input name="depot" defaultValue={depotParam} maxLength={24} className="min-h-11 rounded-hm border border-ink bg-surface px-3 text-ink" />
+          <input name="depot" defaultValue={depotParam} maxLength={24} className="min-h-12 rounded-hm border border-ink bg-surface px-3 text-ink" />
         </label>
         <Submit tone="secondary">Terapkan</Submit>
       </form>

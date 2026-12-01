@@ -64,7 +64,7 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
       <form method="get" className="mt-4 flex flex-wrap items-end gap-4">
         <Pick label="Status" name="status" options={STATUS_TEXT} defaultValue={status} empty="Semua" />
         <Pick label="Kanal" name="kanal" options={CHANNEL_TEXT} defaultValue={channel} empty="Semua" />
-        <button type="submit" className="inline-flex min-h-11 items-center rounded-hm border border-ink px-5 font-semibold">
+        <button type="submit" className="inline-flex min-h-12 items-center rounded-hm border border-ink px-5 font-semibold">
           Terapkan
         </button>
       </form>

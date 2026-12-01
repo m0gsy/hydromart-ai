@@ -16,8 +16,8 @@ COPY package.json package-lock.json prisma.config.ts ./
 COPY prisma ./prisma
 RUN --mount=type=cache,target=/root/.npm,sharing=locked npm ci --no-audit --no-fund
 COPY . .
-# next/font/google downloads Source Serif 4 and Source Sans 3 here, at build time, so this
-# step needs the network; the image then serves them itself and no browser calls Google.
+# The font (Plus Jakarta Sans) is a local file under src/app/fonts (next/font/local), so this
+# step needs no network for it; the image serves it itself and no browser calls Google.
 RUN npm run build
 
 # AI-4: the one-shot migration job the server runs before each release of the app (HD-9),

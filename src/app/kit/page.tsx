@@ -8,7 +8,7 @@ import tokens from '@/styles/hydromart-tokens.json';
 import { AI_ROWS, DATA_ROWS, type KitRow } from './samples';
 import { DepotScreen, InboxScreen } from './screens';
 
-// AI-6: the kit in code, in the look Fresh Flow. Public on purpose: it reads no session and no data, only the
+// AI-6: the kit in code, in the look Desain Akrab. Public on purpose: it reads no session and no data, only the
 // made-up examples in this folder, so it is prerendered at build time. The whole app is
 // noindex (src/app/layout.tsx), this page included.
 export const metadata: Metadata = { title: 'Kit desain' };
@@ -29,7 +29,7 @@ const RULES = [
   'Warna yang harus dibedakan juga beda terang; biru dan oranye, bukan merah dan hijau.',
   'Tanpa kapital semua; penanda pakai huruf sans semitebal.',
   'Tanpa bayangan, gradien, atau aksen garis kiri; radius 12 px.',
-  'Target sentuh minimal 44 px; tabel jadi kartu di bawah 640 px.',
+  'Target sentuh minimal 48 px; tabel jadi kartu di bawah 640 px.',
   'Saran AI selalu berlabel “bukan keputusan”; keputusan tetap pada orang.',
 ];
 
@@ -47,7 +47,7 @@ const TYPE: Record<keyof typeof tokens.type, string> = {
 };
 
 const SUBTITLE_SPEC: [string, string][] = [
-  ['Huruf', 'Source Sans 3, tebal 600, huruf kalimat (bukan kapital semua)'],
+  ['Huruf', 'Plus Jakarta Sans, tebal 800, huruf kalimat (bukan kapital semua)'],
   ['Ukuran', '60 px pada 1080×1920; 48 px pada 1920×1080'],
   ['Panjang', 'Maksimal 2 baris, sekitar 32 karakter per baris'],
   ['Warna', 'Putih di atas kotak tinta (color.ink), kontras 17,8:1'],
@@ -97,7 +97,7 @@ export default function KitPage() {
   return (
     <main className="@container mx-auto flex max-w-[100rem] flex-col gap-12 px-4 py-8 @min-[48rem]:px-8">
       <header className="flex flex-col gap-3">
-        <p className="type-kicker text-label">Kit desain Fresh Flow</p>
+        <p className="type-kicker text-label">Kit desain Desain Akrab</p>
         <h1 className="type-h2 @min-[48rem]:type-display">Komponen dan layar kunci web AI HYDROMART</h1>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Chip kind="plain">Contoh tampilan, data rekaan</Chip>
@@ -150,7 +150,7 @@ export default function KitPage() {
       <section id="token" className="flex flex-col gap-6 border-t border-ink pt-4">
         <h2 className="type-h2">Token</h2>
         <p>
-          Dari src/styles/hydromart-tokens.json, palet tunggal tampilan Fresh Flow. Kontras terhadap putih dihitung
+          Dari src/styles/hydromart-tokens.json, palet tunggal tampilan Desain Akrab. Kontras terhadap putih dihitung
           dengan rumus WCAG 2.x.
         </p>
         <ul className="grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-4">

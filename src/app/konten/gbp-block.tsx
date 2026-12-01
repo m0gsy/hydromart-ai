@@ -38,7 +38,7 @@ export async function GbpBlock({ access }: { access: TeamAccess }) {
         ) : null}
         {!paused ? (
           <Act action={setPausedAction} hidden={{ jeda: 'ya' }} className="flex">
-            <button type="submit" className="inline-flex min-h-11 cursor-pointer items-center rounded-hm border-2 border-attention-fill bg-attention-bg px-5 font-semibold text-attention-text">
+            <button type="submit" className="inline-flex min-h-12 cursor-pointer items-center rounded-hm border-2 border-attention-fill bg-attention-bg px-5 font-semibold text-attention-text">
               Jeda semua posting dan balasan
             </button>
           </Act>

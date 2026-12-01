@@ -1,4 +1,4 @@
-// The seven states every data component of the Fresh Flow kit has (Kit desain, "Komponen data
+// The seven states every data component of the Desain Akrab kit has (Kit desain, "Komponen data
 // dalam tujuh keadaan"):
 //
 // - Normal.

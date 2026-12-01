@@ -7,7 +7,7 @@ import { Button, FOCUS } from '@/components/ui';
 import { CAPITAL, OWNERSHIP, START_PLAN } from '@/lib/crm/labels';
 import { FORM_CONSENT_TEXT, FORM_CONSENT_VERSION } from '@/lib/leads/consent-text';
 
-const INPUT = `min-h-11 w-full rounded-hm border border-ink bg-surface px-3 text-ink ${FOCUS}`;
+const INPUT = `min-h-12 w-full rounded-hm border border-ink bg-surface px-3 text-ink ${FOCUS}`;
 const SRC = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 // The fixed words for each answer of the route: server text is never shown.
@@ -148,12 +148,12 @@ export function LeadForm({ token, policyUrl, attribution = false }: { token: str
         </label>
       </div>
       <div className="flex flex-col gap-2">
-        <label className="flex min-h-11 cursor-pointer items-start gap-3 py-2">
+        <label className="flex min-h-12 cursor-pointer items-start gap-3 py-2">
           <input type="checkbox" name="consent" className="mt-1 size-5 shrink-0" aria-describedby={errors.consent || errors.consentVersion ? 'consent-error' : undefined} />
           <span>
             {FORM_CONSENT_TEXT.split('Kebijakan Privasi Hydromart')[0]}
             {policyUrl ? (
-              <a href={policyUrl} target="_blank" rel="noopener noreferrer" className="text-data underline">
+              <a href={policyUrl} target="_blank" rel="noopener noreferrer" className="text-accent underline">
                 Kebijakan Privasi Hydromart
               </a>
             ) : (

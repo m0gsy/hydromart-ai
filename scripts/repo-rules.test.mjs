@@ -49,8 +49,9 @@ describe('repo rules', () => {
   });
 
   it('allows the token colours and refuses any other hex under src/', () => {
-    expect(rules('src/lib/chart.ts', "const actual = '#0B4D57';")).toEqual([]);
-    expect(rules('src/lib/chart.ts', "const seq = '#0c97ac';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const actual = '#0066CC';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const seq = '#a8c8f0';")).toEqual([]);
+    expect(rules('src/lib/chart.ts', "const old = '#0c97ac';")).toEqual(['hex']);
     expect(rules('src/lib/chart.ts', "const nobody = '#3b82f6';")).toEqual(['hex']);
   });
 

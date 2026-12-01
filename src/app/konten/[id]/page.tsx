@@ -158,7 +158,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
                 {p.status === 'FAILED' && mayWriteClaim(access) ? (
                   <Act action={retryPublicationAction} hidden={{ id, pub: p.id }} className="flex">
                     {p.errorCode === 'AMBIGUOUS' ? (
-                      <label className="flex min-h-11 items-center gap-2">
+                      <label className="flex min-h-12 items-center gap-2">
                         <input type="checkbox" name="sudah" value="ya" />
                         <span>Saya sudah memeriksa Google, posting ini belum ada</span>
                       </label>
@@ -191,7 +191,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
                     <legend className="type-label text-ink">Lokasi tujuan (aktif dan terverifikasi)</legend>
                     {places.length === 0 ? <p>Belum ada lokasi aktif. Aktifkan di halaman kalender.</p> : null}
                     {places.map((l) => (
-                      <label key={l.id} className="flex min-h-11 items-center gap-2">
+                      <label key={l.id} className="flex min-h-12 items-center gap-2">
                         <input type="checkbox" name="lokasi" value={l.id} />
                         <span>{l.title || l.googleName}</span>
                       </label>

@@ -1,25 +1,25 @@
 {
-  "name": "Hydromart, Fresh Flow",
+  "name": "Hydromart, Desain Akrab",
   "color": {
     "ink": {
-      "value": "#16282e",
+      "value": "#10161f",
       "use": "teks utama, garis bagian",
-      "contrast_on_white": 15.25
+      "contrast_on_white": 18.16
     },
     "text-2": {
-      "value": "#5c6c73",
+      "value": "#353f4c",
       "use": "teks kedua",
-      "contrast_on_white": 5.5
+      "contrast_on_white": 10.68
     },
     "label": {
-      "value": "#5c6c73",
+      "value": "#424c5a",
       "use": "label 12 px, sumber",
-      "contrast_on_white": 5.5
+      "contrast_on_white": 8.7
     },
     "surface": {
-      "value": "#faf9f5",
-      "use": "latar halaman (krem hangat)",
-      "contrast_on_white": 1.05
+      "value": "#f2f4f7",
+      "use": "latar halaman (abu terang)",
+      "contrast_on_white": 1.1
     },
     "paper": {
       "value": "#ffffff",
@@ -27,59 +27,59 @@
       "contrast_on_white": 1.0
     },
     "rule": {
-      "value": "#e9e7df",
+      "value": "#e1e5ea",
       "use": "garis pemisah",
-      "contrast_on_white": 1.24
+      "contrast_on_white": 1.27
     },
     "data": {
-      "value": "#0b4d57",
-      "use": "aktual, tautan, tombol utama",
-      "contrast_on_white": 9.49
+      "value": "#0066cc",
+      "use": "aktual, tombol utama, isi grafik",
+      "contrast_on_white": 5.57
     },
     "data-strong": {
-      "value": "#16282e",
-      "use": "hover, sekuensial tergelap",
-      "contrast_on_white": 15.25
+      "value": "#0060c2",
+      "use": "hover tombol utama",
+      "contrast_on_white": 6.08
     },
     "info-bg": {
-      "value": "#e4f5f7",
+      "value": "#e8f1fc",
       "use": "latar terpilih, gerbang terbuka",
-      "contrast_on_white": 1.12
+      "contrast_on_white": 1.14
     },
     "attention-text": {
-      "value": "#b3261e",
+      "value": "#963c05",
       "use": "teks peringatan, di bawah target",
-      "contrast_on_white": 6.54
+      "contrast_on_white": 7.13
     },
     "attention-fill": {
-      "value": "#b97d10",
-      "use": "batang di bawah target",
-      "contrast_on_white": 3.5
+      "value": "#d2671a",
+      "use": "isi grafik di bawah target, tidak pernah teks",
+      "contrast_on_white": 3.69
     },
     "attention-bg": {
-      "value": "#faf1de",
+      "value": "#fff0e4",
       "use": "kartu perlu tindakan",
-      "contrast_on_white": 1.12
+      "contrast_on_white": 1.11
     },
     "band": {
-      "value": "#e4f5f7",
+      "value": "#d9e7fa",
       "use": "pita target 90 s.d. 110%",
-      "contrast_on_white": 1.12
+      "contrast_on_white": 1.25
     },
     "range": {
-      "value": "#e9e7df",
+      "value": "#e4e8ed",
       "use": "latar bullet, skeleton",
-      "contrast_on_white": 1.24
+      "contrast_on_white": 1.23
     },
     "compare": {
-      "value": "#64757c",
-      "use": "garis pembanding",
-      "contrast_on_white": 4.8
+      "value": "#10161f",
+      "use": "garis target, hitam",
+      "contrast_on_white": 18.16
     },
     "annot": {
-      "value": "#64757c",
+      "value": "#424c5a",
       "use": "garis anotasi",
-      "contrast_on_white": 4.8
+      "contrast_on_white": 8.7
     },
     "brand.blue": {
       "value": "#0066CC",
@@ -91,92 +91,86 @@
       "use": "logo dan gelombang video saja",
       "contrast_on_white": 2.07
     },
-    "teal": {
-      "value": "#0c97ac",
-      "use": "aksen dan cincin fokus situs, tidak pernah teks",
-      "contrast_on_white": 3.48
-    },
-    "teal-hover": {
-      "value": "#0a7f92",
-      "use": "tombol utama situs, teks putih",
-      "contrast_on_white": 4.7
+    "accent": {
+      "value": "#0060c2",
+      "use": "tautan, tab aktif, teks biru",
+      "contrast_on_white": 6.08
     }
   },
   "sequential": [
-    "#e4f5f7",
-    "#e4f5f7",
-    "#0c97ac",
-    "#0c97ac",
-    "#0a7f92",
-    "#0a7f92",
-    "#0b4d57"
+    "#e8f1fc",
+    "#d9e7fa",
+    "#a8c8f0",
+    "#6fa3e2",
+    "#3381d6",
+    "#0066cc",
+    "#004c99"
   ],
   "font": {
-    "serif": "Source Serif 4",
-    "sans": "Source Sans 3",
+    "sans": "Plus Jakarta Sans",
     "numeric": "tabular-nums lining-nums"
   },
   "type": {
     "display": {
       "family": "sans",
-      "size_px": 38,
-      "weight": 700,
-      "line_height": 1.1,
-      "use": "Judul halaman berupa kalimat jawaban"
+      "size_px": 30,
+      "weight": 800,
+      "line_height": 1.2,
+      "use": "Judul halaman berupa kalimat jawaban (24 px di ponsel)"
     },
     "h2-question": {
       "family": "sans",
-      "size_px": 24,
-      "weight": 700,
-      "line_height": 1.2,
+      "size_px": 20,
+      "weight": 800,
+      "line_height": 1.3,
       "use": "Judul widget berupa pertanyaan"
     },
     "h3": {
       "family": "sans",
-      "size_px": 20,
+      "size_px": 16,
       "weight": 700,
-      "line_height": 1.25,
+      "line_height": 1.35,
       "use": "Judul kartu"
     },
     "kpi": {
       "family": "sans",
       "size_px": 30,
-      "weight": 700,
+      "weight": 800,
       "line_height": 1.15,
       "use": "Angka utama"
     },
     "kicker": {
       "family": "sans",
-      "size_px": 16,
+      "size_px": 14,
       "weight": 600,
-      "line_height": 1.3,
+      "line_height": 1.35,
       "use": "Penanda bagian"
     },
     "body": {
       "family": "sans",
-      "size_px": 15,
-      "weight": 400,
+      "size_px": 16,
+      "weight": 500,
       "line_height": 1.5,
-      "use": "Isi"
+      "use": "Isi (17 px di ponsel)"
     },
     "table": {
       "family": "sans",
-      "size_px": 14,
-      "weight": 400,
-      "line_height": 1.4,
+      "size_px": 16,
+      "weight": 500,
+      "line_height": 1.45,
       "use": "Tabel, angka tabular"
     },
     "label": {
       "family": "sans",
-      "size_px": 13,
-      "weight": 700,
-      "line_height": 1.3,
+      "size_px": 14,
+      "weight": 600,
+      "line_height": 1.35,
       "use": "Label kartu, chip"
     },
     "caption": {
       "family": "sans",
-      "size_px": 12,
-      "weight": 400,
+      "size_px": 14,
+      "weight": 600,
       "line_height": 1.4,
       "use": "Sumber dan data per"
     }
@@ -191,11 +185,11 @@
     48
   ],
   "radius_px": 12,
-  "touch_min_px": 44,
+  "touch_min_px": 48,
   "line": {
-    "hairline": "1px solid #e9e7df",
-    "section": "1px solid #16282e",
-    "masthead": "3px double #16282e"
+    "hairline": "1px solid #e1e5ea",
+    "section": "1px solid #10161f",
+    "masthead": "3px double #10161f"
   },
   "format": {
     "rupiah_juta": "Rp12,4 jt",
@@ -203,5 +197,9 @@
     "jumlah": "1.240 galon",
     "tanggal": "18 Nov 2026",
     "jam": "09.30 WIB"
-  }
+  },
+  "radius_control_px": 10,
+  "radius_pill_px": 9999,
+  "control_h_px": 52,
+  "control_h_sm_px": 48
 }

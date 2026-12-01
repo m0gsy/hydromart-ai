@@ -137,9 +137,9 @@ export function Result({ e, ok, d }: { e?: string; ok?: string; d?: string }) {
 export const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 const FIELD =
-  'min-h-11 w-full rounded-hm border border-ink bg-surface px-3 text-ink placeholder:text-label focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+  'min-h-12 w-full rounded-hm border border-ink bg-surface px-3 text-ink placeholder:text-label focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 const BUTTON =
-  'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-hm px-5 font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+  'inline-flex min-h-12 cursor-pointer items-center justify-center rounded-hm px-5 font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 
 export function Field({ label, name, type = 'text', required = false, defaultValue, hint, maxLength, min, max }: {
   label: string;

@@ -136,7 +136,7 @@ export default async function ReputasiPage({ searchParams }: { searchParams?: Pr
                         {p.status === 'FAILED' && write ? (
                           <Act action={retryReplyAction} hidden={{ id: p.id }} className="flex">
                             {p.errorCode === 'AMBIGUOUS' || p.errorCode === 'EDITED_ON_GOOGLE' ? (
-                              <label className="flex min-h-11 items-center gap-2">
+                              <label className="flex min-h-12 items-center gap-2">
                                 <input type="checkbox" name="sudah" value="ya" />
                                 <span>{p.errorCode === 'AMBIGUOUS' ? 'Saya sudah memeriksa Google, balasan ini belum ada' : 'Saya sudah membaca balasan di Google dan ingin menggantinya'}</span>
                               </label>

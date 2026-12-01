@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Unggah data pasar' };
 
 const FILE =
-  'min-h-11 w-full rounded-hm border border-ink bg-surface px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
+  'min-h-12 w-full rounded-hm border border-ink bg-surface px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 
 /** AREA-4: the monthly upload of what `npm run area -- aggregate` writes. Direksi and SUPER_ADMIN only. */
 export default async function UnggahPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {

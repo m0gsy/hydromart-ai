@@ -9,7 +9,7 @@ import tokens from '@/styles/hydromart-tokens.json';
 import type { Block } from './blocks';
 import { CSS, CSS_HASH } from './css';
 import { renderPage, type RenderCtx } from './render';
-import { TEAL, THEME as B } from './theme';
+import { BRAND, THEME as B } from './theme';
 
 const lum = (hex: string) => {
   const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
@@ -42,8 +42,8 @@ describe('the stylesheet', () => {
   });
 
   it('uses only colours of its token set, in the theme and in the app token file', () => {
-    const palette = new Set(Object.values(tokens.color).map((c) => c.value.toLowerCase()));
-    for (const h of [...hexes(CSS), ...hexes(JSON.stringify(B)), TEAL]) expect(palette.has(h), h).toBe(true);
+    const palette = new Set(Object.values(tokens.color).map((c) => c.value).concat(tokens.sequential).map((h) => h.toLowerCase()));
+    for (const h of [...hexes(CSS), ...hexes(JSON.stringify(B)), BRAND]) expect(palette.has(h), h).toBe(true);
     expect(hexes(globals()).length).toBeGreaterThan(15);
     for (const h of hexes(globals())) expect(palette.has(h), h).toBe(true);
   });
@@ -58,23 +58,26 @@ describe('the stylesheet', () => {
     ];
     for (const [name, fg, bg] of text) expect(contrast(fg, bg), name).toBeGreaterThanOrEqual(4.5);
     // Not text: the focus ring and the field border need 3:1 against the page.
-    expect(contrast(TEAL, B.ground)).toBeGreaterThanOrEqual(3);
+    expect(contrast(BRAND, B.ground)).toBeGreaterThanOrEqual(3);
     expect(contrast(B.muted, B.surface)).toBeGreaterThanOrEqual(3);
-    // The teal is a mark, never a text colour.
-    expect(Object.entries(B).filter(([k, v]) => ['ink', 'muted', 'link', 'hover', 'onBtn', 'warn'].includes(k) && v === TEAL)).toEqual([]);
+    // The blue mark is not a text colour of the site (links use the darker accent).
+    expect(Object.entries(B).filter(([k, v]) => ['ink', 'muted', 'link', 'hover', 'onBtn', 'warn'].includes(k) && v === BRAND)).toEqual([]);
   });
 
   it('meets WCAG AA for the pairs the AI web screens draw ', () => {
     const v = (name: string) => new RegExp(`${name}: (#[0-9a-f]{6})`, 'i').exec(globals())![1]!;
-    const [ink, t2, label, surface, paper, data, strong, info, attn, attnBg] = ['ink', 'text-2', 'label', 'surface', 'paper', 'data', 'data-strong', 'info-bg', 'attention-text', 'attention-bg'].map((n) => v(`--hm-color-${n}`)) as [string, string, string, string, string, string, string, string, string, string];
+    const [ink, t2, label, surface, paper, data, strong, info, attn, attnBg, accent, fill] = ['ink', 'text-2', 'label', 'surface', 'paper', 'data', 'data-strong', 'info-bg', 'attention-text', 'attention-bg', 'accent', 'attention-fill'].map((n) => v(`--hm-color-${n}`)) as [string, string, string, string, string, string, string, string, string, string, string, string];
     const pairs: [string, string, string][] = [
       ['ink on page', ink, surface], ['text-2 on page', t2, surface], ['text-2 on card', t2, paper], ['label on page', label, surface], ['label on card', label, paper],
       ['link on page', data, surface], ['link on selected', data, info], ['ink on selected', ink, info], ['button label', surface, data], ['button hover', surface, strong],
       ['dark button', surface, ink], ['alert', attn, attnBg], ['chip on card', data, paper],
+      ['accent link on page', accent, surface], ['accent link on card', accent, paper], ['accent on selected', accent, info],
     ];
     for (const [name, fg, bg] of pairs) expect(contrast(fg, bg), name).toBeGreaterThanOrEqual(4.5);
+    // attention-fill is a chart colour only, never a text colour: text uses attention-text, which differs.
+    expect(fill).not.toBe(attn);
+    expect(contrast(fill, paper)).toBeGreaterThanOrEqual(3);
   });
-
 });
 
 describe('the Beranda is accessible', () => {

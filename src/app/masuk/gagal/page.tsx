@@ -76,7 +76,7 @@ const COPY: Record<Reason, { title: string; body: string; again: boolean }> = {
 };
 
 const LINK =
-  'inline-flex min-h-11 items-center text-data underline underline-offset-4 outline-none hover:text-data-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data';
+  'inline-flex min-h-12 items-center text-accent underline underline-offset-4 outline-none hover:decoration-2 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data';
 
 /** AI-3c: why a sign-in stopped. Plain links: the next step leaves this app or starts over. */
 export default async function FailPage({

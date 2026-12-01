@@ -11,12 +11,12 @@ import type { SnapshotItem } from './rules';
 
 const EXTRA = `
 .kepala{padding:.75rem 1rem}.merek{display:inline-block}
-.cap{color:#5c6c73;font-size:.875rem}
-.terima{border:1px solid #e9e7df;padding:1rem;margin-top:2rem}
+.cap{color:#424c5a;font-size:.875rem}
+.terima{border:1px solid #e1e5ea;padding:1rem;margin-top:2rem}
 .terima label{display:block;margin-top:.75rem;font-weight:600}
-.terima input{display:block;width:100%;max-width:22rem;min-height:44px;font:inherit;padding:.25rem .5rem;border:1px solid #16282e}
-.terima button{margin-top:1rem;min-height:44px;padding:0 1rem;font:inherit;font-weight:700;background:#0b4d57;color:#FFFFFF;border:0;cursor:pointer}
-.info{border-left:4px solid #0b4d57;padding:.25rem 1rem;margin-top:1rem}
+.terima input{display:block;width:100%;max-width:22rem;min-height:48px;font:inherit;padding:.25rem .5rem;border:1px solid #10161f}
+.terima button{margin-top:1rem;min-height:48px;padding:0 1rem;font:inherit;font-weight:700;background:#0066cc;color:#FFFFFF;border:0;cursor:pointer}
+.info{border-left:4px solid #0066cc;padding:.25rem 1rem;margin-top:1rem}
 @media print{.terima,.tidakcetak{display:none}body{font-size:11pt}}
 `;
 export const DOC_CSS = CSS + EXTRA;

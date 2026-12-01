@@ -1,4 +1,4 @@
-// Every component of the Fresh Flow kit in each of its seven states, with made-up data. Names are
+// Every component of the Desain Akrab kit in each of its seven states, with made-up data. Names are
 // fictional on purpose (Depot Contoh 01, Calon mitra A): a screenshot of this page must never
 // pass for a real depot, a real person or a real figure.
 import { AiAnswer, AiSuggestion, LeadCard, Ref, RegionList, type Region } from '@/components/ai';
@@ -519,7 +519,7 @@ export const AI_ROWS: KitRow[] = [
   },
   {
     name: 'Kartu saran AI',
-    description: 'Garis putus, label miring “Saran AI, bukan keputusan”, Terima/Abaikan 44 px.',
+    description: 'Garis putus, label miring “Saran AI, bukan keputusan”, Terima/Abaikan 48 px.',
     cells: {
       normal: (
         <div className="flex flex-col gap-2">

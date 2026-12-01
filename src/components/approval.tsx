@@ -21,7 +21,7 @@ export function ApprovalQueue({ groups, label }: { groups: QueueGroup[]; label: 
           <Tab
             key={g.id}
             id={g.id}
-            className={`type-label flex min-h-11 cursor-pointer items-center rounded-hm border border-ink px-3 text-ink data-hovered:bg-paper data-selected:bg-ink data-selected:text-surface ${FOCUS}`}
+            className={`type-label flex min-h-12 cursor-pointer items-center rounded-hm border border-ink px-3 text-ink data-hovered:bg-paper data-selected:bg-ink data-selected:text-surface ${FOCUS}`}
           >
             {g.label} · {g.items.length}
           </Tab>

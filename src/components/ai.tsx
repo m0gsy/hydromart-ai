@@ -1,4 +1,4 @@
-// The Fresh Flow kit's AI components. Whatever the AI produces is labelled as a suggestion; the
+// The Desain Akrab kit's AI components. Whatever the AI produces is labelled as a suggestion; the
 // decision stays with a person, and an AI answer cites its sources and does no arithmetic of
 // its own.
 import { Chip, DataState, NORMAL, type DataStatus } from './data-state';
@@ -48,7 +48,7 @@ export type SuggestionOutcome =
   | { kind: 'accepted'; by: string; at: string }
   | { kind: 'dismissed'; by: string; at: string; reason: string };
 
-/** Kartu saran AI: dashed edge, "Saran AI, bukan keputusan", Terima and Abaikan at 44 px. */
+/** Kartu saran AI: dashed edge, "Saran AI, bukan keputusan", Terima and Abaikan at 48 px. */
 export function AiSuggestion({
   title,
   basis,

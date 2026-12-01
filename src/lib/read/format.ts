@@ -7,6 +7,10 @@ const MONTHS = [
   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
 ];
 
+const MINUS = String.fromCharCode(0x2212); // the typographic minus the design uses for signed figures
+const SHORT_DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+
 const int = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
 const one = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const two = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -82,13 +86,65 @@ export function rupiah(n: number): string {
   return `${sign}Rp${int.format(a)}`;
 }
 
+/** The sign of what is printed, not of the raw value: a value that rounds to zero carries none. */
+const signOf = (shown: number, raw: number, plus: boolean): string => (shown === 0 ? '' : raw < 0 ? MINUS : plus && raw > 0 ? '+' : '');
+
+/** "Rp0,44 jt": always millions, two decimals. */
+export function rupiahJt(n: number): string {
+  const jt = Math.round(Math.abs(n) / 1e4) / 100;
+  return `${signOf(jt, n, false)}Rp${two.format(jt)} jt`;
+}
+
+/** "Rp12,4 jt" (one decimal) from a million up, full rupiah below; `signed` writes "+Rp1,9 jt" / "−Rp2,4 jt". */
+export function rupiahKira(n: number, signed = false): string {
+  const a = Math.abs(n);
+  const shown = a >= 1e6 ? Math.round(a / 1e5) / 10 : Math.round(a);
+  const body = a >= 1e6 ? `Rp${one.format(shown)} jt` : `Rp${int.format(shown)}`;
+  return `${signOf(shown, n, signed)}${body}`;
+}
+
 export const percent = (n: number): string => `${int.format(n)}%`;
 
-/** "+5,7%" or "-4,0%": the change from `from` to `to`; null when `from` is 0. */
+/** "+5,7%" or "−4,0%": the change from `from` to `to`; null when `from` is 0. */
 export function change(to: number, from: number): string | null {
   if (from === 0) return null;
   const pct = ((to - from) / from) * 100;
-  return `${pct > 0 ? '+' : pct < 0 ? '-' : ''}${one.format(Math.abs(pct))}%`;
+  const shown = Math.round(Math.abs(pct) * 10) / 10;
+  return `${signOf(shown, pct, true)}${one.format(shown)}%`;
+}
+
+/** A fraction as a signed one-decimal percent: 0.057 -> "+5,7%", -0.057 -> "−5,7%". */
+export function persen(f: number): string {
+  const shown = Math.round(Math.abs(f) * 1000) / 10;
+  return `${signOf(shown, f, true)}${one.format(shown)}%`;
+}
+
+/** The same change in a sentence: -0.49 -> "turun 49%", 0.057 -> "naik 5,7%" (a whole percent has no decimal). */
+export function persenKata(f: number): string {
+  const pct = Math.abs(f) * 100;
+  const n = Number.isInteger(Math.round(pct * 10) / 10) ? int.format(pct) : one.format(pct);
+  return `${f < 0 ? 'turun' : 'naik'} ${n}%`;
+}
+
+/** "18 Nov 07.55 WIB"; with `weekday`: "Kam 19 Nov 10.00". */
+export function waktuPendek(at: Date | number, weekday = false): string {
+  const iso = wibDate(at);
+  const clock = wibClock(at);
+  const day = `${parts(iso).d} ${SHORT_MONTHS[parts(iso).m - 1]}`;
+  return weekday ? `${SHORT_DAYS[utc(iso).getUTCDay()]} ${day} ${clock.replace(' WIB', '')}` : `${day} ${clock}`;
+}
+
+/** "Rabu, 18 Nov 2026" */
+export function tanggalHeader(at: Date | number): string {
+  const iso = wibDate(at);
+  const { y, m, d } = parts(iso);
+  return `${weekdayName(iso)}, ${d} ${SHORT_MONTHS[m - 1]} ${y}`;
+}
+
+/** "Sel 17 Nov" */
+export function hariSingkat(at: Date | number): string {
+  const iso = wibDate(at);
+  return `${SHORT_DAYS[utc(iso).getUTCDay()]} ${parts(iso).d} ${SHORT_MONTHS[parts(iso).m - 1]}`;
 }
 
 /** "35 menit" or "2 jam" for a span in milliseconds. */

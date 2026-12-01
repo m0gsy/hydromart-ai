@@ -1,4 +1,4 @@
-// Video frames drawn to the Fresh Flow kit's video spec (Gaya subtitle video, Frame penutup video).
+// Video frames drawn to the Desain Akrab kit's video spec (Gaya subtitle video, Frame penutup video).
 // Every size is in em of one base set in container width units, so a thumbnail and a full
 // 1080 x 1920 frame keep the same proportions. Static assets: the seven data states do not
 // apply to them.
@@ -16,9 +16,9 @@ type Orientation = keyof typeof BASE;
 // column (140 px, 2.33 em).
 const SUBTITLE_PORTRAIT = 'mb-[40%] pr-[2.6em] pl-[0.6em]';
 
-/** The subtitle box: Source Sans 3 600, sentence case, white on ink, no radius, no shadow. */
+/** The subtitle box: Plus Jakarta Sans 800, sentence case, white on ink, no radius, no shadow. */
 export function Subtitle({ children }: { children: React.ReactNode }) {
-  return <p className="mx-auto max-w-[16em] bg-ink px-[0.47em] py-[0.33em] text-center leading-tight font-semibold text-surface">{children}</p>;
+  return <p className="mx-auto max-w-[16em] bg-ink px-[0.47em] py-[0.33em] text-center leading-tight font-extrabold text-surface">{children}</p>;
 }
 
 function AiLabel() {
@@ -113,7 +113,7 @@ export function ClosingFrame({ orientation, zones = false }: { orientation: Orie
         <div className={portrait ? 'mt-[2em]' : 'mt-[0.5em] flex items-end justify-between gap-[1em]'}>
           <div className="flex flex-col items-start gap-[0.3em]">
             <p className="bg-data px-[0.8em] py-[0.5em] text-[0.9em] font-semibold text-surface">Jadwalkan konsultasi</p>
-            <p className="font-serif text-[1.2em] font-semibold text-ink">
+            <p className="font-extrabold text-[1.2em] text-ink">
               hydromart.id <span className="font-sans text-[0.45em] font-normal">atau lanjut di WhatsApp</span>
             </p>
           </div>
@@ -137,7 +137,7 @@ export function OpeningFrame() {
         </div>
         <LogoSlot />
         <Waves />
-        <p className="mt-auto font-serif text-[1.25em] leading-tight font-semibold text-ink">Depot air minum isi ulang HYDROMART</p>
+        <p className="mt-auto font-extrabold text-[1.25em] leading-tight text-ink">Depot air minum isi ulang HYDROMART</p>
       </div>
       <div className={`mt-[0.5em] ${SUBTITLE_PORTRAIT}`}>
         <Subtitle>Ingin punya depot air minum isi ulang di lingkungan Anda?</Subtitle>
@@ -163,7 +163,7 @@ export function StepsFrame() {
             </li>
           ))}
         </ol>
-        <p className="font-serif text-[1.5em] leading-none font-semibold text-data">14 hari</p>
+        <p className="font-extrabold text-[1.5em] leading-none text-data">14 hari</p>
         <p className="text-[0.4em] text-ink">masa mempelajari prospektus</p>
         <p className="text-[0.4em] font-semibold text-ink">Biaya paket: [ANGKA PROSPEKTUS]</p>
       </div>
