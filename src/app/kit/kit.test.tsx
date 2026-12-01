@@ -50,6 +50,8 @@ describe('/kit', () => {
     // Contrast is computed, not typed: ink on white is 18,2:1 and on the page background 16,5:1.
     expect(document.querySelector('#warna')?.textContent).toContain('ink #10161f');
     expect(document.querySelector('#warna')?.textContent).toContain('Kontras di putih 18,2:1, di latar 16,5:1');
+    expect(document.querySelector('#warna li')?.textContent).toContain('data (brand) #0066cc');
+    expect(document.querySelector('#warna')?.textContent).toContain('Latar info dan saran AI');
     expect(document.querySelectorAll('#ikon li').length).toBe(16);
     expect(document.querySelector('#menulis')?.textContent).toContain('Belum ada data, bukan nol');
     expect(document.body.textContent).toContain('Semua angka dan nama adalah data contoh.');

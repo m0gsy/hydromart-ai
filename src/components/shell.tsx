@@ -167,7 +167,7 @@ export function Shell({
             className={`flex min-w-0 flex-1 cursor-pointer flex-col items-center justify-center gap-0.5 ${FOCUS} ${on ? 'font-bold text-accent' : 'font-semibold text-ink'}`}
           >
             <TabIcon name={b.icon} className="size-6" />
-            <span className="type-label inline-block min-w-[9ch] text-center tabular-nums">{b.id === 'inbox' && count !== null && count !== undefined ? `Inbox (${count})` : b.label}</span>
+            <span className="type-label block w-full truncate text-center tabular-nums">{b.id === 'inbox' && count !== null && count !== undefined ? `Inbox (${count})` : b.label}</span>
           </Link>
         );
       })}
@@ -283,7 +283,7 @@ export function Shell({
           </Disclosure>
         </header>
 
-        <Main className={`px-4 pt-4 @min-[64rem]:px-8 @min-[64rem]:pb-4 ${embedded ? 'pb-4' : 'pb-24'}`}>
+        <Main className={`min-w-0 max-w-full px-4 pt-4 @min-[64rem]:px-8 @min-[64rem]:pb-4 ${embedded ? 'pb-4' : 'pb-24'}`}>
           {(showRole && who) || sample ? (
             <div className="flex flex-wrap justify-end gap-2">
               {showRole && who ? <Chip kind="plain">Dilihat sebagai {roleName(who)}</Chip> : null}

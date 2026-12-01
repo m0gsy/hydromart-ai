@@ -78,6 +78,27 @@ const WRITING: [string, string][] = [
   ['Jadwalkan konsultasi', 'Solusi cerdas untuk masa depan Anda'],
 ];
 
+/** The colours in the PDF's order, with its wording; the design's own name in brackets where it differs from ours. */
+const COLOURS: [string, string | null, string][] = [
+  ['data', 'brand', 'Header HP, tombol utama, isian grafik'],
+  ['accent', null, 'Tautan, tab aktif, teks biru'],
+  ['ink', null, 'Teks utama'],
+  ['text-2', null, 'Teks kedua'],
+  ['label', null, 'Label dan sumber'],
+  ['rule', 'line', 'Garis pemisah'],
+  ['surface', 'bg', 'Latar halaman, jeda antarblok'],
+  ['paper', 'surface', 'Blok putih'],
+  ['info-bg', null, 'Latar info dan saran AI'],
+  ['attention-text', 'attention', 'Teks perhatian'],
+  ['attention-fill', null, 'Isian grafik perhatian, bukan untuk teks'],
+  ['attention-bg', null, 'Latar peringatan'],
+  ['range', null, 'Jalur bullet dan kerangka memuat'],
+  ['band', null, 'Pita target'],
+  ['data-strong', null, 'Hover tombol utama'],
+  ['compare', null, 'Garis target (hitam)'],
+  ['annot', null, 'Garis anotasi'],
+];
+
 const BOTTOM: [string, (p: { className?: string }) => React.ReactElement, boolean][] = [
   ['Beranda', HouseIcon, true],
   ['Mitra', HandshakeIcon, false],
@@ -86,7 +107,7 @@ const BOTTOM: [string, (p: { className?: string }) => React.ReactElement, boolea
   ['Tanya', ChatCircleTextIcon, false],
 ];
 
-const CARD = 'rounded-hm bg-paper p-6';
+const CARD = 'min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6';
 
 function Switch({ on, label, locked }: { on: boolean; label: string; locked?: string }) {
   return (
@@ -112,14 +133,14 @@ function Switch({ on, label, locked }: { on: boolean; label: string; locked?: st
 
 /** Everything of the kit's first page, from "Bagaimana logo dipakai?" to "Cara menulis". */
 export function Identitas() {
-  const colours = Object.entries(tokens.color).filter(([name]) => !name.startsWith('brand.'));
+  const colours = COLOURS.map(([name, design, use]) => ({ name, design, use, value: (tokens.color as Record<string, { value: string }>)[name]!.value }));
   return (
     <>
       <section id="logo" aria-labelledby="logo-h" className={`flex flex-col gap-4 ${CARD}`}>
         <h2 id="logo-h" className="type-h2">
           Bagaimana logo dipakai?
         </h2>
-        <div className="grid gap-4 @min-[48rem]:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 @min-[48rem]:grid-cols-3">
           <figure className="flex flex-col items-start gap-3 rounded-hm border border-rule p-4">
             {/* eslint-disable-next-line @next/next/no-img-element -- fixed local PNG pair */}
             <img src="/brand/hydromart-full.png" srcSet="/brand/hydromart-full.png 1x, /brand/hydromart-full@2x.png 2x" width={96} height={129} alt="HYDROMART" />
@@ -146,15 +167,15 @@ export function Identitas() {
         <div className="flex h-16 w-48 items-center justify-center rounded-hm border border-dashed border-ink type-caption text-label">logo mitra</div>
       </section>
 
-      <div className="grid gap-4 @min-[64rem]:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 @min-[64rem]:grid-cols-2">
         <section id="warna" aria-labelledby="warna-h" className={`flex flex-col gap-4 ${CARD}`}>
           <h2 id="warna-h" className="type-h2">
             Warna apa untuk apa?
           </h2>
           <p className="text-text-2">Oranye hanya untuk hal yang perlu perhatian. Biru dan oranye aman untuk buta warna; selalu disertai ikon dan teks.</p>
           <ul className="flex flex-col divide-y divide-rule">
-            {colours.map(([name, c]) => (
-              <li key={name} className="flex items-start gap-3 py-3">
+            {colours.map((c) => (
+              <li key={c.name} className="flex items-start gap-3 py-3">
                 <span
                   aria-hidden="true"
                   className="flex size-12 shrink-0 items-center justify-center rounded-control border border-rule font-bold"
@@ -163,7 +184,7 @@ export function Identitas() {
                   Aa
                 </span>
                 <span className="type-caption">
-                  <strong>{name}</strong> {c.value}
+                  <strong>{c.name}</strong>{c.design ? ` (${c.design})` : ''} {c.value}
                   <span className="block font-medium text-text-2">{c.use}</span>
                   <span className="block font-medium text-text-2">
                     Kontras di putih {ratio(contrast(c.value, WHITE))}, di latar {ratio(contrast(c.value, SURFACE))}
@@ -198,7 +219,7 @@ export function Identitas() {
         </section>
       </div>
 
-      <div className="grid gap-4 @min-[64rem]:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 @min-[64rem]:grid-cols-3">
         <section id="jarak" aria-labelledby="jarak-h" className={`flex flex-col gap-3 ${CARD}`}>
           <h2 id="jarak-h" className="type-h2">
             Jarak

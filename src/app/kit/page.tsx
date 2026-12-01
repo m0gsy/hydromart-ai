@@ -82,7 +82,7 @@ function Row({ row }: { row: KitRow }) {
 /** A screen at a fixed width; it scrolls sideways where the window is narrower. */
 function Preview({ label, phone = false, children }: { label: string; phone?: boolean; children: React.ReactNode }) {
   return (
-    <figure className="flex flex-col gap-2">
+    <figure className="flex min-w-0 max-w-full flex-col gap-2">
       <figcaption className="type-kicker text-label">{label}</figcaption>
       <div
         role="region"
@@ -99,7 +99,7 @@ function Preview({ label, phone = false, children }: { label: string; phone?: bo
 export default function KitPage() {
   return (
     <Shell title="Kit desain" sample now={Date.parse('2026-11-18T03:00:00Z')} path="/kit" flags={NO_FLAGS_ENV}>
-    <div className="@container mx-auto flex max-w-[100rem] flex-col gap-12 py-4">
+    <div className="@container mx-auto flex w-full min-w-0 max-w-[100rem] flex-col gap-12 py-4 break-words">
       <header className="flex flex-col gap-3">
         <p className="type-kicker text-label">HYDROMART AI Company</p>
         <h1 className="type-h2 @min-[48rem]:type-display">Desain Akrab: web internal, CRM calon mitra, tim agen AI, dan hydromart.id</h1>
@@ -131,7 +131,7 @@ export default function KitPage() {
 
       <Identitas />
 
-      <section id="keadaan" className="grid gap-8 border-t border-ink pt-4 @min-[64rem]:grid-cols-2">
+      <section id="keadaan" className="grid min-w-0 grid-cols-1 gap-8 border-t border-ink pt-4 @min-[64rem]:grid-cols-2">
         <div>
           <h2 className="type-h2">Tujuh keadaan</h2>
           <p className="mt-2">Setiap komponen data tampil dalam tujuh keadaan: Normal dan enam berikut.</p>
@@ -196,7 +196,7 @@ export default function KitPage() {
         <article className="border-t border-rule pt-4">
           <h3 className="type-h3">Gaya subtitle video</h3>
           <p className="text-text-2">Aset video statis: tujuh keadaan data tidak berlaku. Yang dijaga adalah keterbacaan tanpa suara.</p>
-          <div className="mt-4 grid gap-6 @min-[64rem]:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-6 @min-[64rem]:grid-cols-2">
             <figure className="flex flex-col gap-2">
               <div className="bg-paper p-6 text-[24px]">
                 <Subtitle>Prospektus Anda terima paling lambat 14 hari sebelum perjanjian.</Subtitle>
