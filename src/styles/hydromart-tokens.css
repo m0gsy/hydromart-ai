@@ -50,5 +50,6 @@
   --hm-control-h: 52px;
   --hm-control-h-sm: 48px;
   --hm-touch-min: 48px;
+  --hm-logo-clear: 8px; /* ruang kosong di sekeliling logo: tinggi celah palang H */
 }
 body { font-variant-numeric: tabular-nums lining-nums; }
