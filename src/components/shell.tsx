@@ -174,9 +174,11 @@ export function Shell({
     </nav>
   );
 
+  // overflow-x-clip: a stray few-pixel overflow (a nowrap chart label) must never widen the page; on a
+  // phone it widens the layout viewport, and the fixed bottom bar with it (measured: 394 px body -> a 770 px bar).
   return (
     <>
-      <div className={`@container bg-surface ${embedded ? '' : 'min-h-screen'}`}>
+      <div className={`@container overflow-x-clip bg-surface ${embedded ? '' : 'min-h-screen'}`}>
         <header>
           <div className="hidden border-b border-rule bg-paper @min-[64rem]:block">
             <div className="flex items-center justify-between px-8 pt-3">

@@ -82,7 +82,8 @@ function Row({ row }: { row: KitRow }) {
 /** A screen at a fixed width; it scrolls sideways where the window is narrower. */
 function Preview({ label, phone = false, children }: { label: string; phone?: boolean; children: React.ReactNode }) {
   return (
-    <figure className="flex min-w-0 max-w-full flex-col gap-2">
+    // A 1440 px desktop preview is unreadable on a phone: phones get the 390 px previews only.
+    <figure className={`${phone ? 'flex' : 'hidden min-[64rem]:flex'} min-w-0 max-w-full flex-col gap-2`}>
       <figcaption className="type-kicker text-label">{label}</figcaption>
       <div
         role="region"
