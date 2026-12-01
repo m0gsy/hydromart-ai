@@ -1,60 +1,68 @@
 // The pieces of the three screens (Ringkasan, Liga, Depot), from what lib/read loaded. Server
 // components: numbers come from the read API; the only arithmetic here is the average and
 // the division behind "% dari biasanya" (lib/read/league.ts).
+import { navEnv } from '@/lib/nav-env';
 import type { Trouble } from '@/lib/read/client';
 import { TROUBLE_TEXT } from '@/lib/read/status';
 import { Decision, DenseTable, KpiCard } from '@/components/cards';
 import { RankedBars } from '@/components/charts';
 import { Chip, DataState, Loading, Note, type DataStatus } from '@/components/data-state';
 import { WarningIcon } from '@/components/icons';
-import { Masthead, type NavItem } from '@/components/shell';
+import { Shell } from '@/components/shell';
 import { Link } from '@/components/ui';
-import { addDays, change, count, dayLabel, dayMonth, isUuid, longDate, percent, rupiah, wibClock, wibDate, weekdayName } from '@/lib/read/format';
+import { change, count, dayLabel, dayMonth, isUuid, percent, rupiah, wibClock, wibDate, weekdayName } from '@/lib/read/format';
 import { comparisonDays, leagueRows, percentOfUsual, usual, WEEKS_BACK, type LeagueRow, type Split } from '@/lib/read/league';
 import type { Run, Series, SplitMetric } from '@/lib/read/load';
 import type { PendingApprovals } from '@/lib/read/types';
 
-export const NAV: NavItem[] = [
-  { label: 'Ringkasan', href: '/' },
-  { label: 'Liga depot', href: '/liga' },
-  { label: 'Inbox', href: '/inbox' },
-  { label: 'Tim AI', href: '/tim-ai' },
-  { label: 'Asisten', href: '/asisten' },
-  { label: 'Data pasar', href: '/data-pasar' },
-  { label: 'Wilayah', href: '/wilayah' },
-  { label: 'Klaim', href: '/klaim' },
-  { label: 'Konten', href: '/konten' },
-  { label: 'Kelola situs', href: '/kelola-situs' },
-  { label: 'Pesaing', href: '/pesaing' },
-  // AI-11: the CS inbox, only while WhatsApp number 2 is switched on (the same test as waConfig's: WA2_ENABLED true or 1).
-  ...(['true', '1'].includes((process.env.WA2_ENABLED ?? '').trim().toLowerCase()) ? [{ label: 'CS', href: '/cs' }] : []),
-  // AI-17: the ad campaign registry, only while ATTRIBUTION_ENABLED is set.
-  ...(['true', '1'].includes((process.env.ATTRIBUTION_ENABLED ?? '').trim().toLowerCase()) ? [{ label: 'Iklan', href: '/iklan' }] : []),
-];
-
-/** The sections, with Calon mitra for whoever the CRM lets in (crmAccess is not none). */
-export const CRM_NAV: NavItem[] = [...NAV, { label: 'Calon mitra', href: '/calon-mitra' }];
-
+type CrmKind = 'full' | 'aggregate' | 'none';
 export const SECTION = 'border-t border-ink pt-4';
 const SOURCE = 'Sumber: Aplikasi Ops HYDROMART';
 
-/** The page's frame: masthead, the outage banner, then the page. */
-export function Frame({ section, run, navLabel, crm = false, children }: { section: string; run: Run; navLabel: string; crm?: boolean; children: React.ReactNode }) {
-  const today = wibDate(run.now);
-  const at = wibClock(run.dataAt);
+/**
+ * The page's frame: the Akrab shell around the page. With `run` (the three read screens) it also shows the outage
+ * banner and the footer, and the shell's date and role come from the run. `crm`: the CRM lets this reader in.
+ */
+export function Frame({
+  title,
+  subtitle,
+  now,
+  back,
+  showRole,
+  sample,
+  crm,
+  run,
+  navLabel,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  now?: number;
+  back?: { href: string; label: string };
+  showRole?: boolean;
+  sample?: boolean;
+  crm?: boolean | CrmKind;
+  run?: Run;
+  navLabel?: string;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section={section}
-        items={crm ? CRM_NAV : NAV}
-        meta={`${longDate(today)} · data per ${at} · sumber: Aplikasi Ops HYDROMART · kemarin: ${dayLabel(addDays(today, -1))}`}
-        metaShort={`${dayLabel(today)} · data per ${at}`}
-        navLabel={navLabel}
-      />
-      {run.firstTrouble ? <Outage since={run.firstTrouble.at} why={run.firstTrouble.why} what={[...run.troubles]} /> : null}
-      <main>{children}</main>
-      <Footer role={run.ctx.role} />
-    </div>
+    <Shell
+      title={title}
+      subtitle={subtitle ?? (run ? `${dayLabel(wibDate(run.now))} · data per ${wibClock(run.dataAt)}` : undefined)}
+      now={now ?? run?.now ?? Date.now()}
+      back={back}
+      showRole={showRole}
+      role={run?.ctx.role}
+      sample={sample}
+      flags={navEnv()}
+      crm={crm === undefined ? undefined : crm === true ? 'full' : crm === false ? 'none' : crm}
+      navLabel={navLabel}
+    >
+      {run?.firstTrouble ? <Outage since={run.firstTrouble.at} why={run.firstTrouble.why} what={[...run.troubles]} /> : null}
+      {children}
+      {run ? <Footer role={run.ctx.role} /> : null}
+    </Shell>
   );
 }
 

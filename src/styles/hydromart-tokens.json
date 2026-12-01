@@ -200,6 +200,7 @@
   },
   "radius_control_px": 10,
   "radius_pill_px": 9999,
+  "logo_clear_px": 8,
   "control_h_px": 52,
   "control_h_sm_px": 48
 }

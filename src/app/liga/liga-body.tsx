@@ -16,7 +16,7 @@ export async function LigaBody({ session }: { session: Session }) {
   const ranked = rows.filter((r) => r.pct !== null);
 
   return (
-    <Frame section="Liga depot" run={run} navLabel="Bagian" crm={crm.kind === 'full' || crm.kind === 'aggregate'}>
+    <Frame title="Liga depot" run={run} crm={crm.kind === 'full' || crm.kind === 'aggregate' ? crm.kind : 'none'}>
       <h1 className="type-display mt-4">Liga depot kemarin, {dayLabel(d.day)}.</h1>
       <p className="mt-1 text-text-2">
         Peringkat menurut omzet dibanding biasanya depot itu sendiri: rata-rata hari yang sama 4 minggu sebelumnya. Depot yang punya

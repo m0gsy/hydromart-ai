@@ -6,20 +6,15 @@ import { AlertCard, DataPanel, Decision, DenseTable, KpiCard, type Column } from
 import { RankedBars, TrendChart } from '@/components/charts';
 import { Chip, Loading } from '@/components/data-state';
 import { EyeOffIcon } from '@/components/icons';
-import { Masthead, type NavItem } from '@/components/shell';
+import { Shell } from '@/components/shell';
 import { Button, Link, TextInput } from '@/components/ui';
 import { ClosingFrame, OpeningFrame, StepsFrame } from '@/components/video';
 
 import { HREF } from './samples';
 
-const NAV: NavItem[] = ['Ringkasan', 'Depot', 'Kas', 'Calon mitra', 'Inbox', 'Tim AI', 'Tanya AI'].map((label) => ({
-  label,
-  href: HREF,
-}));
+const KIT_NOW = Date.parse('2026-11-18T03:00:00Z');
+const FLAGS = { wa2: false, attribution: true, booking: false, upsell: false };
 
-const META =
-  'Rabu, 18 November 2026 · data per 09.30 WIB · sumber: Aplikasi Ops HYDROMART, sinkron terakhir 09.28 WIB · kemarin: 9 dari 10 depot lengkap';
-const META_SHORT = 'Rab, 18 Nov 2026 · data per 09.30 WIB';
 const DAILY = 'Penjualan harian · data per 09.30 WIB · garis = 7 hari terakhir';
 const SECTION = 'border-t border-ink pt-4';
 
@@ -58,15 +53,13 @@ function lost(galon: string) {
 /** Halaman depot: one franchise depot under a quality hold, the day before and this morning. */
 export function DepotScreen({ navLabel }: { navLabel: string }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead section="Depot" items={NAV} meta={META} metaShort={META_SHORT} navLabel={navLabel} sample />
+    <Shell title="Depot" embedded sample now={KIT_NOW} path="/depot/contoh" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={4} navLabel={navLabel} back={{ href: HREF, label: 'Semua depot' }}>
       <p className="mt-4">
         <Link href={HREF}>Semua depot</Link> / Depot Contoh 09
       </p>
       <div className="mt-2 flex flex-wrap gap-2">
         <Chip kind="hold">Quality hold sejak 16 Nov</Chip>
         <Chip kind="plain">D09 · Waralaba · mitra [NAMA MITRA]</Chip>
-        <Chip kind="plain">Data contoh</Chip>
       </div>
       <h1 className="type-h2 mt-2 @min-[48rem]:type-display">
         Depot Contoh 09 berhenti menerima pesanan online sejak 16 Nov; omzet kemarin 49% dari target.
@@ -325,7 +318,7 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
         </section>
       </div>
       <p className="type-caption mt-8 text-label">Semua angka adalah data contoh.</p>
-    </div>
+    </Shell>
   );
 }
 
@@ -396,8 +389,7 @@ const CHECKS: RuleCheck[] = [
 /** Inbox persetujuan: the queue, and one AI-made video draft opened for a decision. */
 export function InboxScreen({ navLabel }: { navLabel: string }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead section="Inbox" items={NAV} meta={META} metaShort={META_SHORT} navLabel={navLabel} sample />
+    <Shell title="Inbox" embedded sample now={KIT_NOW} path="/inbox" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={4} navLabel={navLabel}>
       <div className="mt-6 grid gap-8 @min-[64rem]:grid-cols-[17rem_minmax(0,1fr)]">
         <div className="hidden flex-col gap-3 @min-[64rem]:flex">
           <h2 className="type-kicker text-label">Apa yang menunggu persetujuan Anda?</h2>
@@ -480,7 +472,7 @@ export function InboxScreen({ navLabel }: { navLabel: string }) {
           <p className="type-caption text-label">Isi draft dan antrean adalah data contoh.</p>
         </div>
       </div>
-    </div>
+    </Shell>
   );
 }
 

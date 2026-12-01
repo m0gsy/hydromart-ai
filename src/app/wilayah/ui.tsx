@@ -1,28 +1,19 @@
 // AREA-5: the frame and the small pieces of the Wilayah page. Server components, no client code.
-import { Masthead } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { ASSUMED_CHIP } from '@/lib/area/wilayah';
 import type { Hm } from '@/lib/area/wilayah-read';
-import { longDate, wibDate } from '@/lib/read/format';
 
-import { NAV } from '../screens';
+import { Frame } from '../screens';
 
 export function WilayahFrame({ children, now = Date.now() }: { children: React.ReactNode; now?: number }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section="Wilayah"
-        items={NAV}
-        meta={`${longDate(wibDate(now))} · sumber: data pasar terbuka, asumsi yang diketik, dan Aplikasi Ops HYDROMART`}
-        metaShort={longDate(wibDate(now))}
-        navLabel="Bagian"
-      />
+    <Frame title="Wilayah" now={now}>
       <nav aria-label="Wilayah" className="mt-3 flex flex-wrap gap-x-6 gap-y-1">
         <Link href="/data-pasar">Data pasar</Link>
         <Link href="/data-pasar/asumsi">Asumsi harga dan biaya</Link>
       </nav>
-      <main>{children}</main>
-    </div>
+      {children}
+    </Frame>
   );
 }
 

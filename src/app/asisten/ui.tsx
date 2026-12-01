@@ -3,7 +3,6 @@
 import { Chip, type DataStatus, Note } from '@/components/data-state';
 import { DenseTable, KpiCard } from '@/components/cards';
 import { LockIcon, WarningIcon } from '@/components/icons';
-import { Masthead } from '@/components/shell';
 import { Link } from '@/components/ui';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { mayViewFlags } from '@/lib/agents/finance/view';
@@ -17,25 +16,18 @@ import { citation, dataOf, type Got, loadSnapshot, type Snapshot } from '@/lib/a
 import { checklist, rankDepots, reasonText, type Ranked, TOP } from '@/lib/assistants/supervisor-rank';
 import type { Session } from '@/lib/auth/session';
 import { assistantCapState } from '@/lib/assistants/spend';
-import { count, longDate, rupiah, wibDate } from '@/lib/read/format';
+import { count, rupiah } from '@/lib/read/format';
 import { readerFor, Run } from '@/lib/read/load';
 import type { Answer } from '@/lib/read/types';
 
-import { NAV } from '../screens';
+import { Frame } from '../screens';
 import { AskForm } from './[id]/ask-form';
 
 export function AsistenFrame({ children, now = Date.now() }: { children: React.ReactNode; now?: number }) {
   return (
-    <div className="@container bg-surface px-4 py-4 @min-[64rem]:px-8">
-      <Masthead
-        section="Asisten"
-        items={NAV}
-        meta={`${longDate(wibDate(now))} · sumber: Aplikasi Ops HYDROMART, dibaca dengan akses Anda sendiri · jawaban ${NOT_A_DECISION}`}
-        metaShort={longDate(wibDate(now))}
-        navLabel="Bagian"
-      />
-      <main>{children}</main>
-    </div>
+    <Frame title="Asisten" now={now}>
+      {children}
+    </Frame>
   );
 }
 
