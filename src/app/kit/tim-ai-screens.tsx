@@ -35,10 +35,10 @@ const ATTENTION: AlertRow[] = [
   },
   {
     key: 'proposal',
-    title: 'Kerja terakhir agen Proposal gagal, 18 Nov 07.40 WIB.',
+    title: 'Kerja terakhir agen Penjadwal Konsultasi gagal, 18 Nov 07.40 WIB.',
     body: 'Buka halaman agen untuk melihat log kerjanya.',
     source: 'Sumber: log kerja platform agen. Data per 10.00 WIB.',
-    action: { label: 'Proposal', href: HREF },
+    action: { label: 'Penjadwal Konsultasi', href: HREF },
   },
 ];
 
@@ -70,25 +70,37 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
             ]}
           />
         }
-        other={<OffAgentsView rows={[{ id: 'penagihan', name: 'Penagihan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' }]} />}
+        other={
+          <OffAgentsView
+            rows={[
+              { id: 'keuangan', name: 'Keuangan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' },
+              { id: 'tindak-lanjut', name: 'Tindak Lanjut', text: 'Agen ini dimatikan Pemasaran sejak 17 Nov.' },
+            ]}
+          />
+        }
       />
     </Shell>
   );
 }
 
 type Sample = { id: string; name: string; boss: string; status: StatusId; last: string | null; spent: number; cap: number | null; reasons: CheckReason[]; lock?: string };
+// The registry as the migrations seed it (ids, names, boss roles, sort order); the numbers are made up, the PDF's mapped on the closest agent.
 const SAMPLES: Sample[] = [
-  { id: 'iklan', name: 'Iklan', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 07.55 WIB', spent: 1_420_000, cap: 1_500_000, reasons: [{ kind: 'cost', percent: 95 }] },
-  { id: 'follow-up', name: 'Follow-up', boss: 'Kantor pusat', status: 'DIJEDA', last: '17 Nov 16.00 WIB', spent: 260_000, cap: 400_000, reasons: [] },
-  { id: 'proposal', name: 'Proposal', boss: 'Pemasaran', status: 'GAGAL', last: '18 Nov 07.40 WIB', spent: 380_000, cap: 600_000, reasons: [{ kind: 'failed' }] },
-  { id: 'konten', name: 'Konten', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.45 WIB', spent: 1_180_000, cap: 1_500_000, reasons: [] },
   { id: 'kepala-tim', name: 'Kepala Tim', boss: 'Direktur', status: 'BERJALAN', last: '18 Nov 06.30 WIB', spent: 520_000, cap: 600_000, reasons: [] },
+  { id: 'keuangan', name: 'Keuangan', boss: 'Keuangan', status: 'MATI', last: '12 Nov 16.00 WIB', spent: 40_000, cap: 300_000, reasons: [], lock: 'Keuangan' },
   { id: 'riset-pasar', name: 'Riset Pasar', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 06.10 WIB', spent: 410_000, cap: 800_000, reasons: [] },
+  { id: 'konten', name: 'Konten', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.45 WIB', spent: 1_180_000, cap: 1_500_000, reasons: [] },
+  { id: 'iklan', name: 'Iklan', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 07.55 WIB', spent: 1_420_000, cap: 1_500_000, reasons: [{ kind: 'cost', percent: 95 }] },
   { id: 'penerima-lead', name: 'Penerima Lead', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.12 WIB', spent: 150_000, cap: 400_000, reasons: [] },
-  { id: 'onboarding', name: 'Onboarding', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.20 WIB', spent: 90_000, cap: 300_000, reasons: [] },
-  { id: 'account-manager', name: 'Account Manager mitra', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 07.15 WIB', spent: 310_000, cap: 500_000, reasons: [] },
+  { id: 'tindak-lanjut', name: 'Tindak Lanjut', boss: 'Pemasaran', status: 'DIJEDA', last: '17 Nov 16.00 WIB', spent: 260_000, cap: 400_000, reasons: [] },
+  { id: 'penjadwal', name: 'Penjadwal Konsultasi', boss: 'Pemasaran', status: 'GAGAL', last: '18 Nov 07.40 WIB', spent: 380_000, cap: 600_000, reasons: [{ kind: 'failed' }] },
+  { id: 'stok-depot', name: 'Stok Depot', boss: 'Keuangan', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
+  { id: 'sdm-ops', name: 'SDM dan Operasional', boss: 'Kantor pusat', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
+  { id: 'layanan-pelanggan', name: 'Layanan Pelanggan', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 08.20 WIB', spent: 90_000, cap: 300_000, reasons: [] },
+  { id: 'kepatuhan', name: 'Kepatuhan', boss: 'Direktur', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
   { id: 'reputasi', name: 'Reputasi', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.40 WIB', spent: 220_000, cap: 500_000, reasons: [] },
-  { id: 'penagihan', name: 'Penagihan', boss: 'Keuangan', status: 'MATI', last: null, spent: 40_000, cap: 300_000, reasons: [], lock: 'Keuangan' },
+  { id: 'cs-faq', name: 'Asisten CS', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 07.15 WIB', spent: 310_000, cap: 500_000, reasons: [] },
+  { id: 'sales-asisten', name: 'Asisten Sales', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.00 WIB', spent: 120_000, cap: 400_000, reasons: [] },
 ];
 
 const rowView = (s: Sample): AgentRowView => {
@@ -108,7 +120,8 @@ const rowView = (s: Sample): AgentRowView => {
 };
 
 export function TimListScreen({ navLabel }: { navLabel: string }) {
-  const listed = SAMPLES.map((s) => ({ ...s, built: true, needsCheck: s.reasons.length > 0 }));
+  const listed = SAMPLES.map((s) => ({ ...s, built: s.status !== 'BELUM_DIBANGUN', needsCheck: s.reasons.length > 0 }));
+  const builtRows = listed.filter((s) => s.built);
   const run = paceOf(4_980_000, 7_400_000, NOW);
   const check = listed.filter((s) => s.needsCheck);
   return (
@@ -120,7 +133,7 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
             <KpiStrip
               items={[
                 { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over },
-                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${listed.filter((s) => s.status === 'BERJALAN').length} dari ${listed.length}`, lines: [breakdown(listed)] },
+                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`] },
                 { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true },
               ]}
             />
