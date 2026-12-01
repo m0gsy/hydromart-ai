@@ -175,10 +175,14 @@ describe('Depot', () => {
   });
 
   it('renders a state when the scope read throws', async () => {
-    fetchImpl = (() => {
+    // The read itself throws (not a failed answer the reader turns into a state): the section must still render its own state.
+    const r = run();
+    r.scope = (() => {
       throw new Error('boom');
-    }) as typeof fetch;
-    expect(await text(DepotSection({ run: run(), q: 'galaxy' }))).toContain('Depot');
+    }) as Run['scope'];
+    const t = await text(DepotSection({ run: r, q: 'galaxy' }));
+    expect(t).toContain('Tidak bisa dibaca sekarang.');
+    expect(t).not.toContain('Depot Galaxy');
   });
 
   it('renders a state when the scope cannot be read', async () => {
