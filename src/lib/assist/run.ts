@@ -6,6 +6,7 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { askLlm, type LlmFailure, type LlmRequest, type LlmResult, type TrailContext } from '@/lib/llm/call';
 
 import { type Audience, type CheckFailure, type ClaimFact, checkSummary, claimsFor, MAX_THREAD, NOT_ENOUGH, postCheck, REPLY_SYSTEM, retrieve, SUMMARY_SYSTEM, summaryPrompt, SYSTEM, userPrompt } from './grounding';
+import { KT_PURPOSE, KT_SYSTEM, type KtSlots } from './kepala-tim';
 import { maskNames } from './mask';
 import { checkProposal, DM_SUFFIX, flowLine, parseQualify, PROPOSAL_SYSTEM, proposalInput, qualifyPrompt, QUALIFY_SYSTEM, type Suggestion } from './sales';
 import { type AssistEnv, assistReady } from './switches';
@@ -93,4 +94,29 @@ export async function runAssist(db: PrismaClient, request: AssistRequest, deps: 
   const checked = postCheck(result.text, retrieved, request.siteHosts ?? []);
   if (!checked.ok) return { ok: false, reason: checked.reason, costMicroIdr: result.costMicroIdr };
   return { ok: true, text: checked.text, citedClaimIds: checked.cited.map((c) => c.id), model: result.model, costMicroIdr: result.costMicroIdr };
+}
+
+/**
+ * AK-9b: the Kepala Tim's answer, worded by the model from facts the app counted. `facts` carry placeholders and `slots` the numbers;
+ * the guard (route named exactly, the assistant's own cap row, its switch) decides whether the call is made at all. The question
+ * is the app's own fixed sentence for the intent, never what the person typed.
+ */
+export async function runKepalaTim(
+  db: PrismaClient,
+  req: { question: string; facts: readonly string[]; slots: KtSlots; entityIds: readonly string[]; actor: { id: string; role: string }; intent: string },
+  deps: { ask?: Ask } = {},
+): Promise<{ ok: true; text: string; costMicroIdr: bigint } | { ok: false; reason: LlmFailure }> {
+  const ask: Ask = deps.ask ?? ((r) => askLlm(db, r));
+  const result = await ask({
+    purpose: KT_PURPOSE,
+    system: `${KT_SYSTEM}\n\nFakta untuk menjawab (tulis angkanya hanya lewat penanda):\n${req.facts.map((f) => `- ${f}`).join('\n')}`,
+    messages: [{ role: 'user', content: req.question }],
+    maxOutputTokens: 300,
+    temperature: 0,
+    personalData: false,
+    exactRoute: true,
+    numbers: req.slots,
+    trail: { legalEntityIds: [...req.entityIds], actorId: req.actor.id, actorRole: req.actor.role, metricKeys: [], assistant: 'kepala-tim', intent: req.intent },
+  });
+  return result.ok ? { ok: true, text: result.text, costMicroIdr: result.costMicroIdr } : { ok: false, reason: result.reason };
 }

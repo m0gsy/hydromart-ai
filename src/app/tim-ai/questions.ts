@@ -1,6 +1,6 @@
 // AK-4d: every question and caption of the Tim AI screens (Desain Akrab pages 20 to 25), once, for the views, the live
-// blocks and the kit's samples. AI-AK9a added the approval figures; the stored briefing, the review, the cost per lead and
-// the agent's own suggestion come with AI-AK9b.
+// blocks and the kit's samples. AI-AK9a added the approval figures; AI-AK9b the stored briefing, the review, the cost per lead,
+// the agent's own suggestion and the question for the Kepala Tim.
 export const TQ = {
   briefing: 'Briefing pagi',
   decide: 'Perlu keputusan Anda',
@@ -23,6 +23,10 @@ export const TQ = {
   trend: 'Apakah persetujuan membaik per minggu?',
   playbook: 'Playbook apa yang dipakai, versi berapa?',
   examples: 'Seperti apa hasil yang disetujui dan ditolak?',
+  reviewsIn: 'Apa isi ulasan yang diteruskan ke CS?',
+  askKt: 'Pertanyaan untuk agen Kepala Tim',
+  suggestion: (name: string) => `Saran agen ${name}, bukan keputusan`,
+  proposals: 'Usulan Kepala Tim untuk agen ini',
 } as const;
 
 /** What the switch does, as far as code and tests prove (switch-claims.test.ts). */

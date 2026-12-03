@@ -690,6 +690,11 @@ model PlaybookVersion {
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   approvedBy String?   @map("approved_by") @db.Uuid
   approvedAt DateTime? @map("approved_at") @db.Timestamptz(3)
+  /// AK-9b: a draft the Kepala Tim proposed for a paused agent: approving it also switches the agent on (unless a boss locked it).
+  activateOnApproval Boolean @default(false) @map("activate_on_approval")
+  /// The reject rule code the proposed rule answers (a key of RULE_FIX), and who proposed it (an agent id); null for a person's draft.
+  proposedRule String? @map("proposed_rule")
+  proposedBy   String? @map("proposed_by")
 
   @@unique([agentId, version])
   @@map("playbook_versions")
@@ -749,6 +754,55 @@ model AgentStatusDaily {
 
   @@id([date, agentId])
   @@map("agent_status_daily")
+}
+
+/// AK-9b: the morning briefing as the Kepala Tim composed it (n8n, 06.30 WIB), one row per WIB day. The page reads it; network-wide.
+model TeamBriefing {
+  /// WIB, YYYY-MM-DD.
+  date       String   @id @db.Char(10)
+  body       Json
+  composedAt DateTime @default(now()) @map("composed_at") @db.Timestamptz(3)
+
+  @@map("team_briefings")
+}
+
+/// AK-9b: the Kepala Tim's proposal to raise one agent's monthly cap until the end of `month`. One open (undecided) per agent
+/// (a partial unique index). Approving sets the cap through spend.ts (event row kept) and never touches a boss lock.
+model CapProposal {
+  id                  String    @id @default(uuid()) @db.Uuid
+  agentId             String    @map("agent_id")
+  /// WIB month the new cap is for, YYYY-MM.
+  month               String    @db.Char(7)
+  capMicroIdr         BigInt    @map("cap_micro_idr")
+  previousCapMicroIdr BigInt    @map("previous_cap_micro_idr")
+  /// The pace numbers behind it: spent so far, spent in the last 7 days, and where the month ends at that pace.
+  spentMicroIdr       BigInt    @map("spent_micro_idr")
+  weekMicroIdr        BigInt    @map("week_micro_idr")
+  projectedMicroIdr   BigInt    @map("projected_micro_idr")
+  proposedBy          String    @map("proposed_by")
+  proposedAt          DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(3)
+  decidedBy           String?   @map("decided_by") @db.Uuid
+  decidedAt           DateTime? @map("decided_at") @db.Timestamptz(3)
+  approved            Boolean?
+  /// Set when the cap went back to `previousCapMicroIdr` after the month ended.
+  revertedAt          DateTime? @map("reverted_at") @db.Timestamptz(3)
+
+  @@index([agentId, proposedAt])
+  @@map("cap_proposals")
+}
+
+/// AK-9b: what a person did with an agent's own suggestion (a reject rule seen often): accepted into a playbook draft, or ignored with a note.
+model AgentSuggestionDecision {
+  id        String   @id @default(uuid()) @db.Uuid
+  agentId   String   @map("agent_id")
+  ruleCode  String   @map("rule_code")
+  decision  String
+  note      String?
+  decidedBy String   @map("decided_by") @db.Uuid
+  decidedAt DateTime @default(now()) @map("decided_at") @db.Timestamptz(3)
+
+  @@index([agentId, ruleCode, decidedAt])
+  @@map("agent_suggestion_decisions")
 }
 
 enum FinanceRule {

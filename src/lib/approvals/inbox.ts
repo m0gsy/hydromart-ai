@@ -4,7 +4,10 @@
 import type { RuleCheck } from '@/components/approval';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { RULE } from '@/lib/agents/labels';
-import type { TeamAccess } from '@/lib/agents/rules';
+import { RULE_WORDS } from '@/lib/agents/reject-rules';
+import { RULE_TEXT } from '@/lib/content/labels';
+import { roleName } from '@/lib/role-name';
+import { fromMicro, NOT_A_DECISION, type TeamAccess } from '@/lib/agents/rules';
 import { adChecks, adsOn, destinationUsable } from '@/lib/ads/rules';
 import { claimTextClean } from '@/lib/claims/rules';
 import { contentChecks, withVideo } from '@/lib/content/rules';
@@ -15,7 +18,7 @@ import { templateChecks } from '@/lib/docs/rules';
 import { siteChecks } from '@/lib/site/rules';
 import { parseBlocks } from '@/site/blocks';
 import { isDepotOnHold } from '@/lib/depot/hold';
-import { wibDate } from '@/lib/read/format';
+import { monthLabel, rupiahKira, wibDate } from '@/lib/read/format';
 import { stpwText, videoRuleChecks, videoRuleInput } from '@/lib/video/rules';
 
 import { checksFor, dueAt, ESCALATE_TO, isOverdue, KINDS, mayDecide, type ApprovalKind } from './rules';
@@ -29,6 +32,8 @@ export type OpenItem = {
   /** The existing screen where it is decided today. */
   href: string;
   depotId: string | null;
+  /** AK-9b: the legal entity of a per-entity item (REKENING), so a stored list can be narrowed to a reader's entities later. */
+  entityId?: string;
   /** A Google Business post: its screen is a 404 while GBP is off. */
   google?: boolean;
   /** Automatic checks computed from the item itself (a claim's wording, a post's citations), AI-30. */
@@ -48,9 +53,32 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
     const drafts = await db.playbookVersion.findMany({ where: { approvedAt: null } });
     const newest = await db.playbookVersion.groupBy({ by: ['agentId'], where: { agentId: { in: drafts.map((d) => d.agentId) } }, _max: { version: true } });
     const top = new Map(newest.map((n) => [n.agentId, n._max.version]));
+    const locks = drafts.some((d) => d.activateOnApproval) ? new Map((await db.agentLock.findMany()).map((l) => [l.agentId, l.lockedByRole])) : new Map<string, string>();
     for (const d of drafts) {
       if (top.get(d.agentId) !== d.version) continue; // superseded by a newer version
-      out.push({ kind: 'PLAYBOOK', id: d.id, title: `Playbook ${name(d.agentId)}, versi ${d.version}`, createdAt: d.createdAt, dueAt: dueAt('PLAYBOOK', d.createdAt), href: `/tim-ai/${d.agentId}`, depotId: null });
+      // AK-9b: the Kepala Tim's draft for a paused agent: approving it also switches the agent on, unless a boss locked it.
+      const lockedBy = locks.get(d.agentId);
+      out.push({
+        kind: 'PLAYBOOK',
+        id: d.id,
+        title: d.activateOnApproval ? `Nyalakan lagi agen ${name(d.agentId)} dengan ${RULE_WORDS[d.proposedRule ?? '']?.limit ?? `aturan baru: ${RULE_TEXT[d.proposedRule ?? ''] ?? 'aturan playbook'}`}?` : `Playbook ${name(d.agentId)}, versi ${d.version}`,
+        createdAt: d.createdAt,
+        dueAt: dueAt('PLAYBOOK', d.createdAt),
+        href: `/tim-ai/${d.agentId}`,
+        depotId: null,
+        ...(d.activateOnApproval
+          ? {
+              auto: [
+                { result: 'manual' as const, text: `Usulan agen Kepala Tim, ${NOT_A_DECISION}. Isi versi ${d.version} sudah dibaca.` },
+                {
+                  result: lockedBy ? ('fail' as const) : ('pass' as const),
+                  text: lockedBy ? `Agen dikunci ${roleName(lockedBy)}: playbook tetap berlaku bila disetujui, tetapi agen tetap mati sampai atasan itu atau Direksi menyalakannya` : 'Tidak ada kunci atasan: agen menyala lagi setelah playbook disetujui',
+                  automatic: true,
+                },
+              ],
+            }
+          : {}),
+      });
     }
   }
   if (kinds.includes('TARGET')) {
@@ -172,6 +200,27 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         dueAt: dueAt('REKENING', at),
         href: `/dokumen/rekening/${r.id}`,
         depotId: null,
+        entityId: r.legal_entity_id,
+      });
+    }
+  }
+  if (kinds.includes('PLAFON_AGEN')) {
+    // AK-9b: the Kepala Tim's proposal to raise one agent's cap to the end of its month (decided on the agent's page).
+    const team = await db.spendCap.findUnique({ where: { scope: 'agent-team' } });
+    for (const p of await db.capProposal.findMany({ where: { decidedAt: null } })) {
+      const within = !team || p.capMicroIdr <= team.monthlyCapMicroIdr;
+      out.push({
+        kind: 'PLAFON_AGEN',
+        id: p.id,
+        title: `Naikkan plafon agen ${name(p.agentId)} dari ${rupiahKira(fromMicro(p.previousCapMicroIdr))} ke ${rupiahKira(fromMicro(p.capMicroIdr))} untuk sisa ${monthLabel(`${p.month}-01`).split(' ')[0]}?`,
+        createdAt: p.proposedAt,
+        dueAt: dueAt('PLAFON_AGEN', p.proposedAt),
+        href: `/tim-ai/${p.agentId}`,
+        depotId: null,
+        auto: [
+          { result: 'manual', text: `Usulan agen Kepala Tim, ${NOT_A_DECISION}. Biaya bulan ini ${rupiahKira(fromMicro(p.spentMicroIdr))}, 7 hari terakhir ${rupiahKira(fromMicro(p.weekMicroIdr))}, akhir bulan diperkirakan ${rupiahKira(fromMicro(p.projectedMicroIdr))}` },
+          { result: within ? 'pass' : 'fail', text: 'Plafon baru tidak melebihi plafon tim', automatic: true },
+        ],
       });
     }
   }
@@ -218,7 +267,7 @@ async function marked(db: PrismaClient, items: OpenItem[], now: Date): Promise<I
   );
 }
 
-const decidable = async (db: PrismaClient, access: TeamAccess) => {
+export const decidable = async (db: PrismaClient, access: TeamAccess) => {
   const keuangan = await db.agent.findUnique({ where: { id: 'keuangan' }, select: { bossRole: true } });
   return KINDS.filter((k) => mayDecide(k, access, keuangan?.bossRole ?? null));
 };

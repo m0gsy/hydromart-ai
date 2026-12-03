@@ -7,7 +7,7 @@ import { Suspense } from 'react';
 import { Loading, Chip, DataState, type DataStatus } from '@/components/data-state';
 import { DailyChart, DivergingBars, RankedBars, SmallMultiples, type ChartMark, type Multiple } from '@/components/charts';
 import { Reload } from '@/components/reload';
-import { CaretRightIcon, InfoIcon, WarningIcon } from '@/components/icons';
+import { CaretRightIcon, ClockIcon, InfoIcon, WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import { percent, rupiahKira } from '@/lib/read/format';
 import type { TargetRow } from '@/lib/ringkasan/model';
@@ -53,30 +53,59 @@ export function Sentence({ sentence, status }: { sentence: string | null; status
   return <div className="mt-2 max-w-3xl text-text-2">{status && status.state !== 'normal' ? <DataState status={status} /> : sentence ? <p>{sentence}</p> : null}</div>;
 }
 
-/** "Data per 09.30 WIB, Rabu, 18 Nov 2026": basi (older than 15 minutes) is said in its own words. One row, on a phone too. */
-export function DataBar({ label, stale }: { label: string; stale: boolean }) {
+/**
+ * "Data per 09.30 WIB, Rabu, 18 Nov 2026": basi (older than 15 minutes) is said in its own words. One row, on a phone too.
+ * With `short` (the stored briefing) a fresh bar is a clock and ink text, the short line on a phone and the long one from 48rem.
+ */
+export function DataBar({ label, stale, action, short }: { label: string; stale: boolean; /** Another answer than "Muat ulang" (the stored briefing: compose now); null for none. */ action?: React.ReactNode; short?: string }) {
   return (
     <div className="mt-4 flex items-center justify-between gap-3 rounded-hm bg-info-bg p-3">
       <div className="min-w-0">
-        <Chip kind={stale ? 'stale' : 'note'}>{label}</Chip>
+        {short && !stale ? (
+          <p className="flex items-center gap-2 text-ink">
+            <ClockIcon className="size-5 shrink-0" />
+            <span className="@min-[48rem]:hidden">{short}</span>
+            <span className="hidden @min-[48rem]:inline">{label}</span>
+          </p>
+        ) : (
+          <Chip kind={stale ? 'stale' : 'note'}>{label}</Chip>
+        )}
       </div>
-      <div className="shrink-0">
-        <Reload>Muat ulang</Reload>
-      </div>
+      <div className="shrink-0">{action === undefined ? <Reload>Muat ulang</Reload> : action}</div>
     </div>
   );
 }
 
-export type Counter = { value: number | string | null; label: string; /** Orange while above 0 (what needs attention); else the data blue. */ warn?: boolean };
+export type Counter = {
+  value: number | string | null;
+  label: string;
+  /** Orange while above 0 (what needs attention); else the data blue. */
+  warn?: boolean;
+  /** `ink`: a figure that is information, not what the page is asking for (the briefing's lead counts). */
+  tone?: 'ink';
+  /** The label on a phone, where the tile is narrower. */
+  short?: string;
+  /** Not drawn on a phone: the briefing has three tiles there. */
+  hideOnPhone?: boolean;
+};
 
 /** One white strip of equal cells; a count that could not be read is a dash with its reason, never 0. */
 export function Counters({ items }: { items: Counter[] }) {
   return (
     <dl className="mt-3 grid auto-cols-fr grid-flow-col divide-x divide-rule rounded-hm bg-paper">
       {items.map((c) => (
-        <div key={c.label} className="flex min-w-0 flex-col-reverse gap-1 p-3">
-          <dt className="type-caption text-text-2">{c.label}</dt>
-          <dd className={`type-kpi ${c.warn && typeof c.value === 'number' && c.value > 0 ? 'text-attention-text' : 'text-data'}`}>
+        <div key={c.label} className={`min-w-0 flex-col-reverse gap-1 p-3 ${c.hideOnPhone ? 'hidden @min-[48rem]:flex' : 'flex'}`}>
+          <dt className="type-caption text-text-2">
+            {c.short ? (
+              <>
+                <span className="@min-[48rem]:hidden">{c.short}</span>
+                <span className="hidden @min-[48rem]:inline">{c.label}</span>
+              </>
+            ) : (
+              c.label
+            )}
+          </dt>
+          <dd className={`type-kpi whitespace-nowrap ${c.tone === 'ink' ? 'text-ink' : c.warn && typeof c.value === 'number' && c.value > 0 ? 'text-attention-text' : 'text-data'}`}>
             {c.value === null ? (
               <>
                 <span aria-hidden="true">{'–'}</span>
@@ -119,7 +148,7 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [], ti
             </div>
             {r.action ? (
             <div className={inline ? 'mt-1 @min-[48rem]:shrink-0' : 'mt-1'}>
-              <Link variant="primary" href={r.action.href} arrow={inline}>
+              <Link variant="primary" href={r.action.href} arrow={inline} className={inline ? 'w-full justify-center @min-[48rem]:w-auto' : ''}>
                 {r.action.label}
               </Link>
               {r.second ? (

@@ -1,7 +1,7 @@
 // AK-4d: the presentational pieces of the three Tim AI screens (Desain Akrab pages 20 to 25). They take ready view models,
 // so the live blocks (blocks.tsx) and the kit's samples draw the same thing. Cards stand on the grey page.
 import { Chip, type ChipKind } from '@/components/data-state';
-import { ArrowLeftIcon, CaretRightIcon, CheckCircleIcon, ClockIcon, CoinsIcon, FileTextIcon, PlayCircleIcon, TrayIcon, WarningIcon } from '@/components/icons';
+import { ArrowLeftIcon, CaretRightIcon, CheckCircleIcon, ClockIcon, CoinsIcon, FileTextIcon, InfoIcon, PlayCircleIcon, TrayIcon, WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import { NEAR_CAP, STATUS, type Filter, type StatusId } from '@/lib/agents/tim';
 
@@ -15,7 +15,7 @@ export const StatusPill = ({ status }: { status: StatusId }) => <Chip kind={STAT
 
 // ---------- Briefing ----------
 
-export type ResultRow = { key: string; icon: keyof typeof ICON; title: string; value: string; compare: string; source: string };
+export type ResultRow = { key: string; icon: keyof typeof ICON; title: string; value: string; /** The value is a state, not a figure ("Belum dibuka"): a neutral chip, not bold text. */ chip?: boolean; compare: string; source: string };
 
 /** "Hasil kerja tim kemarin": only rows whose figures exist today, each with its comparison and its source. */
 export function ResultsView({ caption, rows, note }: { caption: string; rows: ResultRow[]; note?: string }) {
@@ -33,7 +33,7 @@ export function ResultsView({ caption, rows, note }: { caption: string; rows: Re
               <div className="flex min-w-0 flex-1 flex-col gap-1">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                   <h3 className="type-h3">{r.title}</h3>
-                  <p className="type-h3">{r.value}</p>
+                  {r.chip ? <Chip kind="empty">{r.value}</Chip> : <p className="type-h3">{r.value}</p>}
                 </div>
                 <p>{r.compare}</p>
                 <p className="type-caption text-label">{r.source}</p>
@@ -47,9 +47,11 @@ export function ResultsView({ caption, rows, note }: { caption: string; rows: Re
 }
 
 export type OffRow = { id: string; name: string; text: string };
+/** A question of "Info lainnya" that has no figure yet (the reviews, the question for the Kepala Tim): its state as a chip, then why. */
+export type InfoRow = { key: string; question: string; chip: string; text: string; source?: string; children?: React.ReactNode };
 
-/** "Info lainnya": a switched-off or locked agent has no figures for yesterday, said as an empty state with the reason. */
-export function OffAgentsView({ rows }: { rows: OffRow[] }) {
+/** "Info lainnya": a switched-off or locked agent has no figures for yesterday, said as an empty state with the reason; then the questions that stay closed. */
+export function OffAgentsView({ rows, info = [] }: { rows: OffRow[]; info?: InfoRow[] }) {
   return (
     <Card title={TQ.other}>
       <ul className="divide-y divide-rule">
@@ -60,8 +62,37 @@ export function OffAgentsView({ rows }: { rows: OffRow[] }) {
             <p>{r.text}</p>
           </li>
         ))}
+        {info.map((i) => (
+          <li key={i.key} className="flex flex-col items-start gap-2 py-4 first:pt-0 last:pb-0">
+            <h3 className="type-h3">{i.question}</h3>
+            <Chip kind="empty">{i.chip}</Chip>
+            <p>{i.text}</p>
+            {i.source ? <p className="type-caption text-label">{i.source}</p> : null}
+            {i.children}
+          </li>
+        ))}
       </ul>
     </Card>
+  );
+}
+
+/**
+ * The agent's own suggestion (PDF pages 24 and 25): a light blue card, a small label line, the bold sentence, what it rests on, two
+ * equal buttons (children: Terima, Abaikan) and what accepting does. `below` is whatever the buttons need (the note of "Abaikan").
+ */
+export function SuggestionView({ title, text, basis, approver, children, below }: { title: string; text: string; basis: string; approver: string; children?: React.ReactNode; below?: React.ReactNode }) {
+  return (
+    <section className="rounded-hm bg-info-bg p-4 @min-[64rem]:p-5">
+      <p className="type-label flex items-center gap-2 text-accent">
+        <InfoIcon className="size-5 shrink-0" />
+        {title}
+      </p>
+      <p className="type-h3 mt-3">{text}</p>
+      <p className="type-caption mt-1 text-text-2">{basis}</p>
+      {children ? <div className="mt-4 grid grid-cols-2 gap-3">{children}</div> : null}
+      {below}
+      <p className="type-caption mt-3 text-text-2">Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan {approver} di inbox.</p>
+    </section>
   );
 }
 

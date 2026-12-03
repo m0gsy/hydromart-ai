@@ -172,7 +172,8 @@ describe('the filter and the sentences', () => {
   it('writes the agent headline and the briefing sentences', () => {
     expect(agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB' })).toBe('Agen Konten berjalan. Biaya bulan ini 79% dari plafon. Kerja terakhir 18 Nov 08.45 WIB.');
     expect(agentHeadline({ name: 'Konten', status: 'BELUM_DIBANGUN', percent: null, lastAt: null })).toBe('Agen Konten belum dibangun. Belum ada kerja tercatat.');
-    expect(briefingHeadline(3)).toBe('3 hal menunggu keputusan Anda pagi ini.');
+    expect(briefingHeadline(3)).toBe('Tiga hal menunggu keputusan Anda pagi ini.');
+    expect(briefingHeadline(10)).toBe('10 hal menunggu keputusan Anda pagi ini.');
     expect(briefingHeadline(0)).toBe('Tidak ada hal yang menunggu keputusan Anda pagi ini.');
     expect(briefingHeadline(null)).toContain('belum bisa dibaca');
     expect(contactSentence({ onTime: 5, of: 7 })).toBe('Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja.');
