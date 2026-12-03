@@ -157,7 +157,7 @@ export function ApprovalForm({
         {ok ? null : (
           <div role="status" className="flex flex-col gap-1 rounded-control bg-attention-bg p-3 text-attention-text">
             <p className="flex items-start gap-2 font-bold">
-              <WarningIcon className="mt-0.5 shrink-0" />
+              <WarningIcon className="mt-0.5 size-4 shrink-0" />
               <span className="min-w-0 flex-1">Belum bisa disetujui: {failed > 0 ? `${failed} butir ${ruleName} belum lolos` : `${unticked} butir cek manual belum dicek`}</span>
             </p>
             {hint ? <p>{hint}</p> : null}

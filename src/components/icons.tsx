@@ -1,11 +1,13 @@
 // Phosphor Icons (https://phosphoricons.com), MIT License, Copyright (c) 2023 Phosphor Icons.
 // Regular weight, vendored from @phosphor-icons/core 2.1.1 (no dependency). Desain Akrab: icon + text, never colour alone,
 // so every icon is hidden from assistive technology. Size comes from className; the colour is the text colour.
+// width/height 16 is the floor: a className without a size class (e.g. "mt-0.5 shrink-0") replaces the default
+// size-4, and an unsized svg would then grow to the width of its box. A size class still wins over the attributes.
 type IconProps = { className?: string };
 
 function Svg({ className = 'size-4', children }: IconProps & { children: React.ReactNode }) {
   return (
-    <svg viewBox="0 0 256 256" fill="currentColor" aria-hidden="true" focusable="false" className={`shrink-0 ${className}`}>
+    <svg viewBox="0 0 256 256" width="16" height="16" fill="currentColor" aria-hidden="true" focusable="false" className={`shrink-0 ${className}`}>
       {children}
     </svg>
   );
