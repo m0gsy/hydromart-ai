@@ -2,6 +2,8 @@
 // the header sentence, the cards and the league ask for one answer and the API is called once.
 // Paths and params are the read API's own; every answer comes back as a View in its state.
 import type { Group } from '@/lib/access-request/target';
+import { prisma } from '@/lib/db';
+import { depotDaysOf, type DepotDay } from '@/lib/read/depot-day';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
 import { splitOf, type Split } from '@/lib/read/league';
 import { PATHS, type Run } from '@/lib/read/load';
@@ -9,11 +11,13 @@ import type { DataStatus } from '@/components/data-state';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
 
+import { dayRowsOf, type DayRow } from './days';
 import { cashByDepot, cashDay, type Cash } from './model';
+import { notesBetween, type Note } from './notes';
 
 const SPLIT_PATH = { 'P-01': PATHS.P, 'P-04': PATHS.P, 'G-01': PATHS.G } as const;
 const GROUP: Record<string, Group> = { 'P-01': 'money', 'P-04': 'money', 'G-01': 'gallons', 'U-04': 'money', 'U-05': 'money', 'T-01': 'money', 'T-02': 'gallons', 'T-03': 'money', 'T-04': 'customers', 'C-01': 'customers' };
-const WHAT: Record<string, string> = { 'P-01': 'omzet', 'P-04': 'pesanan', 'G-01': 'galon terisi', 'U-04': 'kas COD', 'U-05': 'kas kasir', 'T-01': 'target omzet', 'T-02': 'target galon', 'T-03': 'target pesanan', 'T-04': 'target pelanggan baru', 'C-01': 'pelanggan baru' };
+const WHAT: Record<string, string> = { 'P-01': 'omzet', 'P-04': 'pesanan', 'G-01': 'galon terisi', 'U-04': 'kas COD', 'U-05': 'kas kasir', 'T-01': 'target omzet', 'T-02': 'target galon', 'T-03': 'target pesanan', 'T-04': 'target pelanggan baru', 'C-01': 'pelanggan baru', 'D-01': 'status hari depot' };
 
 export type SplitRead = { view: View<Answer>; split: Split | null };
 
@@ -107,3 +111,42 @@ export function readWeek(run: Run, metric: 'P-01', day: string): Promise<(number
 
 export const readScope = (run: Run, day: string) => run.memo(`scope ${day}`, () => run.scope(day));
 export const readPending = (run: Run) => run.memo('pending', () => run.pending());
+
+/** A money metric per day of from..to (at most 62 days), split by depot: one call. A day that is not ok is a gap in `rows`. */
+export function readDays(run: Run, metric: 'P-01' | 'P-04', from: string, to: string): Promise<{ view: View<Answer>; rows: DayRow[] | null }> {
+  return run.memo(`days ${metric} ${from} ${to}`, async () => {
+    const view = run.view(await run.answer(`${WHAT[metric]} per hari (${metric})`, PATHS.P, { metric, bucket: 'day', from, to, split: 'depot' }), `${WHAT[metric]} per hari`, 'money');
+    return { view, rows: dayRowsOf(view.data) };
+  });
+}
+
+/** Today's and yesterday's figure up to the same clock time (HH:MM WIB): P-01 or P-04 with untilTime. */
+export function readUntil(run: Run, metric: 'P-01' | 'P-04', date: string, until: string): Promise<View<Answer>> {
+  return run.memo(`until ${metric} ${date} ${until}`, async () => run.view(await run.answer(`${WHAT[metric]} (${metric}) sampai ${until}`, PATHS.P, { metric, period: 'day', date, untilTime: until }), WHAT[metric] as string, 'money'));
+}
+
+/** D-01 of one day: closed or not, first and last order, the usual first-order time, per depot. */
+export function readDepotDay(run: Run, date: string): Promise<{ view: View<Answer>; days: DepotDay[] | null }> {
+  return run.memo(`d01 ${date}`, async () => {
+    const view = run.view(await run.answer('status hari depot (D-01)', PATHS.P, { metric: 'D-01', period: 'day', date }), 'status hari depot', 'money');
+    return { view, days: depotDaysOf(view.data) };
+  });
+}
+
+/** C-01 for one day (`to` omitted) or a range of at most 7 days: a provisional figure, held under 3 people. */
+export function readPeopleDays(run: Run, from: string, to?: string): Promise<View<Answer>> {
+  return run.memo(`peopledays ${from} ${to ?? ''}`, async () =>
+    run.view(await run.answer('pelanggan baru (C-01)', PATHS.C, to ? { metric: 'C-01', from, to } : { metric: 'C-01', period: 'day', date: from }), 'pelanggan baru', 'customers'),
+  );
+}
+
+/** The chart notes of a range of days; null when the database cannot be read (the chart then says so and adjusts nothing). */
+export function readNotes(run: Run, from: string, to: string): Promise<Note[] | null> {
+  return run.memo(`notes ${from} ${to}`, async () => {
+    try {
+      return await notesBetween(prisma, from, to);
+    } catch {
+      return null;
+    }
+  });
+}

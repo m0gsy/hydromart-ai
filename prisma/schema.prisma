@@ -2572,3 +2572,25 @@ model AssistAttempt {
   @@index([conversationId, createdAt])
   @@map("assist_attempts")
 }
+
+enum ChartNoteKind {
+  ACARA
+  GANGGUAN
+  PROMO
+  LAINNYA
+}
+
+/// A note HQ pins on a day of the Ringkasan omzet chart (AI-AK6a1). `date` is a WIB day, `depotId` an HYDROMART depot (null = the whole network).
+/// Only an ACARA note changes a figure ("Tanpa lonjakan acara"); the text is 1 to 140 characters with no personal data.
+model ChartNote {
+  id        String        @id @default(uuid()) @db.Uuid
+  date      String        @db.Char(10)
+  depotId   String?       @map("depot_id") @db.Uuid
+  kind      ChartNoteKind
+  text      String
+  createdBy String        @map("created_by")
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([date])
+  @@map("chart_notes")
+}

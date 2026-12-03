@@ -17,7 +17,9 @@ export function RingkasanLayout(p: {
   /** The day the target cards are about, "Selasa 17 Nov". */
   day: string;
   cards: React.ReactNode;
+  chart: React.ReactNode;
   rank: React.ReactNode;
+  trend: React.ReactNode;
   ask: React.ReactNode;
 }) {
   return (
@@ -33,7 +35,9 @@ export function RingkasanLayout(p: {
         </div>
         {p.today}
         <TargetsView day={p.day}>{p.cards}</TargetsView>
+        {p.chart}
         {p.rank}
+        {p.trend}
         {p.ask}
       </div>
     </>

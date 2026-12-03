@@ -20,7 +20,7 @@ const require = createRequire(import.meta.url);
 const puppeteer = require(process.env.PUPPETEER_CORE ?? 'puppeteer-core');
 const W = Number(process.env.SWEEP_WIDTH ?? 390);
 const mobile = W < 700;
-const routes = given.length > 0 ? given : ['/kit', '/masuk/gagal?alasan=setelan', '/minta-akses', '/daftar-mitra', '/daftar-mitra/terima-kasih', '/situs', '/cari?q=budi'];
+const routes = given.length > 0 ? given : ['/kit', '/masuk/gagal?alasan=setelan', '/minta-akses', '/daftar-mitra', '/daftar-mitra/terima-kasih', '/situs', '/cari?q=budi', '/ringkasan/catatan'];
 mkdirSync(out, { recursive: true });
 
 const browser = await puppeteer.launch({ executablePath: process.env.CHROME ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true });

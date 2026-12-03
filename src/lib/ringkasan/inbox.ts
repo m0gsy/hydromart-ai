@@ -19,6 +19,9 @@ export type InboxRead = {
   flagCount: number | 'failed' | 'none';
 };
 
+/** The person's Tim AI access (asked of HYDROMART once per page); also what lets them write chart notes. */
+export const readTeam = (run: Run, session: Pick<Session, 'token'>) => run.memo('team', () => teamAccess(session.token));
+
 export const readCrm = (run: Run, session: Pick<Session, 'token'>) => run.memo('crm', () => crmAccess(session.token));
 
 export function readInbox(run: Run, session: Pick<Session, 'token' | 'role'>): Promise<InboxRead> {
@@ -26,7 +29,7 @@ export function readInbox(run: Run, session: Pick<Session, 'token' | 'role'>): P
     const [ai, flags, flagCount] = await Promise.all([
       (async (): Promise<InboxRead['ai']> => {
         try {
-          const access = await teamAccess(session.token);
+          const access = await readTeam(run, session);
           if (access.kind === 'none') return [];
           if (access.kind !== 'ok') return 'failed';
           const crm = await readCrm(run, session);

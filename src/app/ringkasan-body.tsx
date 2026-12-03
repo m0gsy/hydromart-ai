@@ -2,11 +2,11 @@ import { Suspense } from 'react';
 
 import { Loading } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
-import { dayLabel } from '@/lib/read/format';
+import { dayLabel, monthLabel, wibDate } from '@/lib/read/format';
 import { readerFor, Run, yesterdayOf } from '@/lib/read/load';
 import { readCrm } from '@/lib/ringkasan/inbox';
 
-import { AskBlock, BarBlock, CountersBlock, DecideBlock, FollowUpBlock, GalonCard, KasCard, OmzetCard, PelangganCard, PesananCard, RankBlock, SentenceBlock, TodayBlock } from './ringkasan/blocks';
+import { AskBlock, BarBlock, ChartBlock, CountersBlock, DecideBlock, FollowUpBlock, GalonCard, KasCard, OmzetCard, PelangganCard, PesananCard, RankBlock, SentenceBlock, TodayBlock, TrendBlock } from './ringkasan/blocks';
 import { RingkasanLayout } from './ringkasan/compose';
 import { Q } from './ringkasan/questions';
 import { Wait } from './ringkasan/views';
@@ -49,7 +49,7 @@ export async function RingkasanBody({ session }: { session: Session }) {
         }
         followUp={
           <Wait title={Q.followUp}>
-            <FollowUpBlock run={run} session={session} />
+            <FollowUpBlock run={run} session={session} webOrigin={webOrigin} />
           </Wait>
         }
         today={
@@ -77,9 +77,19 @@ export async function RingkasanBody({ session }: { session: Session }) {
             </Card>
           </>
         }
+        chart={
+          <Wait title={Q.chart(monthLabel(wibDate(run.now)))}>
+            <ChartBlock run={run} session={session} />
+          </Wait>
+        }
         rank={
           <Wait title={Q.rank}>
             <RankBlock run={run} />
+          </Wait>
+        }
+        trend={
+          <Wait title={Q.trend}>
+            <TrendBlock run={run} />
           </Wait>
         }
         ask={
