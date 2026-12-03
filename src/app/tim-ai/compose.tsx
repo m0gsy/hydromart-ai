@@ -55,11 +55,14 @@ export function AgentLayout(p: { head: React.ReactNode; tabs: React.ReactNode; c
       {p.head}
       {p.tabs}
       <div className={STACK}>
-        <div className="grid gap-2 @min-[64rem]:grid-cols-3 @min-[64rem]:items-start @min-[64rem]:gap-4">
-          {p.cost}
-          {p.approval}
-          {p.trend}
-        </div>
+        <section className="overflow-hidden bg-paper @min-[64rem]:rounded-hm">
+          <h2 className="type-h2 px-4 pt-4 @min-[64rem]:sr-only">Biaya dan persetujuan</h2>
+          <div className="grid divide-y divide-rule @min-[64rem]:grid-cols-3 @min-[64rem]:divide-x @min-[64rem]:divide-y-0">
+            {p.cost}
+            {p.approval}
+            {p.trend}
+          </div>
+        </section>
         {p.log}
         <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
           {p.playbook}

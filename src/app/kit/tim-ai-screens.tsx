@@ -4,7 +4,7 @@
 import { Chip } from '@/components/data-state';
 import { Shell } from '@/components/shell';
 import { Link, Switch } from '@/components/ui';
-import { agentHeadline, breakdown, capDate, capPercent, listHeadline, matches, NEAR_CAP, paceOf, STATUS, type CheckReason, type StatusId } from '@/lib/agents/tim';
+import { agentHeadline, breakdown, capDate, capPercent, listHeadline, matches, NEAR_CAP, paceOf, sortAgents, STATUS, type CheckReason, type StatusId } from '@/lib/agents/tim';
 import { approvalCell, trendSentence } from '@/lib/agents/angka-text';
 import type { AgentApproval, Trend } from '@/lib/agents/angka';
 import { rupiah } from '@/lib/read/format';
@@ -12,7 +12,7 @@ import { rupiah } from '@/lib/read/format';
 import { AlertsView, Counters, DataBar, DecisionsView, Sentence, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { AgentLayout, BriefingLayout, TimListLayout } from '../tim-ai/compose';
 import { SWITCH_CAPTION } from '../tim-ai/questions';
-import { AgentHead, AnchorTabs, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView } from '../tim-ai/views';
+import { AgentHead, AnchorTabs, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView } from '../tim-ai/views';
 import { FLAGS, KIT_NOW } from './screens';
 import { HREF } from './samples';
 
@@ -159,16 +159,18 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
           <>
             <KpiStrip
               items={[
-                { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over },
-                { question: 'Seberapa sering hasil agen disetujui?', icon: 'check', value: '87%', lines: ['197 dari 227 hasil', 'Naik 5 poin dari 30 hari sebelumnya'] },
-                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`, `Kemarin 8 dari ${builtRows.length}`] },
-                { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true },
+                { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over, short: 'Biaya bulan ini', detail: '67% dari plafon Rp7,40 jt' },
+                { question: 'Seberapa sering hasil agen disetujui?', icon: 'check', value: '87%', lines: ['197 dari 227 hasil', 'Naik 5 poin dari 30 hari sebelumnya'], short: 'Hasil disetujui', detail: '197 dari 227, 30 hari' },
+                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`, `Kemarin 8 dari ${builtRows.length}`], short: 'Agen berjalan', detail: `Kemarin 8 dari ${builtRows.length}` },
+                { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true, short: 'Perlu dicek', detail: check.map((s) => s.name).join(', ') },
               ]}
             />
             <p className="type-caption mt-2 text-text-2">Biaya: log platform agen, tanpa belanja iklan, 1 s.d. 18 Nov (hari ini belum lengkap). Persetujuan: inbox, 19 Okt s.d. 17 Nov. Data per 10.00 WIB.</p>
           </>
         }
         list={
+          <>
+          <ListHeading />
           <ListCard label={`Agen (${navLabel})`}
             bar={
               <FilterBar label={`Saring agen (${navLabel})`}
@@ -182,8 +184,9 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
               />
             }
           >
-            <TeamList rows={SAMPLES.map(rowView)} />
+            <TeamList rows={sortAgents(SAMPLES.map((s) => ({ s, built: s.status !== 'BELUM_DIBANGUN', status: s.status, reasons: s.reasons }))).map((x) => rowView(x.s))} />
           </ListCard>
+          </>
         }
         more={
           <section className="rounded-hm bg-paper p-4 @min-[64rem]:hidden">

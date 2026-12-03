@@ -12,6 +12,7 @@ import {
   filterOf,
   isControl,
   listHeadline,
+  sortAgents,
   matches,
   pace,
   paceOf,
@@ -146,6 +147,22 @@ describe('the filter and the sentences', () => {
     expect(listHeadline([r('Follow-up', 'DIJEDA', [{ kind: 'approval', percent: 58 }]), r('Iklan', 'BERJALAN', [{ kind: 'cost', percent: 95 }])])).toBe('Iklan hampir mencapai plafon dan Follow-up sering ditolak dan sedang dijeda.');
     expect(listHeadline([r('A', 'BERJALAN', [{ kind: 'approval', percent: 60 }]), r('B', 'GAGAL', [{ kind: 'failed' }]), r('C', 'BERJALAN', [{ kind: 'cost', percent: 91 }])])).toBe('Kerja terakhir B gagal dan C hampir mencapai plafon.');
     expect(listHeadline([r('Proposal', 'GAGAL', [{ kind: 'failed' }, { kind: 'approval', percent: 50 }])])).toBe('Kerja terakhir Proposal gagal dan sering ditolak.');
+  });
+  it('orders agents: to check (most severe first), working, paused or off, then not built; roster order within a group', () => {
+    const r = (name: string, status: StatusId, reasons: Parameters<typeof listHeadline>[0][number]['reasons'] = [], built = true) => ({ name, built, status, reasons });
+    const roster = [
+      r('Kepala Tim', 'BERJALAN'),
+      r('Keuangan', 'MATI'),
+      r('Kepatuhan', 'BELUM_DIBANGUN', [], false),
+      r('Riset', 'BERJALAN'),
+      r('Konten', 'BERJALAN', [{ kind: 'approval', percent: 64 }]),
+      r('Follow-up', 'DIJEDA', [{ kind: 'approval', percent: 58 }]),
+      r('Proposal', 'GAGAL', [{ kind: 'failed' }]),
+      r('Iklan', 'BERJALAN', [{ kind: 'cost', percent: 95 }]),
+      r('Jeda', 'DIJEDA'),
+    ];
+    expect(sortAgents(roster).map((x) => x.name)).toEqual(['Proposal', 'Iklan', 'Follow-up', 'Konten', 'Kepala Tim', 'Riset', 'Keuangan', 'Jeda', 'Kepatuhan']);
+    expect(roster[0]?.name).toBe('Kepala Tim'); // the input is not changed
   });
   it('adds the rejections of 30 days to the agent headline, with the main rule only when given', () => {
     const base = { name: 'Konten', status: 'BERJALAN' as const, percent: 79, lastAt: '18 Nov 08.45 WIB' };

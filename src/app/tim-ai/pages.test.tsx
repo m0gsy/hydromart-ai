@@ -238,7 +238,7 @@ describe('the list: access, filter and the figures', () => {
     expect(t).toContain('Perlu dicek (2)');
     expect(t).toContain('Dijeda atau mati (2)');
     expect([...document.querySelectorAll('nav[aria-label="Saring agen"] a')].map((a) => a.getAttribute('href'))).toEqual(['/tim-ai', '/tim-ai?tampil=dicek', '/tim-ai?tampil=dijeda']);
-    expect([...document.querySelectorAll('ul[aria-label="Daftar agen"] > li')].map((li) => li.querySelector('h3')?.textContent)).toEqual(['Iklan', 'Proposal']);
+    expect([...document.querySelectorAll('ul[aria-label="Daftar agen"] > li')].map((li) => li.querySelector('h3')?.textContent)).toEqual(['Proposal', 'Iklan']);
     await text(blocks.ListTable({ access: access({}), filter: 'dijeda' }));
     expect([...document.querySelectorAll('ul[aria-label="Daftar agen"] > li')].map((li) => li.querySelector('h3')?.textContent)).toEqual(['Follow-up', 'Penagihan']);
   });

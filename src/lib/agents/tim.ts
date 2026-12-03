@@ -116,6 +116,24 @@ const joined = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? '') : `${pa
 
 type Headed = { name: string; status: StatusId; reasons: CheckReason[]; built: boolean };
 
+/** How bad an agent's state is, for ordering: a failure, then a cost at the cap, then low approval, then a pause. */
+export const severityOf = (reasons: readonly CheckReason[], status: StatusId): number =>
+  (reasons.some((x) => x.kind === 'failed') ? 8 : 0) + (reasons.some((x) => x.kind === 'cost') ? 4 : 0) + (reasons.some((x) => x.kind === 'approval') ? 2 : 0) + (status === 'DIJEDA' ? 1 : 0);
+
+type Ordered = { built: boolean; status: StatusId; reasons: readonly CheckReason[] };
+
+/**
+ * "Urut dari yang paling perlu dicek": agents to check first (most severe first), then the other working agents, then the
+ * paused or switched off ones, then the ones not built yet. Within a group the roster order stays.
+ */
+export function sortAgents<T extends Ordered>(rows: readonly T[]): T[] {
+  const group = (r: T): number => (!r.built ? 3 : r.reasons.length > 0 ? 0 : r.status === 'DIJEDA' || r.status === 'MATI' ? 2 : 1);
+  return rows
+    .map((r, order) => ({ r, order, g: group(r) }))
+    .sort((a, b) => a.g - b.g || (a.g === 0 ? severityOf(b.r.reasons, b.r.status) - severityOf(a.r.reasons, a.r.status) : 0) || a.order - b.order)
+    .map((x) => x.r);
+}
+
 /** How many agents the headline names: the most severe first, the rest are in the KPI "Agen mana yang perlu dicek?". */
 const HEADLINE_AGENTS = 2;
 
@@ -139,7 +157,7 @@ export function listHeadline(rows: Headed[]): string {
         [paused, (f) => `${f ? `${r.name} ` : ''}sedang dijeda`],
       ];
       const parts = words.filter(([on]) => on).map(([, say], k) => say(k === 0));
-      return { order, parts, severity: (failed ? 8 : 0) + (cost ? 4 : 0) + (often ? 2 : 0) + (paused ? 1 : 0) };
+      return { order, parts, severity: severityOf(r.reasons, r.status) };
     })
     .filter((x) => x.parts.length > 0)
     .sort((a, b) => b.severity - a.severity || a.order - b.order)

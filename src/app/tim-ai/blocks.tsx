@@ -12,7 +12,7 @@ import { maySeeSensitive, workSentence } from '@/lib/agents/work-text';
 import { agentSpendBetween } from '@/lib/agents/spend';
 import { scoredLeads, teamCostYesterday } from '@/lib/agents/tim-day';
 import { timOfRequest, type TimRow } from '@/lib/agents/tim-load';
-import { agentHeadline, breakdown, briefingHeadline, capDate, capPercent, contactSentence, isPausedOrOff, listHeadline, matches, pace, paceOf, STATUS, type Filter } from '@/lib/agents/tim';
+import { agentHeadline, breakdown, briefingHeadline, capDate, capPercent, contactSentence, isPausedOrOff, listHeadline, matches, pace, sortAgents, paceOf, STATUS, type Filter } from '@/lib/agents/tim';
 import { addDays, dayLabel, dayMonth, hariSingkat, rupiah, waktuPendek, wibClock, wibDate, weekdayName } from '@/lib/read/format';
 import { roleName } from '@/lib/role-name';
 import type { Run } from '@/lib/read/load';
@@ -26,7 +26,7 @@ import { AlertsView, CardState, Card, Counters, DataBar, DecisionsView, Sentence
 import { AgentSwitch } from './agent-switch';
 import { startAgentAction, stopAgentAction } from './actions';
 import { SWITCH_CAPTION, TQ } from './questions';
-import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
+import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
 
 type B = { run: Run; session: Pick<Session, 'token' | 'role'> };
 
@@ -218,10 +218,12 @@ export async function ListKpis() {
               ...(run ? [`${run.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run.runningCap)}`] : []),
             ],
             warn: run?.over === true,
+            short: 'Biaya bulan ini',
+            detail: tim.teamCapIdr === null ? 'Plafon tim belum diatur' : capPercent(tim.teamSpentIdr, tim.teamCapIdr) === null ? `Plafon tim ${rupiah(tim.teamCapIdr)}` : `${capPercent(tim.teamSpentIdr, tim.teamCapIdr)}% dari plafon ${rupiah(tim.teamCapIdr)}`,
           },
-          { question: TQ.approvalKpi, icon: 'check', value: ok.value, lines: ok.lines },
-          { question: TQ.normal, icon: 'play', value: `${normal} dari ${built.length}`, lines: [breakdown(built) || 'Tidak ada yang bermasalah', ...(notBuilt > 0 ? [`${notBuilt} agen belum dibangun`] : []), ...yesterday] },
-          { question: TQ.check, icon: 'warning', value: `${check.length} agen`, lines: [check.map((r) => r.name).join(', ') || 'Tidak ada', 'Lihat daftar di bawah'], warn: check.length > 0 },
+          { question: TQ.approvalKpi, icon: 'check', value: ok.value, lines: ok.lines, short: 'Hasil disetujui', detail: ok.lines[0] ?? '' },
+          { question: TQ.normal, icon: 'play', value: `${normal} dari ${built.length}`, lines: [breakdown(built) || 'Tidak ada yang bermasalah', ...(notBuilt > 0 ? [`${notBuilt} agen belum dibangun`] : []), ...yesterday], short: 'Agen berjalan', detail: yesterday[0] ?? (breakdown(built) || 'Tidak ada yang bermasalah') },
+          { question: TQ.check, icon: 'warning', value: `${check.length} agen`, lines: [check.map((r) => r.name).join(', ') || 'Tidak ada', 'Lihat daftar di bawah'], warn: check.length > 0, short: 'Perlu dicek', detail: check.map((r) => r.name).join(', ') || 'Tidak ada' },
         ]}
       />
       <p className="type-caption mt-2 text-text-2">
@@ -277,7 +279,7 @@ export function rowView(r: TimRow, access: TeamAccess, now: Date): AgentRowView 
 export async function ListTable({ access, filter }: { access: TeamAccess; filter: Filter }) {
   const tim = await timOfRequest();
   const counts = { semua: tim.rows.length, dicek: tim.rows.filter((r) => matches(r, 'dicek')).length, dijeda: tim.rows.filter(isPausedOrOff).length };
-  const shown = tim.rows.filter((r) => matches(r, filter));
+  const shown = sortAgents(tim.rows.filter((r) => matches(r, filter)));
   const stopAll =
     access.manage || access.stop ? (
       <Link variant="secondary" href="/tim-ai?hentikan=semua" className="gap-2">
@@ -287,6 +289,7 @@ export async function ListTable({ access, filter }: { access: TeamAccess; filter
     ) : null;
   return (
     <>
+      <ListHeading />
       <ListCard bar={<FilterBar counts={counts} current={filter} stopAll={stopAll} />}>
         <TeamList rows={shown.map((r) => rowView(r, access, tim.at))} />
       </ListCard>

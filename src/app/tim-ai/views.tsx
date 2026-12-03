@@ -68,33 +68,46 @@ export function OffAgentsView({ rows }: { rows: OffRow[] }) {
 // ---------- List ----------
 
 const KPI_ICON = { coins: CoinsIcon, play: PlayCircleIcon, warning: WarningIcon, check: CheckCircleIcon } as const;
-export type Kpi = { question: string; icon: keyof typeof KPI_ICON; value: string; lines: string[]; note?: string; warn?: boolean };
+export type Kpi = {
+  question: string;
+  icon: keyof typeof KPI_ICON;
+  value: string;
+  lines: string[];
+  note?: string;
+  warn?: boolean;
+  /** Phone (2 by 2 grid): the short label and the one detail line, in place of the question and the lines. */
+  short: string;
+  detail: string;
+};
 
 /** Four figures on one white strip: cost, approval, running agents, agents to check (the design's order). */
 export function KpiStrip({ items }: { items: Kpi[] }) {
   return (
-    <div className="mt-4 grid divide-y divide-rule rounded-hm bg-paper @min-[64rem]:grid-cols-4 @min-[64rem]:divide-x @min-[64rem]:divide-y-0">
+    <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-hm bg-rule @min-[48rem]:grid-cols-1 @min-[48rem]:gap-0 @min-[48rem]:divide-y @min-[48rem]:divide-rule @min-[48rem]:overflow-visible @min-[48rem]:bg-paper @min-[64rem]:grid-cols-4 @min-[64rem]:divide-x @min-[64rem]:divide-y-0">
       {items.map((k) => {
         const Icon = KPI_ICON[k.icon];
         return (
-        <section key={k.question} className="flex min-w-0 flex-col gap-1 p-4 @min-[64rem]:p-5">
-          <h2 className="type-label flex items-center gap-2 text-text-2">
-            <Icon className="size-5 shrink-0" />
-            {k.question}
-          </h2>
-          <p className={`type-kpi ${k.warn ? 'text-attention-text' : 'text-data'}`}>{k.value}</p>
-          {k.lines.map((l) => (
-            <p key={l}>{l}</p>
-          ))}
-          {k.note ? <p className="type-caption text-label">{k.note}</p> : null}
-        </section>
+          <section key={k.question} className="flex min-w-0 flex-col gap-1 bg-paper p-3 @min-[48rem]:p-4 @min-[64rem]:p-5">
+            <h2 className="type-label flex items-center gap-2 text-text-2">
+              <Icon className="size-5 shrink-0" />
+              <span className="@min-[48rem]:hidden">{k.short}</span>
+              <span className="hidden @min-[48rem]:inline">{k.question}</span>
+            </h2>
+            <p className={`type-kpi ${k.warn ? 'text-attention-text' : 'text-data'}`}>{k.value}</p>
+            <p className="type-caption text-text-2 @min-[48rem]:hidden">{k.detail}</p>
+            {k.lines.map((l) => (
+              <p key={l} className="hidden @min-[48rem]:block">
+                {l}
+              </p>
+            ))}
+            {k.note ? <p className="type-caption hidden text-label @min-[48rem]:block">{k.note}</p> : null}
+          </section>
         );
       })}
     </div>
   );
 }
 
-const TAB = 'inline-flex min-h-12 items-center border-b-2 px-3 font-semibold';
 const PILL = 'inline-flex min-h-12 shrink-0 items-center rounded-pill border px-4 font-semibold @min-[64rem]:rounded-none @min-[64rem]:border-0 @min-[64rem]:border-b-2 @min-[64rem]:px-3';
 
 /**
@@ -267,6 +280,14 @@ export function TeamList({ rows }: { rows: AgentRowView[] }) {
   );
 }
 
+/** Phone only (the desktop table has no heading, PDF page 22): the question and how the list is ordered. */
+export const ListHeading = () => (
+  <div className="px-4 pt-2 @min-[64rem]:hidden">
+    <h2 className="type-h2">Bagaimana kerja tiap agen?</h2>
+    <p className="text-text-2">Urut dari yang paling perlu dicek.</p>
+  </div>
+);
+
 /** The team list's white card; the filter bar sits on top of it. */
 export const ListCard = ({ bar, children, label = 'Agen' }: { bar: React.ReactNode; children: React.ReactNode; label?: string }) => (
   <section className="overflow-hidden rounded-hm bg-paper" aria-label={label}>
@@ -295,7 +316,7 @@ export function AgentHead({ id, crumb, name, description, boss, chips, headline,
           </div>
         </div>
         <div className="flex flex-wrap gap-2">{chips}</div>
-        <p className="type-h3 max-w-prose">{headline}</p>
+        <p className="max-w-prose">{headline}</p>
         {control}
         <p className="type-caption text-label">{caption}</p>
       </div>
@@ -306,9 +327,9 @@ export function AgentHead({ id, crumb, name, description, boss, chips, headline,
 /** In-page anchors; a tab whose section is not shown is not given. */
 export function AnchorTabs({ tabs, label = 'Bagian halaman' }: { tabs: { id: string; label: string }[]; label?: string }) {
   return (
-    <nav aria-label={label} className="mt-4 flex flex-wrap gap-1 rounded-hm bg-paper px-2">
+    <nav aria-label={label} className="mt-4 flex gap-2 overflow-x-auto @min-[64rem]:gap-1 @min-[64rem]:rounded-hm @min-[64rem]:bg-paper @min-[64rem]:px-2">
       {tabs.map((t, i) => (
-        <a key={t.id} href={`#${t.id}`} aria-current={i === 0 ? 'true' : undefined} className={`${TAB} ${i === 0 ? 'border-accent text-accent' : 'border-transparent text-ink'}`}>
+        <a key={t.id} href={`#${t.id}`} aria-current={i === 0 ? 'true' : undefined} className={`${PILL} ${i === 0 ? 'border-accent bg-info-bg text-accent' : 'border-rule bg-paper text-ink @min-[64rem]:border-transparent @min-[64rem]:bg-transparent'}`}>
           {t.label}
         </a>
       ))}
@@ -331,7 +352,7 @@ export type CostModel = {
 
 export function CostView({ m }: { m: CostModel }) {
   return (
-    <section id="ringkasan" className={`scroll-mt-4 ${CARD}`}>
+    <section id="ringkasan" className={PART}>
       <h2 className="type-h2">{TQ.costMonth}</h2>
       <div className="mt-4 flex flex-col items-start gap-2">
         <div className="w-full max-w-[28rem]">
@@ -355,6 +376,9 @@ export function CostView({ m }: { m: CostModel }) {
   );
 }
 
+/** One of the three parts of the agent page's stat card (cost, approval, trend): padding only, the card is the layout's. */
+const PART = 'scroll-mt-4 min-w-0 p-4 @min-[64rem]:p-5';
+
 export type ApprovalModel = {
   /** "64%", or null when there are too few decisions. */
   value: string | null;
@@ -369,7 +393,7 @@ export type ApprovalModel = {
 /** "Hasil disetujui, 30 hari" of one agent: the percent, its counts, the target and the team's average. */
 export function ApprovalView({ m }: { m: ApprovalModel }) {
   return (
-    <section id="persetujuan" className={`scroll-mt-4 ${CARD}`}>
+    <section id="persetujuan" className={PART}>
       <h2 className="type-h2">{TQ.approval}</h2>
       <div className="mt-3 flex flex-col items-start gap-2">
         {m.value ? <p className="type-kpi text-data">{m.value}</p> : <Chip kind="empty">Data belum cukup</Chip>}
@@ -389,7 +413,7 @@ export type TrendModel = { enough: boolean; verdict: string | null; sentence: st
 /** "Apakah persetujuan membaik per minggu?": the weeks that exist, and a verdict only once there are six. */
 export function TrendView({ m }: { m: TrendModel }) {
   return (
-    <section id="tren" className={`scroll-mt-4 ${CARD}`}>
+    <section id="tren" className={PART}>
       <h2 className="type-h2">{TQ.trend}</h2>
       <div className="mt-3 flex flex-col items-start gap-2">
         {m.enough ? <Chip kind="complete">{m.verdict}</Chip> : <Chip kind="empty">Data belum cukup</Chip>}
