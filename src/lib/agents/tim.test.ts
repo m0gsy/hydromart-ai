@@ -59,6 +59,13 @@ describe('which agents need a check', () => {
     expect(checkReasons({ ...a, lastOutcome: 'FAILED' })).toEqual([{ kind: 'failed' }]);
     expect(checkReasons({ ...a, lastOutcome: null })).toEqual([]);
   });
+  it('is an approval under 70 %, never one that is not there (too few decisions) and never at exactly 70', () => {
+    expect(checkReasons({ ...a, approval: 69 })).toEqual([{ kind: 'approval', percent: 69 }]);
+    expect(checkReasons({ ...a, approval: 70 })).toEqual([]);
+    expect(checkReasons({ ...a, approval: null })).toEqual([]);
+    expect(checkReasons({ ...a, approval: 58, lastOutcome: 'FAILED', spentIdr: 950_000 })).toHaveLength(3);
+    expect(checkReasons({ ...a, built: false, approval: 10 })).toEqual([]);
+  });
   it('can be both, and is never so for an agent without a cap or one that is not built', () => {
     expect(checkReasons({ ...a, spentIdr: 950_000, lastOutcome: 'FAILED' })).toHaveLength(2);
     expect(checkReasons({ ...a, capIdr: null, spentIdr: 9_000_000 })).toEqual([]);

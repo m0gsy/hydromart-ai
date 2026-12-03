@@ -49,13 +49,19 @@ export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactN
   );
 }
 
-export function AgentLayout(p: { head: React.ReactNode; tabs: React.ReactNode; cost: React.ReactNode; log: React.ReactNode; playbook: React.ReactNode; examples?: React.ReactNode; more?: React.ReactNode }) {
+export function AgentLayout(p: { head: React.ReactNode; tabs: React.ReactNode; cost: React.ReactNode; approval?: React.ReactNode; trend?: React.ReactNode; log: React.ReactNode; playbook: React.ReactNode; examples?: React.ReactNode; more?: React.ReactNode }) {
   return (
     <>
       {p.head}
       {p.tabs}
       <div className={STACK}>
         {p.cost}
+        {p.approval || p.trend ? (
+          <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
+            {p.approval}
+            {p.trend}
+          </div>
+        ) : null}
         {p.log}
         <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
           {p.playbook}

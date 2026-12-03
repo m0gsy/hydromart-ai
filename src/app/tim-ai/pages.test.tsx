@@ -78,7 +78,7 @@ const row = (o: Partial<TimRow> & { id: string }): TimRow => ({
   capIdr: 1_500_000,
   spentIdr: 100_000,
   status: 'BERJALAN',
-  lastWork: { kind: 'AD_DRAFT', summary: 'n=1', outcome: 'DONE', at: new Date('2026-11-18T00:55:00Z') },
+  lastWork: { kind: 'AD_DRAFT', summary: 'n=1', outcome: 'DONE', at: new Date('2026-11-18T00:55:00Z'), sensitive: false },
   reasons: [],
   needsCheck: false,
   offSince: null,
@@ -86,9 +86,10 @@ const row = (o: Partial<TimRow> & { id: string }): TimRow => ({
   weekSpentIdr: 0,
   lockUnreadable: false,
   lastUnreadable: false,
+  approval: null,
   ...o,
 });
-const FAILED = { kind: 'AD_DRAFT', summary: 'n=1', outcome: 'FAILED', at: new Date('2026-11-18T00:40:00Z') };
+const FAILED = { kind: 'AD_DRAFT', summary: 'n=1', outcome: 'FAILED', at: new Date('2026-11-18T00:40:00Z'), sensitive: false };
 const TEAM = [
   row({ id: 'iklan', spentIdr: 1_420_000, reasons: [{ kind: 'cost', percent: 95 }], needsCheck: true, weekSpentIdr: 400_000 }),
   row({ id: 'followup', name: 'Follow-up', bossRole: 'HEAD_OFFICE', chip: 'DIHENTIKAN', status: 'DIJEDA', lock: { lockedByRole: 'HEAD_OFFICE' }, lockedAt: new Date('2026-11-12T01:00:00Z') }),
@@ -97,7 +98,7 @@ const TEAM = [
   row({ id: 'penagihan', chip: 'DIKUNCI_ATASAN', status: 'MATI', bossRole: 'FINANCE', lock: { lockedByRole: 'FINANCE' }, lockedAt: new Date('2026-11-12T01:00:00Z'), lastWork: null }),
   row({ id: 'kepatuhan', built: false, chip: 'BELUM_DIBANGUN', status: 'BELUM_DIBANGUN', capIdr: null, spentIdr: 0, lastWork: null }),
 ];
-const tim = (over: object = {}) => ({ rows: TEAM, teamCapIdr: 7_400_000, teamSpentIdr: 4_980_000, at: NOW, ...over });
+const tim = (over: object = {}) => ({ rows: TEAM, teamCapIdr: 7_400_000, teamSpentIdr: 4_980_000, at: NOW, decisions: [], approval: null, yesterday: null, ...over });
 
 const item = (o: Partial<InboxItem>): InboxItem =>
   ({ kind: 'PLAYBOOK', id: 'i', title: 'Playbook Konten, versi 3', createdAt: new Date('2026-11-17T09:00:00Z'), dueAt: new Date('2026-11-19T09:00:00Z'), href: '/x', depotId: null, overdue: false, escalatedTo: null, checks: [], ...o }) as InboxItem;
@@ -223,7 +224,12 @@ describe('the list: access, filter and the figures', () => {
     expect(t).toContain('Atasan: Pemasaran');
     expect(t).toContain('Rp1,42 jt');
     expect(t).toContain('dari Rp1,50 jt');
-    expect(t).toContain('95% plafon, hampir habis');
+    expect(t).toContain('95% plafon');
+    expect(t).toContain('Hampir habis');
+    expect(t).toContain('Perlu dicek');
+    expect(t).toContain('Menyiapkan draf iklan');
+    expect(t).toContain('Tidak berlaku, agen mati');
+    expect(t).toContain('Tidak berlaku, belum dibangun');
     expect(t).toContain('tanpa plafon sendiri');
   });
   it('filters by ?tampil= and counts the three links', async () => {
@@ -236,7 +242,7 @@ describe('the list: access, filter and the figures', () => {
     await text(blocks.ListTable({ access: access({}), filter: 'dijeda' }));
     expect([...document.querySelectorAll('ul[aria-label="Daftar agen"] > li')].map((li) => li.querySelector('h3')?.textContent)).toEqual(['Follow-up', 'Penagihan']);
   });
-  it('writes the three figures, their pace and the caption, and draws no fourth', async () => {
+  it('writes the four figures, their pace and the caption', async () => {
     const t = await text(blocks.ListKpis());
     expect(t).toContain('Berapa biaya tim agen bulan ini?');
     expect(t).toContain('Rp4,98 jt');
@@ -250,8 +256,10 @@ describe('the list: access, filter and the figures', () => {
     expect(t).toContain('2 agen');
     expect(t).toContain('Iklan, Proposal');
     expect(t).toContain('Lihat daftar di bawah');
-    expect(t).toContain('Biaya: log platform agen, tanpa belanja iklan, 1 s.d. 18 Nov (hari ini belum lengkap). Data per 10.00 WIB.');
-    expect(document.querySelectorAll('section h2').length).toBe(3);
+    expect(t).toContain('Biaya: log platform agen, tanpa belanja iklan, 1 s.d. 18 Nov (hari ini belum lengkap). Persetujuan: inbox, 19 Okt s.d. 17 Nov. Data per 10.00 WIB.');
+    expect(t).toContain('Seberapa sering hasil agen disetujui?');
+    expect(t).toContain('Belum ada data kemarin');
+    expect(document.querySelectorAll('section h2').length).toBe(4);
   });
   it('says "Di bawah laju" under the pace, and the headline from the facts', async () => {
     m.tim = tim({ teamSpentIdr: 2_000_000 });
@@ -361,10 +369,11 @@ describe('the agent page', () => {
     expect(t).toContain('Log biaya platform agen, 1 s.d. 18 Nov. Data per 10.00 WIB.');
   });
   it('lists the latest entries with an outcome chip, control entries included as they are', async () => {
-    const t = await text(blocks.LogBlock({ id: 'konten', now: NOW }));
+    const t = await text(blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' }));
     expect(t).toContain('Apa saja yang dikerjakan agen ini?');
     expect(t).toContain('18 Nov 08.45 WIB');
-    expect(t).toContain('CONTENT_DRAFT: n=1');
+    expect(t).toContain('Menyusun draf konten');
+    expect(t).toContain('Agen dihentikan oleh seorang atasan');
     expect(t).toContain('Selesai');
     expect(t).toContain('Gagal');
     expect(t).toContain('3 entri terakhir');
@@ -399,7 +408,7 @@ describe('every block that cannot read is a state, not a crash', () => {
     ['table', () => blocks.ListTable({ access: m.access as never, filter: 'semua' })],
     ['head', () => blocks.AgentHeadBlock({ id: 'konten', access: m.access as never })],
     ['cost', () => blocks.CostBlock({ id: 'konten', now: NOW })],
-    ['log', () => blocks.LogBlock({ id: 'konten', now: NOW })],
+    ['log', () => blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' })],
     ['playbook', () => blocks.PlaybookBlock({ id: 'konten' })],
     ['examples', () => blocks.ExamplesBlock({ id: 'konten' })],
   ];
@@ -418,14 +427,8 @@ describe('every block that cannot read is a state, not a crash', () => {
   });
 });
 
-describe('what belongs to AI-AK9 is nowhere to be seen', () => {
+describe('what belongs to AI-AK9b is nowhere to be seen', () => {
   const FORBIDDEN = [
-    'Disetujui, 30 hari',
-    'Seberapa sering hasil agen disetujui',
-    'Hasil disetujui, 30 hari',
-    'Apakah persetujuan membaik',
-    'sering ditolak',
-    'Kemarin 8 dari',
     'Disusun',
     'Saran agen',
     'Pertanyaan untuk agen Kepala Tim',
@@ -454,7 +457,7 @@ describe('what belongs to AI-AK9 is nowhere to be seen', () => {
       await text(blocks.ListTable({ access: m.access as never, filter: 'semua' })),
       await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never })),
       await text(blocks.CostBlock({ id: 'konten', now: NOW })),
-      await text(blocks.LogBlock({ id: 'konten', now: NOW })),
+      await text(blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' })),
       await text(blocks.PlaybookBlock({ id: 'konten' })),
       await text(blocks.ExamplesBlock({ id: 'konten' })),
     ].join(' ');
@@ -580,5 +583,90 @@ describe('the review round: switch captions, unreadable reads, rows and links', 
     expect(document.querySelector('p svg')).not.toBeNull();
     await text(blocks.CostBlock({ id: 'iklan', now: NOW }));
     expect(document.querySelector('.max-w-\\[28rem\\]')).not.toBeNull();
+  });
+});
+
+// AI-AK9a: the approval figures, the daily snapshot line, the work sentences and the hidden lines.
+describe('the approval figures of the list and of an agent', () => {
+  const access = (a: object) => ({ read: true, manage: false, stop: false, role: 'HR', ...a }) as never;
+  const at = (day: string, h = 10) => new Date(`${day}T0${h - 7}:00:00Z`);
+  const approval = (approved: number, rejected: number, before: number | null = null) => ({ counts: { approved, rejected, revisi: 0 }, percent: approved + rejected < 5 ? null : Math.round((approved / (approved + rejected)) * 100), before });
+
+  it('says the percent and its counts, "Sering ditolak" under 70, and "Data belum cukup" under 5 decisions', async () => {
+    m.tim = tim({ rows: [row({ id: 'konten', approval: approval(16, 9) }), row({ id: 'iklan', approval: approval(15, 2) }), row({ id: 'baru', approval: approval(1, 1) }), row({ id: 'sepi', approval: approval(0, 0) })] });
+    const t = await text(blocks.ListTable({ access: access({}), filter: 'semua' }));
+    expect(t).toContain('64%');
+    expect(t).toContain('16 dari 25 hasil');
+    expect(t).toContain('Sering ditolak');
+    expect(t).toContain('88%');
+    expect(t).toContain('2 hasil ditinjau');
+    expect(t).toContain('belum ada hasil ditinjau');
+    expect(t.match(/Sering ditolak/g)).toHaveLength(1);
+  });
+  it('names an agent under 70% in the headline', async () => {
+    m.tim = tim({ rows: [row({ id: 'followup', name: 'Follow-up', approval: approval(14, 10), reasons: [{ kind: 'approval', percent: 58 }], needsCheck: true })] });
+    expect(await text(blocks.ListHeadline())).toBe('Follow-up sering ditolak.');
+  });
+  it('the KPI: the team rate with its movement and "Kemarin 8 dari 11" from the snapshot', async () => {
+    m.tim = tim({ approval: { counts: { approved: 197, rejected: 30, revisi: 0 }, percent: 87, before: 82 }, yesterday: { normal: 8, of: 11 } });
+    const t = await text(blocks.ListKpis());
+    expect(t).toContain('87%');
+    expect(t).toContain('197 dari 227 hasil');
+    expect(t).toContain('Naik 5 poin dari 30 hari sebelumnya');
+    expect(t).toContain('Kemarin 8 dari 11');
+  });
+  it('an unreadable decisions read is not 0', async () => {
+    m.tim = tim({ approval: null, decisions: null, rows: [row({ id: 'konten', approval: null })] });
+    expect(await text(blocks.ListKpis())).toContain('Belum terbaca');
+    expect(await text(blocks.ApprovalBlock({ id: 'konten' }))).toContain('bukan nol');
+    expect(await text(blocks.TrendBlock({ id: 'konten' }))).toContain('bukan nol');
+  });
+  it('the agent card: percent, target, the 30 days before, the team average and its source days', async () => {
+    m.tim = tim({ approval: approval(197, 30), rows: [row({ id: 'konten', approval: approval(16, 9, 71) })] });
+    const t = await text(blocks.ApprovalBlock({ id: 'konten' }));
+    expect(t).toContain('Hasil disetujui, 30 hari');
+    expect(t).toContain('64%');
+    expect(t).toContain('Target 85%. 30 hari sebelumnya 71%. Rata-rata tim 87%.');
+    expect(t).toContain('Inbox persetujuan, 19 Okt s.d. 17 Nov.');
+  });
+  it('the trend: three weeks say "Data belum cukup" with the weeks that exist', async () => {
+    const week = (day: string, ok: number, no: number) => [...Array(ok).fill('approved'), ...Array(no).fill('rejected')].map((result) => ({ agentId: 'konten', at: at(day), result }));
+    m.tim = tim({ decisions: [...week('2026-11-04', 5, 4), ...week('2026-11-11', 6, 3), ...week('2026-11-16', 5, 2)] });
+    const t = await text(blocks.TrendBlock({ id: 'konten' }));
+    expect(t).toContain('Apakah persetujuan membaik per minggu?');
+    expect(t).toContain('Data belum cukup');
+    expect(t).toContain('Baru 3 minggu ditinjau: 56%, 67%, 71%. Tren dihitung setelah 6 minggu.');
+  });
+});
+
+describe('the work log of an agent', () => {
+  const access = (a: object) => ({ read: true, manage: false, stop: false, role: 'HR', ...a }) as never;
+  const log = (rows: object[]) => (m.db = { ...m.db, agentWorkLog: { findMany: async () => rows } });
+  const line = (o: object) => ({ id: 'l', agentId: 'konten', kind: 'CONTENT_DRAFT', summary: 'n=1', outcome: 'DONE', at: new Date('2026-11-18T01:45:00Z'), costMicroIdr: 0n, sources: null, sensitive: false, ...o });
+
+  it('writes the sources of a line, and a neutral sentence for a kind it has no text for, never the raw summary', async () => {
+    log([line({ sources: [{ label: 'Prospektus versi 3', ref: 'prospectus:3' }, { label: 'storyboard v2', ref: 'storyboard:2' }] }), line({ id: 'k', kind: 'SOMETHING_NEW', summary: 'secret=1234' })]);
+    const t = await text(blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' }));
+    expect(t).toContain('Sumber: Prospektus versi 3; storyboard v2.');
+    expect(t).toContain('Mencatat pekerjaan');
+    expect(t).not.toContain('secret');
+  });
+  it('hides a sensitive line from a reader without the agent\'s access, and counts it', async () => {
+    log([line({ sensitive: true, kind: 'CONTENT_DRAFT', summary: 'n=1' }), line({ id: 'z', kind: 'CONTENT_CALENDAR' })]);
+    m.access = { kind: 'ok', read: true, manage: false, stop: false, role: 'HEAD_OFFICE' };
+    const t = await text(blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' }));
+    expect(t).toContain('1 baris disembunyikan');
+    expect(t).not.toContain('Menyusun draf konten');
+    expect(t).toContain('Menyusun jadwal konten');
+    // The boss, and whoever manages the team, see it.
+    expect(await text(blocks.LogBlock({ id: 'konten', now: NOW, access: { ...(m.access as object), role: 'MARKETING' } as never, bossRole: 'MARKETING' }))).toContain('Menyusun draf konten');
+    expect(await text(blocks.LogBlock({ id: 'konten', now: NOW, access: { ...(m.access as object), manage: true } as never, bossRole: 'MARKETING' }))).not.toContain('disembunyikan');
+  });
+  it('the list says "Isi kerja disembunyikan" for a sensitive last line', async () => {
+    m.tim = tim({ rows: [row({ id: 'penagihan', bossRole: 'FINANCE', lastWork: { kind: 'CONTENT_DRAFT', summary: 'n=1', outcome: 'DONE', at: new Date('2026-11-18T01:40:00Z'), sensitive: true } })] });
+    const t = await text(blocks.ListTable({ access: access({ manage: false, stop: false, role: 'MARKETING' }), filter: 'semua' }));
+    expect(t).toContain('Isi kerja disembunyikan');
+    expect(t).toContain('hanya Keuangan yang melihat');
+    expect(t).not.toContain('Menyusun draf konten');
   });
 });

@@ -1,7 +1,7 @@
 // AK-4d: the presentational pieces of the three Tim AI screens (Desain Akrab pages 20 to 25). They take ready view models,
 // so the live blocks (blocks.tsx) and the kit's samples draw the same thing. Cards stand on the grey page.
 import { Chip, type ChipKind } from '@/components/data-state';
-import { ArrowLeftIcon, CaretRightIcon, ClockIcon, CoinsIcon, FileTextIcon, PlayCircleIcon, TrayIcon, WarningIcon } from '@/components/icons';
+import { ArrowLeftIcon, CaretRightIcon, CheckCircleIcon, ClockIcon, CoinsIcon, FileTextIcon, PlayCircleIcon, TrayIcon, WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import { NEAR_CAP, STATUS, type Filter, type StatusId } from '@/lib/agents/tim';
 
@@ -67,13 +67,13 @@ export function OffAgentsView({ rows }: { rows: OffRow[] }) {
 
 // ---------- List ----------
 
-const KPI_ICON = { coins: CoinsIcon, play: PlayCircleIcon, warning: WarningIcon } as const;
+const KPI_ICON = { coins: CoinsIcon, play: PlayCircleIcon, warning: WarningIcon, check: CheckCircleIcon } as const;
 export type Kpi = { question: string; icon: keyof typeof KPI_ICON; value: string; lines: string[]; note?: string; warn?: boolean };
 
-/** Three figures on one white strip (the fourth, the approval rate, comes with AI-AK9). */
+/** Four figures on one white strip: cost, approval, running agents, agents to check (the design's order). */
 export function KpiStrip({ items }: { items: Kpi[] }) {
   return (
-    <div className="mt-4 grid divide-y divide-rule rounded-hm bg-paper @min-[64rem]:grid-cols-3 @min-[64rem]:divide-x @min-[64rem]:divide-y-0">
+    <div className="mt-4 grid divide-y divide-rule rounded-hm bg-paper @min-[64rem]:grid-cols-4 @min-[64rem]:divide-x @min-[64rem]:divide-y-0">
       {items.map((k) => {
         const Icon = KPI_ICON[k.icon];
         return (
@@ -138,9 +138,18 @@ export type AgentRowView = {
   pacePct: number | null;
   /** The switch, or what stands in for it. */
   control: React.ReactNode;
+  /** AK-9a: the sentence of the last work ("Menyiapkan 3 variasi iklan ..."); the time stays under it. */
+  lastText?: string | null;
+  /** The last line holds names and this reader may not see it: why, in the design's words. */
+  lastHidden?: string | null;
+  /** "Disetujui, 30 hari": the percent (null when there is none), the lines under it and the "Sering ditolak" chip. */
+  approval?: { value: string | null; lines: string[]; often?: boolean };
+  /** "Perlu dicek" and "Hampir habis", from the rules in lib/agents/angka.ts. */
+  needsCheck?: boolean;
+  nearCap?: boolean;
 };
 
-const COLS = '@min-[64rem]:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)_6rem]';
+const COLS = '@min-[64rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,0.9fr)_minmax(0,1.2fr)_minmax(0,1.3fr)_minmax(0,0.9fr)_minmax(0,0.8fr)_5rem]';
 
 export function CapBar({ percent, pacePct }: { percent: number | null; pacePct?: number | null }) {
   if (percent === null) return null;
@@ -166,14 +175,27 @@ function CostCell({ r }: { r: AgentRowView }) {
           <p>
             <strong>{r.spent}</strong> dari {r.cap}
           </p>
-          {r.percent !== null ? (
-            <p className={r.percent >= NEAR_CAP ? 'font-semibold text-attention-text' : 'text-text-2'}>
-              {r.percent}% plafon{r.percent >= NEAR_CAP ? ', hampir habis' : ''}
-            </p>
-          ) : null}
+          {r.percent !== null ? <p className={r.percent >= NEAR_CAP ? 'font-semibold text-attention-text' : 'text-text-2'}>{r.percent}% plafon</p> : null}
+          {r.nearCap ? <Chip kind="partial">Hampir habis</Chip> : null}
         </>
       )}
     </div>
+  );
+}
+
+/** "88%" with "15 dari 17 hasil" under it, or "Data belum cukup" and why; "Sering ditolak" next to a low one. */
+export function ApprovalCell({ a }: { a?: AgentRowView['approval'] }) {
+  if (!a) return null;
+  return (
+    <>
+      {a.value ? <p className="type-h3">{a.value}</p> : null}
+      {a.lines.map((l) => (
+        <p key={l} className={a.value ? 'text-text-2' : ''}>
+          {l}
+        </p>
+      ))}
+      {a.often ? <Chip kind="rejected">Sering ditolak</Chip> : null}
+    </>
   );
 }
 
@@ -188,6 +210,7 @@ export function TeamList({ rows }: { rows: AgentRowView[] }) {
         <span>Status</span>
         <span>Kerja terakhir</span>
         <span>Biaya bulan ini vs plafon</span>
+        <span>Disetujui, 30 hari</span>
         <span>Saklar</span>
         <span />
       </div>
@@ -204,14 +227,27 @@ export function TeamList({ rows }: { rows: AgentRowView[] }) {
             </a>
             <div className="flex flex-col items-start gap-1">
               <StatusPill status={r.status} />
+              {r.needsCheck ? <Chip kind="attention">Perlu dicek</Chip> : null}
             </div>
             <div className="flex flex-col gap-1">
               <Label>Kerja terakhir</Label>
-              <p>{r.lastUnreadable ? 'Kerja terakhir tidak terbaca' : (r.lastAt ?? 'Belum ada kerja tercatat')}</p>
+              {r.lastHidden ? (
+                <>
+                  <Chip kind="hidden">Isi kerja disembunyikan</Chip>
+                  <p className="text-text-2">{r.lastHidden}</p>
+                </>
+              ) : r.lastText && !r.lastUnreadable ? (
+                <p>{r.lastText}</p>
+              ) : null}
+              <p className={r.lastText && !r.lastUnreadable && !r.lastHidden ? 'type-caption text-text-2' : ''}>{r.lastUnreadable ? 'Kerja terakhir tidak terbaca' : (r.lastAt ?? 'Belum ada kerja tercatat')}</p>
             </div>
             <div className="flex flex-col gap-1">
               <Label>Biaya bulan ini vs plafon</Label>
               <CostCell r={r} />
+            </div>
+            <div className="flex flex-col items-start gap-1">
+              <Label>Disetujui, 30 hari</Label>
+              <ApprovalCell a={r.approval} />
             </div>
             <div className="flex flex-col gap-1">{r.control}</div>
             <div className="hidden @min-[64rem]:block">
@@ -315,9 +351,54 @@ export function CostView({ m }: { m: CostModel }) {
   );
 }
 
-export type LogRow = { id: string; at: string; text: string; outcome: { kind: ChipKind; text: string } };
+export type ApprovalModel = {
+  /** "64%", or null when there are too few decisions. */
+  value: string | null;
+  /** "16 dari 25 hasil", or why there is no figure. */
+  lines: string[];
+  often: boolean;
+  /** "Target 85%. 30 hari sebelumnya 71%. Rata-rata tim 87%." */
+  note: string;
+  source: string;
+};
 
-export function LogView({ rows, stamp }: { rows: LogRow[]; stamp: string }) {
+/** "Hasil disetujui, 30 hari" of one agent: the percent, its counts, the target and the team's average. */
+export function ApprovalView({ m }: { m: ApprovalModel }) {
+  return (
+    <section id="persetujuan" className={`scroll-mt-4 ${CARD}`}>
+      <h2 className="type-h2">{TQ.approval}</h2>
+      <div className="mt-3 flex flex-col items-start gap-2">
+        {m.value ? <p className="type-kpi text-data">{m.value}</p> : <Chip kind="empty">Data belum cukup</Chip>}
+        {m.lines.map((l) => (
+          <p key={l}>{l}</p>
+        ))}
+        {m.often ? <Chip kind="rejected">Sering ditolak</Chip> : null}
+        <p className="text-text-2">{m.note}</p>
+        <p className="type-caption text-label">{m.source}</p>
+      </div>
+    </section>
+  );
+}
+
+export type TrendModel = { enough: boolean; verdict: string | null; sentence: string; source: string };
+
+/** "Apakah persetujuan membaik per minggu?": the weeks that exist, and a verdict only once there are six. */
+export function TrendView({ m }: { m: TrendModel }) {
+  return (
+    <section id="tren" className={`scroll-mt-4 ${CARD}`}>
+      <h2 className="type-h2">{TQ.trend}</h2>
+      <div className="mt-3 flex flex-col items-start gap-2">
+        {m.enough ? <Chip kind="complete">{m.verdict}</Chip> : <Chip kind="empty">Data belum cukup</Chip>}
+        <p>{m.sentence}</p>
+        <p className="type-caption text-label">{m.source}</p>
+      </div>
+    </section>
+  );
+}
+
+export type LogRow = { id: string; at: string; text: string; outcome: { kind: ChipKind; text: string }; /** Labels of what the agent used, and when that data was read. */ sources?: string[]; dataAt?: string };
+
+export function LogView({ rows, stamp, hidden = 0 }: { rows: LogRow[]; stamp: string; /** Lines this reader may not see (they hold names): counted, never shown. */ hidden?: number }) {
   return (
     <section id="log" className={`scroll-mt-4 ${CARD}`}>
       <h2 className="type-h2">{TQ.log}</h2>
@@ -332,12 +413,22 @@ export function LogView({ rows, stamp }: { rows: LogRow[]; stamp: string }) {
               <div className="flex min-w-0 flex-col gap-1">
                 <p className="type-label">{r.at}</p>
                 <p className="type-h3">{r.text}</p>
+                {r.sources && r.sources.length > 0 ? (
+                  <p className="type-caption text-text-2">
+                    Sumber: {r.sources.join('; ')}.{r.dataAt ? ` Data per ${r.dataAt}.` : ''}
+                  </p>
+                ) : null}
               </div>
               <Chip kind={r.outcome.kind}>{r.outcome.text}</Chip>
             </li>
           ))}
         </ul>
       )}
+      {hidden > 0 ? (
+        <div className="mt-3">
+          <Chip kind="hidden">{hidden} baris disembunyikan</Chip>
+        </div>
+      ) : null}
       <p className="type-caption mt-3 text-label">{stamp}</p>
     </section>
   );

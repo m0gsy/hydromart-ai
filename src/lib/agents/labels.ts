@@ -13,6 +13,7 @@ export const ERROR: Record<AgentError, string> = {
   NO_DRAFT: 'Yang dimaksud tidak ditemukan.',
   ALREADY_DONE: 'Sudah diputuskan sebelumnya.',
   BAD_SETTINGS: 'Setelan tidak masuk akal: periksa rentang tiap angka.',
+  NOTE_REQUIRED: 'Tulis alasan penolakan (1 sampai 300 karakter).',
 };
 
 export const DONE: Record<Done, string> = {
@@ -25,6 +26,7 @@ export const DONE: Record<Done, string> = {
   PLAYBOOK_DRAFTED: 'Draf playbook disimpan. Versi yang berlaku tidak berubah sampai draf ini disetujui.',
   PLAYBOOK_APPROVED: 'Playbook disetujui dan sekarang berlaku.',
   TARGET_APPROVED: 'Target disetujui.',
+  TARGET_REJECTED: 'Target ditolak. Usulannya tetap tercatat.',
   FLAG_ACKNOWLEDGED: 'Tanda ditandai sudah dilihat.',
   FLAG_DISMISSED: 'Tanda ditutup.',
   SETTINGS_SET: 'Setelan disimpan.',

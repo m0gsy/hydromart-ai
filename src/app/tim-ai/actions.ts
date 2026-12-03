@@ -13,6 +13,7 @@ import {
   approvePlaybook,
   approveTarget,
   draftPlaybook,
+  rejectTarget,
   setAgentCap,
   setAssistantCapChecked,
   setAssistantSwitch,
@@ -77,6 +78,12 @@ export async function approvePlaybookAction(form: FormData) {
 export async function approveTargetAction(form: FormData) {
   const id = text(form, 'agent');
   await act(agentPath(id), (who, a) => approveTarget(prisma, who, a, text(form, 'target')));
+}
+
+/** AK-9a: "Tolak" on a proposed target, from the agent's page or the inbox; the answer is shown on the agent's page. */
+export async function rejectTargetAction(form: FormData) {
+  const id = text(form, 'agent');
+  await act(agentPath(id), (who, a) => rejectTarget(prisma, who, a, text(form, 'target'), text(form, 'catatan')));
 }
 
 export async function flagAction(form: FormData) {

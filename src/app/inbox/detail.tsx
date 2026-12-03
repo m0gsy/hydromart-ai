@@ -16,6 +16,8 @@ import { AUTHOR_TEXT, CHANNEL_TEXT, RULE_TEXT } from '@/lib/content/labels';
 import { contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
 
+import { RejectTargetForm } from '../tim-ai/target-form';
+
 import { approveVariantAction, rejectVariantAction, reviseVariantAction } from '../iklan/varian-actions';
 import { approveContentAction, rejectContentAction, reviseContentAction } from '../konten/actions';
 import { BackToList, DetailHead, FigureTable, PrimaryLink, Section, type FigureRow } from './view';
@@ -187,6 +189,8 @@ export async function Detail({ row, who, access, back }: { row: DetailRow; who: 
       );
     }
   } else {
+    // AK-9a: a proposed target can be rejected here, with a note; approving stays on the agent's page.
+    const target = row.kind === 'TARGET' && row.mine && access.manage ? await prisma.weeklyTarget.findUnique({ where: { id: row.id }, select: { agentId: true, approvedAt: true, rejectedAt: true } }).catch(() => null) : null;
     body = (
       <>
         <DetailHead
@@ -206,6 +210,12 @@ export async function Detail({ row, who, access, back }: { row: DetailRow; who: 
             </div>
           }
         />
+        {target && !target.approvedAt && !target.rejectedAt ? (
+          <section className="flex flex-col gap-2 rounded-hm bg-paper p-4">
+            <h3 className="type-h3">Tidak setuju dengan usulan ini?</h3>
+            <RejectTargetForm agent={target.agentId} target={row.id} />
+          </section>
+        ) : null}
       </>
     );
   }

@@ -1,10 +1,13 @@
 // AK-4d: the live blocks of the Tim AI screens. Each is a server component that reads what it needs, builds a view model and
 // hands it to the presentational view (views.tsx). Each sits in its own Suspense on its page, and a read that fails is that
-// block's own state: never a crash, and never a 0 that was not read. No approval figure is read or shown here (AI-AK9).
+// block's own state: never a crash, and never a 0 that was not read.
 import { Chip, DataState, type ChipKind } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
+import { isNearCap, isOftenRejected, trendOf } from '@/lib/agents/angka';
+import { approvalCell, approvalKpi, approvalNote, trendSentence, verdictText, windowText } from '@/lib/agents/angka-text';
 import { canStop, canSwitchOn, fromMicro, type TeamAccess } from '@/lib/agents/rules';
+import { maySeeSensitive, workSentence } from '@/lib/agents/work-text';
 import { agentSpendBetween } from '@/lib/agents/spend';
 import { scoredLeads, teamCostYesterday } from '@/lib/agents/tim-day';
 import { timOfRequest, type TimRow } from '@/lib/agents/tim-load';
@@ -22,7 +25,7 @@ import { AlertsView, CardState, Card, Counters, DataBar, DecisionsView, Sentence
 import { AgentSwitch } from './agent-switch';
 import { startAgentAction, stopAgentAction } from './actions';
 import { SWITCH_CAPTION, TQ } from './questions';
-import { AgentHead, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
+import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
 
 type B = { run: Run; session: Pick<Session, 'token' | 'role'> };
 
@@ -198,6 +201,9 @@ export async function ListKpis() {
   const check = tim.rows.filter((r) => r.needsCheck);
   const run = paceOf(tim.teamSpentIdr, tim.teamCapIdr, now);
   const notBuilt = tim.rows.length - built.length;
+  const ok = approvalKpi(tim.approval);
+  // "Kemarin 8 dari 11" from the daily snapshot; no snapshot yet is said, a snapshot that could not be read is left out.
+  const yesterday = tim.yesterday === undefined ? [] : [tim.yesterday === null ? 'Belum ada data kemarin' : `Kemarin ${tim.yesterday.normal} dari ${tim.yesterday.of}`];
   return (
     <>
       <KpiStrip
@@ -212,12 +218,13 @@ export async function ListKpis() {
             ],
             warn: run?.over === true,
           },
-          { question: TQ.normal, icon: 'play', value: `${normal} dari ${built.length}`, lines: [breakdown(built) || 'Tidak ada yang bermasalah', ...(notBuilt > 0 ? [`${notBuilt} agen belum dibangun`] : [])] },
+          { question: TQ.approvalKpi, icon: 'check', value: ok.value, lines: ok.lines },
+          { question: TQ.normal, icon: 'play', value: `${normal} dari ${built.length}`, lines: [breakdown(built) || 'Tidak ada yang bermasalah', ...(notBuilt > 0 ? [`${notBuilt} agen belum dibangun`] : []), ...yesterday] },
           { question: TQ.check, icon: 'warning', value: `${check.length} agen`, lines: [check.map((r) => r.name).join(', ') || 'Tidak ada', 'Lihat daftar di bawah'], warn: check.length > 0 },
         ]}
       />
       <p className="type-caption mt-2 text-text-2">
-        Biaya: log platform agen, tanpa belanja iklan, 1 s.d. {dayMonth(wibDate(now))} (hari ini belum lengkap). Data per {wibClock(now)}.
+        Biaya: log platform agen, tanpa belanja iklan, 1 s.d. {dayMonth(wibDate(now))} (hari ini belum lengkap). Persetujuan: inbox, {windowText(now)}. Data per {wibClock(now)}.
       </p>
     </>
   );
@@ -245,6 +252,7 @@ export function controlFor(r: TimRow, access: TeamAccess): React.ReactNode {
 
 export function rowView(r: TimRow, access: TeamAccess, now: Date): AgentRowView {
   const run = pace(r.capIdr, now);
+  const hidden = r.lastWork?.sensitive && !maySeeSensitive(access, r);
   return {
     id: r.id,
     name: r.name,
@@ -252,6 +260,11 @@ export function rowView(r: TimRow, access: TeamAccess, now: Date): AgentRowView 
     status: r.status,
     lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null,
     lastUnreadable: r.lastUnreadable,
+    lastText: r.lastWork && !hidden ? workSentence(r.lastWork) : null,
+    lastHidden: hidden ? `Memuat nama atau data pribadi; hanya ${roleOf(r)} yang melihat.` : null,
+    approval: approvalCell(r.approval, { built: r.built, off: r.status === 'MATI' }),
+    needsCheck: r.needsCheck,
+    nearCap: r.built && isNearCap(capPercent(r.spentIdr, r.capIdr)),
     spent: rupiah(r.spentIdr),
     cap: r.capIdr === null ? null : rupiah(r.capIdr),
     percent: capPercent(r.spentIdr, r.capIdr),
@@ -312,6 +325,9 @@ export async function AgentHeadBlock({ id, access }: { id: string; access: TeamA
         <>
           <Chip kind={STATUS[r.status].kind}>{STATUS[r.status].text}</Chip>
           {r.lock ? <Chip kind="hold">Dikunci {roleName(r.lock.lockedByRole)}</Chip> : null}
+          {r.needsCheck ? <Chip kind="attention">Perlu dicek</Chip> : null}
+          {r.built && isNearCap(capPercent(r.spentIdr, r.capIdr)) ? <Chip kind="partial">Hampir habis</Chip> : null}
+          {r.approval && isOftenRejected(r.approval.percent) && r.status !== 'MATI' ? <Chip kind="rejected">Sering ditolak</Chip> : null}
         </>
       }
       headline={headline}
@@ -351,10 +367,37 @@ export async function CostBlock({ id, now }: { id: string; now: Date }) {
   );
 }
 
-export async function LogBlock({ id, now }: { id: string; now: Date }) {
+/** What an agent used, as the labels the log line carries (a stored list that is not the expected shape is left out, never shown raw). */
+function sourceLabels(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((x) => (typeof x === 'object' && x !== null && typeof (x as { label?: unknown }).label === 'string' ? [(x as { label: string }).label] : []));
+}
+
+/** The work log in sentences, with what each line used. A line with names is counted, not shown, to a reader without the agent's access. */
+export async function LogBlock({ id, now, access, bossRole }: { id: string; now: Date; access: TeamAccess; bossRole: string }) {
   const log = await prisma.agentWorkLog.findMany({ where: { agentId: id }, orderBy: { at: 'desc' }, take: 10 });
-  const rows: LogRow[] = log.map((l) => ({ id: l.id, at: waktuPendek(l.at), text: l.summary ? `${l.kind}: ${l.summary}` : l.kind, outcome: outcomeChip(l.outcome) }));
-  return <LogView rows={rows} stamp={`Log kerja platform agen, ${rows.length} entri terakhir. Data per ${wibClock(now)}.`} />;
+  const may = maySeeSensitive(access, { bossRole });
+  const seen = log.filter((l) => !l.sensitive || may);
+  const rows: LogRow[] = seen.map((l) => ({ id: l.id, at: waktuPendek(l.at), text: workSentence(l), outcome: outcomeChip(l.outcome), sources: sourceLabels(l.sources), dataAt: `${wibClock(l.at)} WIB` }));
+  return <LogView rows={rows} hidden={log.length - seen.length} stamp={`Log kerja platform agen, ${log.length} entri terakhir. Data per ${wibClock(now)}.`} />;
+}
+
+/** "Hasil disetujui, 30 hari" of one agent, against the target and the team's average. */
+export async function ApprovalBlock({ id }: { id: string }) {
+  const tim = await timOfRequest();
+  const r = tim.rows.find((x) => x.id === id);
+  if (!r) return null;
+  if (!r.approval) return <CardState title={TQ.approval} status={{ state: 'empty', reason: 'Angka persetujuan belum bisa dibaca sekarang. Ini bukan nol. Muat ulang sebentar lagi.' }} />;
+  const cell = approvalCell(r.approval, { built: r.built, off: r.status === 'MATI' });
+  return <ApprovalView m={{ value: cell.value, lines: cell.lines, often: cell.often, note: approvalNote(r.approval, tim.approval), source: `Inbox persetujuan, ${windowText(tim.at)}.` }} />;
+}
+
+/** "Apakah persetujuan membaik per minggu?": the weeks that exist, six before it says anything. */
+export async function TrendBlock({ id }: { id: string }) {
+  const tim = await timOfRequest();
+  if (!tim.decisions) return <CardState title={TQ.trend} status={{ state: 'empty', reason: 'Angka persetujuan belum bisa dibaca sekarang. Ini bukan nol. Muat ulang sebentar lagi.' }} />;
+  const t = trendOf(tim.decisions, tim.at, id);
+  return <TrendView m={{ enough: t.enough, verdict: t.verdict ? verdictText(t.verdict) : null, sentence: trendSentence(t), source: `Inbox persetujuan. Data per ${wibClock(tim.at)}.` }} />;
 }
 
 /** The latest approved and the latest rejected item of the agent, for the two agents whose results carry a recorded decision. */

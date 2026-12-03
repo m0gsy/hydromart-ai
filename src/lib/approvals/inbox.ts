@@ -51,7 +51,7 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
     }
   }
   if (kinds.includes('TARGET')) {
-    for (const t of await db.weeklyTarget.findMany({ where: { approvedAt: null } })) {
+    for (const t of await db.weeklyTarget.findMany({ where: { approvedAt: null, rejectedAt: null } })) {
       const due = dueAt('TARGET', t.weekStart);
       // A malformed weekStart gives an Invalid Date: never overdue (so never escalated); sorted last below.
       if (Number.isNaN(due.getTime())) console.warn(`approval inbox: target ${t.id} has an invalid weekStart`);

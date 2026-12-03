@@ -20,9 +20,10 @@ import { depotsOf, readerFor, SCOPE_PATH } from '@/lib/read/load';
 import { AssistStatus } from '../../asisten/draf-status';
 import { Act, Area, Field, one, Submit } from '../../calon-mitra/ui';
 import { approvePlaybookAction, approveTargetAction, draftPlaybookAction, financeSettingsAction, flagAction, setCapAction } from '../actions';
-import { AgentHeadBlock, CostBlock, ExamplesBlock, LogBlock, PlaybookBlock, Safe } from '../blocks';
+import { AgentHeadBlock, ApprovalBlock, CostBlock, ExamplesBlock, LogBlock, PlaybookBlock, Safe, TrendBlock } from '../blocks';
 import { AgentLayout } from '../compose';
 import { TQ } from '../questions';
+import { RejectTargetForm } from '../target-form';
 import { gate, openTeam, Result, TimFrame } from '../ui';
 import { AnchorTabs, Section } from '../views';
 
@@ -45,12 +46,15 @@ async function Targets({ id, access }: { id: string; access: TeamAccess }) {
           return (
             <div key={t.id}>
               <p>
-                Minggu {longDate(t.weekStart)}: {p.runs ?? 0} pekerjaan (minggu sebelumnya {p.lastWeekRuns ?? 0}). {t.approvedAt ? `Disetujui ${longDate(wibDate(t.approvedAt))}.` : 'Menunggu persetujuan.'}
+                Minggu {longDate(t.weekStart)}: {p.runs ?? 0} pekerjaan (minggu sebelumnya {p.lastWeekRuns ?? 0}). {t.approvedAt ? `Disetujui ${longDate(wibDate(t.approvedAt))}.` : t.rejectedAt ? `Ditolak ${longDate(wibDate(t.rejectedAt))}: ${t.rejectedNote ?? ''}` : 'Menunggu persetujuan.'}
               </p>
-              {!t.approvedAt && access.manage ? (
-                <Act action={approveTargetAction} hidden={{ agent: id, target: t.id }}>
-                  <Submit tone="secondary">Setujui target</Submit>
-                </Act>
+              {!t.approvedAt && !t.rejectedAt && access.manage ? (
+                <>
+                  <Act action={approveTargetAction} hidden={{ agent: id, target: t.id }}>
+                    <Submit tone="secondary">Setujui target</Submit>
+                  </Act>
+                  <RejectTargetForm agent={id} target={t.id} />
+                </>
               ) : null}
             </div>
           );
@@ -248,9 +252,19 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
             <Safe title={TQ.costMonth} make={() => CostBlock({ id, now })} />
           </Wait>
         }
+        approval={
+          <Wait title={TQ.approval}>
+            <Safe title={TQ.approval} make={() => ApprovalBlock({ id })} />
+          </Wait>
+        }
+        trend={
+          <Wait title={TQ.trend}>
+            <Safe title={TQ.trend} make={() => TrendBlock({ id })} />
+          </Wait>
+        }
         log={
           <Wait title={TQ.log}>
-            <Safe title={TQ.log} make={() => LogBlock({ id, now })} />
+            <Safe title={TQ.log} make={() => LogBlock({ id, now, access, bossRole: row.bossRole })} />
           </Wait>
         }
         playbook={

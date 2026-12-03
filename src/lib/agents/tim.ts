@@ -2,6 +2,7 @@
 // check, and the cost pace. Pure, so every rule is tested without a database. Approval rates are not here (AI-AK9).
 import { addDays, wibDate } from '@/lib/read/format';
 
+import { CHECK_CAP, NEAR_CAP, OFTEN_REJECTED } from './angka';
 import type { Chip } from './rules';
 
 /** Log lines that record a person's control of the agent, not work the agent did. */
@@ -42,21 +43,23 @@ export function statusOf(chip: Chip, lastOutcome: string | null): StatusId {
   }
 }
 
-/** "Hampir habis" from here (the design's amber), and the share at which an agent needs a check. */
-export const NEAR_CAP = 85;
-export const CHECK_CAP = 90;
+export { CHECK_CAP, NEAR_CAP };
 
 /** Spent as a whole percent of the cap; null without a cap (or a cap of 0). */
 export const capPercent = (spent: number, cap: number | null): number | null => (cap && cap > 0 ? Math.round((spent / cap) * 100) : null);
 
-export type CheckReason = { kind: 'cost'; percent: number } | { kind: 'failed' };
+export type CheckReason = { kind: 'cost'; percent: number } | { kind: 'failed' } | { kind: 'approval'; percent: number };
 
-/** The rule of today: cost at 90 % of the cap or more, or the latest work failed. Only a built agent can need a check. */
-export function checkReasons(a: { built: boolean; spentIdr: number; capIdr: number | null; lastOutcome: string | null }): CheckReason[] {
+/**
+ * The rule: cost at 90 % of the cap or more, the latest work failed, or approval under 70 % (AK-9a; `approval` is null
+ * when there are too few decisions, which is never a reason). Only a built agent can need a check.
+ */
+export function checkReasons(a: { built: boolean; spentIdr: number; capIdr: number | null; lastOutcome: string | null; approval?: number | null }): CheckReason[] {
   if (!a.built) return [];
   const out: CheckReason[] = [];
   if (a.capIdr && a.capIdr > 0 && (a.spentIdr / a.capIdr) * 100 >= CHECK_CAP) out.push({ kind: 'cost', percent: capPercent(a.spentIdr, a.capIdr) as number });
   if (a.lastOutcome === 'FAILED') out.push({ kind: 'failed' });
+  if (a.approval != null && a.approval < OFTEN_REJECTED) out.push({ kind: 'approval', percent: a.approval });
   return out;
 }
 
@@ -119,6 +122,7 @@ export function listHeadline(rows: Headed[]): string {
   for (const r of rows) {
     if (r.reasons.some((x) => x.kind === 'cost')) parts.push(`${r.name} ${r.status === 'PLAFON' ? 'sudah' : 'hampir'} mencapai plafon`);
     if (r.reasons.some((x) => x.kind === 'failed')) parts.push(`kerja terakhir ${r.name} gagal`);
+    if (r.reasons.some((x) => x.kind === 'approval')) parts.push(`${r.name} sering ditolak`);
     if (r.status === 'DIJEDA') parts.push(`${r.name} sedang dijeda`);
   }
   const done = [...new Set(parts)];
