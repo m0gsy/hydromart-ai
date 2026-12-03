@@ -51,6 +51,12 @@ describeDb('the AI-AK8b source and rule 3 on real Postgres', () => {
     expect(await open()).toHaveLength(1);
   });
 
+  it('two concurrent syncs leave exactly one open invitation per lead', async () => {
+    await seed();
+    await Promise.all([syncInvite(db.app, [A], { code: KEC, name: 'Cileungsi' }, T0), syncInvite(db.app, [A], { code: KEC, name: 'Cileungsi' }, T0)]);
+    expect(await open()).toHaveLength(1);
+  });
+
   it('withdraws it when the kecamatan is no longer first, and does not ask again after a person decided', async () => {
     await seed();
     await syncInvite(db.app, [A], { code: KEC, name: 'Cileungsi' }, T0);

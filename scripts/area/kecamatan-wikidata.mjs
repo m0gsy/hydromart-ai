@@ -13,7 +13,7 @@ const inBox = ([lat, lng]) => lat >= BOX.latMin && lat <= BOX.latMax && lng >= B
  * @param {{code: string, coord: string}[]} rows  Wikidata rows
  * @param {string[]} known  the kecamatan codes of the regions asset
  * @returns {{centroids: Record<string,[number,number]>, unmatched: string[], outside: string[]}}
- * A code with several coordinates takes the first after sorting; a point outside BOX is dropped and listed.
+ * A code with several coordinates takes the first after sorting the ones inside BOX; a code with none inside is listed.
  */
 export function buildCentroids(rows, known) {
   const by = new Map();
@@ -24,10 +24,11 @@ export function buildCentroids(rows, known) {
   const centroids = {};
   const outside = [];
   for (const code of [...known].sort()) {
-    const pts = (by.get(code) ?? []).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    if (pts.length === 0) continue;
-    const p = pts[0].map((x) => Math.round(x * 1e4) / 1e4);
-    if (inBox(p)) centroids[code] = p;
+    const all = by.get(code) ?? [];
+    if (all.length === 0) continue;
+    // The box first, then the first of what is left: a valid second point is kept.
+    const pts = all.filter(inBox).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    if (pts.length > 0) centroids[code] = pts[0].map((x) => Math.round(x * 1e4) / 1e4);
     else outside.push(code);
   }
   return { centroids, outside, unmatched: [...known].sort().filter((c) => !(c in centroids) && !outside.includes(c)) };

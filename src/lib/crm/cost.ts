@@ -29,6 +29,7 @@ export function perLeadLine(group: string, leads: number, costs: readonly { sour
   const mine = costs.filter((c) => g.sources.includes(c.source));
   if (mine.length === 0) return NO_COST;
   if (leads === 0) return NO_LEADS;
+  // Cost is stored per source, leads are counted by attribution (the board's count): a walk-in with a referral code counts under Referral.
   return `Biaya per lead ${rupiahKira(Math.round(mine.reduce((sum, c) => sum + c.amountIdr, 0) / leads))}`;
 }
 

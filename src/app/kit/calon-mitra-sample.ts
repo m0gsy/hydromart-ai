@@ -39,6 +39,18 @@ const NEW: Card[] = [
     next: 'Kontak pertama s.d. 11.30 (SLA 2 jam)',
   }),
   card('NEW', {
+    id: 'cm-b2b',
+    name: 'CV Tirta Mandiri Sejahtera',
+    city: 'Cikarang Utara',
+    group: 'Riset B2B (badan usaha)',
+    pic: 'Sinta',
+    ago: '1 hari lalu',
+    phone: null,
+    publicContact: true,
+    reasons: ['punya 3 ruko di Cikarang Utara (data publik)', 'kecamatan peringkat 2 wilayah peluang', 'belum pernah dihubungi'],
+    next: 'Verifikasi kontak dari data publik sebelum dihubungi',
+  }),
+  card('NEW', {
     id: 'cm-2',
     name: 'Bpk. Agus Pranoto',
     city: 'Depok',

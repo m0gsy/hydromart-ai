@@ -20,6 +20,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: ME, role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 const access = vi.hoisted(() => vi.fn());
+const team = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => team(...a) }));
 vi.mock('@/lib/crm/access', () => ({ crmAccess: (...a: unknown[]) => access(...a) }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates: async () => [{ id: ME, fullName: 'Dimas' }] }));
 
@@ -47,6 +49,7 @@ vi.mock('@/lib/legal-entity-scope', () => ({
 }));
 
 import { PeluangView } from './views';
+import { peluangAllowed } from './blocks';
 import { BoardBlock, CountersBlock, FiltersBlock, LostBlock, OnTimeBlock, SourcesBlock } from './blocks';
 import CalonMitraPage from './page';
 
@@ -76,6 +79,7 @@ beforeEach(() => {
   db.phones = [];
   db.lost = [];
   db.costs = [];
+  team.mockResolvedValue({ kind: 'ok' });
   access.mockResolvedValue({ kind: 'full', settings: false, legalEntities: [{ id: ENTITY, name: 'PT Satu' }] });
 });
 
@@ -233,8 +237,8 @@ describe('the other blocks', () => {
     expect(text).toContain('Lead mana yang kalah, dan kenapa?');
     expect(text).toContain('Bogor. Iklan. Kalah 12 Nov, modal belum siap');
     expect(await show(SourcesBlock(p))).toContain('Dari sumber mana lead datang, berapa biayanya?');
-    expect(document.body.textContent).toContain('Lihat wilayah');
-    expect(document.querySelector('a[href="/wilayah"]')).not.toBeNull();
+    // The link to /wilayah sits in the kecamatan card, behind its gate, not in the sources card.
+    expect(document.body.textContent).not.toContain('Lihat wilayah');
     expect(await show(OnTimeBlock(p))).toContain('Apakah lead baru dikontak tepat waktu?');
   });
 });
@@ -311,6 +315,7 @@ describe('Kecamatan mana yang paling berpeluang?', () => {
     expect(text).toContain('Klari, Kab. Karawang');
     expect(text).toContain('Depot terdekat 14,0 km. Lead aktif: 1');
     expect(text).toContain('perkiraan, bukan penjualan');
+    expect(document.querySelector('a[href="/wilayah"]')?.textContent).toBe('Lihat wilayah');
     expect(text).toContain('Jarak dari titik koordinat kecamatan (Wikidata) ke depot terdekat.');
   });
 });
@@ -319,6 +324,20 @@ describe('who writes rule 3 suggestions', () => {
   it('only the roles that see every depot', async () => {
     const { writesInvites } = await import('./blocks');
     for (const r of ['HEAD_OFFICE', 'DIREKTUR', 'SUPER_ADMIN']) expect(writesInvites(r)).toBe(true);
+    expect(writesInvites('KEPALA_DEPOT')).toBe(false);
     for (const r of ['MARKETING', 'KEPALA_DEPOT', 'MANAGER', 'FINANCE', '']) expect(writesInvites(r)).toBe(false);
+  });
+});
+
+describe('who gets the kecamatan block', () => {
+  it('only a reader who passes the /wilayah gate; anyone else, or an unreadable gate, gets none', async () => {
+    team.mockResolvedValueOnce({ kind: 'ok' });
+    expect(await peluangAllowed('jwt')).toBe(true);
+    team.mockResolvedValueOnce({ kind: 'none' });
+    expect(await peluangAllowed('jwt')).toBe(false);
+    team.mockResolvedValueOnce({ kind: 'unavailable' });
+    expect(await peluangAllowed('jwt')).toBe(false);
+    team.mockRejectedValueOnce(new Error('down'));
+    expect(await peluangAllowed('jwt')).toBe(false);
   });
 });

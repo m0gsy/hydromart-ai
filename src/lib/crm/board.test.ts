@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { agoLabel, coolingNote, headSentence, maskPhone, moveOptions, scoreReasons, sourceGroup } from './board';
+import { buildCard, agoLabel, coolingNote, headSentence, maskPhone, moveOptions, scoreReasons, sourceGroup } from './board';
 
 describe('the words of a card', () => {
   it('groups a lead by the PDF labels, from its attribution first and its source second', () => {
@@ -89,5 +89,21 @@ describe('"Pindah ke..." follows checkStageMove', () => {
   it('offers nothing from a closed stage', () => {
     expect(moveOptions('WON', '2026-11-01', '2026-11-18')).toEqual([]);
     expect(moveOptions('LOST', null, '2026-11-18')).toEqual([]);
+  });
+});
+
+describe('a B2B_RISET card (AI-AK8b)', () => {
+  it('has no phone, says the contact is public data, and asks to verify first', () => {
+    const now = new Date('2026-12-09T03:00:00Z');
+    const r = {
+      id: 'x', fullName: 'CV Tirta', city: 'Cikarang', stage: 'NEW', source: 'B2B_RISET', picAccountId: '11111111-1111-4111-8111-111111111111', scoreValue: null, scoreLabel: null, scoreLabelOverride: null, scoreFactors: [],
+      nextFollowUpAt: null, createdAt: new Date('2026-12-08T03:00:00Z'), wonAt: null, agreementSignedOn: null, legacyApplicationId: null, formConsentAt: null,
+      phones: [{ e164: '+6281308122290', isPrimary: true }], followUps: [], handovers: [], attributions: [], invoices: [], suggestions: [], _count: { followUps: 0 },
+    } as unknown as Parameters<typeof buildCard>[0];
+    const c = buildCard(r, { now, picName: () => 'Sinta', duplicate: null });
+    expect(c.phone).toBeNull();
+    expect(c.publicContact).toBe(true);
+    expect(c.group).toBe('Riset B2B (badan usaha)');
+    expect(c.next).toBe('Verifikasi kontak dari data publik sebelum dihubungi');
   });
 });

@@ -126,7 +126,7 @@ it('draws the Tim AI list with the registry agents as the migrations seed them, 
     // AI-AK8a: the counter and the three suggestion cards of the PDF's sample facts.
     for (const t of ['Saran AI menunggu', 'Tugaskan ke Dimas (beban paling kecil)', 'Dasar: Lewat SLA kontak pertama 3 jam; beban Dimas: 4 lead', 'Kirim draf perjanjian', 'Masa 14 hari selesai 18 Nov; survei lokasi terverifikasi 16 Nov', 'Undang ke konsultasi tatap muka minggu ini']) expect(text, t).toContain(t);
     expect(text).toContain('Riset B2B (badan usaha)');
-    expect(text).toContain('Lead Baru (3)');
+    expect(text).toContain('Lead Baru (4)');
     expect(text).toContain('Closing (1)');
   });
 

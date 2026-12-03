@@ -8,6 +8,7 @@ import { Link } from '@/components/ui';
 import type { DataStatus } from '@/components/data-state';
 import { prisma } from '@/lib/db';
 import { boardHref, buildCard, headSentence, readBoard, readHead, readLost, readOnTime, readPics, readQueue, readSources } from '@/lib/crm/board';
+import { teamAccess } from '@/lib/agents/access';
 import { readPeluang } from '@/lib/area/peluang';
 import { HQ_DEPOTS } from '@/lib/read/hd-link';
 import { readerFor, Run } from '@/lib/read/load';
@@ -54,22 +55,30 @@ export async function CountersBlock({ ids, now }: Props) {
 
 export async function SourcesBlock({ ids, now }: Props) {
   const s = await readSources(prisma, ids, now).catch(() => null);
-  return s ? <SourcesView since={s.since} groups={s.groups} /> : <CardState title={CM.sources} status={unread('Sumber lead')} />;
+  return s ? <SourcesView since={s.since} today={wibDate(now)} groups={s.groups} /> : <CardState title={CM.sources} status={unread('Sumber lead')} />;
 }
 
 export const writesInvites = (role: string) => HQ_DEPOTS.includes(role);
 
-/** "Kecamatan mana yang paling berpeluang?". Ranking also feeds rule 3 (syncInvite) once the reader's depots were read. */
+/** The gate /wilayah has (teamAccess, as openPasar does): market data and the AREA-5 potential go to those who pass it. */
+export async function peluangAllowed(token: string): Promise<boolean> {
+  return (await teamAccess(token).catch(() => null))?.kind === 'ok';
+}
+
+/** "Kecamatan mana yang paling berpeluang?". The page puts it only in front of a reader who passes peluangAllowed. Ranking also feeds rule 3 (syncInvite). */
 export async function PeluangBlock({ ids, now, session }: Props & { session: Session }) {
   const run = new Run(readerFor(session).reader, now.getTime(), session.role, '/calon-mitra');
-  const p = await readPeluang(prisma, ids, run, now).catch(() => undefined);
+  const p = await readPeluang(prisma, ids, run, now).catch((e: unknown) => {
+    console.error('calon-mitra: peluang read failed', e instanceof Error ? e.message : 'unknown');
+    return undefined;
+  });
   if (p === undefined) return <CardState title={CM.peluang} status={unread('Peluang kecamatan')} />;
-  if (p === null) return <CardState title={CM.peluang} status={{ state: 'empty', reason: 'Belum ada data pasar. Unggah dulu di Data pasar.' }} />;
-  // Only a role that sees every depot writes: another scope would rank another kecamatan first and move the cards.
+  // A failed scope read (depots 0) withdraws nothing; with the scope read and no ranking (no dataset), open invitations are withdrawn.
   if (p.depots > 0 && writesInvites(session.role)) {
     const first = p.ranked[0];
-    await syncInvite(prisma, ids, first ? { code: first.code, name: first.name } : null, now).catch(() => undefined);
+    await syncInvite(prisma, ids, first ? { code: first.code, name: first.name } : null, now).catch((e: unknown) => console.error('calon-mitra: invitations not synced', e instanceof Error ? e.message : 'unknown'));
   }
+  if (p.noDataset) return <CardState title={CM.peluang} status={{ state: 'empty', reason: 'Belum ada data pasar. Unggah dulu di Data pasar.' }} />;
   return <PeluangView p={p} />;
 }
 

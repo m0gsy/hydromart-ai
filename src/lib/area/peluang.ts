@@ -65,29 +65,28 @@ export function rankKecamatan(rows: readonly KecRow[]): { ranked: KecRow[]; wait
 /** No year: the BPS data year is stored nowhere (MarketDataset.period is the month of the business data, not of BPS). */
 export const sourceLine = (version: string): string => `Perkiraan model wilayah, data rumah tangga BPS, versi ${version}; perkiraan, bukan penjualan`;
 
-export type Peluang = { ranked: KecRow[]; waiting: KecRow[]; source: string; /** Depots with a position in the reader's scope: with none, every distance is "belum ada". */ depots: number };
+export type Peluang = { /** No market dataset yet: nothing is ranked. */ noDataset?: true; ranked: KecRow[]; waiting: KecRow[]; source: string; /** Depots with a position in the reader's scope: with none, every distance is "belum ada". */ depots: number };
 
 const CHUNK = 500;
 const ROWS = 20_000;
 
 /**
- * Reads the ranking for a reader. Null when there is no market dataset (the block says so). `run` gives the depots of the
+ * Reads the ranking for a reader. With no market dataset the answer says so (noDataset) and still carries the depot count. `run` gives the depots of the
  * reader's scope (lat/lng, HD-AK1); a scope that could not be read leaves every distance "Jarak belum ada".
  * ponytail: B2C potential only (the household model); B2B volume stays on /wilayah.
  */
-export async function readPeluang(db: PrismaClient, ids: readonly string[], run: Run, now: Date): Promise<Peluang | null> {
+export async function readPeluang(db: PrismaClient, ids: readonly string[], run: Run, now: Date): Promise<Peluang> {
   const day = wibDate(now);
-  const dataset = await getCurrentDataset(db);
-  if (!dataset) return null;
-  const [a, rows, scope, leads] = await Promise.all([
+  const [dataset, scope] = await Promise.all([getCurrentDataset(db), run.scope(day)]);
+  const depots = (scope.view.data?.depots ?? []).filter((d): d is typeof d & { lat: number; lng: number } => typeof d.lat === 'number' && typeof d.lng === 'number' && Number.isFinite(d.lat) && Number.isFinite(d.lng));
+  if (!dataset) return { noDataset: true, ranked: [], waiting: [], source: '', depots: depots.length };
+  const [a, rows, leads] = await Promise.all([
     getAssumptions(db, day.slice(0, 7)),
     getMarketRows(db, { datasetId: dataset.id, level: 'kecamatan', category: 'all', limit: ROWS }),
-    run.scope(day),
     withLegalEntities(db, ids, (tx) => tx.prospect.groupBy({ by: ['districtCode'], where: { districtCode: { not: null }, stage: { notIn: ['WON', 'LOST', 'ONBOARDING'] } }, _count: { _all: true } })),
   ]);
   const competitors = new Map<string, number>();
   for (let i = 0; i < rows.length; i += CHUNK) for (const [k, v] of await getCompetitors(db, { datasetId: dataset.id, kecamatanCodes: rows.slice(i, i + CHUNK).map((r) => r.code) })) competitors.set(k, v);
-  const depots = (scope.view.data?.depots ?? []).filter((d): d is typeof d & { lat: number; lng: number } => typeof d.lat === 'number' && typeof d.lng === 'number' && Number.isFinite(d.lat) && Number.isFinite(d.lng));
   const open = new Map(leads.map((l) => [l.districtCode, l._count._all]));
   const perDay = a.num('weeksPerMonth') * 7;
   const model: KecRow[] = rows.map((r) => {

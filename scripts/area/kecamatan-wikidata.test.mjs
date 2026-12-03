@@ -17,6 +17,11 @@ describe('buildCentroids', () => {
     { code: '3201010', coord: 'Point(10.0 50.0)' }, // outside the box
     { code: '3299999', coord: 'Point(107 -6.5)' }, // not a kecamatan of the asset
   ];
+  it('keeps a valid second point when the first is outside the box', () => {
+    const r = buildCentroids([{ code: '3275010', coord: 'Point(10 50)' }, { code: '3275010', coord: 'Point(106.9 -6.2)' }], ['3275010']);
+    expect(r.centroids).toEqual({ '3275010': [-6.2, 106.9] });
+    expect(r.outside).toEqual([]);
+  });
   it('keeps known codes, picks deterministically, drops outside points and lists the rest', () => {
     const r = buildCentroids(rows, ['3275010', '3216010', '3201010', '3271010']);
     expect(r.centroids).toEqual({ '3216010': [-6.35, 107.1], '3275010': [-6.25, 106.99] });

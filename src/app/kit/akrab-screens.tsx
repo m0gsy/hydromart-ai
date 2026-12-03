@@ -361,6 +361,7 @@ export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
         sources={
           <SourcesView
             since="2026-11-01"
+            today="2026-11-17"
             groups={[
               { group: 'Iklan', count: 18, perLead: 'Biaya per lead Rp142.000' },
               { group: 'WhatsApp', count: 11, perLead: 'Biaya per lead Rp0 (organik)' },
