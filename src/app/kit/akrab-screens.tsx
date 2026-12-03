@@ -8,9 +8,13 @@ import { chartSummary, monthChart } from '@/lib/ringkasan/days';
 import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/lib/ringkasan/model';
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
-import { DepotLayout, RingkasanLayout } from '../ringkasan/compose';
+import { RingkasanLayout } from '../ringkasan/compose';
+import { depotCashCard, onlineCard } from '../depot/cards';
+import { DepotLayout } from '../depot/compose';
+import { DQ } from '../depot/questions';
+import { DayStatusView, DepotCards, DepotHeader, TrendView as DepotTrendView } from '../depot/views';
 import { Q } from '../ringkasan/questions';
-import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
+import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { CalonMitraLayout } from '../calon-mitra/compose';
 import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from '../calon-mitra/views';
 import { Counters as CmCounters } from '../ringkasan/views';
@@ -254,12 +258,12 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
     <Shell title="Depot" embedded sample now={KIT_NOW} path="/depot/contoh" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel} back={{ href: '/', label: 'Ringkasan' }}>
       <DepotLayout
         crumb="Ringkasan / Depot Contoh 09"
-        header={<DepotHeader name="Depot Contoh 09" code="D09" holdSince="16 Nov" />}
+        header={<DepotHeader name="Depot Contoh 09" line="D09. Waralaba. Kepala depot: Budi Santoso." holdSince="16 Nov" hdHref="https://hydromart.example/hq/depots/detail?id=contoh" />}
+        status={<DayStatusView model={{ lines: ['Pesanan terakhir masuk 09.12 WIB', 'Belum tutup hari 17 Nov', 'Biasanya transaksi pertama sekitar 07.10 WIB'], zero: false }} />}
         sentence={<Sentence sentence={depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 })} />}
         decide={<DecisionsView depot rows={DECISIONS.slice(0, 1)} />}
-        day="Selasa 17 Nov"
         cards={
-          <>
+          <DepotCards day="Selasa 17 Nov">
             <KpiCard
               {...targetCard({
                 question: Q.omzet,
@@ -289,15 +293,50 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
               })}
             />
             <KpiCard
-              {...cashCard({
+              {...depotCashCard({
                 question: Q.kasDepot,
                 label: 'Kas tunai, Selasa 17 Nov',
                 cash: { recorded: 288_000, shortfall: 0 },
                 explained: false,
+                trend: [288_000, 288_000, 288_000, 288_000, 288_000, 288_000, 288_000],
+                lastWeek: { label: 'Selasa lalu, 10 Nov', cash: { recorded: 288_000, shortfall: 0 } },
+                month: { shortfall: 0, events: 0, gaps: 0 },
                 source: `${SRC} (U-04, U-05). Data per 09.30 WIB.`,
               })}
             />
-          </>
+            <KpiCard
+              {...onlineCard({
+                question: DQ.online,
+                label: 'Pesanan online, Selasa 17 Nov',
+                online: { app: { orders: 5, revenue: 150_000 }, counter: { orders: 12, revenue: 290_000 } },
+                source: `${SRC} (P-08), Sel 17 Nov. Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              question={DQ.profit}
+              label="Laba, November 2026"
+              status={{
+                state: 'denied',
+                role: 'HQ Operasional',
+                title: 'Akses ditolak untuk peran HQ Operasional',
+                reason: 'Laba depot waralaba hanya untuk Finance dan mitra pemilik. Permintaan akses dikirim ke Finance.',
+                requestHref: '/minta-akses?untuk=money',
+              }}
+            />
+          </DepotCards>
+        }
+        trend={
+          <DepotTrendView
+            points={[97, 98, 95, 91, 88, 89, 93, 97, 98, 95, 91, 89, 62, 49]}
+            ticks={[
+              { at: 0, label: '4 Nov' },
+              { at: 7, label: '11 Nov' },
+              { at: 13, label: '17 Nov' },
+            ]}
+            last="49%, 17 Nov"
+            summary="Persen target harian 4 s.d. 17 Nov: terendah 49%, tertinggi 98%, terakhir 49%. Pita target 90 sampai 110 persen."
+            caption="Penjualan harian D09, 4 s.d. 17 Nov, persen target harian Rp0,90 jt."
+          />
         }
         rank={<RankView model={RANK('depot-8')} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
         ask={<AskView depot="depot-8" ready sample={ANSWER} />}

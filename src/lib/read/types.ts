@@ -14,7 +14,7 @@ export type Answer = {
   reason?: string;
   label?: string;
   /** Only on the scope answer. */
-  depots?: { depotId: string; code: string | null; label: string | null }[];
+  depots?: { depotId: string; code: string | null; label: string | null; ownershipType?: string | null; lat?: number | null; lng?: number | null; headName?: string | null }[];
 };
 
 export type PendingQueue = {

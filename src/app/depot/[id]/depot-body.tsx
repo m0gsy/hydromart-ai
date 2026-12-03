@@ -11,11 +11,14 @@ import { readCrm } from '@/lib/ringkasan/inbox';
 import { readScope } from '@/lib/ringkasan/reads';
 
 import { AskBlock } from '../../ringkasan/blocks';
-import { DecideBlock, GalonCard, HeaderBlock, KasCard, OmzetCard, RankBlock, SentenceBlock } from '../../ringkasan/depot-blocks';
-import { DepotLayout } from '../../ringkasan/compose';
+import { DecideBlock, GalonCard, OmzetCard, RankBlock, SentenceBlock } from '../../ringkasan/depot-blocks';
 import { Q } from '../../ringkasan/questions';
+import { DQ } from '../questions';
 import { Wait } from '../../ringkasan/views';
 import { Frame } from '../../screens';
+import { DayStatusBlock, HeaderBlock, KasCard, OnlineCard, ProfitCard, TrendBlock } from '../blocks';
+import { DepotLayout } from '../compose';
+import { DepotCards } from '../views';
 
 const Card = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <Suspense fallback={<Loading label={title} sources="Aplikasi Ops HYDROMART" />}>{children}</Suspense>
@@ -26,7 +29,7 @@ const Card = ({ title, children }: { title: string; children: React.ReactNode })
  * as before; for one inside it, every block reads and fails for itself.
  */
 export async function DepotBody({ session, id }: { session: Session; id: string }) {
-  const { reader } = readerFor(session);
+  const { reader, webOrigin } = readerFor(session);
   const here = isUuid(id) ? `/depot/${id}` : '/liga';
   const run = new Run(reader, Date.now(), session.role, here);
   const crm = await readCrm(run, session);
@@ -65,8 +68,13 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
         <DepotLayout
           crumb={crumb}
           header={
-            <Wait title="Depot ini">
-              <HeaderBlock run={run} id={uid} />
+            <Wait title="Depot ini" card={false}>
+              <HeaderBlock run={run} id={uid} webOrigin={webOrigin} />
+            </Wait>
+          }
+          status={
+            <Wait title="Status hari depot" card={false}>
+              <DayStatusBlock run={run} id={uid} />
             </Wait>
           }
           sentence={
@@ -79,9 +87,8 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
               <DecideBlock run={run} session={session} id={uid} />
             </Wait>
           }
-          day={dayLabel(yesterdayOf(run.now))}
           cards={
-            <>
+            <DepotCards day={dayLabel(yesterdayOf(run.now))}>
               <Card title={Q.omzet}>
                 <OmzetCard run={run} id={uid} />
               </Card>
@@ -91,7 +98,18 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
               <Card title={Q.kasDepot}>
                 <KasCard run={run} session={session} id={uid} />
               </Card>
-            </>
+              <Card title={DQ.online}>
+                <OnlineCard run={run} id={uid} />
+              </Card>
+              <Card title={DQ.profit}>
+                <ProfitCard run={run} id={uid} />
+              </Card>
+            </DepotCards>
+          }
+          trend={
+            <Wait title={DQ.trend}>
+              <TrendBlock run={run} id={uid} />
+            </Wait>
           }
           rank={
             <Wait title={Q.rankDepot}>
