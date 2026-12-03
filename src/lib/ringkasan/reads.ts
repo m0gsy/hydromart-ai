@@ -188,6 +188,7 @@ export function readHolds(run: Run): Promise<{ view: View<Answer>; holds: Map<st
 
 /** The 4 complete weeks before today: gallons by weekday x hour, averaged per week. */
 export function readHeat(run: Run, last: string): Promise<{ view: View<Answer>; heat: number[][] | null }> {
+  // The window is fixed at 28 days (from = last - 27) = 4 weeks of each weekday: heatOf divides by 4, so a change here must change that divisor.
   const from = addDays(last, -27);
   return run.memo(`heat ${from} ${last}`, async () => {
     const view = run.view(await run.answer('galon per jam (P-13)', PATHS.P, { metric: 'P-13', from, to: last }), 'galon per jam', 'money');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { envelope } from '@/lib/read/test-api';
 
-import { depotLab, depotStock, heatOf, holdsOf, labOf, labSummary, labTable, stockOf, stoppedOf, tutupTable } from './stock-model';
+import { depotLab, depotStock, heatOf, holdsOf, LAB_RETEST_TITLE, labOf, labSummary, labTable, stockOf, stoppedOf, tutupTable } from './stock-model';
 
 const ans = (metricId: string, value: unknown, over = {}) => envelope({ metricId, value, ...over });
 const item = (item: string, onHand: number) => ({ item, onHand, available: onHand });
@@ -109,5 +109,30 @@ describe('hold, heat and stopped customers', () => {
     expect(stoppedOf(ans('C-11', value))).toMatchObject({ reason: 'hold', people: 3, rows: [{ label: 'Pelanggan rutin 01', before: 12 }] });
     expect(stoppedOf(ans('C-11', { ...value, rows: [], people: 0 }))?.rows).toEqual([]);
     expect(stoppedOf(ans('C-11', null, { status: 'ditahan' }))).toBeNull();
+  });
+});
+
+describe('tutup cover that is unread', () => {
+  it('counts an unread cover (no S-07 line, or S-07 down) apart: never "aman", never amber', () => {
+    const noCover = stockOf(S01, ans('S-07', { byDepot: [S07.value && (S07.value as { byDepot: unknown[] }).byDepot[1]] }));
+    const t = tutupTable(DEPOTS, noCover);
+    expect(t.unread).toBe(3);
+    expect(t.rows.map((r) => r.depotId)).toEqual(['b']);
+    expect(t.others).toBe(0);
+    expect(tutupTable(DEPOTS, stockOf(S01, null))).toMatchObject({ rows: [], others: 0, unread: 4 });
+  });
+
+  it('"belum ada pemakaian" and 2 days or more are safe and fold into "aman"', () => {
+    const t = tutupTable(DEPOTS, stockOf(S01, S07), 1);
+    expect(t).toMatchObject({ others: 2, unread: 0 });
+    expect(t.rows.map((r) => r.depotId)).toEqual(['d', 'a']);
+  });
+});
+
+describe('the lab retest decision', () => {
+  it('matches the title of the PDF page 7 item and not an ordinary lab reminder', () => {
+    expect(LAB_RETEST_TITLE.test('Setujui uji lab ulang lebih cepat untuk Depot Mustika Jaya?')).toBe(true);
+    expect(LAB_RETEST_TITLE.test('Persetujuan selisih COD di D01')).toBe(false);
+    expect(LAB_RETEST_TITLE.test('Uji lab air jatuh tempo')).toBe(false);
   });
 });

@@ -24,7 +24,7 @@ const missing = (v: View<Answer>, why: string): DataStatus => (v.status.state ==
 
 const sopUrl = (): string | null => {
   const u = process.env.QUALITY_HOLD_SOP_URL;
-  return u && URL.canParse(u) && /^https?:$/.test(new URL(u).protocol) ? u : null;
+  return u && URL.canParse(u) && new URL(u).protocol === 'https:' ? u : null;
 };
 
 /** What waits for a decision about this depot: AI items (Keuangan flags carry a depotId) and HYDROMART items of the depot, then the note that sales go on during a hold. Omitted when there is nothing. */
@@ -80,6 +80,7 @@ export async function StockLabBlock({ run, id }: P) {
     <DepotStockLabView
       calm={calm}
       lab={{
+        calm: lab.view.remembered,
         status: lab.lab ? undefined : missing(lab.view, 'Uji lab air belum terbaca. Ini bukan nol.'),
         rows: depotLab(mine ?? []),
         caption: `Catatan uji lab HQ.${lab.view.asOf === null ? '' : ` Data per ${at(lab.view, run)}.`}`,

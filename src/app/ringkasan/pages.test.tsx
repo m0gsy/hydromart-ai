@@ -802,6 +802,75 @@ describe('AK-6b depot page', () => {
   });
 });
 
+describe('AK-6b: remembered, held and hostile answers', () => {
+  /** One person reads once with the stock group up, then an hour later with it down: the second read is remembered. */
+  async function later<T>(sub: string, first: (r: Run) => Promise<T>, second: (r: Run) => Promise<T>) {
+    const mine = { ...session, sub };
+    serve({ [STOCK]: stockRoute });
+    await first(new Run(readerFor(mine).reader, Date.now(), mine.role, '/'));
+    vi.setSystemTime(NOW + 3_600_000);
+    serve({ [STOCK]: () => 'network' });
+    return second(new Run(readerFor(mine).reader, Date.now(), mine.role, '/'));
+  }
+
+  it('a remembered Q-01, Q-02 and S-01 raise no amber and no hold', async () => {
+    const mine = { ...session, sub: 'staff-mem1' };
+    const read = (r: Run) => text(ring.StockLabBlock({ run: r, session: mine as never }));
+    const out = await later('staff-mem1', read, read);
+    expect(out).toContain('Gagal 16 Nov (coliform)');
+    expect(out).toContain('1,4 hari');
+    expect(out).toContain('basi 1 jam');
+    expect(document.querySelectorAll('.text-attention-text')).toHaveLength(0);
+  });
+
+  it('a remembered Q-02 shows no hold chip and does not fall back to the AI web record', async () => {
+    db.hold = { status: 'ACTIVE', changedAt: new Date(HOLD_AT) };
+    const out = await later('staff-mem2', async (r) => text(dp.HeaderBlock({ run: r, id: D1, webOrigin: ORIGIN })), async (r) => text(dp.HeaderBlock({ run: r, id: D1, webOrigin: ORIGIN })));
+    expect(out).not.toContain('Quality hold');
+    db.hold = null;
+  });
+
+  it('Q-02, S-07 and C-11 held (ditahan) and Q-01 without data (belum_ada) say so and invent nothing', async () => {
+    const held = (metricId: string, reason: string, status = 'ditahan') => ({ body: envelope({ metricId, status: status as never, reason }) });
+    serve({ [STOCK]: (q) => (q.get('metric') === 'Q-02' ? held('Q-02', 'Ditahan.') : q.get('metric') === 'S-07' ? held('S-07', 'Cover ditahan.') : q.get('metric') === 'Q-01' ? held('Q-01', 'Belum ada uji lab.', 'belum_ada') : stockRoute(q)) });
+    const out = await text(ring.StockLabBlock({ run: run().run, session: session as never }));
+    expect(out).toContain('4 depot belum terbaca');
+    expect(out).toContain('Belum ada uji lab.');
+    expect(out).not.toContain('lainnya aman');
+    expect(await text(dp.HeaderBlock({ run: run().run, id: D1, webOrigin: ORIGIN }))).not.toContain('Quality hold');
+    serve({ [C]: () => ({ body: envelope({ metricId: 'C-11', status: 'ditahan', reason: 'kurang dari 3: kelompok sekecil ini tidak dijawab dengan angkanya.' }) }) });
+    expect(await text(dep.StoppedBlock({ run: run().run, id: D1 }))).toContain('kurang dari 3');
+  });
+
+  it('opens an HYDROMART item only by a path on its own origin: //x, https://x, javascript: and a path without "/" are dropped', async () => {
+    const bad = ['//evil.test/x', 'https://evil.test/x', 'javascript:alert(1)', 'dashboard/approvals/x'].map((href, i) => hdItem({ id: `h${i}`, title: `Item ${i}`, href }));
+    serve({ [APPROVALS]: () => ({ body: { queues: [{ key: 'approvals', count: 4, oldestAt: '2026-11-17T09:40:00.000Z', href: '/dashboard/approvals', items: bad }] } }) });
+    const { run: r, s } = run();
+    const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
+    expect([...document.querySelectorAll('a')].map((a) => a.getAttribute('href')).filter((h) => h && !h.startsWith('/'))).toEqual([]);
+    expect(out).not.toContain('Item 0');
+  });
+
+  it('the depot page leaves out an item with no depot', async () => {
+    serve({ [APPROVALS]: () => ({ body: { queues: [{ key: 'approvals', count: 2, oldestAt: '2026-11-17T09:40:00.000Z', href: '/dashboard/approvals', items: [hdItem({ id: 'n1', title: 'Item tanpa depot', depotId: null }), hdItem({ id: 'n2', title: 'Item depot ini' })] }] } }) });
+    const { run: r, s } = run();
+    const out = await text(dep.DecideBlock({ run: r, session: s as never, id: D1, webOrigin: ORIGIN }));
+    expect(out).toContain('Item depot ini');
+    expect(out).not.toContain('Item tanpa depot');
+  });
+
+  it('the SOP button opens an https address only', async () => {
+    db.hold = null;
+    serve({ [STOCK]: stockRoute, [P]: withP(() => ({ body: envelope({ metricId: 'P-08', value: null }) })) });
+    vi.stubEnv('QUALITY_HOLD_SOP_URL', 'http://sop.example.test/hold');
+    const { run: r, s } = run();
+    const out = await text(dep.DecideBlock({ run: r, session: s as never, id: D1, webOrigin: ORIGIN }));
+    expect(out).toContain('Penjualan langsung di depot tetap berjalan selama quality hold');
+    expect(out).not.toContain('Buka SOP quality hold');
+    vi.unstubAllEnvs();
+  });
+});
+
 describe('accessibility', () => {
   it('the blocks together have nothing axe-core reports', { timeout: 30_000 }, async () => {
     db.items = [item({ id: 'a', title: 'Satu' })];

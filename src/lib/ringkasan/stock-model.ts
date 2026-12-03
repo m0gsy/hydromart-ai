@@ -53,19 +53,34 @@ export const LOW_COVER_DAYS = 2;
 export type TutupRow = { depotId: string; name: string; onHand: number; coverDays: number | null; reason: string | null; low: boolean };
 
 /**
- * The depots with the least tutup galon cover: every depot under 2 days, and the lowest ones to make 3; the rest are counted
- * ("N depot lainnya aman"). A depot with no cover figure (no use yet) sorts last and keeps the API's reason.
+ * The depots with the least tutup galon cover: every depot under 2 days, and the lowest ones to make 3. The rest are safe
+ * ("N depot lainnya aman") only when their cover is 2 days or more, or the API says there is no use yet; a depot whose cover
+ * is simply unread (S-07 down, or no line for it) is counted apart as `unread`, never as safe.
+ * A depot with no cover figure and the reason "belum ada pemakaian" sorts last and keeps that reason.
  */
-export function tutupTable(depots: readonly { depotId: string; name: string }[], stock: ReadonlyMap<string, StockItem[]>, show = 3): { rows: TutupRow[]; others: number } {
-  const all: TutupRow[] = [];
+export function tutupTable(depots: readonly { depotId: string; name: string }[], stock: ReadonlyMap<string, StockItem[]>, show = 3): { rows: TutupRow[]; others: number; unread: number } {
+  const known: TutupRow[] = [];
+  let unread = 0;
   for (const d of depots) {
     const t = stock.get(d.depotId)?.find((i) => i.item === 'TUTUP');
-    if (t) all.push({ depotId: d.depotId, name: d.name, onHand: t.onHand, coverDays: t.coverDays, reason: t.reason, low: t.coverDays !== null && t.coverDays < LOW_COVER_DAYS });
+    if (!t) continue;
+    if (t.coverDays === null && t.reason !== NO_USE) unread += 1;
+    else known.push({ depotId: d.depotId, name: d.name, onHand: t.onHand, coverDays: t.coverDays, reason: t.reason, low: t.coverDays !== null && t.coverDays < LOW_COVER_DAYS });
   }
-  all.sort((a, b) => (a.coverDays ?? Infinity) - (b.coverDays ?? Infinity) || a.name.localeCompare(b.name));
-  const rows = all.filter((r, i) => r.low || i < show);
-  return { rows, others: all.length - rows.length };
+  known.sort((a, b) => (a.coverDays ?? Infinity) - (b.coverDays ?? Infinity) || a.name.localeCompare(b.name));
+  const rows = known.filter((r, i) => r.low || i < show);
+  return { rows, others: known.length - rows.length, unread };
 }
+
+/** S-07's reason for "no use in the 14 days": nothing to run out of. */
+const NO_USE = 'belum ada pemakaian';
+
+/**
+ * The title phrase of a lab-retest decision ("Setujui uji lab ulang lebih cepat untuk <depot>?", Desain Akrab page 7).
+ * Neither the HYDROMART contract nor its staging mock has such an item yet (HD builds titles from fixed structured readers),
+ * so this is the PDF's wording. Follow-up: HD adds a `kind` field to PendingItem and this match goes away.
+ */
+export const LAB_RETEST_TITLE = /uji lab ulang/i;
 
 const ITEM_NAME: Record<string, string> = { TUTUP: 'Tutup galon', SEGEL: 'Segel', GALON: 'Galon deposit di gudang' };
 const ITEM_UNIT: Record<string, string> = { TUTUP: 'pcs', SEGEL: 'pcs', GALON: 'galon' };

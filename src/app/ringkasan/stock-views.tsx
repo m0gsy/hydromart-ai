@@ -10,6 +10,8 @@ import { Q } from './questions';
 import { Card } from './views';
 
 const warn = (text: string) => <span className="font-semibold text-attention-text">{text}</span>;
+/** The figures that answer the question are bold, as in the PDF; amber only when they warn. */
+const bold = (text: string) => <strong>{text}</strong>;
 
 /** "Jam berapa depot paling ramai?": weekday by hour, one hue, with the caption of the PDF. */
 export function HeatView({ values, caption }: { values: number[][]; caption?: string }) {
@@ -22,12 +24,13 @@ export function HeatView({ values, caption }: { values: number[][]; caption?: st
 }
 
 /** One half of the stock and lab card: a heading, its table or the state that stands in for it, and its caption. */
-function Half({ title, status, caption, children }: { title: string; status?: DataStatus; caption: string; children?: React.ReactNode }) {
+function Half({ title, status, caption, note, children }: { title: string; status?: DataStatus; caption: string; /** Under the caption, in grey (a remembered answer's age). */ note?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <h3 className="type-h3">{title}</h3>
       {status && status.state !== 'normal' && status.state !== 'stale' && status.state !== 'partial' ? <DataState status={status} /> : children}
       <p className="type-caption text-label">{caption}</p>
+      {note}
     </div>
   );
 }
@@ -43,8 +46,8 @@ const LAB: [Column, ...Column[]] = [
   { key: 'next', label: 'Berikutnya' },
 ];
 
-export type TutupModel = { status?: DataStatus; rows: TutupRow[]; others: number; caption: string; /** "Data per 08.55 WIB, basi 35 menit": a remembered answer, said once under the table. */ stale?: string; /** A remembered answer raises no warning: no amber. */ calm?: boolean };
-export type LabModel = { status?: DataStatus; rows: LabRow[]; others: { count: number; next: string | null }; untested: number; caption: string };
+export type TutupModel = { status?: DataStatus; rows: TutupRow[]; others: number; /** Depots whose cover could not be read: neither safe nor low. */ unread?: number; caption: string; /** "Data per 08.55 WIB, basi 35 menit": a remembered answer, said once under the table. */ stale?: string; /** A remembered answer raises no warning: no amber. */ calm?: boolean };
+export type LabModel = { /** A remembered answer raises no warning. */ calm?: boolean; status?: DataStatus; rows: LabRow[]; others: { count: number; next: string | null }; untested: number; caption: string };
 
 /** "Apakah stok dan uji lab aman?" on Ringkasan: the three depots with the least tutup galon, and the lab tests that need a look. */
 export function StockLabView({ tutup, lab }: { tutup: TutupModel; lab: LabModel }) {
@@ -52,7 +55,7 @@ export function StockLabView({ tutup, lab }: { tutup: TutupModel; lab: LabModel 
   return (
     <Card title={Q.stock}>
       <div className="grid gap-8 @min-[64rem]:grid-cols-2">
-        <Half title="Stok tutup galon" status={t.status} caption={t.caption}>
+        <Half title="Stok tutup galon" status={t.status} caption={t.caption} note={t.stale ? <Chip kind="plain">{t.stale}</Chip> : undefined}>
           <DenseTable
             columns={TUTUP}
             rows={[
@@ -61,20 +64,20 @@ export function StockLabView({ tutup, lab }: { tutup: TutupModel; lab: LabModel 
                 cells: {
                   depot: r.name,
                   stok: count(r.onHand, 'pcs'),
-                  cover: r.coverDays === null ? (r.reason ?? 'belum terbaca') : r.low && !t.calm ? warn(coverText(r.coverDays)) : coverText(r.coverDays),
+                  cover: r.coverDays === null ? (r.reason ?? 'belum terbaca') : r.low && !t.calm ? warn(coverText(r.coverDays)) : bold(coverText(r.coverDays)),
                 },
               })),
               ...(t.others > 0 ? [{ id: 'others', cells: { depot: `${t.others} depot lainnya aman`, stok: '', cover: '' } }] : []),
+              ...((t.unread ?? 0) > 0 ? [{ id: 'unread', cells: { depot: `${t.unread} depot belum terbaca`, stok: '', cover: '' } }] : []),
             ]}
           />
-          {t.stale ? <Chip kind="stale">{t.stale}</Chip> : null}
         </Half>
         <Half title="Uji lab air" status={lab.status} caption={lab.caption}>
           <DenseTable
             columns={LAB}
             rows={[
-              ...lab.rows.map((r) => ({ id: r.depotId, cells: { depot: r.name, last: r.lastWarn ? warn(r.last) : r.last, next: r.next } })),
-              ...(lab.others.count > 0 ? [{ id: 'others', cells: { depot: `${lab.others.count} depot lainnya`, last: 'Lolos', next: lab.others.next ? `Jatuh tempo berikutnya ${lab.others.next}` : '' } }] : []),
+              ...lab.rows.map((r) => ({ id: r.depotId, cells: { depot: r.name, last: r.lastWarn && !lab.calm ? warn(r.last) : bold(r.last), next: r.next } })),
+              ...(lab.others.count > 0 ? [{ id: 'others', cells: { depot: `${lab.others.count} depot lainnya`, last: bold('Lolos'), next: lab.others.next ? `Jatuh tempo berikutnya ${lab.others.next}` : '' } }] : []),
               ...(lab.untested > 0 ? [{ id: 'untested', cells: { depot: `${lab.untested} depot belum pernah diuji`, last: '', next: '' } }] : []),
             ]}
           />
@@ -99,7 +102,7 @@ const DEPOT_STOCK: [Column, ...Column[]] = [
 export type DepotLabRow = { kind: string; date: string; result: string; fail: boolean; lab: string; due: string };
 
 /** The same question for one depot: its lab tests and its stock, as the PDF's two tables. */
-export function DepotStockLabView({ lab, stock, calm = false }: { lab: { status?: DataStatus; rows: DepotLabRow[]; caption: string }; stock: { status?: DataStatus; rows: DepotStockRow[]; caption: string }; calm?: boolean }) {
+export function DepotStockLabView({ lab, stock, calm = false }: { lab: { calm?: boolean; status?: DataStatus; rows: DepotLabRow[]; caption: string }; stock: { status?: DataStatus; rows: DepotStockRow[]; caption: string }; calm?: boolean }) {
   const down = (s?: DataStatus) => s !== undefined && s.state !== 'normal' && s.state !== 'stale' && s.state !== 'partial';
   return (
     <Card title={Q.stock}>
@@ -108,7 +111,7 @@ export function DepotStockLabView({ lab, stock, calm = false }: { lab: { status?
           {!down(lab.status) && lab.rows.length === 0 ? (
             <Chip kind="empty">Belum ada uji lab tercatat untuk depot ini</Chip>
           ) : (
-            <DenseTable columns={DEPOT_LAB} rows={lab.rows.map((r, i) => ({ id: `${i}`, cells: { date: r.date, kind: r.kind, result: r.fail ? warn(r.result) : r.result, lab: r.lab, due: r.due } }))} />
+            <DenseTable columns={DEPOT_LAB} rows={lab.rows.map((r, i) => ({ id: `${i}`, cells: { date: r.date, kind: r.kind, result: r.fail && !lab.calm ? warn(r.result) : r.result, lab: r.lab, due: r.due } }))} />
           )}
         </Half>
         <Half title="Stok barang" status={stock.status} caption={stock.caption}>

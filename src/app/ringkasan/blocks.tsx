@@ -17,7 +17,7 @@ import { chartSummary, depotTrend, monthChart, readWindow, withoutSpike } from '
 import { visibleNotes } from '@/lib/ringkasan/notes';
 import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision } from '@/lib/ringkasan/model';
 import { readInbox, readTeam } from '@/lib/ringkasan/inbox';
-import { holdDay, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
+import { holdDay, LAB_RETEST_TITLE, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
 import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
 
 import { hdDecisions, hdRow } from './decide';
@@ -402,7 +402,7 @@ export async function StockLabBlock({ run, session }: Props & { session: Session
   const day = yesterdayOf(run.now);
   const [stock, lab, { holds }, scope, inbox, pending] = await Promise.all([readStock(run), readLab(run), readHolds(run), readScope(run, day), readInbox(run, session), readPending(run)]);
   // An open decision about a lab retest of a depot (an AI item or a HYDROMART one) is what "menunggu persetujuan" says.
-  const retest = /uji lab/i;
+  const retest = LAB_RETEST_TITLE;
   const waiting = new Set<string>([
     ...(inbox.ai === 'failed' ? [] : inbox.ai.filter((i) => i.depotId && retest.test(i.title)).map((i) => i.depotId as string)),
     ...(pending.data?.queues ?? []).flatMap((q) => (q.items ?? []).filter((i) => i.depotId && retest.test(i.title)).map((i) => i.depotId as string)),
@@ -413,9 +413,10 @@ export async function StockLabBlock({ run, session }: Props & { session: Session
   return (
     <StockLabView
       tutup={{
-        status: tutup.rows.length === 0 && tutup.others === 0 ? missing(stock.view, 'Stok tutup galon belum terbaca. Ini bukan nol.') : undefined,
+        status: tutup.rows.length === 0 && tutup.others === 0 && tutup.unread === 0 ? missing(stock.view, 'Stok tutup galon belum terbaca. Ini bukan nol.') : undefined,
         rows: tutup.rows,
         others: tutup.others,
+        unread: tutup.unread,
         caption: `Gudang depot.${stock.view.asOf === null ? '' : ` ${stale ?? `Data per ${at(stock.view, run)}`}.`}`,
         stale,
         calm: stock.view.remembered,
@@ -425,6 +426,7 @@ export async function StockLabBlock({ run, session }: Props & { session: Session
         rows: lt?.rows ?? [],
         others: lt?.others ?? { count: 0, next: null },
         untested: lt?.untested ?? 0,
+        calm: lab.view.remembered,
         caption: `Catatan uji lab HQ.${lab.view.asOf === null ? '' : ` Data per ${at(lab.view, run)}.`}`,
       }}
     />

@@ -40,7 +40,8 @@ export async function HeaderBlock({ run, id, webOrigin }: P & { webOrigin: strin
   const raw = scope.view.data?.depots?.find((d) => d.depotId === id);
   // Q-02 is the source of the hold. Only when it cannot be read does the AI web's own record (kept from HYDROMART's hold events) stand in.
   const q02 = await readHolds(run);
-  const own = depot && q02.holds === null ? await prisma.depotHoldState.findUnique({ where: { depotId: id }, select: { status: true, changedAt: true } }).catch(() => null) : null;
+  // A remembered Q-02 says what was true earlier: no chip, and no fall back to the older record either.
+  const own = depot && q02.holds === null && !q02.view.remembered ? await prisma.depotHoldState.findUnique({ where: { depotId: id }, select: { status: true, changedAt: true } }).catch(() => null) : null;
   const holdSince = q02.holds ? (q02.holds.has(id) ? holdDay(q02.holds.get(id) as Hold) : null) : own?.status === 'ACTIVE' ? dayMonth(wibDate(own.changedAt)) : null;
   return (
     <DepotHeader
@@ -90,7 +91,7 @@ export async function SentenceBlock({ run, id }: P) {
   const todayNow = money !== undefined && orders !== undefined ? { at: at(nowOmzet.view, run).replace(' WIB', ''), orders, omzet: money } : null;
   const yesterday = depotSentence(mine, vsTarget(new Map([[id, mine]]), tg.byDepot, day));
   // The hold explains the gap only when P-08 shows the online orders really stopped.
-  const why = yesterday && holdStopsOnline(holds?.get(id) ?? null, online.data ? onlineOf(online.data.value, id) : null) ? yesterday.replace(/\.$/, ', karena pesanan online berhenti sejak quality hold.') : yesterday;
+  const why = yesterday && holdStopsOnline(holds?.get(id) ?? null, online.data ? onlineOf(online.data.value, id) : null, day) ? yesterday.replace(/\.$/, ', karena pesanan online berhenti sejak quality hold.') : yesterday;
   return <Sentence sentence={depotSummary(why, todayNow)} />;
 }
 
@@ -252,7 +253,7 @@ export async function OnlineCard({ run, id }: P) {
   const online = view.data ? onlineOf(view.data.value, id) : null;
   const hold = holds?.get(id) ?? null;
   // Online orders stopped by the hold: "no data", never a 0 that reads as a quiet day (PDF page 9).
-  if (holdStopsOnline(hold, online)) {
+  if (holdStopsOnline(hold, online, day)) {
     const started = `${dayMonth(wibDate((hold as Hold).startedAt))} ${wibClock((hold as Hold).startedAt).replace(' WIB', '')}`;
     return <KpiCard question={DQ.online} label={label} status={{ state: 'empty', reason: `Layanan pesanan online depot ini dihentikan sejak ${started} karena quality hold. Sumber: aplikasi ops, data per ${at(view, run).replace(' WIB', '')} WIB.` }} />;
   }

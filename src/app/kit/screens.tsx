@@ -18,7 +18,7 @@ export const FLAGS = { wa2: false, attribution: true, booking: false, upsell: fa
 const LIST: ListRow[] = [
   { key: 'video', title: 'Draft video franchise 15 detik', meta: 'v2, Reels, TikTok, YouTube, Pemasaran, 18 Nov 08.45', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: true },
   { key: 'iklan', title: 'Draft iklan feed: Paket [NAMA PAKET 1]', meta: 'v1, Instagram, Pemasaran, 17 Nov 15.20', chip: { kind: 'cool', text: 'Revisi diminta 17 Nov' }, href: HREF, current: false },
-  { key: 'uji', title: 'Uji lab ulang jalur cepat, Depot Mustika Jaya', meta: 'Rp1,8 jt, HQ Operasional, 17 Nov 16.40', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: false },
+  { key: 'uji', title: 'Uji lab ulang jalur cepat, Depot Contoh 09', meta: 'Rp1,8 jt, HQ Operasional, 17 Nov 16.40', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: false },
   { key: 'galon', title: 'Tutup galon darurat 6.000 pcs', meta: 'Rp2,1 jt, Purchasing, 18 Nov 08.10', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: false },
 ];
 

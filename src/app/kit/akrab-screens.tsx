@@ -9,7 +9,7 @@ import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/l
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
 import { RingkasanLayout } from '../ringkasan/compose';
-import { depotSummary } from '@/lib/ringkasan/depot-model';
+import { depotSummary, holdStopsOnline } from '@/lib/ringkasan/depot-model';
 import { dayBadge, depotCashCard } from '../depot/cards';
 import { DepotLayout } from '../depot/compose';
 import { DQ } from '../depot/questions';
@@ -44,7 +44,7 @@ const DEPOTS = PCT.map(([name], i) => ({ depotId: `depot-${i}`, name }));
 const ACTUAL = new Map(PCT.flatMap(([, p], i) => (p === null ? [] : [[`depot-${i}`, p * 10_000] as [string, number]])));
 const TARGET = new Map(PCT.map(([, p], i) => [`depot-${i}`, p === null ? null : 30_000_000] as [string, number | null]));
 // Depot Contoh 10 has not closed 17 Nov: it is left out of the ranking, with its name under it.
-const RANK = (current?: string) => ({ ...rankVsTarget(DEPOTS.slice(0, 9), ACTUAL, TARGET, '2026-11-17'), current, incomplete: ['Depot Contoh 10'] });
+const RANK = (current?: string) => ({ ...rankVsTarget(DEPOTS.slice(0, 9), ACTUAL, TARGET, '2026-11-17'), current, incomplete: ['Depot Contoh 10'], notes: { 'depot-8': 'quality hold' } });
 const PARTIAL = { kind: 'partial', text: 'Belum lengkap, 9 dari 10 depot' } as const;
 const orang = (n: number) => `${n} orang`;
 
@@ -55,10 +55,9 @@ const MARKS = [
   { at: 10, date: dayMonth('2026-11-11'), text: 'Promo 11.11' },
   { at: 16, date: dayMonth('2026-11-17'), text: 'Acara bazar, Summarecon' },
 ];
-const TREND: [string, number | null, string?][] = [
-  ['Depot Contoh 01', 103], ['Depot Contoh 02', 96], ['Depot Contoh 03', 101], ['Depot Contoh 04', 73, ', 0 transaksi hari ini s.d. 09.30'], ['Depot Contoh 10', null],
-  ['Depot Contoh 05', 257, ', catatan acara: Acara bazar, Summarecon'], ['Depot Contoh 06', 84], ['Depot Contoh 07', 98], ['Depot Contoh 08', 49], ['Depot Contoh 09', 103],
-];
+// One depot-to-percent mapping for the ranking and the tiles (PCT above): the 49% depot is Depot Contoh 09 everywhere.
+const EXTRA: Record<number, string> = { 0: ', catatan acara: Acara bazar, Summarecon', 7: ', 0 transaksi hari ini s.d. 09.30', 8: ', quality hold sejak 16 Nov' };
+const TREND: [string, number | null, string?][] = PCT.map(([name, pct], i) => [name, pct, EXTRA[i]]);
 const WOBBLE = [0, 3, -2, -4, 1, 4, 2, -3, -5, -1, 2, 4, 1];
 
 const NETWORK: VsTarget = { actual: 9_430_000, target: 9_500_000, pct: (9_430_000 / 9_500_000) * 100, used: 9, of: 9 };
@@ -88,8 +87,14 @@ const DECISIONS: DecisionRow[] = [
 ];
 
 // Gallons per hour by weekday (Sen..Min) over 06.00 to 21.00: two peaks (morning and late afternoon), the weekend busiest.
+const peak = (h: number, at: number) => Math.exp(-(((h - at) / 1.2) ** 2));
 const HEAT = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((_, d) =>
-  HEAT_HOURS.map((__, h) => Math.round((4 + 14 * Math.exp(-(((h + 6) - 9) ** 2) / 6) + 22 * Math.exp(-(((h + 6) - 17) ** 2) / 8)) * (d >= 5 ? 1.4 : 1 + d * 0.03))),
+  HEAT_HOURS.map((__, i) => {
+    const h = i + 6;
+    // Weekdays peak 08.00 to 09.00 and 17.00 to 18.00; Sat and Sun peak 09.00 to 10.00 and 17.00; midday stays light.
+    const v = d >= 5 ? 6 + 26 * peak(h, 9.5) + 24 * peak(h, 17) : 4 + 24 * peak(h, 8.5) + 28 * peak(h, 17.5);
+    return Math.round(v + ((d * 7 + h * 3) % 4));
+  }),
 );
 
 const ALERTS: AlertRow[] = [
@@ -102,7 +107,7 @@ const ALERTS: AlertRow[] = [
   },
   {
     key: 'nol',
-    title: 'Depot Contoh 04: 0 transaksi hari ini s.d. 09.30',
+    title: 'Depot Contoh 08: 0 transaksi hari ini s.d. 09.30',
     body: 'Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir di jaringan masuk 09.28 WIB, jadi angka nol ini nyata.',
     source: 'Sumber: status hari depot (D-01), hari ini. Data per 09.30 WIB',
     action: { label: 'Hubungi lewat HYDROMART', href: HREF },
@@ -169,7 +174,7 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
         counters={<Counters items={[{ value: 3, label: 'Perlu keputusan' }, { value: 2, label: 'Peringatan', warn: true }, { value: '9 dari 10', label: 'Depot lengkap kemarin' }]} />}
         decide={<DecisionsView rows={DECISIONS} />}
         followUp={<AlertsView linked actions rows={ALERTS} />}
-        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi, 9 depot', at: '09.30 WIB', zero: [{ name: 'Depot Contoh 04', usual: '07.10' }], compare: 'Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi', last: 'Penjualan hari ini. Pesanan terakhir masuk 09.28 WIB.' }} />}
+        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi, 9 depot', at: '09.30 WIB', zero: [{ name: 'Depot Contoh 08', usual: '07.10' }], compare: 'Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi', last: 'Penjualan hari ini. Pesanan terakhir masuk 09.28 WIB.' }} />}
         day="Selasa 17 Nov"
         cards={
           <>
@@ -318,7 +323,17 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
         crumb="Ringkasan / Depot Contoh 09"
         header={<DepotHeader name="Depot Contoh 09" line="D09. Waralaba. Kepala depot: Budi Santoso." holdSince="16 Nov" hdHref="https://hydromart.example/hq/depots/detail?id=contoh" />}
         status={<DayStatusView model={{ sentence: 'Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10.', zero: false }} />}
-        sentence={<Sentence sentence={depotSummary(depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 }), { at: '09.30', orders: 17, omzet: 110_000 })} />}
+        sentence={
+          <Sentence
+            sentence={depotSummary(
+              // The hold began 16 Nov and P-08 shows no app order on 17 Nov, so the sentence says why (the live block's own rule).
+              holdStopsOnline({ startedAt: Date.parse('2026-11-16T07:20:00.000Z') }, { app: { orders: 0, revenue: 0 }, counter: { orders: 12, revenue: 290_000 } }, '2026-11-17')
+                ? depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 })?.replace(/\.$/, ', karena pesanan online berhenti sejak quality hold.') ?? null
+                : null,
+              { at: '09.30', orders: 17, omzet: 110_000 },
+            )}
+          />
+        }
         decide={
           <DecisionsView
             depot
