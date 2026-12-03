@@ -128,7 +128,7 @@ export function VideoFrame({
  * line with the STPW number from the first frame on. Without a number the line says so, and the
  * frame does not pass.
  */
-export function ClosingFrame({ orientation, zones = false, stpw }: { orientation: Orientation; zones?: boolean; stpw?: string }) {
+export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di hydromart.id' }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string }) {
   const portrait = orientation === 'portrait';
   return (
     <VideoFrame
@@ -147,7 +147,7 @@ export function ClosingFrame({ orientation, zones = false, stpw }: { orientation
         </p>
       </div>
       <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[3%] px-[2em]'}>
-        <Subtitle>Jadwalkan konsultasi di hydromart.id</Subtitle>
+        <Subtitle>{subtitle}</Subtitle>
       </div>
     </VideoFrame>
   );
@@ -170,10 +170,10 @@ export function OpeningFrame() {
 
 const STEPS = ['Konsultasi', 'Survei lokasi', 'Prospektus diserahkan', 'Perjanjian dan pembangunan', 'Pelatihan dan buka'];
 
-function Steps({ className }: { className: string }) {
+export function Steps({ className, items = STEPS }: { className: string; items?: readonly string[] }) {
   return (
     <ol className={`flex flex-col gap-[0.25em] font-bold text-ink ${className}`}>
-      {STEPS.map((step, i) => (
+      {items.map((step, i) => (
         <li key={step} className="flex items-center gap-[0.5em]">
           <span aria-hidden="true" className="grid size-[1.4em] shrink-0 place-items-center rounded-full bg-data text-[0.8em] text-paper">
             {i + 1}

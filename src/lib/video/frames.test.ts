@@ -4,7 +4,7 @@ import { SAMPLE_CHECKS, SAMPLE_FRAMES, SAMPLE_INPUT } from '../../app/kit/storyb
 import { NO_AI_PEOPLE, contentVersion } from '../content/rules';
 import { decideContent } from '../content/service';
 import { videoTemplateDraft } from './copy';
-import { chunkSubtitle, lineCount, parseFrames, SUBTITLE_MAX, templateFrames, type Frame } from './frames';
+import { chunkSubtitle, framesText, lineCount, parseFrames, SUBTITLE_MAX, templateFrames, type Frame } from './frames';
 import { ruleLabel, ruleLegal, ruleNoAiPeople, ruleNumbers, rulePromise, ruleReadable, ruleSubtitle, ruleWording, videoRuleChecks, videoRuleInput, videoRulesPass, type VideoRuleInput } from './rules';
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ n: 1, name: 'Pembuka', startSec: 0, endSec: 5, subtitle: 'Halo.', motion: [], aspect: 'VERTICAL', ...over });
@@ -30,7 +30,17 @@ describe('parseFrames: the one validator', () => {
     ['a subtitle over 2 lines', [frame({ subtitle: 'x'.repeat(SUBTITLE_MAX.VERTICAL + 1) })]],
     ['an unknown aspect', [frame({ aspect: 'TALL' as never })]],
     ['motion that is not text', [frame({ motion: [1 as never] })]],
+    ['an on-screen part with an unknown key', [frame({ screen: { title: 'x' } as never })]],
+    ['an on-screen headline that is too long', [frame({ screen: { headline: 'x'.repeat(81) } })]],
+    ['too many steps', [frame({ screen: { steps: Array.from({ length: 9 }, () => 'a') } })]],
+    ['closing that is not true', [frame({ closing: false as never })]],
   ])('refuses %s', (_name, value) => expect(parseFrames(value, 10)).toBeNull());
+  it('keeps an optional on-screen part and the closing mark, and reads them as text', () => {
+    const f = frame({ screen: { headline: 'Judul', steps: ['Satu'], note: 'Catatan' }, closing: true });
+    expect(parseFrames([f], 10)).toEqual([f]);
+    expect(framesText([f])).toContain('Catatan');
+    expect(ruleWording(base({ frames: [frame({ screen: { headline: 'Raih passive income' } })] })).result).toBe('fail');
+  });
   it('counts lines by greedy wrap', () => {
     expect(lineCount('a b c', 44)).toBe(1);
     expect(lineCount(SAMPLE_FRAMES[1]!.subtitle, 44)).toBe(2);
@@ -54,7 +64,9 @@ describe('the template writes frames', () => {
     expect(frames.at(-1)!.endSec).toBe(sec);
     expect(frames.map((f) => f.subtitle).join(' ')).toBe(d.body);
     expect(frames[0]!.name).toBe('Pembuka');
+    expect(frames[0]!.screen?.headline).toBeTruthy();
     expect(frames.at(-1)!.name).toBe('Penutup');
+    expect(frames.at(-1)!.closing).toBe(true);
   });
   it('keeps the old text fields filled', () => {
     const d = videoTemplateDraft(claims, 60, true);
@@ -133,8 +145,9 @@ describe('approving a video with frames', () => {
     createdBy: ID(1), submittedBy: ID(1), lastEditedBy: ID(1), submittedAt: new Date('2026-12-01T01:00:00Z'), claims: [{ claim: claimRow }],
     videoAsset: { durationSec: 10, aspect: 'VERTICAL', shotList: 'Adegan 1: grafik.', onScreenText: '', frames: [frame()] },
   });
-  const run = async (stpw: string | null) => {
+  const run = async (stpw: string | null, frames: unknown = [frame()]) => {
     const r = row();
+    (r.videoAsset as { frames: unknown }).frames = frames;
     const tx = {
       $queryRaw: vi.fn(async () => []),
       contentItem: { findUnique: vi.fn(async () => r), update: vi.fn(async ({ data }: { data: object }) => Object.assign(r, data)) },
@@ -148,5 +161,8 @@ describe('approving a video with frames', () => {
   it('is refused while a rule fails (no STPW number), and allowed once none does', async () => {
     expect((await run(null)).result).toEqual({ ok: false, error: 'VIDEO_RULES' });
     expect((await run('STPW terdaftar.')).result).toMatchObject({ ok: true, done: 'APPROVED' });
+  });
+  it('fails closed on frames that cannot be read, even with the STPW present', async () => {
+    expect((await run('STPW terdaftar.', [{ n: 5 }])).result).toEqual({ ok: false, error: 'VIDEO_RULES' });
   });
 });

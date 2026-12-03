@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: '11111111-1111-4111-8111-111111111111', role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
 const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
-const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() } }));
+const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() }, claim: { findFirst: vi.fn(async () => null) } }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 
 import { SAMPLE_FRAMES } from '../../kit/storyboard-sample';
@@ -62,7 +62,7 @@ describe('/video/[id]', () => {
 
   it('draws the frames in 9:16 and 16:9 with the timing, the motion notes, who made it and the links', async () => {
     const text = await show(StoryboardPage({ params: params() }));
-    for (const t of ['Storyboard Video franchise 15 detik', 'Dibuat agen Konten (templat)', 'Frame 9:16', 'Frame 16:9', 'Frame 2 · Cara kerja waralaba', '4,0 s.d. 11,0 detik', 'angka 14 naik dari 0', 'Aturan yang dipakai video ini', 'Tidak ada berkas video']) expect(text).toContain(t);
+    for (const t of ['Storyboard Video franchise 15 detik', 'Dibuat agen Konten (templat)', 'Frame 9:16', 'Frame 16:9', 'Frame 2 · Cara kerja waralaba', '4,0 s.d. 11,0 detik', 'angka 14 naik dari 0', 'Aturan yang dipakai video ini', 'Frame 9:16 untuk Reels dan TikTok', 'Frame 16:9 untuk YouTube', 'Depot air minum isi ulang, dekat rumah Anda', 'Biaya paket: [ANGKA PROSPEKTUS]', '[NOMOR STPW BELUM DIISI]', 'Tidak ada berkas video']) expect(text).toContain(t);
     expect(document.querySelectorAll('[role="img"]')).toHaveLength(4);
     const hrefs = [...document.querySelectorAll('a')].map((a) => a.getAttribute('href'));
     expect(hrefs).toContain(`/inbox?tampil=semua&item=CONTENT%3A${ID}`);

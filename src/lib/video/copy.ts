@@ -31,9 +31,9 @@ export function videoTemplateDraft(claims: readonly { text: string }[], duration
     durationSec,
     frames: templateFrames(
       [
-        { name: 'Pembuka', text: parts[0]!, motion: MOTION_OPEN },
+        { name: 'Pembuka', text: parts[0]!, motion: MOTION_OPEN, screen: { headline: 'Depot air minum isi ulang HYDROMART' } },
         ...parts.slice(1, -1).map((text) => ({ name: 'Isi', text, motion: MOTION_BODY })),
-        { name: 'Penutup', text: parts[parts.length - 1]!, motion: MOTION_CLOSE },
+        { name: 'Penutup', text: parts[parts.length - 1]!, motion: MOTION_CLOSE, closing: true as const },
       ],
       durationSec,
     ),

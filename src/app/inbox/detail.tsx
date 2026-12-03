@@ -17,6 +17,7 @@ import { AUTHOR_TEXT, CHANNEL_TEXT, RULE_TEXT } from '@/lib/content/labels';
 import { contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
 import { parseFrames } from '@/lib/video/frames';
+import { stpwText } from '@/lib/video/rules';
 
 import { approveVariantAction, rejectVariantAction, reviseVariantAction } from '../iklan/varian-actions';
 import { approveContentAction, rejectContentAction, reviseContentAction } from '../konten/actions';
@@ -76,6 +77,7 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
     const claims = item.claims.map(({ claim }) => claim);
     const video = item.videoAsset;
     const frames = video ? parseFrames(video.frames, video.durationSec) : null;
+    const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
     const own = [item.createdBy, item.submittedBy, item.lastEditedBy].includes(who);
     // A Google Business post also needs its places picked: only its own screen has that.
     const here = mayAct && !own && item.channel !== 'GOOGLE_BUSINESS';
@@ -88,7 +90,7 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
               <ol aria-label="Frame video" className="grid grid-cols-2 gap-3 @min-[48rem]:grid-cols-[repeat(3,11rem)]">
                 {frames.slice(0, 6).map((f) => (
                   <li key={f.n} className="flex min-w-0 flex-col gap-1">
-                    <StoryFrame frame={f} />
+                    <StoryFrame frame={f} stpw={stpw} />
                     <span className="type-caption text-label">
                       {f.n}. {f.name}
                     </span>

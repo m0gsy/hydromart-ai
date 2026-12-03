@@ -6,7 +6,7 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { briefWords, contentChecks, narrationFits, NO_AI_PEOPLE, type CitedClaim } from '@/lib/content/rules';
 import { breaksHouseRules } from '@/lib/agents/text';
 
-import { framesText, lineCount, LINE, parseFrames, type Frame } from './frames';
+import { framesText, lineCount, LINE, parseFrames, screenLines, type Frame } from './frames';
 
 export type VideoRuleInput = {
   title: string;
@@ -25,7 +25,7 @@ export type VideoRuleInput = {
 
 /** Every word the video says or shows: for the wording rules. */
 const allText = (i: VideoRuleInput): string =>
-  [i.title, i.body, briefWords(i.visualBrief), i.shotList, i.onScreenText, ...i.frames.flatMap((f) => [f.name, f.subtitle, ...f.motion])].join('\n').normalize('NFKC');
+  [i.title, i.body, briefWords(i.visualBrief), i.shotList, i.onScreenText, ...i.frames.flatMap((f) => [f.name, f.subtitle, ...f.motion, ...screenLines(f)])].join('\n').normalize('NFKC');
 
 const PASSIVE = /passive\s+income|pasti\s+balik\s+modal|balik\s+modal\s+pasti/i;
 const PROMISE = /pasti\s+untung|untung\s+pasti|dijamin|bebas\s+risiko|tanpa\s+risiko|penghasilan\s+pasti|kaya\s+raya|imbal\s+hasil|hasil\s+usaha\s+pasti/i;

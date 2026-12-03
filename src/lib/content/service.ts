@@ -170,9 +170,10 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
       const problem = citationProblem(checked, citedOf(item));
       if (problem) return fail(problem);
       // AI-AK7b: a video with frames also passes its 8 rules (the manual one is the person's own tick).
+      // Frames that cannot be read count as a failed rule: never fall back to the four old checks.
       if (item.videoAsset?.frames) {
         const input = videoRuleInput(item, citedOf(item), await stpwText(tx, item.scheduledOn));
-        if (input && !videoRulesPass(videoRuleChecks(input))) return fail('VIDEO_RULES');
+        if (!input || !videoRulesPass(videoRuleChecks(input))) return fail('VIDEO_RULES');
       }
     }
     // AI-20b: a Google Business post also needs its text rules and at least one active, verified location ticked.

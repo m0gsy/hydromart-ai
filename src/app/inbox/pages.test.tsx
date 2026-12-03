@@ -23,7 +23,7 @@ const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
 vi.mock('@/lib/crm/access', () => ({ crmAccess: async () => ({ kind: 'none' }) }));
 const db = vi.hoisted(() => ({
-  claim: { findMany: vi.fn(async () => []) },
+  claim: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
   contentItem: { findUnique: vi.fn() },
   adVariant: { findUnique: vi.fn() },
 }));

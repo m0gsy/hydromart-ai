@@ -1,15 +1,17 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
-import { Note } from '@/components/data-state';
+import { Chip, Note } from '@/components/data-state';
 import { Storyboard } from '@/components/storyboard';
 import { Link } from '@/components/ui';
 import { CHANNEL_TEXT, MADE_BY, STATUS_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
 import { ASPECT_TEXT, videoEnabled } from '@/lib/video/config';
 import { parseFrames } from '@/lib/video/frames';
+import { stpwText } from '@/lib/video/rules';
 
 import { shortId } from '../../calon-mitra/ui';
+import { Card } from '../../ringkasan/views';
 import { StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
 
@@ -45,6 +47,7 @@ export default async function StoryboardPage({ params }: { params: Promise<{ id:
   const asset = item?.videoAsset;
   if (!item || item.format !== 'VIDEO' || !asset) notFound();
   const frames = parseFrames(asset.frames, asset.durationSec);
+  const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
   const made = item.author === 'PERSON' ? `Dibuat oleh ${item.createdBy === session.sub ? 'Anda' : item.createdBy ? shortId(item.createdBy) : 'seseorang'}` : (MADE_BY[item.author] ?? '');
   return (
     <TimFrame section="Konten">
@@ -53,9 +56,9 @@ export default async function StoryboardPage({ params }: { params: Promise<{ id:
         Versi {item.version} untuk {CHANNEL_TEXT[item.channel]}, {asset.durationSec} detik, {ASPECT_TEXT[asset.aspect]}. {made}.
       </p>
       <div className="mt-2 flex flex-wrap items-center gap-4">
-        <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />
+        {item.status === 'PENDING' ? <Chip kind="waiting">{STATUS_TEXT.PENDING}</Chip> : <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />}
         {item.status === 'PENDING' || item.status === 'REVISI' ? (
-          <Link variant="action" href={`/inbox?tampil=semua&item=${encodeURIComponent(`CONTENT:${id}`)}`}>
+          <Link variant="primary" arrow href={`/inbox?tampil=semua&item=${encodeURIComponent(`CONTENT:${id}`)}`}>
             Buka di inbox
           </Link>
         ) : null}
@@ -63,17 +66,18 @@ export default async function StoryboardPage({ params }: { params: Promise<{ id:
           Buka naskah
         </Link>
       </div>
-      <section className="mt-6 flex flex-col gap-2">
-        <h2 className="type-h3">Aturan yang dipakai video ini</h2>
-        <ul className="list-disc pl-5">
-          {RULES.map((r) => (
-            <li key={r}>{r}</li>
-          ))}
-        </ul>
-      </section>
+      <div className="mt-6">
+        <Card title="Aturan yang dipakai video ini">
+          <ul className="list-disc pl-5">
+            {RULES.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </Card>
+      </div>
       <div className="mt-6">
         {frames ? (
-          <Storyboard frames={frames} durationSec={asset.durationSec} zones />
+          <Storyboard frames={frames} durationSec={asset.durationSec} zones stpw={stpw} />
         ) : (
           <Note title="Video ini dibuat sebelum ada storyboard">
             <p className="whitespace-pre-line">{asset.shotList}</p>

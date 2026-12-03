@@ -87,7 +87,8 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
       const cited = p.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo }));
       const r = contentChecks(withVideo(p, p.videoAsset), cited);
       // AI-AK7b: a video with frames is checked by its 8 rules; a post, or a video made before frames, by the four it always had.
-      const video = p.videoAsset?.frames ? videoRuleInput(p, cited, await stpwText(db, p.scheduledOn)) : null;
+      const hasFrames = Boolean(p.videoAsset?.frames);
+      const video = hasFrames ? videoRuleInput(p, cited, await stpwText(db, p.scheduledOn)) : null;
       const at = p.submittedAt ?? p.createdAt;
       out.push({
         kind: 'CONTENT',
@@ -98,8 +99,8 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         href: `/konten/${p.id}`,
         depotId: null,
         google: p.channel === 'GOOGLE_BUSINESS',
-        complete: video !== null,
-        auto: video ? videoRuleChecks(video) : [
+        complete: hasFrames,
+        auto: video ? videoRuleChecks(video) : hasFrames ? [{ result: 'fail', text: 'Frame video tidak terbaca', automatic: true }] : [
           { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true, code: 'claims' },
           { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true, code: 'wording' },
           { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true, code: 'numbers' },
