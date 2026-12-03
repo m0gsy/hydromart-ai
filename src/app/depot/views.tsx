@@ -13,7 +13,8 @@ import { DQ } from './questions';
 export function DepotHeader({ name, line, holdSince, hdHref }: { name: string; line: string; holdSince: string | null; hdHref: string | null }) {
   return (
     <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-      <div className="flex min-w-0 flex-1 items-center gap-4">
+      {/* basis-64, not flex-1: with a zero basis the HD button took the line and squeezed the name to one letter per row on a phone. */}
+      <div className="flex min-w-0 grow basis-64 items-center gap-4">
         <span className="flex size-12 shrink-0 items-center justify-center rounded-control bg-info-bg text-accent">
           <StorefrontIcon className="size-7" />
         </span>

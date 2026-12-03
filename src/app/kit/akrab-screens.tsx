@@ -25,7 +25,7 @@ import { HREF } from './samples';
 
 const SRC = 'Aplikasi Ops HYDROMART';
 
-// Nine depots, each with a daily target of Rp1,00 jt (a month of 31 days: 31 jt), doing the PDF's percentages.
+// Nine depots, each with a daily target of Rp1,00 jt (November has 30 days: 30 jt), doing the PDF's percentages.
 const PCT: [string, number | null][] = [
   ['Depot Contoh 01', 257],
   ['Depot Contoh 02', 109],
@@ -40,7 +40,7 @@ const PCT: [string, number | null][] = [
 ];
 const DEPOTS = PCT.map(([name], i) => ({ depotId: `depot-${i}`, name }));
 const ACTUAL = new Map(PCT.flatMap(([, p], i) => (p === null ? [] : [[`depot-${i}`, p * 10_000] as [string, number]])));
-const TARGET = new Map(PCT.map(([, p], i) => [`depot-${i}`, p === null ? null : 31_000_000] as [string, number | null]));
+const TARGET = new Map(PCT.map(([, p], i) => [`depot-${i}`, p === null ? null : 30_000_000] as [string, number | null]));
 // Depot Contoh 10 has not closed 17 Nov: it is left out of the ranking, with its name under it.
 const RANK = (current?: string) => ({ ...rankVsTarget(DEPOTS.slice(0, 9), ACTUAL, TARGET, '2026-11-17'), current, incomplete: ['Depot Contoh 10'] });
 const PARTIAL = { kind: 'partial', text: 'Belum lengkap, 9 dari 10 depot' } as const;
