@@ -1,7 +1,7 @@
 // AI-AK6a1: the daily series of HYDROMART (bucket=day with split=depot) and what Ringkasan builds from it: the month's
 // chart and its "selisih", "Tanpa lonjakan acara", and the 14-day trend per depot. Pure. A day that is not ok is a gap
 // (null), never 0; a figure that cannot be made from what was read is null, never a guess.
-import { addDays } from '@/lib/read/format';
+import { addDays, dayMonth, rupiahKira } from '@/lib/read/format';
 import type { Answer } from '@/lib/read/types';
 
 import { dailyTarget, median } from './model';
@@ -106,4 +106,37 @@ export function depotTrend(
     });
     return { depotId, name, points, last: points.at(-1) ?? null };
   });
+}
+
+// ---- what one page load reads ----
+
+/**
+ * The days one bucket=day call covers: from the 1st of this month (the chart) or 28 days before yesterday (the fourth
+ * same weekday behind yesterday, for "Tanpa lonjakan acara"), whichever is earlier, up to today. Never more than 62 days.
+ */
+export function readWindow(today: string): { today: string; first: string; from: string } {
+  const first = `${today.slice(0, 7)}-01`;
+  const back = addDays(addDays(today, -1), -SPIKE_WEEKS * 7);
+  return { today, first, from: back < first ? back : first };
+}
+
+/**
+ * The phone's sentence under the chart (PDF page 8): the target line, the running day with the depots that have not come in,
+ * and the lowest and highest day (over the days that are ok and complete only).
+ */
+export function chartSummary(days: readonly ChartDay[], target: number | null, open: readonly string[] | null): string {
+  const last = days.at(-1);
+  const done = days.filter((d): d is ChartDay & { value: number } => d.value !== null && !d.partial);
+  const parts: string[] = [];
+  if (target !== null) parts.push(`Garis putus-putus hitam: target ${rupiahKira(target)} per hari.`);
+  if (last?.partial && last.value !== null) {
+    const who = open === null || open.length === 0 ? '' : ` ${open.length <= 3 ? open.join(', ') : `${open.length} depot`} belum masuk`;
+    parts.push(`Titik terakhir (${dayMonth(last.date)}) belum lengkap${who ? `:${who}` : ''}.`);
+  }
+  if (done.length > 0) {
+    const low = done.reduce((a, b) => (b.value < a.value ? b : a));
+    const high = done.reduce((a, b) => (b.value > a.value ? b : a));
+    parts.push(`Terendah ${dayMonth(low.date)} (${rupiahKira(low.value)}), tertinggi ${dayMonth(high.date)} (${rupiahKira(high.value)}).`);
+  }
+  return parts.join(' ');
 }

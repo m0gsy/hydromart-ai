@@ -129,7 +129,10 @@ export function readUntil(run: Run, metric: 'P-01' | 'P-04', date: string, until
 export function readDepotDay(run: Run, date: string): Promise<{ view: View<Answer>; days: DepotDay[] | null }> {
   return run.memo(`d01 ${date}`, async () => {
     const view = run.view(await run.answer('status hari depot (D-01)', PATHS.P, { metric: 'D-01', period: 'day', date }), 'status hari depot', 'money');
-    return { view, days: depotDaysOf(view.data) };
+    // Only a fresh answer: a remembered one (or a stale one) says what the depot did earlier, and comparing its "no order yet"
+    // with the clock now would raise a warning that is not true. Unreadable is a dash and the usual state, never a card.
+    const fresh = !view.remembered && (view.status.state === 'normal' || view.status.state === 'partial');
+    return { view, days: fresh ? depotDaysOf(view.data) : null };
   });
 }
 

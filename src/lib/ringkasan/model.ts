@@ -1,7 +1,7 @@
 // AK-4a: the view models behind the Ringkasan and Depot screens. Pure: raw read-API shapes in, the
 // numbers and sentences of the Akrab design out. The only arithmetic is the one the design shows
 // (daily target, percent of target, a week's change); nothing is invented.
-import { change, percent, rupiah, rupiahJt } from '@/lib/read/format';
+import { change, dayMonth, monthLabel, percent, rupiah, rupiahJt } from '@/lib/read/format';
 import type { Answer } from '@/lib/read/types';
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -151,6 +151,13 @@ export function rankVsTarget(
 // ---- which Keuangan flag explains a cash shortfall ----
 
 export const CASH_FLAG_RULES: readonly string[] = ['REPEATED_SHORTFALL', 'LARGE_SHORTFALL'];
+
+/** A flag's period as people say it: "17 Nov", "11 Nov sampai 17 Nov", or the month "November 2026". */
+export function periodText(period: string): string {
+  const [from, to] = period.split('..');
+  if (to !== undefined && from !== undefined) return from === to ? dayMonth(from) : `${dayMonth(from)} sampai ${dayMonth(to)}`;
+  return period.length === 7 ? monthLabel(`${period}-01`) : period;
+}
 
 /** A flag's period is "YYYY-MM-DD..YYYY-MM-DD" or the month "YYYY-MM": does it include `day`? */
 export function periodCovers(period: string, day: string): boolean {

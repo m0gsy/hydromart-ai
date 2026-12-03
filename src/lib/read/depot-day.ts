@@ -1,6 +1,6 @@
 // AI-AK6a1: D-01, the depot-day status of HYDROMART (HD-AK1b), and the rules built on it. Shared by Ringkasan and the
 // Depot page (AI-AK6a2 reuses `zeroOrderDepots`: the one place that says when "0 transaksi" is a warning).
-import { wibDayFraction } from './format';
+import { wibClock } from './format';
 import type { Answer } from './types';
 
 export type DepotDay = {
@@ -50,7 +50,9 @@ export const usualText = (usual: string): string => usual.replace(':', '.');
  * time (fewer than 7 days of history) is never listed: there is nothing to be late against. `today` must be D-01 of today.
  */
 export function zeroOrderDepots(today: readonly DepotDay[], now: number): DepotDay[] {
-  const minutes = wibDayFraction(now) * 1440;
+  // The WIB clock as whole minutes (09.30 WIB -> 570): no float compare, so exactly usual + 60 minutes at :00 counts.
+  const [nh, nm] = wibClock(now).slice(0, 5).split('.').map(Number) as [number, number];
+  const minutes = nh * 60 + nm;
   return today.filter((d) => {
     if (d.usualFirstOrderTime === null || d.firstOrderAt !== null) return false;
     const [h, m] = d.usualFirstOrderTime.split(':').map(Number) as [number, number];

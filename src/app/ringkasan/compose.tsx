@@ -29,7 +29,7 @@ export function RingkasanLayout(p: {
       {p.bar}
       {p.counters}
       <div className={STACK}>
-        <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:gap-4">
+        <div className="grid items-start gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:gap-4">
           {p.decide}
           {p.followUp}
         </div>

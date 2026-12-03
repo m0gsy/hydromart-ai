@@ -4,6 +4,7 @@ import { AiAnswer, Ref } from '@/components/ai';
 import { KpiCard } from '@/components/cards';
 import { Shell } from '@/components/shell';
 import { change, dayMonth, rupiahKira } from '@/lib/read/format';
+import { chartSummary, monthChart } from '@/lib/ringkasan/days';
 import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/lib/ringkasan/model';
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
@@ -83,14 +84,14 @@ const ALERTS: AlertRow[] = [
   {
     key: 'selisih',
     title: 'Selisih kas Rp150.000 di Depot Contoh 06 belum dijelaskan',
-    body: 'Periode 2026-11-17. Prioritas tinggi.',
+    body: 'Tercatat Rp812.000, disetor Rp662.000 pada 17 Nov. Prioritas tinggi.',
     source: 'Sumber: tanda Keuangan, dibuka 18 Nov 07.55 WIB',
     action: { label: 'Buka di Inbox', href: HREF },
   },
   {
     key: 'nol',
     title: 'Depot Contoh 04: 0 transaksi hari ini s.d. 09.30',
-    body: 'Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir masuk 09.28 WIB.',
+    body: 'Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir di jaringan masuk 09.28 WIB, jadi angka nol ini nyata.',
     source: 'Sumber: status hari depot (D-01), hari ini. Data per 09.30 WIB',
     action: { label: 'Hubungi lewat HYDROMART', href: HREF },
   },
@@ -129,8 +130,8 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
         bar={<DataBar stale={false} label="Data per 09.30 WIB, Rabu, 18 Nov 2026. Data kemarin: 9 dari 10 depot lengkap." />}
         counters={<Counters items={[{ value: 3, label: 'Perlu keputusan' }, { value: 2, label: 'Peringatan', warn: true }, { value: '9 dari 10', label: 'Depot lengkap kemarin' }]} />}
         decide={<DecisionsView rows={DECISIONS} />}
-        followUp={<AlertsView rows={ALERTS} />}
-        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi', at: '09.30 WIB', compare: 'Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi', last: 'Penjualan hari ini. Pesanan terakhir masuk 09.28 WIB.' }} />}
+        followUp={<AlertsView linked actions rows={ALERTS} />}
+        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi, 9 depot', at: '09.30 WIB', zero: [{ name: 'Depot Contoh 04', usual: '07.10' }], compare: 'Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi', last: 'Penjualan hari ini. Pesanan terakhir masuk 09.28 WIB.' }} />}
         day="Selasa 17 Nov"
         cards={
           <>
@@ -186,7 +187,7 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
                 target: 25,
                 badge: PARTIAL,
                 extra: [
-                  { label: 'Rata-rata 7 hari', value: orang(19) },
+                  { label: 'Rata-rata 7 hari', value: orang(19), note: '+2 orang' },
                   { label: 'Bulan lalu (resmi)', value: orang(438) },
                 ],
                 source: `${SRC} (C-01, T-04), Selasa 17 Nov. Data per 09.30 WIB.`,
@@ -214,22 +215,24 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
               target: 10_500_000,
               partialLast: true,
               partialLabel: '17 Nov belum lengkap',
-              ticks: [1, 5, 10, 15, 17].map((d) => ({ at: d - 1, label: `${d} Nov` })),
+              labels: DAILY.map((_, i) => `${i + 1} Nov`),
               marks: MARKS,
               targetLabel: 'target Rp10,5 jt/hari',
               gapLabel: (g) => rupiahKira(g, true),
             }}
+            summary={chartSummary(monthChart(DAILY.map((v, i) => ({ date: `2026-11-${String(i + 1).padStart(2, '0')}`, ok: true as const, total: v, byDepot: new Map() })), '2026-11-17', 10_500_000 * 30).days, 10_500_000, ['Depot Contoh 10'])}
             caption={`${SRC}, 1 s.d. 17 Nov, juta rupiah per hari. Garis putus-putus: target Rp10,5 jt per hari. Hari ini belum lengkap. Hari yang tidak terbaca dibiarkan kosong, bukan nol. Data per 09.30 WIB.`}
           />
         }
         rank={<RankView model={RANK()} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
         trend={
           <TrendView
-            items={TREND.map(([name, pct, extra], i) => ({
+            items={TREND.map(([name, pct, extra]) => ({
               name,
               points: pct === null ? WOBBLE.map((w) => 100 + w) : WOBBLE.map((w, k) => (k === 12 ? pct : 100 + w * (pct > 150 ? 0.2 : 1) - (pct < 90 ? k * 2 : 0))),
-              last: pct === null ? 'kemarin belum lengkap' : `${pct}% kemarin${extra ?? ''}`,
-              below: pct === null || pct < 90 || extra !== undefined && i === 3,
+              strong: pct === null ? undefined : `${pct}%`,
+              last: pct === null ? 'kemarin belum lengkap' : `kemarin${extra ?? ''}`,
+              below: pct === null,
             }))}
             caption={`Omzet sebagai persen target harian tiap depot, 4 s.d. 17 Nov. Pita biru: 90 s.d. 110% target. Sumber: ${SRC}. Data per 09.30 WIB.`}
           />

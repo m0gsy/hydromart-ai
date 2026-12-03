@@ -130,10 +130,21 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [], ti
   );
 }
 
-export type AlertRow = { key: string; title: string; body: string; source: string; action: { label: string; href: string }; /** Information, not a warning: the blue icon, and it is not counted under "Peringatan". */ info?: boolean };
+export type AlertRow = { key: string; title: string; body: string; source: string; /** Absent when the reader's HYDROMART role has no page to open: the row is then plain text. */ action?: { label: string; href: string }; /** Information, not a warning: the blue icon, and it is not counted under "Peringatan". */ info?: boolean };
 
 /** One white card of rows, each with the orange warning icon, a source line and a text action. */
-export function AlertsView({ rows, note, title, link, linked = false }: { rows: AlertRow[]; note?: string; title?: string; link?: { label: string; href: string }; /** The whole row is the link (the action's href), with a chevron and the icon in a circle (the briefing, PDF page 21). */ linked?: boolean }) {
+function RowShell({ action, actions, title, children }: { action?: { label: string; href: string }; actions: boolean; title: string; children: React.ReactNode }) {
+  const cls = 'flex items-center gap-3 py-4 text-ink no-underline outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data';
+  return action ? (
+    <a href={action.href} aria-label={actions ? `${title}. ${action.label}` : undefined} className={cls}>
+      {children}
+    </a>
+  ) : (
+    <div className={cls}>{children}</div>
+  );
+}
+
+export function AlertsView({ rows, note, title, link, linked = false, actions = false }: { rows: AlertRow[]; note?: string; title?: string; link?: { label: string; href: string }; /** The row also says its action, in bold blue without underline (Ringkasan, PDF page 7); the whole row stays one link. */ actions?: boolean; /** The whole row is the link (the action's href), with a chevron and the icon in a circle (the briefing, PDF page 21). */ linked?: boolean }) {
   return (
     <Card title={title ?? Q.followUp} link={link}>
       {note ? <Chip kind="empty">{note}</Chip> : null}
@@ -141,7 +152,7 @@ export function AlertsView({ rows, note, title, link, linked = false }: { rows: 
         {rows.map((a) =>
           linked ? (
             <li key={a.key}>
-              <a href={a.action.href} className="flex items-center gap-3 py-4 text-ink no-underline outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-data">
+              <RowShell action={a.action} actions={actions} title={a.title}>
                 <span className={`flex size-10 shrink-0 items-center justify-center rounded-pill ${a.info ? 'bg-info-bg text-accent' : 'bg-attention-bg text-attention-text'}`}>
                   {a.info ? <InfoIcon className="size-6" /> : <WarningIcon className="size-6" />}
                 </span>
@@ -149,9 +160,10 @@ export function AlertsView({ rows, note, title, link, linked = false }: { rows: 
                   <span className="type-h3">{a.title}</span>
                   <span>{a.body}</span>
                   <span className="type-label text-label">{a.source}</span>
+                  {actions && a.action ? <span className="font-semibold text-accent">{a.action.label}</span> : null}
                 </span>
-                <CaretRightIcon className="size-6 text-text-2" />
-              </a>
+                {a.action ? <CaretRightIcon className="size-6 text-text-2" /> : null}
+              </RowShell>
             </li>
           ) : (
           <li key={a.key} className="flex gap-3 py-4 first:pt-0 last:pb-0">
@@ -160,11 +172,13 @@ export function AlertsView({ rows, note, title, link, linked = false }: { rows: 
               <h3 className="type-h3">{a.title}</h3>
               <p>{a.body}</p>
               <p className="type-label text-label">{a.source}</p>
-              <div>
-                <Link variant="action" arrow href={a.action.href}>
-                  {a.action.label}
-                </Link>
-              </div>
+              {a.action ? (
+                <div>
+                  <Link variant="action" arrow href={a.action.href}>
+                    {a.action.label}
+                  </Link>
+                </div>
+              ) : null}
             </div>
           </li>
         ))}
@@ -173,7 +187,7 @@ export function AlertsView({ rows, note, title, link, linked = false }: { rows: 
   );
 }
 
-export type TodayModel = { omzet: string; orders: string; at: string; /** "Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi" */ compare?: string; /** "Pesanan terakhir masuk 09.28 WIB" */ last?: string };
+export type TodayModel = { omzet: string; orders: string; at: string; /** "Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi" */ compare?: string; /** "Pesanan terakhir masuk 09.28 WIB" */ last?: string; /** Depots with 0 orders although it is late (zeroOrderDepots), one row each. */ zero?: { name: string; usual: string }[] };
 
 /** Today so far: always "belum lengkap", never a closed figure, with no comparison line (that comes with AI-AK6). */
 export function TodayView({ model }: { model: TodayModel }) {
@@ -188,6 +202,16 @@ export function TodayView({ model }: { model: TodayModel }) {
         <Chip kind="partial">Hari berjalan, belum lengkap</Chip>
         <p>Angka hari ini dihitung sampai {model.at} dan akan terus bertambah sampai depot tutup.</p>
       </div>
+      {(model.zero ?? []).map((z) => (
+        <div key={z.name} className="mt-3 flex items-center gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-pill bg-attention-bg text-attention-text">
+            <WarningIcon className="size-6" />
+          </span>
+          <p>
+            <strong>{z.name}: 0 transaksi.</strong> Biasanya transaksi pertama sekitar {z.usual}.
+          </p>
+        </div>
+      ))}
       {model.last ? <p className="type-caption mt-3 text-label">{model.last}</p> : null}
     </Card>
   );
@@ -267,7 +291,8 @@ export type ChartModel = {
   target: number | null;
   partialLast: boolean;
   partialLabel: string;
-  ticks: { at: number; label: string }[];
+  /** One label per day, "17 Nov". */
+  labels: string[];
   /** At most 3: the notes drawn on the chart; the same list stands under it on a phone. */
   marks: (ChartMark & { date: string })[];
   targetLabel: string;
@@ -275,7 +300,7 @@ export type ChartModel = {
 };
 
 /** "Bagaimana omzet harian <bulan> dibanding target?": the month's chart, with HQ's notes. */
-export function ChartView({ title, model, caption, link, note }: { title: string; model: ChartModel; caption: string; link?: { label: string; href: string }; note?: string }) {
+export function ChartView({ title, model, caption, summary, link, note }: { title: string; model: ChartModel; caption: string; /** The phone's sentence under the note list: the target line, the running day, the lowest and highest day. */ summary: string; link?: { label: string; href: string }; note?: string }) {
   return (
     <Card title={title} link={link}>
       {note ? <Chip kind="empty">{note}</Chip> : null}
@@ -289,6 +314,7 @@ export function ChartView({ title, model, caption, link, note }: { title: string
           ))}
         </ol>
       ) : null}
+      <p className="type-caption mt-3 text-text-2 @min-[48rem]:hidden">{summary}</p>
       <p className="type-caption mt-2 text-label">{caption}</p>
     </Card>
   );

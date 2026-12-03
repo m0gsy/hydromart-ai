@@ -7,14 +7,16 @@ import { KpiCard } from '@/components/cards';
 import { DataState, NORMAL, type DataStatus } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { completeness, lastOrderOf, usualText, zeroOrderDepots } from '@/lib/read/depot-day';
+import { depotHdHref } from '@/lib/read/hd-link';
 import { RULE } from '@/lib/agents/labels';
 import { addDays, change, count, dayLabel, dayMonth, monthLabel, percent, rupiahKira, tanggalHeader, wibClock, wibDate, waktuPendek, weekdayName } from '@/lib/read/format';
 import { yesterdayOf, type Run } from '@/lib/read/load';
 import { staleLabel, STALE_AFTER_MS, type View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
 import { QUEUES, webLink } from '@/app/screens';
-import { depotTrend, monthChart, withoutSpike } from '@/lib/ringkasan/days';
-import { dailyTarget, median, networkSentence, orderDecisions, rankVsTarget, shortfallExplained, vsTarget, type AiDecision, type HdDecision } from '@/lib/ringkasan/model';
+import { chartSummary, depotTrend, monthChart, readWindow, withoutSpike } from '@/lib/ringkasan/days';
+import { visibleNotes } from '@/lib/ringkasan/notes';
+import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision, type HdDecision } from '@/lib/ringkasan/model';
 import { readInbox, readTeam } from '@/lib/ringkasan/inbox';
 import { numberOf, readCash, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
 
@@ -29,14 +31,9 @@ const SOURCE = 'Sumber: Aplikasi Ops HYDROMART';
 const at = (v: { asOf: number | null }, run: Run) => wibClock(v.asOf ?? run.now);
 /** "09.30" for an instant. */
 const hhmm = (ms: number) => wibClock(ms).replace(' WIB', '');
-const HQ_DEPOTS = '/dashboard/depots';
 
-/** What the chart and the omzet card read of the month: the 1st back 28 days (for the same weekdays) up to today, one call. */
-const windowOf = (run: Run) => {
-  const today = wibDate(run.now);
-  const first = `${today.slice(0, 7)}-01`;
-  return { today, first, from: addDays(first, -28) };
-};
+/** What the chart and the omzet card read of the month, in one call (see readWindow). */
+const windowOf = (run: Run) => readWindow(wibDate(run.now));
 
 /** "Belum lengkap, 9 dari 10 depot" under a card of yesterday, when a depot has not closed that day; nothing while D-01 cannot be read. */
 async function incompleteBadge(run: Run): Promise<CardProps['badge']> {
@@ -44,6 +41,9 @@ async function incompleteBadge(run: Run): Promise<CardProps['badge']> {
   const c = days ? completeness(days) : null;
   return c && c.done < c.of ? { kind: 'partial', text: `Belum lengkap, ${c.done} dari ${c.of} depot` } : undefined;
 }
+
+/** The ids of the depots this reader may read: the notes of any other depot are not theirs to see. */
+const scopeIds = async (run: Run, day: string) => new Set((await readScope(run, day)).depots.map((d) => d.depotId));
 
 const depotNames = async (run: Run, day: string) => new Map((await readScope(run, day)).depots.map((d) => [d.depotId, d.name]));
 
@@ -131,13 +131,14 @@ export async function DecideBlock({ run, session, webOrigin }: WithSession) {
 export async function FollowUpBlock({ run, session, webOrigin }: Props & { session: Session; webOrigin: string }) {
   const day = yesterdayOf(run.now);
   const [{ flags }, today, yesterday, names] = await Promise.all([readInbox(run, session), readDepotDay(run, wibDate(run.now)), readDepotDay(run, day), depotNames(run, day)]);
-  const hd = webLink(webOrigin, HQ_DEPOTS) ?? '/';
+  const hd = (id: string) => depotHdHref(webOrigin, id, session.role);
   const name = (id: string, code: string | null) => names.get(id) ?? `Depot ${code ?? id.slice(0, 8)}`;
   const rows: AlertRow[] = Array.isArray(flags)
     ? flags.map((f) => ({
         key: f.id,
         title: RULE[f.rule] ?? f.rule,
-        body: `Periode ${f.period}. ${f.severity === 'HIGH' ? 'Prioritas tinggi.' : 'Prioritas sedang.'}`,
+        // The flag holds ids, a rule, a period and a severity, no amount: the sentence says what is known.
+        body: `${CASH_FLAG_RULES.includes(f.rule) ? 'Selisih pada' : 'Periode'} ${periodText(f.period)}. ${f.severity === 'HIGH' ? 'Prioritas tinggi.' : 'Prioritas sedang.'}`,
         source: `Sumber: tanda Keuangan, dibuka ${waktuPendek(f.createdAt)}`,
         action: { label: 'Buka di Inbox', href: '/inbox' },
       }))
@@ -149,9 +150,9 @@ export async function FollowUpBlock({ run, session, webOrigin }: Props & { sessi
       rows.push({
         key: `nol-${d.depotId}`,
         title: `${name(d.depotId, d.code)}: 0 transaksi hari ini s.d. ${hhmm(run.now)}`,
-        body: `Biasanya transaksi pertama sekitar ${usualText(d.usualFirstOrderTime as string)}. ${last === null ? 'Belum ada pesanan masuk hari ini.' : `Pesanan terakhir masuk ${hhmm(last)} WIB.`}`,
+        body: `Biasanya transaksi pertama sekitar ${usualText(d.usualFirstOrderTime as string)}. ${last === null ? 'Belum ada pesanan di jaringan hari ini.' : `Pesanan terakhir di jaringan masuk ${hhmm(last)} WIB, jadi angka nol ini nyata.`}`,
         source: `Sumber: status hari depot (D-01), hari ini. Data per ${at(today.view, run)}`,
-        action: { label: 'Hubungi lewat HYDROMART', href: hd },
+        action: hd(d.depotId) ? { label: 'Hubungi lewat HYDROMART', href: hd(d.depotId) as string } : undefined,
       });
     }
   } else unread.push('Status hari depot hari ini');
@@ -164,25 +165,26 @@ export async function FollowUpBlock({ run, session, webOrigin }: Props & { sessi
         title: `Data ${n} ${dayMonth(day)} belum lengkap`,
         body: `Belum tutup hari ${dayMonth(day)}. Angka kemarin dihitung dari ${c.done} depot yang lengkap; ${n} tidak diperingkat.`,
         source: `Sumber: status hari depot (D-01), ${dayMonth(day)}. Data per ${at(yesterday.view, run)}`,
-        action: { label: 'Lihat depot di HYDROMART', href: hd },
+        action: hd(d.depotId) ? { label: 'Lihat depot di HYDROMART', href: hd(d.depotId) as string } : undefined,
         info: true,
       });
     }
   } else unread.push('Status hari depot kemarin');
   if (rows.length === 0 && unread.length === 0) return null;
-  return <AlertsView rows={rows} note={unread.length > 0 ? `${unread.join(' dan ')} belum bisa dibaca` : undefined} />;
+  return <AlertsView linked actions rows={rows} note={unread.length > 0 ? `${unread.join(' dan ')} belum bisa dibaca` : undefined} />;
 }
 
 /** Today so far, always "belum lengkap", beside yesterday up to the same clock time and the last order that came in. */
 export async function TodayBlock({ run }: Props) {
   const today = wibDate(run.now);
   const until = hhmm(run.now).replace('.', ':');
-  const [sales, orders, ySales, yOrders, d01] = await Promise.all([
+  const [sales, orders, ySales, yOrders, d01, names] = await Promise.all([
     readTotal(run, 'P-01', today),
     readTotal(run, 'P-04', today),
     readUntil(run, 'P-01', yesterdayOf(run.now), until),
     readUntil(run, 'P-04', yesterdayOf(run.now), until),
     readDepotDay(run, today),
+    depotNames(run, yesterdayOf(run.now)),
   ]);
   const omzet = numberOf(sales);
   const n = numberOf(orders);
@@ -198,8 +200,9 @@ export async function TodayBlock({ run }: Props) {
       <TodayView
         model={{
           omzet: omzetFmt(omzet),
-          orders: count(n, 'transaksi'),
+          orders: d01.days ? `${count(n, 'transaksi')}, ${d01.days.filter((d) => d.firstOrderAt !== null).length} depot` : count(n, 'transaksi'),
           at: clock,
+          zero: d01.days ? zeroOrderDepots(d01.days, run.now).map((d) => ({ name: names.get(d.depotId) ?? `Depot ${d.code ?? d.depotId.slice(0, 8)}`, usual: usualText(d.usualFirstOrderTime as string) })) : undefined,
           compare: yo === null || yn === null ? 'Pembanding: jam yang sama kemarin belum terbaca' : `Pembanding: jam yang sama kemarin ${omzetFmt(yo)}, ${count(yn, 'transaksi')}`,
           last: d01.days ? (last === null ? 'Penjualan hari ini. Belum ada pesanan masuk.' : `Penjualan hari ini. Pesanan terakhir masuk ${hhmm(last)} WIB.`) : undefined,
         }}
@@ -220,13 +223,14 @@ const noNumber = (question: string, label: string, v: View<Answer>) => <KpiCard 
 export async function OmzetCard({ run }: Props) {
   const day = yesterdayOf(run.now);
   const w = windowOf(run);
-  const [cur, past, tg, week, badge, days, notes] = await Promise.all([readSplit(run, 'P-01', day), readSplit(run, 'P-01', addDays(day, -7)), readTargets(run, 'T-01', day), readWeek(run, 'P-01', day), incompleteBadge(run), readDays(run, 'P-01', w.from, w.today), readNotes(run, addDays(day, 0), day)]);
+  const [cur, past, tg, week, badge, days, notes] = await Promise.all([readSplit(run, 'P-01', day), readSplit(run, 'P-01', addDays(day, -7)), readTargets(run, 'T-01', day), readWeek(run, 'P-01', day), incompleteBadge(run), readDays(run, 'P-01', w.from, w.today), readNotes(run, day, day)]);
+  const mine = await scopeIds(run, day);
   const question = Q.omzet;
   const label = `Omzet, ${dayLabel(day)}`;
   if (!cur.split) return noNumber(question, label, cur.view);
   const vs = vsTarget(cur.split.byDepot, tg.byDepot, day);
   // Only an ACARA note changes a figure; without the notes or the weeks behind it nothing is adjusted.
-  const calm = days.rows && notes ? withoutSpike(days.rows, notes, day) : null;
+  const calm = days.rows && notes ? withoutSpike(days.rows, visibleNotes(notes, mine), day) : null;
   const fullTarget = vs && vs.used === vs.of ? vs.target : null;
   return (
     <KpiCard
@@ -328,8 +332,10 @@ export async function PelangganCard({ run }: Props) {
   const w = numberOf(week);
   const m = month ? numberOf(month) : null;
   const held = (v: View<Answer> | null) => (v?.status.state === 'hidden' ? 'ditahan, kurang dari 3 orang' : 'belum terbaca');
+  // The delta against yesterday only when both answers are ok (a held or unread one gives none).
+  const delta = n !== null && w !== null ? Math.round(n - w / 7) : 0;
   const extra = [
-    { label: 'Rata-rata 7 hari', value: w === null ? held(week) : orang(w / 7) },
+    { label: 'Rata-rata 7 hari', value: w === null ? held(week) : orang(w / 7), note: delta === 0 ? undefined : `${delta > 0 ? '+' : String.fromCharCode(0x2212)}${Math.abs(delta)} orang` },
     { label: 'Bulan lalu (resmi)', value: !official ? 'belum resmi' : m === null ? held(month) : count(m, 'orang'), note: official ? undefined : 'dijawab mulai tanggal 8' },
   ];
   if (n === null) return <KpiCard question={Q.pelanggan} label={label} status={missing(yd)} />;
@@ -342,7 +348,8 @@ export async function PelangganCard({ run }: Props) {
         fmt: orang,
         value: n,
         target: tg.target === null ? null : dailyTarget(tg.target, day),
-        partialTarget: 'Target belum tersedia',
+        // HYDROMART answers T-04 only for a closed month: while it does not, its own reason stands here, nothing is computed around it.
+        partialTarget: (tg.view.status as { reason?: string }).reason ?? 'Target belum tersedia',
         extra,
         badge,
         source: `Aplikasi Ops HYDROMART (C-01, T-04), ${dayLabel(day)}. Data per ${at(yd, run)}.`,
@@ -399,12 +406,14 @@ export async function AskBlock({ session, depot }: { session: Pick<Session, 'rol
 export async function ChartBlock({ run, session }: Props & { session: Session }) {
   const w = windowOf(run);
   const title = Q.chart(monthLabel(w.today));
-  const [days, tg, notes, team] = await Promise.all([readDays(run, 'P-01', w.from, w.today), readTargets(run, 'T-01', w.today), readNotes(run, w.first, w.today), readTeam(run, session)]);
+  const day = yesterdayOf(run.now);
+  const [days, tg, notes, team, mine, today] = await Promise.all([readDays(run, 'P-01', w.from, w.today), readTargets(run, 'T-01', w.today), readNotes(run, w.first, w.today), readTeam(run, session), scopeIds(run, day), readDepotDay(run, w.today)]);
   if (!days.rows) return <CardState title={title} status={missing(days.view)} />;
   const { days: series, target } = monthChart(days.rows, w.today, tg.total);
   const last = series.length - 1;
-  const marks = (notes ?? []).slice(-3).map((n) => ({ at: Number(n.date.slice(8)) - 1, date: dayMonth(n.date), text: n.text }));
-  const ticks = series.flatMap((d, i) => ([1, 5, 10, 15, 20, 25, 30].includes(Number(d.date.slice(8))) && last - i > 1) || i === last ? [{ at: i, label: dayMonth(d.date) }] : []);
+  const names = await depotNames(run, day);
+  const open = today.days ? completeness(today.days).open.map((id) => names.get(id) ?? id.slice(0, 8)) : null;
+  const marks = visibleNotes(notes ?? [], mine).slice(-3).map((n) => ({ at: Number(n.date.slice(8)) - 1, date: dayMonth(n.date), text: n.text }));
   return (
     <ChartView
       title={title}
@@ -415,11 +424,12 @@ export async function ChartBlock({ run, session }: Props & { session: Session })
         target,
         partialLast: series[last]?.value !== null,
         partialLabel: `${dayMonth(w.today)} belum lengkap`,
-        ticks,
+        labels: series.map((d) => dayMonth(d.date)),
         marks,
         targetLabel: target === null ? '' : `target ${rupiahKira(target)}/hari`,
         gapLabel: (g) => rupiahKira(g, true),
       }}
+      summary={chartSummary(series, target, open)}
       caption={`${SOURCE.replace('Sumber: ', '')}, 1 s.d. ${dayMonth(w.today)}, juta rupiah per hari.${target === null ? '' : ` Garis putus-putus: target ${rupiahKira(target)} per hari.`} Hari ini belum lengkap. Hari yang tidak terbaca dibiarkan kosong, bukan nol. Data per ${at(days.view, run)}.`}
     />
   );
@@ -439,19 +449,22 @@ export async function TrendBlock({ run }: Props) {
     ...dates.map((d) => readTargets(run, 'T-01', d)),
   ]);
   if (!days.rows) return <CardState title={Q.trend} status={missing(days.view)} />;
+  const mine = new Set(scope.depots.map((d) => d.depotId));
   const byMonth = new Map(dates.map((d, i) => [d.slice(0, 7), (targets[i] as { byDepot: Map<string, number | null> }).byDepot]));
   const open = new Set(yesterday.days ? completeness(yesterday.days).open : []);
   const zero = new Set((today.days ? zeroOrderDepots(today.days, run.now) : []).map((d) => d.depotId));
   const trend = depotTrend(days.rows, day, scope.depots, (d) => byMonth.get(d.slice(0, 7)) ?? new Map());
   const items = trend.map((t) => {
-    const note = (notes ?? []).find((n) => n.kind === 'ACARA' && (n.depotId === t.depotId || n.depotId === null));
+    const note = visibleNotes(notes ?? [], mine).find((n) => n.kind === 'ACARA' && (n.depotId === t.depotId || n.depotId === null));
     const incomplete = open.has(t.depotId);
     const extra = [zero.has(t.depotId) ? `0 transaksi hari ini s.d. ${hhmm(run.now)}` : null, note ? `catatan acara: ${note.text}` : null].filter(Boolean).join(', ');
     return {
       name: t.name,
       points: incomplete ? [...t.points.slice(0, -1), null] : t.points,
-      last: `${incomplete ? 'kemarin belum lengkap' : t.last === null ? 'belum ada angka kemarin' : `${percent(t.last)} kemarin`}${extra ? `, ${extra}` : ''}`,
-      below: incomplete || zero.has(t.depotId) || (t.last !== null && t.last < 90),
+      // Ink, with the percent in bold; only "kemarin belum lengkap" is amber.
+      strong: incomplete || t.last === null ? undefined : percent(t.last),
+      last: `${incomplete ? 'kemarin belum lengkap' : t.last === null ? 'belum ada angka kemarin' : 'kemarin'}${extra ? `, ${extra}` : ''}`,
+      below: incomplete,
     };
   });
   return <TrendView items={items} caption={`Omzet sebagai persen target harian tiap depot, ${dayMonth(dates[0] as string)} s.d. ${dayMonth(day)}. Pita biru: 90 s.d. 110% target. ${SOURCE}. Data per ${at(days.view, run)}.`} />;

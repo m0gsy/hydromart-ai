@@ -7,12 +7,12 @@ import { teamAccess } from '@/lib/agents/access';
 import { requireSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
 import { dayLabel, wibDate } from '@/lib/read/format';
-import { readerFor, Run, yesterdayOf } from '@/lib/read/load';
-import { KIND_TEXT, listNotes, MAX_NOTE, NOTE_KINDS } from '@/lib/ringkasan/notes';
+import { KIND_TEXT, listNotes, MAX_NOTE, NOTE_KINDS, visibleNotes } from '@/lib/ringkasan/notes';
 
 import { Frame } from '../../screens';
 import { Act, Area, Field, one, Pick, Submit } from '../../calon-mitra/ui';
 import { addNoteAction, deleteNoteAction } from './actions';
+import { myDepots } from './scope';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Catatan grafik' };
@@ -24,6 +24,7 @@ const MESSAGE: Record<string, string> = {
   BAD_DATE: 'Tanggalnya tidak benar.',
   BAD_KIND: 'Jenis catatan tidak dikenal.',
   BAD_DEPOT: 'Depot tidak dikenal.',
+  OUT_OF_SCOPE: 'Depot tidak ada dalam cakupan Anda.',
   BAD_TEXT: `Catatan harus 1 sampai ${MAX_NOTE} huruf, tanpa kata yang dilarang atau garis panjang.`,
   PERSONAL: 'Catatan tidak boleh memuat nomor telepon, alamat surel, tautan, atau nama orang.',
   NOT_FOUND: 'Catatan tidak ditemukan, atau bukan catatan Anda.',
@@ -54,16 +55,9 @@ export default async function CatatanPage({ searchParams }: { searchParams?: Pro
     );
   }
   const month = one(q.bulan) && MONTH.test(one(q.bulan) as string) ? (one(q.bulan) as string) : undefined;
-  const notes = await listNotes(prisma, { month });
-  // The depots to pick from: what this person may read. Without them a note is for the whole network.
-  let depots: Record<string, string> = {};
-  try {
-    const { reader } = readerFor(session);
-    const run = new Run(reader, Date.now(), session.role, '/ringkasan/catatan');
-    depots = Object.fromEntries((await run.scope(yesterdayOf(run.now))).depots.map((d) => [d.depotId, d.name]));
-  } catch {
-    depots = {};
-  }
+  // The depots to pick from: what this person may read; a note of any other depot is not theirs to see.
+  const depots = await myDepots(session);
+  const notes = visibleNotes(await listNotes(prisma, { month }), new Set(Object.keys(depots)));
   const e = one(q.e);
   const ok = one(q.ok);
   const said = (e && Object.hasOwn(MESSAGE, e) ? MESSAGE[e] : null) ?? (ok && Object.hasOwn(MESSAGE, ok) ? MESSAGE[ok] : null);

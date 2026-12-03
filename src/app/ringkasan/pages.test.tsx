@@ -170,6 +170,16 @@ describe('Ringkasan: the sentence, the bar and the counters', () => {
     expect(await text(ring.BarBlock({ run: later }))).toContain('Data per 09.30 WIB, basi 1 jam');
   });
 
+  it('a remembered D-01 never raises a 0 transaksi card: stale day facts are unreadable, not zero', async () => {
+    const mine = { ...session, sub: 'staff-stale' };
+    const first = new Run(readerFor(mine).reader, Date.now(), mine.role, '/');
+    expect(await text(ring.FollowUpBlock({ run: first, session: mine as never, webOrigin: ORIGIN }))).toContain('Depot Kemang: 0 transaksi');
+    vi.setSystemTime(NOW + 3_600_000);
+    serve({ [P]: () => 'network', [SCOPE]: () => 'network' });
+    const later = new Run(readerFor(mine).reader, Date.now(), mine.role, '/');
+    expect(await text(ring.FollowUpBlock({ run: later, session: mine as never, webOrigin: ORIGIN }))).not.toContain('0 transaksi');
+  });
+
   it('says it has no data time, rather than the clock, when nothing could be read', async () => {
     serve({ [P]: () => ({ status: 503, body: {} }), [SCOPE]: () => ({ status: 503, body: {} }) });
     expect(await text(ring.BarBlock({ run: run().run }))).toContain('Data belum terbaca');
@@ -240,12 +250,21 @@ describe('Ringkasan: decisions and follow-up', () => {
     const { run: r, s } = run();
     const out = await text(ring.FollowUpBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
     expect(out).toContain('Apa yang perlu ditindaklanjuti?');
-    expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Selisih kas besar dalam sehari', 'Pembayaran menunggu 8 hari atau lebih', 'Depot Kemang: 0 transaksi hari ini s.d. 09.30', 'Data Depot Jatiasih 17 Nov belum lengkap']);
+    expect([...document.querySelectorAll('a[aria-label]')].map((a) => a.getAttribute('aria-label'))).toEqual(['Selisih kas besar dalam sehari. Buka di Inbox', 'Pembayaran menunggu 8 hari atau lebih. Buka di Inbox', 'Depot Kemang: 0 transaksi hari ini s.d. 09.30. Hubungi lewat HYDROMART', 'Data Depot Jatiasih 17 Nov belum lengkap. Lihat depot di HYDROMART']);
     expect(document.querySelectorAll('a[href="/inbox"]')).toHaveLength(2);
-    expect(out).toContain('Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir masuk 09.28 WIB.');
+    expect(out).toContain('Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir di jaringan masuk 09.28 WIB, jadi angka nol ini nyata.');
+    expect(out).toContain('Selisih pada 17 Nov.');
     expect(out).toContain('Belum tutup hari 17 Nov. Angka kemarin dihitung dari 3 depot yang lengkap; Depot Jatiasih tidak diperingkat.');
-    expect(document.querySelector(`a[href="${ORIGIN}/dashboard/depots"]`)?.textContent).toContain('Hubungi lewat HYDROMART');
+    expect(document.querySelector(`a[href^="${ORIGIN}/hq/depots/detail?id="]`)?.textContent).toContain('Hubungi lewat HYDROMART');
     expect(out).toContain('Buka di Inbox');
+  });
+
+  it('gives a role with no HYDROMART depot page the depot cards as plain rows, no link', async () => {
+    const { run: r } = run();
+    const out = await text(ring.FollowUpBlock({ run: r, session: { ...session, role: 'FINANCE' } as never, webOrigin: ORIGIN }));
+    expect(out).toContain('Depot Kemang: 0 transaksi');
+    expect(out).not.toContain('Hubungi lewat HYDROMART');
+    expect(document.querySelector(`a[href*="${ORIGIN}"]`)).toBeNull();
   });
 
   it('has no Keuangan card when no flag is open (the depot-day cards stay), and says so when the database is down', async () => {
@@ -365,7 +384,7 @@ describe('Ringkasan: today and the five cards', () => {
     expect(out).toContain('18 Nov belum lengkap');
     expect(document.querySelector('a[href="/ringkasan/catatan"]')?.textContent).toBe('Catatan grafik');
     const series = calls.filter((c) => c.query.get('bucket') === 'day');
-    expect(series.map((c) => [c.query.get('metric'), c.query.get('from'), c.query.get('to'), c.query.get('split')])).toEqual([['P-01', '2026-10-04', '2026-11-18', 'depot']]);
+    expect(series.map((c) => [c.query.get('metric'), c.query.get('from'), c.query.get('to'), c.query.get('split')])).toEqual([['P-01', '2026-10-20', '2026-11-18', 'depot']]);
   });
 
   it('the chart says it could not read the notes, and still draws', async () => {

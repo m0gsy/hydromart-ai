@@ -13,25 +13,33 @@ export const KIND_TEXT: Record<NoteKind, string> = { ACARA: 'Acara', GANGGUAN: '
 export const MAX_NOTE = 140;
 
 export type Note = { id: string; date: string; depotId: string | null; kind: NoteKind; text: string; createdBy: string; createdAt: Date };
-export type Result = { ok: true; done: 'NOTE_ADDED' | 'NOTE_DELETED' } | { ok: false; error: 'BAD_DATE' | 'BAD_KIND' | 'BAD_DEPOT' | 'BAD_TEXT' | 'PERSONAL' | 'NOT_FOUND' };
+export type Result = { ok: true; done: 'NOTE_ADDED' | 'NOTE_DELETED' } | { ok: false; error: 'BAD_DATE' | 'BAD_KIND' | 'BAD_DEPOT' | 'OUT_OF_SCOPE' | 'BAD_TEXT' | 'PERSONAL' | 'NOT_FOUND' };
 
 const DAY = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// An honorific followed by a capitalised word reads as a person's name.
-const NAME = /\b(?:Bpk|Bapak|Ibu|Pak|Bu|Sdr|Sdri|Mas|Mbak|Kak)\.?\s+[A-Z]/;
+// An honorific followed by a word reads as a person's name, whatever the case ("pak budi", "Bu Siti"), unless the word is
+// a title or a function word ("bu lurah", "ibu dan anak").
+const NAME = /\b(?:bpk|bapak|ibu|pak|bu|sdr|sdri|mas|mbak|kak)\.?\s+(\p{L}+)/giu;
+const NOT_A_NAME = new Set(['lurah', 'camat', 'rt', 'rw', 'kades', 'bupati', 'wali', 'gubernur', 'dan', 'yang', 'di', 'ke', 'dari', 'untuk']);
 const isDay = (s: string) => DAY.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 
-export const hasPersonalData = (text: string): boolean => looksPersonal(text) || NAME.test(text);
+export const hasPersonalData = (text: string): boolean => looksPersonal(text) || [...text.matchAll(NAME)].some((m) => !NOT_A_NAME.has((m[1] as string).toLowerCase()));
+
+/** A reader sees a note only when it is for the whole network or for a depot in their scope. */
+export const visibleNotes = <T extends { depotId: string | null }>(notes: readonly T[], scope: ReadonlySet<string>): T[] => notes.filter((n) => n.depotId === null || scope.has(n.depotId));
 
 export async function addNote(
   db: PrismaClient,
   who: { sub: string; role: string },
   input: { date: string; depotId: string | null; kind: string; text: string },
+  /** The depots the writer may read; a note for any other depot is refused. */
+  scope: ReadonlySet<string>,
 ): Promise<Result> {
   const text = input.text.trim();
   if (!isDay(input.date)) return { ok: false, error: 'BAD_DATE' };
   if (!(NOTE_KINDS as readonly string[]).includes(input.kind)) return { ok: false, error: 'BAD_KIND' };
   if (input.depotId !== null && !UUID.test(input.depotId)) return { ok: false, error: 'BAD_DEPOT' };
+  if (input.depotId !== null && !scope.has(input.depotId)) return { ok: false, error: 'OUT_OF_SCOPE' };
   if (text.length < 1 || text.length > MAX_NOTE || breaksHouseRules(text)) return { ok: false, error: 'BAD_TEXT' };
   if (hasPersonalData(text)) return { ok: false, error: 'PERSONAL' };
   await db.$transaction(async (tx) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { depotTrend, monthChart, withoutSpike, type DayRow } from './days';
+import { chartSummary, depotTrend, monthChart, readWindow, withoutSpike, type DayRow } from './days';
 
 const row = (date: string, byDepot: Record<string, number>): DayRow => ({ date, ok: true, total: Object.values(byDepot).reduce((a, b) => a + b, 0), byDepot: new Map(Object.entries(byDepot)) });
 
@@ -56,5 +56,30 @@ describe('depotTrend', () => {
     expect(t[0]?.last).toBe(100);
     expect(t[0]?.points.slice(0, 13).every((p) => p === null)).toBe(true);
     expect(t[1]?.last).toBeNull();
+  });
+});
+
+describe('readWindow', () => {
+  it('on the 1st reaches 28 days behind yesterday, so the fourth baseline week of yesterday is inside', () => {
+    expect(readWindow('2026-12-01')).toEqual({ today: '2026-12-01', first: '2026-12-01', from: '2026-11-02' });
+  });
+  it('mid-month it reaches 28 days behind yesterday, late in the month it starts on the 1st', () => {
+    expect(readWindow('2026-12-18').from).toBe('2026-11-19');
+    expect(readWindow('2026-12-31').from).toBe('2026-12-01');
+    expect(readWindow('2026-12-30').from).toBe('2026-12-01');
+  });
+});
+
+describe('chartSummary', () => {
+  const day = (date: string, value: number | null, partial = false) => ({ date, value, partial }) as never;
+  const days = [day('2026-11-06', 8_100_000), day('2026-11-11', 12_400_000), day('2026-11-17', 3_000_000, true)];
+  it('names the target, the running day with its open depots, and the lowest and highest complete day', () => {
+    const t = chartSummary(days, 10_500_000, ['Depot A']);
+    expect(t).toContain('Garis putus-putus hitam: target Rp10,5 jt per hari.');
+    expect(t).toContain('Titik terakhir (17 Nov) belum lengkap: Depot A belum masuk.');
+    expect(t).toContain('Terendah 6 Nov (Rp8,1 jt), tertinggi 11 Nov (Rp12,4 jt).');
+  });
+  it('leaves the unfinished part out when the last day is complete', () => {
+    expect(chartSummary([days[0], days[1]] as never, null, null)).not.toContain('belum lengkap');
   });
 });

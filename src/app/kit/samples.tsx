@@ -83,7 +83,7 @@ const STEADY = [101, 98, 104, 99, 96, 103, 107, 100, 97, 102, 105, 99, 101, 103]
 const FALLING = [94, 92, 95, 93, 90, 94, 96, 93, 91, 95, 93, 92, 62, 49];
 const MULTIPLES: Multiple[] = [
   { name: 'Depot Contoh 02', points: STEADY, last: '17 Nov: 103%' },
-  { name: 'Depot Contoh 09', points: FALLING, last: '17 Nov: 49%', below: true },
+  { name: 'Depot Contoh 09', points: FALLING, last: '17 Nov: 49%' },
 ];
 
 const DAYS = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'];
