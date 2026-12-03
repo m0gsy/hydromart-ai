@@ -22,7 +22,8 @@ export type ContentError =
   | 'GBP_RULES'
   | 'REVISION_NOTE'
   | 'BAD_RULE'
-  | 'HAS_NEXT';
+  | 'HAS_NEXT'
+  | 'VIDEO_RULES';
 export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG' | 'REVISION' | 'NEXT_VERSION';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
@@ -47,6 +48,7 @@ export const CONTENT_ERROR: Record<ContentError, string> = {
   REVISION_NOTE: 'Tulis catatan revisi 1 sampai 500 karakter, tanpa kata terlarang, tautan, @, atau deretan 7 angka.',
   BAD_RULE: 'Aturan yang dipilih tidak dikenal.',
   HAS_NEXT: 'Versi berikutnya dari naskah ini sudah dibuat.',
+  VIDEO_RULES: 'Ada aturan video yang belum lolos (lihat daftar cek di inbox atau di halaman naskah), jadi video ini belum bisa disetujui.',
 };
 
 export const CONTENT_DONE: Record<ContentDone, string> = {
@@ -79,6 +81,8 @@ export const TOPIC_TEXT: Record<string, string> = {
 };
 export const FORMAT_TEXT: Record<string, string> = { POSTINGAN: 'Postingan', KARUSEL: 'Karusel', ARTIKEL: 'Artikel', VIDEO: 'Video' };
 export const AUTHOR_TEXT: Record<string, string> = { AGENT_TEMPLATE: 'Agen (templat)', AGENT_LLM: 'Agen (LLM)', PERSON: 'Orang' };
+/** AK-7b (Penyesuaian 19): who made a video, as the storyboard says it; a person is named by the page. */
+export const MADE_BY: Record<string, string> = { AGENT_TEMPLATE: 'Dibuat agen Konten (templat)', AGENT_LLM: 'Dibuat agen Konten (model AI)' };
 
 /** AK-7a: the rule a revision request names, by the code of the automatic check (a post's and an ad's). */
 export const RULE_TEXT: Record<string, string> = {
@@ -86,6 +90,10 @@ export const RULE_TEXT: Record<string, string> = {
   wording: 'Kata terlarang',
   numbers: 'Angka dari klaim',
   fits: 'Narasi muat dalam durasi',
+  promise: 'Janji imbal hasil',
+  label: 'Label Dibuat dengan AI',
+  subtitle: 'Subtitle di zona aman',
+  legal: 'Nama badan usaha dan nomor STPW',
   limits: 'Batas panjang teks',
   brief: 'Brief visual',
   destination: 'Tujuan iklan',

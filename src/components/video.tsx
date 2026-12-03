@@ -9,6 +9,8 @@ const BASE = {
   // The subtitle size: 60 px on 1080 x 1920, 48 px on 1920 x 1080.
   portrait: { aspect: 'aspect-[9/16]', font: '5.556cqw' },
   landscape: { aspect: 'aspect-video', font: '2.5cqw' },
+  // AI-AK7b: a 1:1 cut (1080 x 1080), no zones of its own.
+  square: { aspect: 'aspect-square', font: '4.2cqw' },
 } as const;
 
 type Orientation = keyof typeof BASE;

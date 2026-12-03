@@ -11,6 +11,7 @@ import { Leads, Regions, Suggestions } from './ai-samples';
 import { DATA_ROWS, type KitRow } from './samples';
 import { CalonMitraScreen, DepotScreen, RingkasanScreen } from './akrab-screens';
 import { InboxScreen } from './screens';
+import { StoryboardScreen } from './storyboard-sample';
 import { AgentScreen, BriefingScreen, TimListScreen } from './tim-ai-screens';
 
 // AI-6: the kit in code, in the look Desain Akrab. Public on purpose: it reads no session and no data, only the
@@ -323,6 +324,13 @@ export default function KitPage() {
         </Preview>
         <Preview label="Inbox persetujuan, ponsel 390 px" phone>
           <InboxScreen navLabel="Contoh navigasi, inbox ponsel" />
+        </Preview>
+        <h3 className="type-h3">Storyboard video</h3>
+        <Preview label="Storyboard video, desktop 1440 px">
+          <StoryboardScreen navLabel="Contoh navigasi, storyboard desktop" />
+        </Preview>
+        <Preview label="Storyboard video, ponsel 390 px" phone>
+          <StoryboardScreen navLabel="Contoh navigasi, storyboard ponsel" />
         </Preview>
         <h3 className="type-h3">Briefing pagi</h3>
         <Preview label="Briefing pagi, desktop 1440 px">

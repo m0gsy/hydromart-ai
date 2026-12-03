@@ -1,6 +1,6 @@
 // The kit's inbox screen with made-up data (the Ringkasan and Depot screens are in akrab-screens.tsx). Each is its
 // own `@container`, so the gallery can show it at a desktop and at a phone width side by side.
-import { ApprovalForm, type RuleCheck } from '@/components/approval';
+import { ApprovalForm } from '@/components/approval';
 import { Chip } from '@/components/data-state';
 import { RevisionNote } from '@/components/revision';
 import { Shell } from '@/components/shell';
@@ -9,20 +9,11 @@ import { ClosingFrame, OpeningFrame, StepsFrame } from '@/components/video';
 
 import { BackToList, DetailHead, FigureTable, InboxHeader, InboxList, InboxTabs, Section, type FigureRow, type ListRow } from '../inbox/view';
 import { HREF } from './samples';
+import { SAMPLE_CHECKS } from './storyboard-sample';
 
 export const KIT_NOW = Date.parse('2026-11-18T03:00:00Z');
 export const FLAGS = { wa2: false, attribution: true, booking: false, upsell: false };
 
-const CHECKS: RuleCheck[] = [
-  { result: 'pass', text: 'Tanpa kata terlarang dari daftar aturan teks iklan', automatic: true },
-  { result: 'pass', text: 'Tanpa janji imbal hasil atau hasil usaha', automatic: true },
-  { result: 'pass', text: 'Tanpa testimoni, orang, atau depot buatan AI', automatic: true },
-  { result: 'pass', text: 'Semua angka paket dari prospektus versi aktif', automatic: true },
-  { result: 'pass', text: 'Label “Dibuat dengan AI” ada di 4 dari 4 frame', automatic: true },
-  { result: 'pass', text: 'Subtitle di luar zona tombol aplikasi', automatic: true },
-  { result: 'manual', text: 'Subtitle terbaca tanpa suara (tonton tanpa audio)' },
-  { result: 'fail', text: 'Nama PT Indowater Air Minum dan nomor STPW di frame penutup: nomor STPW masih kosong', automatic: true },
-];
 
 const LIST: ListRow[] = [
   { key: 'video', title: 'Draft video franchise 15 detik', meta: 'v2, Reels, TikTok, YouTube, Pemasaran, 18 Nov 08.45', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: true },
@@ -84,7 +75,7 @@ export function InboxScreen({ navLabel }: { navLabel: string }) {
             <FigureTable rows={FIGURES} />
           </Section>
           <ApprovalForm
-            checks={CHECKS}
+            checks={SAMPLE_CHECKS /* the PDF's video draft, computed by the real rules (storyboard-sample.tsx) */}
             noteLabel="Catatan untuk revisi"
             note="Tambahkan nomor STPW di frame penutup."
             dataAt="09.30 WIB"

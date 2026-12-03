@@ -30,7 +30,8 @@ export const hasBannedPhrase = (text: string): boolean => BANNED.test(text.norma
 export const breaksContentRules = (text: string): boolean => breaksHouseRules(text) || hasBannedPhrase(text);
 
 /** AK-7a: the codes of the automatic checks, which a revision request may name as the rule that failed. */
-export const CONTENT_RULE_CODES = ['claims', 'wording', 'numbers', 'fits'] as const;
+/** AI-AK7b: a video adds `promise`, `brief`, `label`, `subtitle` and `legal` to the post's own four. */
+export const CONTENT_RULE_CODES = ['claims', 'wording', 'numbers', 'fits', 'promise', 'brief', 'label', 'subtitle', 'legal'] as const;
 /**
  * AK-7a: a revision note is 1 to 500 characters, keeps the house and banned wording out, and carries no link, handle or run
  * of 7 digits (no personal data: the same plain-text line the video script details hold).
@@ -81,7 +82,7 @@ export const narrationFits = (body: string, durationSec: number): boolean => bod
 const withoutSceneNumbers = (text: string): string => text.replace(/^[ ]*Adegan[ ]+[0-9]+[ ]*:/gim, 'Adegan:');
 
 /** The brief without its fixed last line (which names the testimonials it bans), as the words to check. */
-const briefWords = (brief: string | null | undefined): string => (brief ?? '').replace(NO_AI_PEOPLE, '');
+export const briefWords = (brief: string | null | undefined): string => (brief ?? '').replace(NO_AI_PEOPLE, '');
 
 /**
  * The three automatic checks of a post, recomputed whenever they are needed (on submit, on approve,

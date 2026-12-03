@@ -54,6 +54,11 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
         <StatusChip status={i.status} text={STATUS_TEXT[i.status] ?? i.status} />
         {i.status === 'APPROVED' && i.scheduledOn < today ? <span className="ml-2 font-semibold">Belum diunggah</span> : null}
       </div>
+      {i.videoAsset?.frames ? (
+        <Link variant="action" href={`/video/${i.id}`}>
+          Buka storyboard
+        </Link>
+      ) : null}
       {i.tayangUrl ? (
         <Link variant="action" href={i.tayangUrl}>
           Lihat video
