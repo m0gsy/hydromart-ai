@@ -277,6 +277,7 @@ enum HistoryKind {
 enum SuggestionKind {
   ASSIGN_PIC
   SEND_AGREEMENT
+  INVITE_MEETING
 }
 
 enum SuggestionStatus {

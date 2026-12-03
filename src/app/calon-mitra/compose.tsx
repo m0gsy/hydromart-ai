@@ -13,6 +13,7 @@ export function CalonMitraLayout(p: {
   filters: React.ReactNode;
   sources: React.ReactNode;
   onTime: React.ReactNode;
+  peluang?: React.ReactNode;
   board: React.ReactNode;
   lost: React.ReactNode;
 }) {
@@ -24,6 +25,7 @@ export function CalonMitraLayout(p: {
         <div className="order-2 grid gap-2 @min-[64rem]:order-1 @min-[64rem]:grid-cols-2 @min-[64rem]:gap-4">
           {p.sources}
           {p.onTime}
+          {p.peluang ? <div className="@min-[64rem]:col-span-2">{p.peluang}</div> : null}
         </div>
         <div className="order-1 flex flex-col gap-2 @min-[64rem]:order-2 @min-[64rem]:gap-4">
           {p.filters}

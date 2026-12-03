@@ -8,14 +8,17 @@ import { Link } from '@/components/ui';
 import type { DataStatus } from '@/components/data-state';
 import { prisma } from '@/lib/db';
 import { boardHref, buildCard, headSentence, readBoard, readHead, readLost, readOnTime, readPics, readQueue, readSources } from '@/lib/crm/board';
+import { readPeluang } from '@/lib/area/peluang';
+import { readerFor, Run } from '@/lib/read/load';
+import type { Session } from '@/lib/auth/session';
 import { LABEL, SOURCE, STAGE } from '@/lib/crm/labels';
-import { countOpen } from '@/lib/crm/suggestion-service';
+import { countOpen, syncInvite } from '@/lib/crm/suggestion-service';
 import { picName, type PicPerson } from '@/lib/crm/pics';
 import type { ListFilter } from '@/lib/crm/queries';
 import { dayMonth, wibDate } from '@/lib/read/format';
 
 import { acceptSuggestionAction, changeStageAction, dismissSuggestionAction, takeFromQueueAction } from './actions';
-import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from './views';
+import { BoardView, HeadView, LostView, OnTimeView, PeluangView, SourcesView } from './views';
 import { CM } from './questions';
 import { Pick, Submit } from './ui';
 
@@ -51,6 +54,19 @@ export async function CountersBlock({ ids, now }: Props) {
 export async function SourcesBlock({ ids, now }: Props) {
   const s = await readSources(prisma, ids, now).catch(() => null);
   return s ? <SourcesView since={s.since} groups={s.groups} /> : <CardState title={CM.sources} status={unread('Sumber lead')} />;
+}
+
+/** "Kecamatan mana yang paling berpeluang?". Ranking also feeds rule 3 (syncInvite) once the reader's depots were read. */
+export async function PeluangBlock({ ids, now, session }: Props & { session: Session }) {
+  const run = new Run(readerFor(session).reader, now.getTime(), session.role, '/calon-mitra');
+  const p = await readPeluang(prisma, ids, run, now).catch(() => undefined);
+  if (p === undefined) return <CardState title={CM.peluang} status={unread('Peluang kecamatan')} />;
+  if (p === null) return <CardState title={CM.peluang} status={{ state: 'empty', reason: 'Belum ada data pasar. Unggah dulu di Data pasar.' }} />;
+  if (p.depots > 0) {
+    const first = p.ranked[0];
+    await syncInvite(prisma, ids, first ? { code: first.code, name: first.name } : null, now).catch(() => undefined);
+  }
+  return <PeluangView p={p} />;
 }
 
 export async function OnTimeBlock({ ids, now }: Props) {

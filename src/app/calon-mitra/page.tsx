@@ -6,7 +6,7 @@ import { picCandidates } from '@/lib/crm/pics';
 import { summary, type ListFilter } from '@/lib/crm/queries';
 
 import { Wait } from '../ringkasan/views';
-import { BoardBlock, CountersBlock, FiltersBlock, HeadBlock, LostBlock, OnTimeBlock, SourcesBlock } from './blocks';
+import { BoardBlock, CountersBlock, FiltersBlock, HeadBlock, LostBlock, OnTimeBlock, PeluangBlock, SourcesBlock } from './blocks';
 import { CalonMitraLayout } from './compose';
 import { CM } from './questions';
 import { SummaryView } from './summary-view';
@@ -82,6 +82,11 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
         onTime={
           <Wait title={CM.onTime}>
             <OnTimeBlock {...p} />
+          </Wait>
+        }
+        peluang={
+          <Wait title={CM.peluang}>
+            <PeluangBlock {...p} session={session} />
           </Wait>
         }
         board={

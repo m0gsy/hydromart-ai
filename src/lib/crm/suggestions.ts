@@ -21,7 +21,7 @@ export const PIC_SLOT = '{PIC}';
 /** What the card says when the viewer's own PIC list does not hold the account. */
 export const PIC_UNKNOWN = 'PIC yang disarankan';
 /** A suggestion in plain words for rows that never show a name (history, follow-up note). */
-export const PLAIN: Record<SuggestionKind, string> = { ASSIGN_PIC: 'Tugaskan PIC', SEND_AGREEMENT: 'Kirim draf perjanjian' };
+export const PLAIN: Record<SuggestionKind, string> = { ASSIGN_PIC: 'Tugaskan PIC', SEND_AGREEMENT: 'Kirim draf perjanjian', INVITE_MEETING: 'Undang konsultasi tatap muka' };
 
 /** The stored words with the name of the suggested PIC put in; `name` null reads PIC_UNKNOWN. Never a raw id. */
 export const fillPic = (w: Words, name: string | null): Words => ({ text: w.text.replaceAll(PIC_SLOT, name ?? PIC_UNKNOWN), basis: w.basis.replaceAll(PIC_SLOT, name ?? PIC_UNKNOWN) });
@@ -46,3 +46,6 @@ export function sendAgreementWords(handedOn: string | null, verifiedOn: string |
   if (over > today) return null;
   return { text: 'Kirim draf perjanjian', basis: `Masa 14 hari selesai ${dayMonth(over)}; survei lokasi terverifikasi ${dayMonth(verifiedOn)}` };
 }
+
+/** Rule 3 (AI-AK8b): the lead sits in the kecamatan ranked first on "Kecamatan mana yang paling berpeluang?". */
+export const inviteMeetingWords = (kecamatan: string): Words => ({ text: PLAIN.INVITE_MEETING, basis: `Kecamatan peringkat 1: ${kecamatan}` });

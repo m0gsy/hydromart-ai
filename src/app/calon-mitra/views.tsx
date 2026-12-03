@@ -10,6 +10,9 @@ import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, B2B_C
 import { LABEL, STAGE, WON_CHIP } from '@/lib/crm/labels';
 import { dayLabel, dayMonth, monthLabel } from '@/lib/read/format';
 
+import { ATTRIBUTION, kabKotaOf, type Peluang } from '@/lib/area/peluang';
+import { count } from '@/lib/read/format';
+
 import { Card } from '../ringkasan/views';
 import { MoveStage } from './move-stage';
 import { CM } from './questions';
@@ -306,6 +309,44 @@ export function LostView({ rows }: { rows: LostRow[] }) {
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+const km = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kecLabel = (r: { code: string; name: string }) => [r.name, kabKotaOf(r.code)].filter(Boolean).join(', ');
+const nearest = (r: { km: number | null; leads: number }) => `${r.km === null ? 'Jarak belum ada' : `Depot terdekat ${km.format(r.km)} km`}. Lead aktif: ${r.leads}`;
+
+/** "Kecamatan mana yang paling berpeluang?": the six with the most potential that no depot is near, then the ones with a lead and no household data. */
+export function PeluangView({ p }: { p: Pick<Peluang, 'ranked' | 'waiting' | 'source'> }) {
+  return (
+    <Card title={CM.peluang} caption={CM.peluangNote}>
+      {p.ranked.length === 0 && p.waiting.length === 0 ? <p className="text-text-2">Belum ada kecamatan yang bisa diperingkat.</p> : null}
+      <ol className="flex flex-col gap-3">
+        {p.ranked.map((r, i) => (
+          <li key={r.code} className="flex flex-col">
+            <strong>
+              {i + 1}. {kecLabel(r)}
+            </strong>
+            <span>{count(Math.round(r.galonPerDay ?? 0), 'galon per hari')}</span>
+            <span className="type-caption text-text-2">{nearest(r)}</span>
+          </li>
+        ))}
+      </ol>
+      {p.waiting.length > 0 ? (
+        <ul className="mt-3 flex flex-col gap-3 border-t border-rule pt-3">
+          {p.waiting.map((r) => (
+            <li key={r.code} className="flex flex-col">
+              <strong>{kecLabel(r)}</strong>
+              <span>Data belum cukup</span>
+              <span className="type-caption text-text-2">Data rumah tangga kecamatan ini belum masuk model; tidak diperingkat.</span>
+              <span className="type-caption text-text-2">{nearest(r)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="type-caption mt-4 text-label">{p.source}</p>
+      <p className="type-caption text-label">{ATTRIBUTION}</p>
     </Card>
   );
 }

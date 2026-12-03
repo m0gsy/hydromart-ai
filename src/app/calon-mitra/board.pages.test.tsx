@@ -46,6 +46,7 @@ vi.mock('@/lib/legal-entity-scope', () => ({
   },
 }));
 
+import { PeluangView } from './views';
 import { BoardBlock, CountersBlock, FiltersBlock, LostBlock, OnTimeBlock, SourcesBlock } from './blocks';
 import CalonMitraPage from './page';
 
@@ -290,5 +291,26 @@ describe('biaya per lead and the B2B card (AI-AK8b)', () => {
     expect(text).toContain('Berikutnya: Verifikasi kontak dari data publik sebelum dihubungi');
     expect(text).not.toContain('0813');
     expect(document.body.innerHTML).not.toContain('81308122290');
+  });
+});
+
+describe('Kecamatan mana yang paling berpeluang?', () => {
+  it('writes the rank, the potential, the nearest depot, the active leads, the unranked and the sources', async () => {
+    const r = (code: string, name: string, galonPerDay: number | null, km: number | null, leads: number) => ({ code, name, galonPerDay, km, leads });
+    document.body.innerHTML = renderToStaticMarkup(
+      <PeluangView p={{ ranked: [r('3201010', 'Cileungsi', 2400.4, 7.84, 1), r('3216010', 'Setu', 1900, null, 0)], waiting: [r('3215010', 'Klari', null, 14, 1)], source: 'Perkiraan model wilayah, data rumah tangga BPS 2026, versi 17 Nov; perkiraan, bukan penjualan' }} />,
+    );
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Kecamatan mana yang paling berpeluang?');
+    expect(text).toContain('1. Cileungsi, Kab. Bogor');
+    expect(text).toContain('2.400 galon per hari');
+    expect(text).toContain('Depot terdekat 7,8 km. Lead aktif: 1');
+    expect(text).toContain('2. Setu, Kab. Bekasi');
+    expect(text).toContain('Jarak belum ada. Lead aktif: 0');
+    expect(text).toContain('Data belum cukup');
+    expect(text).toContain('Klari, Kab. Karawang');
+    expect(text).toContain('Depot terdekat 14,0 km. Lead aktif: 1');
+    expect(text).toContain('perkiraan, bukan penjualan');
+    expect(text).toContain('Jarak dari titik tengah kecamatan, © kontributor OpenStreetMap');
   });
 });
