@@ -11,9 +11,11 @@ import { expiringClaims } from '@/lib/claims/read';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
-import { count, dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
+import { count, dayMonth, longDate, rupiah, wibClock, wibDate } from '@/lib/read/format';
 import { readerFor, Run } from '@/lib/read/load';
 import type { PendingApprovals } from '@/lib/read/types';
+
+import { hdItemsOf, itemTime, roleLabel } from '@/lib/ringkasan/hd-items';
 
 import { QUEUES, webLink } from '../screens';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
@@ -78,14 +80,34 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
     overdue: i.overdue,
     count: 1,
   }));
-  const hdRows: Row[] = (hd?.data?.queues ?? [])
-    .filter((x) => (x.count ?? 0) > 0)
-    .map((x) => ({
+  // AK-AK6b: each waiting HYDROMART item is a row of its own (source "HYDROMART", one link that opens it there); a queue that sent
+  // no items, or holds more than it listed, stays one row with the rest of its count. Every row counts in the totals.
+  const { items: hdItems, bare } = hdItemsOf(hd?.data?.queues ?? []);
+  const hdRows: Row[] = [
+    ...hdItems.map((i) => {
+      return {
+        key: `HD:${i.queue}:${i.id}`,
+        kind: 'HD',
+        id: i.id,
+        kindLabel: 'HYDROMART',
+        title: i.title,
+        meta: [i.amountRp === null ? null : rupiah(i.amountRp), i.requesterRole ? roleLabel(i.requesterRole) : null, itemTime(i.createdAt)].filter(Boolean).join(', '),
+        mine: true,
+        checks: [],
+        href: '',
+        at,
+        createdAt: Date.parse(i.createdAt),
+        overdue: false,
+        count: 1,
+        link: hd ? webLink(hd.webOrigin, i.href) : null,
+      };
+    }),
+    ...bare.map(({ queue: x, rest }) => ({
       key: `HD:${x.key}`,
       kind: 'HD',
       id: x.key,
       kindLabel: 'Antrean HYDROMART',
-      title: `${count(x.count ?? 0, 'permintaan')} ${QUEUES[x.key] ?? x.key}`,
+      title: `${count(rest, 'permintaan')} ${QUEUES[x.key] ?? x.key}`,
       meta: x.oldestAt ? `yang tertua diajukan ${short(new Date(x.oldestAt))}` : '',
       mine: true,
       checks: [],
@@ -93,9 +115,10 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
       at,
       createdAt: x.oldestAt ? Date.parse(x.oldestAt) : now.getTime(),
       overdue: false,
-      count: x.count ?? 0,
+      count: rest,
       link: hd ? webLink(hd.webOrigin, x.href) : null,
-    }));
+    })),
+  ];
   // AK-7a: posts and ads asked to be revised wait for no decision: only the "Semua" list shows them.
   const revisedRows: Row[] = (await recentRevisions(prisma, now).catch(() => [])).map((r) => ({
     key: `${r.kind}:${r.id}`,
@@ -205,8 +228,8 @@ function HdDetail({ row, back }: { row: Row; back: { count: number; href: string
       <BackToList {...back} />
       <section className="flex flex-col gap-3 rounded-hm bg-paper p-4">
         <h2 className="type-h2">{row.title}</h2>
-        <p className="type-caption text-text-2">{['Antrean HYDROMART', row.meta].filter(Boolean).join(', ')}</p>
-        <p>Antrean ini diputuskan di HYDROMART, bukan di AI web. Di sini Anda hanya melihat jumlahnya.</p>
+        <p className="type-caption text-text-2">{[row.kindLabel, row.meta].filter(Boolean).join(', ')}</p>
+        <p>{row.count > 1 ? 'Antrean ini diputuskan di HYDROMART, bukan di AI web. Di sini Anda hanya melihat jumlahnya.' : 'Permintaan ini diputuskan di HYDROMART, bukan di AI web. Di sini Anda hanya membukanya.'}</p>
         {row.link ? <PrimaryLink href={row.link}>Setujui di HYDROMART</PrimaryLink> : <p>Tautan antrean ini tidak bisa dibuka dari sini.</p>}
       </section>
     </div>

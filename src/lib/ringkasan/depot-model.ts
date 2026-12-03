@@ -118,3 +118,6 @@ export const usualLine = (d: DepotDay): string | null => (d.usualFirstOrderTime 
 
 /** "Belum tutup hari 17 Nov" for a day that is over and not closed. */
 export const unclosedLine = (d: DepotDay, day: string): string | null => (d.dailyClosed ? null : `Belum tutup hari ${dayMonth(day)}`);
+
+/** Whether a depot's quality hold is why its online orders stopped: the hold is active and P-08 shows no app order yesterday. */
+export const holdStopsOnline = (hold: unknown, online: Online | null): boolean => hold !== null && hold !== undefined && online !== null && online.app.orders === 0;

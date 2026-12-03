@@ -92,7 +92,7 @@ export function Counters({ items }: { items: Counter[] }) {
   );
 }
 
-export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; action: { label: string; href: string }; /** AK-7a: "Minta revisi", for a post or an ad (decided in the inbox). */ second?: { label: string; href: string } };
+export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; /** Absent: the row says its piece and has no button (a note, not a request). */ action?: { label: string; href: string }; /** AK-7a: "Minta revisi", for a post or an ad (decided in the inbox). */ second?: { label: string; href: string } };
 
 /** What waits for a decision: one card, each item a bold title, its body, its source and one primary button. */
 export function DecisionsView({ rows, depot = false, notes = [], states = [], title, link, inline = false }: { rows: DecisionRow[]; depot?: boolean; /** From 48rem each item is a row: words on the left, the button on the right (the briefing, PDF page 21). */ inline?: boolean; notes?: string[]; states?: DataStatus[]; /** Another title and link (the briefing's own). */ title?: string; link?: { label: string; href: string } }) {
@@ -117,6 +117,7 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [], ti
               {r.body ? <div>{r.body}</div> : null}
               <p className="type-caption text-label">{r.meta}</p>
             </div>
+            {r.action ? (
             <div className={inline ? 'mt-1 @min-[48rem]:shrink-0' : 'mt-1'}>
               <Link variant="primary" href={r.action.href} arrow={inline}>
                 {r.action.label}
@@ -129,6 +130,7 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [], ti
                 </span>
               ) : null}
             </div>
+            ) : null}
           </li>
           ),
         )}
@@ -233,17 +235,17 @@ export function TargetsView({ day, children }: { day: string; children: React.Re
   );
 }
 
-export type RankModel = { ranked: TargetRow[]; noTarget: string[]; noData: string[]; current?: string; /** Depots whose yesterday is not complete (no daily close): left out of the ranking. */ incomplete?: string[] };
+export type RankModel = { ranked: TargetRow[]; noTarget: string[]; noData: string[]; current?: string; /** Depots whose yesterday is not complete (no daily close): left out of the ranking. */ incomplete?: string[]; /** Q-02: a short note under a depot's bar, by depot id ("quality hold"). */ notes?: Record<string, string> };
 
 /** The league against each depot's daily target, in percent and in rupiah; depots without a target are named under it. */
 export function RankView({ model, source }: { model: RankModel; source: string }) {
-  const { ranked, noTarget, noData, current, incomplete = [] } = model;
+  const { ranked, noTarget, noData, current, incomplete = [], notes = {} } = model;
   return (
     <Card title={current ? Q.rankDepot : Q.rank}>
       <div className="flex flex-col gap-6">
         {ranked.length > 0 ? (
           <div className="grid min-w-0 gap-8 @min-[64rem]:grid-cols-2">
-            <RankedBars league items={ranked.map((r) => ({ name: r.depotId === current ? `${r.name} (depot ini)` : r.name, value: r.pct, label: percent(r.pct), current: r.depotId === current }))} />
+            <RankedBars league items={ranked.map((r) => ({ name: r.depotId === current ? `${r.name} (depot ini)` : r.name, value: r.pct, label: percent(r.pct), note: notes[r.depotId], current: r.depotId === current }))} />
             {current ? null : <DivergingBars items={ranked.map((r) => ({ name: r.name, value: r.gap, label: rupiahKira(r.gap, true) }))} />}
           </div>
         ) : (

@@ -6,7 +6,7 @@ import { dayLabel, monthLabel, wibDate } from '@/lib/read/format';
 import { readerFor, Run, yesterdayOf } from '@/lib/read/load';
 import { readCrm } from '@/lib/ringkasan/inbox';
 
-import { AskBlock, BarBlock, ChartBlock, CountersBlock, DecideBlock, FollowUpBlock, GalonCard, KasCard, OmzetCard, PelangganCard, PesananCard, RankBlock, SentenceBlock, TodayBlock, TrendBlock } from './ringkasan/blocks';
+import { AskBlock, BarBlock, ChartBlock, CountersBlock, DecideBlock, FollowUpBlock, GalonCard, HeatBlock, KasCard, OmzetCard, PelangganCard, PesananCard, RankBlock, SentenceBlock, StockLabBlock, TodayBlock, TrendBlock } from './ringkasan/blocks';
 import { RingkasanLayout } from './ringkasan/compose';
 import { Q } from './ringkasan/questions';
 import { Wait } from './ringkasan/views';
@@ -90,6 +90,16 @@ export async function RingkasanBody({ session }: { session: Session }) {
         trend={
           <Wait title={Q.trend}>
             <TrendBlock run={run} />
+          </Wait>
+        }
+        heat={
+          <Wait title={Q.heat}>
+            <HeatBlock run={run} />
+          </Wait>
+        }
+        stock={
+          <Wait title={Q.stock}>
+            <StockLabBlock run={run} session={session} />
           </Wait>
         }
         ask={

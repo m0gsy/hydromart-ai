@@ -57,12 +57,14 @@ export function DayStatusView({ model }: { model: DayStatusModel }) {
 export function TrendView({
   points,
   ticks,
+  marker,
   last,
   summary,
   caption,
 }: {
   points: (number | null)[];
   ticks: { at: number; label: string }[];
+  marker?: { at: number; label: string };
   last: string;
   /** What a screen reader gets in place of the drawing. */
   summary: string;
@@ -71,7 +73,7 @@ export function TrendView({
   return (
     <Card title={DQ.trend}>
       <p className="sr-only">{summary}</p>
-      <TrendChart points={points} ticks={ticks} last={last} />
+      <TrendChart points={points} ticks={ticks} marker={marker} last={last} />
       <p className="type-caption text-label">{caption}</p>
     </Card>
   );

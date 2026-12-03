@@ -13,6 +13,8 @@ export function DepotLayout(p: {
   cards: React.ReactNode;
   trend: React.ReactNode;
   rank: React.ReactNode;
+  stock: React.ReactNode;
+  stopped: React.ReactNode;
   ask: React.ReactNode;
 }) {
   return (
@@ -28,6 +30,8 @@ export function DepotLayout(p: {
         {p.cards}
         {p.trend}
         {p.rank}
+        {p.stock}
+        {p.stopped}
         {p.ask}
       </div>
     </>

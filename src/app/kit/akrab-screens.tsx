@@ -10,11 +10,13 @@ import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/l
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
 import { RingkasanLayout } from '../ringkasan/compose';
 import { depotSummary } from '@/lib/ringkasan/depot-model';
-import { dayBadge, depotCashCard, onlineCard } from '../depot/cards';
+import { dayBadge, depotCashCard } from '../depot/cards';
 import { DepotLayout } from '../depot/compose';
 import { DQ } from '../depot/questions';
 import { DayStatusView, DepotCards, DepotHeader, TrendView as DepotTrendView } from '../depot/views';
 import { Q } from '../ringkasan/questions';
+import { DepotStockLabView, HeatView, StockLabView, StoppedView } from '../ringkasan/stock-views';
+import { HEAT_HOURS } from '@/lib/ringkasan/stock-model';
 import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { CalonMitraLayout } from '../calon-mitra/compose';
 import { BoardView, HeadView, LostView, OnTimeView, PeluangView, SourcesView } from '../calon-mitra/views';
@@ -85,6 +87,11 @@ const DECISIONS: DecisionRow[] = [
   },
 ];
 
+// Gallons per hour by weekday (Sen..Min) over 06.00 to 21.00: two peaks (morning and late afternoon), the weekend busiest.
+const HEAT = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab', 'Min'].map((_, d) =>
+  HEAT_HOURS.map((__, h) => Math.round((4 + 14 * Math.exp(-(((h + 6) - 9) ** 2) / 6) + 22 * Math.exp(-(((h + 6) - 17) ** 2) / 8)) * (d >= 5 ? 1.4 : 1 + d * 0.03))),
+);
+
 const ALERTS: AlertRow[] = [
   {
     key: 'selisih',
@@ -109,6 +116,32 @@ const ALERTS: AlertRow[] = [
     info: true,
   },
 ];
+
+// The depot page's two questions (PDF page 9): one answered with two cited bullets, one that says "Data belum cukup".
+const ANSWER_DEPOT = (
+  <div className="flex flex-col gap-4">
+    <AiAnswer
+      question="Berapa omzet yang hilang sejak quality hold?"
+      sources={[`Target vs aktual, selisih terhadap median 4 minggu, depot ini. Data per 09.30 WIB, lengkap.`, `Penjualan per kanal, depot ini, 21 Okt s.d. 15 Nov. Data per 09.30 WIB.`]}
+    >
+      <ul className="flex flex-col gap-1">
+        <li>
+          Rp0,92 jt selama 16 s.d. 17 Nov, dibanding median 4 minggu depot ini <Ref n={1} />
+        </li>
+        <li>
+          Pesanan online, yang biasanya 31% omzet depot ini, berhenti total <Ref n={2} />
+        </li>
+      </ul>
+    </AiAnswer>
+    <AiAnswer
+      question="Kapan omzet kembali normal setelah hold dicabut?"
+      status={{ state: 'partial', label: 'Data belum cukup' }}
+      footer="Status depot, 10 depot. Data per 09.30 WIB."
+    >
+      Belum ada quality hold yang selesai di jaringan ini, jadi tidak ada riwayat untuk dijadikan dasar. AI tidak menebak tanggal.
+    </AiAnswer>
+  </div>
+);
 
 const ANSWER = (
   <AiAnswer
@@ -242,6 +275,30 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
             caption={`Omzet sebagai persen target harian tiap depot, 4 s.d. 17 Nov. Pita biru: 90 s.d. 110% target. Sumber: ${SRC}. Data per 09.30 WIB.`}
           />
         }
+        heat={<HeatView values={HEAT} />}
+        stock={
+          <StockLabView
+            tutup={{
+              rows: [
+                { depotId: 't1', name: 'Depot Contoh 07', onHand: 180, coverDays: 1.4, reason: null, low: true },
+                { depotId: 't2', name: 'Depot Contoh 05', onHand: 220, coverDays: 1.6, reason: null, low: true },
+                { depotId: 't3', name: 'Depot Contoh 02', onHand: 1450, coverDays: 6.3, reason: null, low: false },
+              ],
+              others: 0,
+              caption: 'Gudang depot. Data per 08.55 WIB, basi 35 menit.',
+              stale: 'Data per 08.55 WIB, basi 35 menit',
+            }}
+            lab={{
+              rows: [
+                { depotId: 'l1', name: 'Depot Contoh 09', last: 'Gagal 16 Nov (coliform)', lastWarn: true, next: 'Uji ulang: jalur cepat menunggu persetujuan' },
+                { depotId: 'l2', name: 'Depot Contoh 03', last: 'Lolos 24 Okt', lastWarn: false, next: 'Jatuh tempo 24 Nov, 6 hari lagi' },
+              ],
+              others: { count: 8, next: 'Des 2026' },
+              untested: 0,
+              caption: 'Catatan uji lab HQ. Data per 09.30 WIB.',
+            }}
+          />
+        }
         ask={
           <>
             <AskView ready sample={ANSWER} />
@@ -262,7 +319,20 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
         header={<DepotHeader name="Depot Contoh 09" line="D09. Waralaba. Kepala depot: Budi Santoso." holdSince="16 Nov" hdHref="https://hydromart.example/hq/depots/detail?id=contoh" />}
         status={<DayStatusView model={{ sentence: 'Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10.', zero: false }} />}
         sentence={<Sentence sentence={depotSummary(depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 }), { at: '09.30', orders: 17, omzet: 110_000 })} />}
-        decide={<DecisionsView depot rows={DECISIONS.slice(0, 1)} />}
+        decide={
+          <DecisionsView
+            depot
+            rows={[
+              ...DECISIONS.slice(0, 1),
+              {
+                key: 'hold-sales',
+                title: 'Penjualan langsung di depot tetap berjalan selama quality hold',
+                body: 'Uji lab gagal, quality hold sejak 16 Nov, tetapi transaksi di depot masih tercatat hari ini (17 transaksi). Pastikan SOP quality hold mengizinkannya.',
+                meta: 'Sumber: status depot dan penjualan hari ini. Data per 09.30 WIB.',
+              },
+            ]}
+          />
+        }
         cards={
           <DepotCards day="Selasa 17 Nov">
             <KpiCard
@@ -310,12 +380,9 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
               })}
             />
             <KpiCard
-              {...onlineCard({
-                question: DQ.online,
-                label: 'Pesanan online, Selasa 17 Nov',
-                online: { app: { orders: 5, revenue: 150_000 }, counter: { orders: 12, revenue: 290_000 } },
-                source: `${SRC} (P-08), Sel 17 Nov. Data per 09.30 WIB.`,
-              })}
+              question={DQ.online}
+              label="Pesanan online, Selasa 17 Nov"
+              status={{ state: 'empty', reason: 'Layanan pesanan online depot ini dihentikan sejak 16 Nov 14.20 karena quality hold. Sumber: aplikasi ops, data per 09.30 WIB.' }}
             />
             <KpiCard
               question={DQ.profit}
@@ -338,13 +405,51 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
               { at: 7, label: '11 Nov' },
               { at: 13, label: '17 Nov' },
             ]}
+            marker={{ at: 12, label: 'Quality hold, 16 Nov' }}
             last="49%, 17 Nov"
             summary="Persen target harian 4 s.d. 17 Nov: terendah 49%, tertinggi 98%, terakhir 49%. Pita target 90 sampai 110 persen."
             caption="Penjualan harian D09, 4 s.d. 17 Nov, persen target harian Rp0,90 jt."
           />
         }
-        rank={<RankView model={RANK('depot-8')} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
-        ask={<AskView depot="depot-8" ready sample={ANSWER} />}
+        rank={<RankView model={{ ...RANK('depot-8'), notes: { 'depot-8': 'quality hold sejak 16 Nov' } }} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
+        stock={
+          <DepotStockLabView
+            lab={{
+              rows: [
+                { kind: 'coliform', date: '16 Nov', result: 'Gagal: coliform terdeteksi', fail: true, lab: '[NAMA LAB TERAKREDITASI]', due: '24 Nov' },
+                { kind: 'fisik dan mikrobiologi', date: '24 Okt', result: 'Lolos', fail: false, lab: '[NAMA LAB TERAKREDITASI]', due: '23 Nov' },
+                { kind: 'kimia', date: '24 Sep', result: 'Lolos', fail: false, lab: '[NAMA LAB TERAKREDITASI]', due: '23 Mar' },
+              ],
+              caption: 'Catatan uji lab HQ. Data per 09.30 WIB.',
+            }}
+            stock={{
+              rows: [
+                { item: 'Tutup galon', stock: '900 pcs', cover: '13 hari', low: false },
+                { item: 'Segel', stock: '1.200 pcs', cover: '18 hari', low: false },
+                { item: 'Galon deposit di gudang', stock: '48 galon', cover: 'tidak berlaku', low: false },
+              ],
+              caption: 'Gudang depot. Data per 09.30 WIB.',
+            }}
+          />
+        }
+        stopped={
+          <StoppedView
+            s={{
+              since: '2026-11-16',
+              reason: 'hold',
+              people: 4,
+              lost: 32,
+              rows: [
+                { label: 'Pelanggan rutin 01', ordersBefore: 1, before: 12, after: 0, lastOrderOn: '2026-11-14' },
+                { label: 'Pelanggan rutin 02', ordersBefore: 1, before: 9, after: 0, lastOrderOn: '2026-11-15' },
+                { label: 'Pelanggan rutin 03', ordersBefore: 1, before: 8, after: 2, lastOrderOn: '2026-11-17' },
+                { label: 'Pelanggan rutin 04', ordersBefore: 1, before: 7, after: 0, lastOrderOn: '2026-11-13' },
+              ],
+            }}
+            caption="Nama dan nomor hanya di HYDROMART. Riwayat pesanan depot ini, 4 minggu sebelum dan sesudah tanggal itu. Data per 09.30 WIB."
+          />
+        }
+        ask={<AskView depot="depot-8" ready sample={ANSWER_DEPOT} />}
       />
     </Shell>
   );

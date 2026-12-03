@@ -20,6 +20,10 @@ export const Q = {
   kasDepot: 'Apakah kas kemarin disetor penuh?',
   rank: 'Depot mana yang di atas dan di bawah target?',
   rankDepot: 'Di mana posisi depot ini di jaringan?',
+  heat: 'Jam berapa depot paling ramai?',
+  heatCaption: 'Rata-rata galon per jam, semua depot, 4 minggu terakhir.',
+  stock: 'Apakah stok dan uji lab aman?',
+  stopped: 'Pelanggan rutin mana yang berhenti membeli?',
   ask: 'Apa jawaban AI untuk pertanyaan Anda?',
   askDepot: 'Apa jawaban AI tentang depot ini?',
 } as const;

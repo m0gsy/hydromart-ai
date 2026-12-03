@@ -596,12 +596,12 @@ describe('Depot', () => {
   it('shows only the inbox items of this depot, and nothing when there are none', async () => {
     db.items = [item({ id: 'mine', title: 'Selisih kas depot ini', depotId: D1 }), item({ id: 'other', title: 'Punya depot lain', depotId: D2 })];
     const { run: r, s } = run();
-    const out = await text(dep.DecideBlock({ run: r, session: s as never, id: D1 }));
+    const out = await text(dep.DecideBlock({ run: r, session: s as never, id: D1, webOrigin: 'https://hd.example' }));
     expect(out).toContain('Selisih kas depot ini');
     expect(out).not.toContain('Punya depot lain');
     db.items = [];
     const again = run();
-    expect(await text(dep.DecideBlock({ run: again.run, session: again.s as never, id: D1 }))).toBe('');
+    expect(await text(dep.DecideBlock({ run: again.run, session: again.s as never, id: D1, webOrigin: 'https://hd.example' }))).toBe('');
   });
 
   it('ranks the network with this depot marked', async () => {
@@ -624,6 +624,181 @@ describe('Depot', () => {
     expect(out).toContain('Apakah depot ini mencapai target kemarin?');
     expect(out).toContain('Di mana posisi depot ini di jaringan?');
     expect(out).toContain('Sedang dimuat');
+  });
+});
+
+// ---- AI-AK6b: stock, lab, quality hold, busiest hours, HYDROMART items, regular customers who stopped ----
+const STOCK = '/dashboard/api/v1/ai/read/stock';
+const ids = [D1, D2, D3, D4];
+const HOLD_AT = '2026-11-16T07:20:00.000Z'; // 14.20 WIB on 16 Nov
+const stockRoute: Route = (q) => {
+  const metric = q.get('metric') as string;
+  const period = { unit: 'day', from: '2026-11-18', to: '2026-11-18' };
+  if (metric === 'S-01') {
+    const byDepot = ids.map((depotId, i) => ({ depotId, items: [{ item: 'TUTUP', onHand: [180, 1450, 220, 900][i], available: 1 }] }));
+    return { body: envelope({ metricId: metric, period, unit: 'unit, baris', value: { depots: 4, byDepot } }) };
+  }
+  if (metric === 'S-07') {
+    const cover = [1.4, 6.3, 1.6, null];
+    const byDepot = ids.map((depotId, i) => ({ depotId, code: `D0${i + 1}`, items: [{ item: 'TUTUP', onHand: 1, dailyUse: cover[i] === null ? 0 : 100, coverDays: cover[i], ...(cover[i] === null ? { reason: 'belum ada pemakaian' } : {}) }] }));
+    return { body: envelope({ metricId: metric, period, unit: 'hari', value: { windowDays: 14, byDepot } }) };
+  }
+  if (metric === 'Q-01') {
+    const t = (kind: string, takenOn: string | null, result: string | null, dueOn: string | null) => ({ kind, latest: takenOn ? { takenOn, resultOn: takenOn, result, labName: 'Lab Contoh' } : null, dueOn });
+    const byDepot = [
+      { depotId: D1, tests: [t('ECOLI', '2026-11-16', 'FAIL', '2026-11-24'), t('FISIK_MIKRO', '2026-10-24', 'PASS', '2026-11-23')] },
+      { depotId: D2, tests: [t('FISIK_MIKRO', '2026-10-24', 'PASS', '2026-11-24')] },
+      { depotId: D3, tests: [t('FISIK_MIKRO', '2026-11-10', 'PASS', '2026-12-10')] },
+      { depotId: D4, tests: [t('FISIK_MIKRO', '2026-11-12', 'PASS', '2026-12-12')] },
+    ];
+    return { body: envelope({ metricId: metric, period, unit: 'depot x jenis uji', value: { byDepot } }) };
+  }
+  const byDepot = ids.map((depotId) => ({ depotId, hold: depotId === D1 ? { active: true, startedAt: HOLD_AT, reasonCode: 'LAB_FAIL', note: null } : { active: false } }));
+  return { body: envelope({ metricId: 'Q-02', period, unit: 'depot', value: { byDepot } }) };
+};
+const heatGrid = Array.from({ length: 7 }, (_, d) => Array.from({ length: 24 }, (__, h) => (h >= 6 && h <= 21 ? (d + 1) * (h === 17 ? 40 : 4) : 0)));
+const withP = (over: Route): Route => (q) => (['P-13', 'P-08'].includes(q.get('metric') as string) ? over(q) : money(q));
+const hdItem = (over: object = {}) => ({ id: 'i1', title: 'Setujui uji lab ulang lebih cepat untuk Depot Galaxy?', amountRp: 1_800_000, requesterRole: 'HEAD_OFFICE', createdAt: '2026-11-17T09:40:00.000Z', depotId: D1, href: '/dashboard/approvals/i1', ...over });
+const PENDING_ITEMS = { queues: [{ key: 'approvals', count: 2, oldestAt: '2026-11-17T09:40:00.000Z', href: '/dashboard/approvals', items: [hdItem(), hdItem({ id: 'i2', title: 'Pembelian tutup galon', amountRp: 2_100_000, requesterRole: 'PURCHASING', createdAt: '2026-11-18T01:10:00.000Z', depotId: D2, href: '/dashboard/approvals/i2' })] }] };
+
+describe('AK-6b Ringkasan: heat grid, stock and lab, quality hold', () => {
+  it('draws the heat grid from heatGallons, and says unreadable (not a grid of zeros) when it is null', async () => {
+    serve({ [P]: withP(() => ({ body: envelope({ metricId: 'P-13', unit: 'pesanan, Rp', value: { heat: [], heatGallons: heatGrid, byWeekday: [], byArea: [], otherAreas: { orders: 0, revenueIdr: 0 } } }) })) });
+    const out = await text(ring.HeatBlock({ run: run().run }));
+    expect(out).toContain('Jam berapa depot paling ramai?');
+    expect(out).toContain('Rata-rata galon per jam, semua depot, 4 minggu terakhir.');
+    expect(out).toContain('Lebih sepi');
+    expect(document.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('paling ramai Min 17.00');
+    expect(calls.find((c) => c.query.get('metric') === 'P-13')?.query.get('from')).toBe('2026-10-21');
+    serve({ [P]: withP(() => ({ body: envelope({ metricId: 'P-13', value: { heatGallons: null } }) })) });
+    const none = await text(ring.HeatBlock({ run: run().run }));
+    expect(none).toContain('Ini bukan nol');
+    expect(document.querySelector('[role="img"]')).toBeNull();
+  });
+
+  it('lists the tutup galon with the least cover (amber under 2 days), folds the rest, and the lab rows with the retest waiting', async () => {
+    serve({ [STOCK]: stockRoute, [APPROVALS]: () => ({ body: PENDING_ITEMS }) });
+    const out = await text(ring.StockLabBlock({ run: run().run, session: session as never }));
+    expect(out).toContain('Apakah stok dan uji lab aman?');
+    expect(out).toContain('1,4 hari');
+    expect(out).toContain('1,6 hari');
+    expect(out).toContain('1 depot lainnya aman');
+    expect(out).toContain('Gagal 16 Nov (coliform)');
+    expect(out).toContain('Uji ulang: jalur cepat menunggu persetujuan');
+    expect(out).toContain('Jatuh tempo 24 Nov, 6 hari lagi');
+    expect(out).toContain('2 depot lainnya');
+    expect(out).toContain('Jatuh tempo berikutnya Des 2026');
+    expect(document.querySelectorAll('.text-attention-text').length).toBeGreaterThanOrEqual(2);
+    // S-01 and S-07 are about now: no period is sent.
+    expect(calls.find((c) => c.query.get('metric') === 'S-01')?.query.get('split')).toBe('depot');
+  });
+
+  it('keeps S-07\'s reason when a depot has no use yet, and says a stock it could not read is not zero', async () => {
+    serve({ [STOCK]: (q) => (q.get('metric') === 'S-01' ? { status: 500 } : stockRoute(q)) });
+    const out = await text(ring.StockLabBlock({ run: run().run, session: session as never }));
+    // S-01 down: S-07 still carries the stock and cover.
+    expect(out).toContain('1,4 hari');
+    serve({ [STOCK]: () => ({ status: 500 }) });
+    expect(await text(ring.StockLabBlock({ run: run().run, session: session as never }))).toContain('Gagal dimuat, bukan nol');
+  });
+
+  it('puts "quality hold" under the bar of the held depot and in its 14-day tile; a depot without a hold has neither', async () => {
+    serve({ [STOCK]: stockRoute });
+    expect(await text(ring.RankBlock({ run: run().run }))).toContain('quality hold');
+    const trend = await text(ring.TrendBlock({ run: run().run }));
+    expect(trend).toContain('quality hold sejak 16 Nov');
+    expect(trend.match(/quality hold sejak/g)).toHaveLength(1);
+    serve({ [STOCK]: (q) => (q.get('metric') === 'Q-02' ? { status: 500 } : stockRoute(q)) });
+    expect(await text(ring.RankBlock({ run: run().run }))).not.toContain('quality hold');
+  });
+});
+
+describe('AK-6b HYDROMART items', () => {
+  it('shows each item with its title, amount, requester role and one "Setujui di HYDROMART" button to the item', async () => {
+    serve({ [APPROVALS]: () => ({ body: PENDING_ITEMS }) });
+    const { run: r, s } = run();
+    const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
+    expect(out).toContain('Setujui uji lab ulang lebih cepat untuk Depot Galaxy?');
+    expect(out).toContain('Biaya Rp1,80 jt.');
+    expect(out).toContain('Diajukan HQ Operasional, 17 Nov 16.40 WIB');
+    const hrefs = [...document.querySelectorAll('a')].filter((a) => a.textContent === 'Setujui di HYDROMART').map((a) => a.getAttribute('href'));
+    expect(hrefs).toEqual([`${ORIGIN}/dashboard/approvals/i1`, `${ORIGIN}/dashboard/approvals/i2`]);
+    expect(calls.find((c) => c.path === APPROVALS)?.query.get('items')).toBe('10');
+  });
+
+  it('a queue without items (an older holder) stays one row of its own, and nothing breaks', async () => {
+    serve();
+    const { run: r, s } = run();
+    const out = await text(ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
+    expect(out).toContain('3 permintaan perubahan harga');
+  });
+});
+
+describe('AK-6b depot page', () => {
+  const stopped = (rows: object[], extra: object = {}) => ({ body: envelope({ metricId: 'C-11', unit: 'orang, galon per minggu', value: { since: '2026-11-16', sinceReason: 'hold', people: rows.length, gallonsPerWeekLost: 29, rows, ...extra } }) });
+  const row = (i: number, before: number, after: number) => ({ label: `Pelanggan rutin 0${i}`, ordersPerWeekBefore: 1.5, gallonsPerWeekBefore: before, gallonsPerWeekSince: after, lastOrderOn: '2026-11-14' });
+
+  it('the header, the 14-day sentence, the online card and the decisions follow Q-02, not the AI web record', async () => {
+    db.hold = { status: 'NONE', changedAt: new Date(HOLD_AT) };
+    const p08 = withP(() => ({ body: envelope({ metricId: 'P-08', value: { total: {}, byDepot: ids.map((depotId) => ({ depotId, value: { app: { orders: 0, revenueIdr: 0 }, counter: { orders: 5, revenueIdr: 100_000 } } })) } }) }));
+    serve({ [STOCK]: stockRoute, [P]: p08, [APPROVALS]: () => ({ body: PENDING_ITEMS }) });
+    const { run: r, s } = run();
+    expect(await text(dp.HeaderBlock({ run: r, id: D1, webOrigin: ORIGIN }))).toContain('Quality hold sejak 16 Nov');
+    expect(await text(dp.SentenceBlock({ run: r, id: D1 }))).toContain('karena pesanan online berhenti sejak quality hold.');
+    const online = await text(dp.OnlineCard({ run: r, id: D1 }));
+    expect(online).toContain('Belum ada data, bukan nol');
+    expect(online).toContain('Layanan pesanan online depot ini dihentikan sejak 16 Nov 14.20 karena quality hold.');
+    const decide = await text(dep.DecideBlock({ run: r, session: s as never, id: D1, webOrigin: ORIGIN }));
+    expect(decide).toContain('Setujui uji lab ulang');
+    expect(decide).not.toContain('Pembelian tutup galon');
+    expect(decide).toContain('Penjualan langsung di depot tetap berjalan selama quality hold');
+    expect(decide).not.toContain('Buka SOP quality hold');
+    vi.stubEnv('QUALITY_HOLD_SOP_URL', 'https://sop.example.test/hold');
+    const again = run();
+    expect(await text(dep.DecideBlock({ run: again.run, session: again.s as never, id: D1, webOrigin: ORIGIN }))).toContain('Buka SOP quality hold');
+    vi.unstubAllEnvs();
+  });
+
+  it('without a hold: the online card keeps its number, and there is no hold sentence or note', async () => {
+    db.hold = null;
+    serve({ [STOCK]: stockRoute });
+    const { run: r } = run();
+    expect(await text(dp.HeaderBlock({ run: r, id: D2, webOrigin: ORIGIN }))).not.toContain('Quality hold');
+    expect(await text(dp.SentenceBlock({ run: r, id: D2 }))).not.toContain('quality hold');
+    expect(await text(dep.RankBlock({ run: r, id: D2 }))).not.toContain('quality hold');
+  });
+
+  it('falls back to the AI web hold record only while Q-02 cannot be read', async () => {
+    db.hold = { status: 'ACTIVE', changedAt: new Date(HOLD_AT) };
+    serve({ [STOCK]: () => ({ status: 500 }) });
+    expect(await text(dp.HeaderBlock({ run: run().run, id: D1, webOrigin: ORIGIN }))).toContain('Quality hold sejak 16 Nov');
+    serve({ [STOCK]: stockRoute });
+    db.hold = { status: 'ACTIVE', changedAt: new Date(HOLD_AT) };
+    expect(await text(dp.HeaderBlock({ run: run().run, id: D2, webOrigin: ORIGIN }))).not.toContain('Quality hold');
+  });
+
+  it('this depot\'s lab tests and stock, worded as the PDF', async () => {
+    serve({ [STOCK]: stockRoute });
+    const out = await text(dep.StockLabBlock({ run: run().run, id: D1 }));
+    expect(out).toContain('Gagal: coliform terdeteksi');
+    expect(out).toContain('Lab Contoh');
+    expect(out).toContain('Tutup galon');
+    expect(out).toContain('1,4 hari');
+  });
+
+  it('regular customers who stopped: labels and rates, never a name; reasons stay as the API says them', async () => {
+    serve({ [C]: (q) => (q.get('metric') === 'C-11' ? stopped([row(1, 12, 0), row(2, 9, 0), row(3, 8, 2)]) : { body: envelope({ metricId: 'C-01', value: 1 }) }) });
+    const out = await text(dep.StoppedBlock({ run: run().run, id: D1 }));
+    expect(out).toContain('Pelanggan rutin mana yang berhenti membeli?');
+    expect(out).toContain('Pelanggan rutin 01');
+    expect(out).toContain('Galon per minggu, sebelum 16 Nov');
+    expect(out).toContain('sejak quality hold');
+    expect(out).toContain('Nama dan nomor hanya di HYDROMART');
+    expect(calls.find((c) => c.query.get('metric') === 'C-11')?.query.get('depotId')).toBe(D1);
+    serve({ [C]: () => ({ body: envelope({ metricId: 'C-11', status: 'belum_ada', reason: 'Hold baru 3 hari; pelanggan rutin dinilai setelah 7 hari.' }) }) });
+    expect(await text(dep.StoppedBlock({ run: run().run, id: D1 }))).toContain('Hold baru 3 hari; pelanggan rutin dinilai setelah 7 hari.');
+    serve({ [C]: () => stopped([], { people: 0, gallonsPerWeekLost: 0 }) });
+    expect(await text(dep.StoppedBlock({ run: run().run, id: D1 }))).toContain('Tidak ada pelanggan rutin yang berhenti');
   });
 });
 
