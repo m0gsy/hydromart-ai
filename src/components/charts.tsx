@@ -115,14 +115,17 @@ export function RankedBars({
           <li key={item.name} className="grid min-w-0 gap-1 @min-[30rem]:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] @min-[30rem]:gap-4">
             <span className="type-label text-ink">{item.name}</span>
             <span>
-              <span className="relative flex items-center gap-2 py-1">
+              <span className="relative block h-6">
                 <span
                   aria-hidden="true"
-                  className={`h-4 shrink-0 rounded-sm ${league && !item.current ? 'bg-band' : 'bg-data'}`}
+                  className={`absolute top-1 left-0 h-4 rounded-sm ${league && !item.current ? 'bg-band' : 'bg-data'}`}
                   style={{ width: at(item.value) }}
                 />
-                <span className="type-label min-w-0 break-words text-ink">{item.label}</span>
                 <span aria-hidden="true" className="absolute inset-y-0 border-l-2 border-dashed border-ink" style={{ left: at(100) }} />
+                {/* The label starts past whichever is further, the bar or the dashed line, so the line never runs through it. */}
+                <span className="type-label absolute top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-ink" style={{ left: `max(${at(item.value)}, ${at(100)})` }}>
+                  {item.label}
+                </span>
               </span>
               {item.note ? <span className="type-caption block text-text-2">{item.note}</span> : null}
             </span>
@@ -285,8 +288,8 @@ export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours:
 }
 
 /**
- * A daily series as percent of target over the 90 to 110% band, with one dated marker (such as
- * the start of a quality hold) and the last value spelled out.
+ * A daily series as percent of target over the 90 to 110% band, with an optional dated marker (such as
+ * the start of a quality hold) and the last value spelled out. A null point is a gap: the line breaks there.
  *
  * The whole chart is aria-hidden: the caller must say what it shows in text next to it (the
  * depot page does: the trend, the target band and the last value), or a screen reader gets
@@ -298,44 +301,55 @@ export function TrendChart({
   marker,
   last,
 }: {
-  points: number[];
+  points: (number | null)[];
   /** Dates under the axis, by index. */
   ticks: { at: number; label: string }[];
-  marker: { at: number; label: string };
+  marker?: { at: number; label: string };
   last: string;
 }) {
-  const lo = Math.min(40, ...points) - 5;
-  const hi = Math.max(115, ...points) + 5;
+  const known = points.filter((p): p is number => p !== null);
+  const lo = Math.min(40, ...known) - 5;
+  const hi = Math.max(115, ...known) + 5;
   const y = (v: number) => ((hi - v) / (hi - lo)) * 100;
   // One point sits on the left edge instead of dividing by zero.
   const x = (i: number) => (points.length > 1 ? (i / (points.length - 1)) * 100 : 0);
-  const end = points.length - 1;
+  // The last day that has a value: the dot and the label sit there, even when the days after it are gaps.
+  const end = points.findLastIndex((p) => p !== null);
+  const endY = y(points[end] ?? 0);
+  // Under the band (PDF): the end dot and its label turn amber.
+  const under = (points[end] ?? 100) < 90;
   return (
     <div aria-hidden="true" className="relative mt-8 mr-3 mb-6 ml-10 h-44">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false" className="absolute inset-0 size-full overflow-visible">
         <rect x="0" y={y(110)} width="100" height={y(90) - y(110)} className="fill-band" />
         <path d={`M0 ${y(50)} H100`} className="stroke-rule" vectorEffect="non-scaling-stroke" />
-        <path
-          d={`M${x(marker.at)} -12 V100`}
-          className="stroke-annot"
-          strokeDasharray="3 3"
-          vectorEffect="non-scaling-stroke"
-        />
-        <path d={path(points.map((v, i) => ({ x: x(i), y: y(v) })))} fill="none" className="stroke-data" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+        {marker ? (
+          <path
+            d={`M${x(marker.at)} -12 V100`}
+            className="stroke-annot"
+            strokeDasharray="3 3"
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : null}
+        <path d={path(points.map((v, i) => (v === null ? null : { x: x(i), y: y(v) })))} fill="none" className="stroke-data" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </svg>
-      <span className="absolute size-2.5 -translate-1/2 rounded-full bg-data" style={{ left: '100%', top: `${y(points[end] ?? 0)}%` }} />
+      {end >= 0 ? <span className={`absolute size-2.5 -translate-1/2 rounded-full ${under ? 'bg-annot' : 'bg-data'}`} style={{ left: `${x(end)}%`, top: `${endY}%` }} /> : null}
       <span className="type-caption absolute right-0 max-w-full -translate-y-full text-right text-accent" style={{ top: `${y(110)}%` }}>
         pita target 90 s.d. 110%
       </span>
-      <span
-        className={`type-kicker absolute max-w-[60%] break-words text-ink ${x(marker.at) > 50 ? '-translate-x-full pr-2' : 'pl-2'}`}
-        style={{ left: `${x(marker.at)}%`, top: '-2rem' }}
-      >
-        {marker.label}
-      </span>
-      <span className="type-label absolute right-1 translate-y-2 text-attention-text" style={{ top: `${y(points[end] ?? 0)}%` }}>
-        {last}
-      </span>
+      {marker ? (
+        <span
+          className={`type-kicker absolute max-w-[60%] break-words text-ink ${x(marker.at) > 50 ? '-translate-x-full pr-2' : 'pl-2'}`}
+          style={{ left: `${x(marker.at)}%`, top: '-2rem' }}
+        >
+          {marker.label}
+        </span>
+      ) : null}
+      {end >= 0 ? (
+        <span className={`type-label absolute -translate-x-full -translate-y-full whitespace-nowrap pb-2 ${under ? 'text-attention-text' : 'text-accent'}`} style={{ left: `${x(end)}%`, top: `${endY}%` }}>
+          {last}
+        </span>
+      ) : null}
       {[100, 50].map((v) => (
         <span key={v} className="type-caption absolute -left-10 -translate-y-1/2 text-label" style={{ top: `${y(v)}%` }}>
           {v}%

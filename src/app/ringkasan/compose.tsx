@@ -43,30 +43,3 @@ export function RingkasanLayout(p: {
     </>
   );
 }
-
-export function DepotLayout(p: {
-  crumb: React.ReactNode;
-  header: React.ReactNode;
-  sentence: React.ReactNode;
-  decide: React.ReactNode;
-  day: string;
-  cards: React.ReactNode;
-  rank: React.ReactNode;
-  ask: React.ReactNode;
-}) {
-  return (
-    <>
-      <p className="mt-4">{p.crumb}</p>
-      <div className={STACK}>
-        {p.header}
-        {p.sentence ? <div className="px-4 @min-[64rem]:px-0">{p.sentence}</div> : null}
-        {p.decide}
-        <TargetsView day={p.day} depot>
-          {p.cards}
-        </TargetsView>
-        {p.rank}
-        {p.ask}
-      </div>
-    </>
-  );
-}

@@ -7,7 +7,7 @@ import { Suspense } from 'react';
 import { Loading, Chip, DataState, type DataStatus } from '@/components/data-state';
 import { DailyChart, DivergingBars, RankedBars, SmallMultiples, type ChartMark, type Multiple } from '@/components/charts';
 import { Reload } from '@/components/reload';
-import { CaretRightIcon, InfoIcon, StorefrontIcon, WarningIcon } from '@/components/icons';
+import { CaretRightIcon, InfoIcon, WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import { percent, rupiahKira } from '@/lib/read/format';
 import type { TargetRow } from '@/lib/ringkasan/model';
@@ -225,10 +225,10 @@ export function TodayView({ model }: { model: TodayModel }) {
 }
 
 /** "Apakah depot mencapai target kemarin?": the card around the target cards. */
-export function TargetsView({ day, depot = false, children }: { day: string; depot?: boolean; children: React.ReactNode }) {
+export function TargetsView({ day, children }: { day: string; children: React.ReactNode }) {
   return (
-    <Card title={depot ? Q.targetsDepot : Q.targets} caption={Q.targetsCaption(day)}>
-      <div className={`grid gap-4 @min-[48rem]:grid-cols-2 ${depot ? '@min-[48rem]:grid-cols-3' : '@min-[80rem]:grid-cols-5'}`}>{children}</div>
+    <Card title={Q.targets} caption={Q.targetsCaption(day)}>
+      <div className="grid gap-4 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-5">{children}</div>
     </Card>
   );
 }
@@ -274,22 +274,6 @@ export function AskView({ depot, ready, sample }: { depot?: string; ready: boole
         </div>
       )}
     </Card>
-  );
-}
-
-/** The depot's name block: storefront icon, name, "<kode>." and the hold chip (shown only while held). */
-export function DepotHeader({ name, code, holdSince }: { name: string; code: string | null; holdSince: string | null }) {
-  return (
-    <div className={`flex flex-wrap items-center gap-4 ${CARD}`}>
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-control bg-info-bg text-accent">
-        <StorefrontIcon className="size-7" />
-      </span>
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="type-display">{name}</h1>
-        {code ? <p className="type-caption text-text-2">{code}.</p> : null}
-        {holdSince ? <Chip kind="attention">Quality hold sejak {holdSince}</Chip> : null}
-      </div>
-    </div>
   );
 }
 

@@ -8,9 +8,14 @@ import { chartSummary, monthChart } from '@/lib/ringkasan/days';
 import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/lib/ringkasan/model';
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
-import { DepotLayout, RingkasanLayout } from '../ringkasan/compose';
+import { RingkasanLayout } from '../ringkasan/compose';
+import { depotSummary } from '@/lib/ringkasan/depot-model';
+import { dayBadge, depotCashCard, onlineCard } from '../depot/cards';
+import { DepotLayout } from '../depot/compose';
+import { DQ } from '../depot/questions';
+import { DayStatusView, DepotCards, DepotHeader, TrendView as DepotTrendView } from '../depot/views';
 import { Q } from '../ringkasan/questions';
-import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
+import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { CalonMitraLayout } from '../calon-mitra/compose';
 import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from '../calon-mitra/views';
 import { Counters as CmCounters } from '../ringkasan/views';
@@ -20,7 +25,7 @@ import { HREF } from './samples';
 
 const SRC = 'Aplikasi Ops HYDROMART';
 
-// Nine depots, each with a daily target of Rp1,00 jt (a month of 31 days: 31 jt), doing the PDF's percentages.
+// Nine depots, each with a daily target of Rp1,00 jt (November has 30 days: 30 jt), doing the PDF's percentages.
 const PCT: [string, number | null][] = [
   ['Depot Contoh 01', 257],
   ['Depot Contoh 02', 109],
@@ -35,7 +40,7 @@ const PCT: [string, number | null][] = [
 ];
 const DEPOTS = PCT.map(([name], i) => ({ depotId: `depot-${i}`, name }));
 const ACTUAL = new Map(PCT.flatMap(([, p], i) => (p === null ? [] : [[`depot-${i}`, p * 10_000] as [string, number]])));
-const TARGET = new Map(PCT.map(([, p], i) => [`depot-${i}`, p === null ? null : 31_000_000] as [string, number | null]));
+const TARGET = new Map(PCT.map(([, p], i) => [`depot-${i}`, p === null ? null : 30_000_000] as [string, number | null]));
 // Depot Contoh 10 has not closed 17 Nov: it is left out of the ranking, with its name under it.
 const RANK = (current?: string) => ({ ...rankVsTarget(DEPOTS.slice(0, 9), ACTUAL, TARGET, '2026-11-17'), current, incomplete: ['Depot Contoh 10'] });
 const PARTIAL = { kind: 'partial', text: 'Belum lengkap, 9 dari 10 depot' } as const;
@@ -254,12 +259,12 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
     <Shell title="Depot" embedded sample now={KIT_NOW} path="/depot/contoh" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel} back={{ href: '/', label: 'Ringkasan' }}>
       <DepotLayout
         crumb="Ringkasan / Depot Contoh 09"
-        header={<DepotHeader name="Depot Contoh 09" code="D09" holdSince="16 Nov" />}
-        sentence={<Sentence sentence={depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 })} />}
+        header={<DepotHeader name="Depot Contoh 09" line="D09. Waralaba. Kepala depot: Budi Santoso." holdSince="16 Nov" hdHref="https://hydromart.example/hq/depots/detail?id=contoh" />}
+        status={<DayStatusView model={{ sentence: 'Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10.', zero: false }} />}
+        sentence={<Sentence sentence={depotSummary(depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 }), { at: '09.30', orders: 17, omzet: 110_000 })} />}
         decide={<DecisionsView depot rows={DECISIONS.slice(0, 1)} />}
-        day="Selasa 17 Nov"
         cards={
-          <>
+          <DepotCards day="Selasa 17 Nov">
             <KpiCard
               {...targetCard({
                 question: Q.omzet,
@@ -270,6 +275,8 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
                 showPct: true,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 862_745,
+                trend: [97, 98, 95, 91, 88, 89, 93, 97, 98, 95, 91, 89, 62, 49].slice(-7).map((p) => p * 9_000),
+                badge: dayBadge(true),
                 extra: [{ label: 'Median depot sebanding', value: omzetFmt(980_000), note: '9 depot' }],
                 source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
               })}
@@ -284,20 +291,57 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
                 showPct: true,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 131,
+                badge: dayBadge(true),
                 extra: [{ label: 'Median depot sebanding', value: galonFmt(158), note: '9 depot' }],
                 source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
               })}
             />
             <KpiCard
-              {...cashCard({
+              {...depotCashCard({
                 question: Q.kasDepot,
                 label: 'Kas tunai, Selasa 17 Nov',
                 cash: { recorded: 288_000, shortfall: 0 },
                 explained: false,
+                closed: true,
+                trend: [288_000, 288_000, 288_000, 288_000, 288_000, 288_000, 288_000],
+                lastWeek: { label: 'Selasa lalu, 10 Nov', cash: { recorded: 288_000, shortfall: 0 } },
+                month: { shortfall: 0, events: 0, gaps: 0 },
                 source: `${SRC} (U-04, U-05). Data per 09.30 WIB.`,
               })}
             />
-          </>
+            <KpiCard
+              {...onlineCard({
+                question: DQ.online,
+                label: 'Pesanan online, Selasa 17 Nov',
+                online: { app: { orders: 5, revenue: 150_000 }, counter: { orders: 12, revenue: 290_000 } },
+                source: `${SRC} (P-08), Sel 17 Nov. Data per 09.30 WIB.`,
+              })}
+            />
+            <KpiCard
+              question={DQ.profit}
+              label="Laba, November 2026"
+              status={{
+                state: 'denied',
+                role: 'HQ Operasional',
+                title: 'Akses ditolak untuk peran HQ Operasional',
+                reason: 'Laba depot waralaba hanya untuk Finance dan mitra pemilik. Permintaan akses dikirim ke Finance.',
+                requestHref: '/minta-akses?untuk=money',
+              }}
+            />
+          </DepotCards>
+        }
+        trend={
+          <DepotTrendView
+            points={[97, 98, 95, 91, 88, 89, 93, 97, 98, 95, 91, 89, 62, 49]}
+            ticks={[
+              { at: 0, label: '4 Nov' },
+              { at: 7, label: '11 Nov' },
+              { at: 13, label: '17 Nov' },
+            ]}
+            last="49%, 17 Nov"
+            summary="Persen target harian 4 s.d. 17 Nov: terendah 49%, tertinggi 98%, terakhir 49%. Pita target 90 sampai 110 persen."
+            caption="Penjualan harian D09, 4 s.d. 17 Nov, persen target harian Rp0,90 jt."
+          />
         }
         rank={<RankView model={RANK('depot-8')} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
         ask={<AskView depot="depot-8" ready sample={ANSWER} />}
