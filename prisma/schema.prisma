@@ -1198,6 +1198,8 @@ model VideoAsset {
   aspect       VideoAspect
   shotList     String      @map("shot_list")
   onScreenText String      @default("") @map("on_screen_text")
+  /// AI-AK7b: the storyboard as data (src/lib/video/frames.ts); null on rows made before it: readers fall back to shotList / onScreenText.
+  frames       Json?
   trackingCode String      @unique @default(dbgenerated("('v-'::text || substr(md5(((random())::text || (clock_timestamp())::text)), 1, 6))")) @map("tracking_code")
   createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
 

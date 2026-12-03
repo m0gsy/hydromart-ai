@@ -9,6 +9,8 @@ const BASE = {
   // The subtitle size: 60 px on 1080 x 1920, 48 px on 1920 x 1080.
   portrait: { aspect: 'aspect-[9/16]', font: '5.556cqw' },
   landscape: { aspect: 'aspect-video', font: '2.5cqw' },
+  // AI-AK7b: a 1:1 cut (1080 x 1080), no zones of its own.
+  square: { aspect: 'aspect-square', font: '4.2cqw' },
 } as const;
 
 type Orientation = keyof typeof BASE;
@@ -32,16 +34,16 @@ export function Subtitle({ children }: { children: React.ReactNode }) {
 /** "Dibuat dengan AI", top left on every frame. */
 function AiLabel() {
   return (
-    <p className="absolute top-[0.6em] left-[0.6em] z-10 rounded-[0.3em] bg-ink px-[0.45em] py-[0.1em] text-[0.45em] font-bold text-paper">
+    <p className="absolute top-[0.6em] left-[0.6em] z-10 rounded-[0.3em] bg-ink px-[0.45em] py-[0.1em] text-[length:max(10px,0.45em)] font-bold text-paper">
       Dibuat dengan AI
     </p>
   );
 }
 
-function Logo() {
+function Logo({ className = 'h-[1.1em]' }: { className?: string }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a fixed local PNG pair, nothing for the image optimizer to do
-    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className="h-[1.1em] w-auto max-w-none shrink-0 self-center" />
+    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className={`${className} w-auto max-w-none shrink-0 self-center`} />
   );
 }
 
@@ -74,7 +76,7 @@ function Hatch({ label, className }: { label: string; className: string }) {
         </defs>
         <rect width="100%" height="100%" fill={`url(#${id})`} />
       </svg>
-      <span className="absolute right-[0.3em] bottom-[0.2em] text-[0.35em] text-attention-text">{label}</span>
+      <span className="absolute right-[0.3em] bottom-[0.2em] whitespace-nowrap text-[length:max(10px,0.35em)] text-attention-text">{label}</span>
     </div>
   );
 }
@@ -126,7 +128,7 @@ export function VideoFrame({
  * line with the STPW number from the first frame on. Without a number the line says so, and the
  * frame does not pass.
  */
-export function ClosingFrame({ orientation, zones = false, stpw }: { orientation: Orientation; zones?: boolean; stpw?: string }) {
+export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di hydromart.id' }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string }) {
   const portrait = orientation === 'portrait';
   return (
     <VideoFrame
@@ -135,17 +137,17 @@ export function ClosingFrame({ orientation, zones = false, stpw }: { orientation
       label="Frame penutup: Jadwalkan konsultasi di hydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
-        <Logo />
-        <p className="text-[1.15em] font-extrabold text-ink">hydromart.id</p>
-        <p className="rounded-control bg-data px-[0.8em] py-[0.45em] text-[0.7em] font-bold text-paper">Jadwalkan konsultasi</p>
-        <p className="text-[0.4em] font-semibold text-ink">atau Lanjut di WhatsApp</p>
-        <p className="text-[0.3em] font-semibold text-text-2">
+        <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em]'} />
+        <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>hydromart.id</p>
+        <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`}>Jadwalkan konsultasi</p>
+        <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
+        <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
           PT Indowater Air Minum. STPW:{' '}
           {stpw ? stpw : <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>}
         </p>
       </div>
       <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[3%] px-[2em]'}>
-        <Subtitle>Jadwalkan konsultasi di hydromart.id</Subtitle>
+        <Subtitle>{subtitle}</Subtitle>
       </div>
     </VideoFrame>
   );
@@ -168,12 +170,12 @@ export function OpeningFrame() {
 
 const STEPS = ['Konsultasi', 'Survei lokasi', 'Prospektus diserahkan', 'Perjanjian dan pembangunan', 'Pelatihan dan buka'];
 
-function Steps({ className }: { className: string }) {
+export function Steps({ className, items = STEPS }: { className: string; items?: readonly string[] }) {
   return (
     <ol className={`flex flex-col gap-[0.25em] font-bold text-ink ${className}`}>
-      {STEPS.map((step, i) => (
-        <li key={step} className="flex items-center gap-[0.5em]">
-          <span aria-hidden="true" className="grid size-[1.4em] shrink-0 place-items-center rounded-full bg-data text-[0.8em] text-paper">
+      {items.map((step, i) => (
+        <li key={step} className="flex items-start gap-[0.5em]">
+          <span aria-hidden="true" className="grid size-[1.7em] shrink-0 place-items-center rounded-full bg-data text-[0.85em] text-paper">
             {i + 1}
           </span>
           {step}

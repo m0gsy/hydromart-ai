@@ -16,6 +16,7 @@ import { siteChecks } from '@/lib/site/rules';
 import { parseBlocks } from '@/site/blocks';
 import { isDepotOnHold } from '@/lib/depot/hold';
 import { wibDate } from '@/lib/read/format';
+import { stpwText, videoRuleChecks, videoRuleInput } from '@/lib/video/rules';
 
 import { checksFor, dueAt, ESCALATE_TO, isOverdue, KINDS, mayDecide, type ApprovalKind } from './rules';
 
@@ -32,6 +33,8 @@ export type OpenItem = {
   google?: boolean;
   /** Automatic checks computed from the item itself (a claim's wording, a post's citations), AI-30. */
   auto?: RuleCheck[];
+  /** `auto` is the whole list (a video's 8 rules, with its own manual one): no generic manual check is added. */
+  complete?: boolean;
 };
 export type InboxItem = OpenItem & { overdue: boolean; escalatedTo: string | null; checks: RuleCheck[] };
 
@@ -83,6 +86,9 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
     for (const p of await db.contentItem.findMany({ where: { status: 'PENDING' }, include: { claims: { include: { claim: true } }, videoAsset: true } })) {
       const cited = p.claims.map(({ claim: c }) => ({ id: c.id, text: c.text, status: c.status, validFrom: c.validFrom, validTo: c.validTo }));
       const r = contentChecks(withVideo(p, p.videoAsset), cited);
+      // AI-AK7b: a video with frames is checked by its 8 rules; a post, or a video made before frames, by the four it always had.
+      const hasFrames = Boolean(p.videoAsset?.frames);
+      const video = hasFrames ? videoRuleInput(p, cited, await stpwText(db, p.scheduledOn)) : null;
       const at = p.submittedAt ?? p.createdAt;
       out.push({
         kind: 'CONTENT',
@@ -93,7 +99,8 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         href: `/konten/${p.id}`,
         depotId: null,
         google: p.channel === 'GOOGLE_BUSINESS',
-        auto: [
+        complete: hasFrames,
+        auto: video ? videoRuleChecks(video) : hasFrames ? [{ result: 'fail', text: 'Frame video tidak terbaca', automatic: true }] : [
           { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true, code: 'claims' },
           { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true, code: 'wording' },
           { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true, code: 'numbers' },
@@ -206,7 +213,7 @@ async function marked(db: PrismaClient, items: OpenItem[], now: Date): Promise<I
       ...i,
       overdue: isOverdue(i.dueAt, now),
       escalatedTo: escalated.get(`${i.kind}:${i.id}`) ?? null,
-      checks: checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null, i.auto),
+      checks: i.complete && i.auto ? i.auto : checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null, i.auto),
     })),
   );
 }

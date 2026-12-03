@@ -23,7 +23,7 @@ const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
 vi.mock('@/lib/crm/access', () => ({ crmAccess: async () => ({ kind: 'none' }) }));
 const db = vi.hoisted(() => ({
-  claim: { findMany: vi.fn(async () => []) },
+  claim: { findMany: vi.fn(async () => []), findFirst: vi.fn(async () => null) },
   contentItem: { findUnique: vi.fn() },
   adVariant: { findUnique: vi.fn() },
 }));
@@ -269,6 +269,23 @@ describe('/inbox detail', () => {
     const text = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
     expect(text).toContain('Seperti apa naskahnya?');
     expect(text).not.toContain('Seperti apa videonya?');
+  });
+
+  it('shows a video with frames as a frame list with a link to its storyboard, and an old one as text (AK-7b)', async () => {
+    const frames = [
+      { n: 1, name: 'Pembuka', startSec: 0, endSec: 4, subtitle: 'Ingin punya depot air minum isi ulang?', motion: [], aspect: 'VERTICAL' },
+      { n: 2, name: 'Penutup', startSec: 4, endSec: 15, subtitle: 'Jadwalkan konsultasi di hydromart.id', motion: [], aspect: 'VERTICAL' },
+    ];
+    db.contentItem.findUnique.mockResolvedValue(post({ videoAsset: { shotList: 'Adegan 1: pembuka', onScreenText: '', durationSec: 15, frames } }));
+    const text = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(text).toContain('Ingin punya depot air minum isi ulang?');
+    expect(text).toContain('2. Penutup');
+    expect(text).not.toContain('Adegan 1: pembuka');
+    expect([...document.querySelectorAll('a')].some((a) => a.getAttribute('href') === `/video/${PID}` && a.textContent?.includes('Buka storyboard'))).toBe(true);
+    db.contentItem.findUnique.mockResolvedValue(post());
+    const old = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(old).toContain('Adegan 2: lima tahap');
+    expect(old).not.toContain('Buka storyboard');
   });
 
   it('draws an ad with its figures and both answers', async () => {

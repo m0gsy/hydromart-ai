@@ -6,6 +6,7 @@ import { ApprovalForm } from '@/components/approval';
 import { Chip, Note } from '@/components/data-state';
 import { RevisionNote, VersionChip } from '@/components/revision';
 import { WarningIcon } from '@/components/icons';
+import { StoryFrame } from '@/components/storyboard';
 import { Link } from '@/components/ui';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { AD_FORMAT } from '@/lib/ads/labels';
@@ -15,6 +16,8 @@ import { CATEGORY_LABEL, SOURCE_LABEL } from '@/lib/claims/labels';
 import { AUTHOR_TEXT, CHANNEL_TEXT, RULE_TEXT } from '@/lib/content/labels';
 import { contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
+import { parseFrames } from '@/lib/video/frames';
+import { stpwText } from '@/lib/video/rules';
 
 import { approveVariantAction, rejectVariantAction, reviseVariantAction } from '../iklan/varian-actions';
 import { approveContentAction, rejectContentAction, reviseContentAction } from '../konten/actions';
@@ -73,6 +76,8 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
     if (!item || item.status !== 'PENDING') return <Gone href={row.href} />;
     const claims = item.claims.map(({ claim }) => claim);
     const video = item.videoAsset;
+    const frames = video ? parseFrames(video.frames, video.durationSec) : null;
+    const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
     const own = [item.createdBy, item.submittedBy, item.lastEditedBy].includes(who);
     // A Google Business post also needs its places picked: only its own screen has that.
     const here = mayAct && !own && item.channel !== 'GOOGLE_BUSINESS';
@@ -80,7 +85,27 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
       <>
         {head(`Setujui ${item.title}?`, `${row.kindLabel}, ${CHANNEL_TEXT[item.channel] ?? item.channel}, tayang ${item.scheduledOn}. ${row.meta}. ${AUTHOR_TEXT[item.author] ?? ''}`.trim())}
         <Section question={video ? 'Seperti apa videonya?' : 'Seperti apa naskahnya?'}>
-          {video ? (
+          {video && frames ? (
+            <>
+              <ol aria-label="Frame video" className="grid grid-cols-2 gap-3 @min-[48rem]:grid-cols-[repeat(3,11rem)]">
+                {frames.slice(0, 6).map((f) => (
+                  <li key={f.n} className="flex min-w-0 flex-col gap-1">
+                    <StoryFrame frame={f} stpw={stpw} />
+                    <span className="type-caption text-label">
+                      {f.n}. {f.name}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+              {frames.length > 6 ? <p className="type-caption text-text-2">Menampilkan 6 dari {frames.length} frame.</p> : null}
+              <p>
+                <Link variant="action" arrow href={`/video/${item.id}`}>
+                  Buka storyboard
+                </Link>
+              </p>
+              <h3 className="type-label text-ink">Narasi</h3>
+            </>
+          ) : video ? (
             <>
               <h3 className="type-label text-ink">Adegan</h3>
               <Lines text={video.shotList} />

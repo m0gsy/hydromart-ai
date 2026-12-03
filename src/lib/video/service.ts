@@ -36,7 +36,7 @@ export async function createVideoDraft(db: PrismaClient, who: Who, access: TeamA
       // The person who pressed the button counts as an editor, so cannot also approve it (content_items_second_person).
       lastEditedBy: who.sub,
       claims: { create: claims.map((c) => ({ claimId: c.id })) },
-      videoAsset: { create: { durationSec: d.durationSec, aspect: 'VERTICAL', shotList: d.shotList, onScreenText: d.onScreenText } },
+      videoAsset: { create: { durationSec: d.durationSec, aspect: 'VERTICAL', shotList: d.shotList, onScreenText: d.onScreenText, ...(d.frames ? { frames: d.frames } : {}) } },
     },
   }));
   return { ok: true, done: 'CREATED', id: row.id };

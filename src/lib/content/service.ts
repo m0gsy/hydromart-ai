@@ -14,6 +14,7 @@ import { gbpPostOk, queuePublications } from '@/lib/gbp/publish';
 
 import type { ContentDone, ContentError } from './labels';
 import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
+import { stpwText, videoRuleChecks, videoRuleInput, videoRulesPass } from '@/lib/video/rules';
 
 import { checksPass, CONTENT_RULE_CODES, contentChecks, contentVersion, revisionNoteOk, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
 
@@ -110,14 +111,20 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
   if (!UUID.test(id)) return fail('NO_ITEM');
   return retryOnCodeClash(() => db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
-    const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true, format: true } });
+    const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true, format: true, body: true } });
     if (!item) return fail('NO_ITEM');
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
     await tx.contentItem.update({
       where: { id },
       data: { scheduledOn: input.scheduledOn, channel: input.channel as never, format: input.format as never, topic: input.topic as never, title: input.title, body: input.body, visualBrief: withBriefRule(input.visualBrief), lastEditedBy: who.sub },
     });
-    if (input.format === 'VIDEO' && input.video) await tx.videoAsset.upsert({ where: { contentId: id }, create: { contentId: id, ...videoData(input.video) }, update: videoData(input.video) });
+    if (input.format === 'VIDEO' && input.video) {
+      const was = await tx.videoAsset.findUnique({ where: { contentId: id }, select: { durationSec: true, aspect: true, shotList: true, onScreenText: true, frames: true } });
+      await tx.videoAsset.upsert({ where: { contentId: id }, create: { contentId: id, ...videoData(input.video) }, update: videoData(input.video) });
+      // AI-AK7b: the frames describe the script as it was made (its words, narration and length); a person who changes any of them leaves them behind, so they go (readers fall back to the text).
+      const v = input.video;
+      if (was?.frames && (item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText)) await tx.$executeRaw`UPDATE video_assets SET frames = NULL WHERE content_id = ${id}::uuid`;
+    }
     else if (item.format === 'VIDEO') await tx.videoAsset.deleteMany({ where: { contentId: id } });
     await tx.contentClaim.deleteMany({ where: { contentId: id } });
     await tx.contentClaim.createMany({ data: [...new Set(input.claimIds)].map((claimId) => ({ contentId: id, claimId })) });
@@ -162,6 +169,12 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
       if (contentVersion(checked, citedOf(item)) !== version) return fail('STALE');
       const problem = citationProblem(checked, citedOf(item));
       if (problem) return fail(problem);
+      // AI-AK7b: a video with frames also passes its 8 rules (the manual one is the person's own tick).
+      // Frames that cannot be read count as a failed rule: never fall back to the four old checks.
+      if (item.videoAsset?.frames) {
+        const input = videoRuleInput(item, citedOf(item), await stpwText(tx, item.scheduledOn));
+        if (!input || !videoRulesPass(videoRuleChecks(input))) return fail('VIDEO_RULES');
+      }
     }
     // AI-20b: a Google Business post also needs its text rules and at least one active, verified location ticked.
     const places = decision === 'APPROVED' && item.channel === 'GOOGLE_BUSINESS' ? [...new Set(locationIds)] : null;
@@ -228,7 +241,7 @@ export async function createNextContentVersion(db: PrismaClient, who: Who, acces
         version: old.version + 1,
         previousVersionId: id,
         claims: { create: old.claims.map(({ claimId }) => ({ claimId })) },
-        ...(old.videoAsset ? { videoAsset: { create: { durationSec: old.videoAsset.durationSec, aspect: old.videoAsset.aspect, shotList: old.videoAsset.shotList, onScreenText: old.videoAsset.onScreenText } } } : {}),
+        ...(old.videoAsset ? { videoAsset: { create: { durationSec: old.videoAsset.durationSec, aspect: old.videoAsset.aspect, shotList: old.videoAsset.shotList, onScreenText: old.videoAsset.onScreenText, ...(old.videoAsset.frames ? { frames: old.videoAsset.frames as never } : {}) } } } : {}),
       },
     });
     return { ok: true, done: 'NEXT_VERSION', id: row.id } as const;

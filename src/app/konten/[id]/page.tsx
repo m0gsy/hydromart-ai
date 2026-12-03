@@ -12,6 +12,7 @@ import { GBP_DONE, GBP_ERROR, PUBLICATION_TEXT } from '@/lib/gbp/labels';
 import { gbpPostOk } from '@/lib/gbp/publish';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, videoLinks } from '@/lib/video/config';
+import { stpwText, videoRuleChecks, videoRuleInput, videoRulesPass } from '@/lib/video/rules';
 
 import { Act, Area, Field, Pick, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
@@ -67,8 +68,13 @@ export default async function KontenDetailPage({ params, searchParams }: { param
     : [];
   const own = item.createdBy === session.sub;
   // The checks that failed, as the choices of "Minta revisi".
+  // AI-AK7b: a video with frames is held to its 8 rules; a post, or a video made before frames, to the four it always had.
+  const videoIn = asset?.frames ? videoRuleInput(item, cited, await stpwText(prisma, item.scheduledOn)) : null;
+  const videoChecks = videoIn ? videoRuleChecks(videoIn) : null;
   const failedRules = Object.fromEntries(
-    (['claims', 'wording', 'numbers', 'fits'] as const).filter((k) => checks[k] === false).map((k) => [k, RULE_TEXT[k]!]),
+    videoChecks
+      ? videoChecks.filter((c) => c.result === 'fail' && c.code).map((c) => [c.code!, RULE_TEXT[c.code!] ?? c.code!])
+      : (['claims', 'wording', 'numbers', 'fits'] as const).filter((k) => checks[k] === false).map((k) => [k, RULE_TEXT[k]!]),
   );
   return (
     <TimFrame section="Konten">
@@ -135,6 +141,13 @@ export default async function KontenDetailPage({ params, searchParams }: { param
           <p className="max-w-3xl whitespace-pre-wrap">{asset.shotList}</p>
           <h3 className="type-label mt-2 text-ink">Teks di layar</h3>
           <p className="max-w-3xl whitespace-pre-wrap">{asset.onScreenText || 'Tidak ada.'}</p>
+          {asset.frames ? (
+            <p className="mt-2">
+              <Link variant="action" arrow href={`/video/${id}`}>
+                Buka storyboard
+              </Link>
+            </p>
+          ) : null}
           <p className="mt-2 text-text-2">Taruh salah satu tautan ini di deskripsi, bio, atau komentar yang disematkan, supaya calon mitra dari video ini terhitung.</p>
           <ul className="list-disc pl-6">
             <li>Formulir: {links.form ?? 'AI_WEB_URL belum diatur'}</li>
@@ -145,10 +158,21 @@ export default async function KontenDetailPage({ params, searchParams }: { param
 
       <h2 className={H2}>Pemeriksaan otomatis</h2>
       <ul className="mt-2 list-disc pl-6">
-        <li>{checks.claims ? 'Lolos' : 'Belum lolos'}: semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang</li>
-        <li>{checks.wording ? 'Lolos' : 'Belum lolos'}: tidak ada kata terlarang</li>
-        <li>{checks.numbers ? 'Lolos' : 'Belum lolos'}: semua angka berasal dari klaim yang dikutip</li>
-        {checks.fits === undefined ? null : <li>{checks.fits ? 'Lolos' : 'Belum lolos'}: narasi muat dalam durasi video</li>}
+        {videoChecks
+          ? videoChecks.map((c) => (
+              <li key={c.text}>
+                {c.result === 'pass' ? 'Lolos' : c.result === 'manual' ? 'Cek manual' : 'Belum lolos'}: {c.text}
+              </li>
+            ))
+          : null}
+        {videoChecks ? null : (
+          <>
+            <li>{checks.claims ? 'Lolos' : 'Belum lolos'}: semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang</li>
+            <li>{checks.wording ? 'Lolos' : 'Belum lolos'}: tidak ada kata terlarang</li>
+            <li>{checks.numbers ? 'Lolos' : 'Belum lolos'}: semua angka berasal dari klaim yang dikutip</li>
+            {checks.fits === undefined ? null : <li>{checks.fits ? 'Lolos' : 'Belum lolos'}: narasi muat dalam durasi video</li>}
+          </>
+        )}
         {google ? <li>{gbpOk ? 'Lolos' : 'Belum lolos'}: untuk Google Bisnis, paling banyak 1400 karakter, tanpa nomor telepon, email, atau alamat web, dan ditutup kalimat ajakan tetap</li> : null}
       </ul>
       {google && publications.length > 0 ? (
@@ -199,7 +223,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
           <p>Anda penulis naskah ini, jadi orang lain yang menyetujuinya.</p>
         ) : (
           <>
-            {checksPass(checks) && gbpOk ? (
+            {checksPass(checks) && gbpOk && (!videoChecks || videoRulesPass(videoChecks)) ? (
               <Act action={approveContentAction} hidden={{ id, v: contentVersion(checked, cited) }}>
                 {google ? (
                   <fieldset className="flex flex-col gap-2">

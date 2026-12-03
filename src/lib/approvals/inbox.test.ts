@@ -29,7 +29,7 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
     },
     weeklyTarget: { findMany: vi.fn(async () => over.targets ?? [{ id: ID(3), agentId: 'kepala-tim', weekStart: '2026-11-30', proposedAt: NOW }]) },
     financeFlag: { findMany: vi.fn(async () => [{ id: ID(4), rule: 'LARGE_SHORTFALL', period: '2026-11-20..2026-11-26', depotId: DEPOT, createdAt: OLD }]) },
-    claim: { findMany: vi.fn(async () => over.claims ?? []) },
+    claim: { findMany: vi.fn(async () => over.claims ?? []), findFirst: vi.fn(async () => null) },
     contentItem: { findMany: vi.fn(async () => over.posts ?? []) },
     sitePageVersion: { findMany: vi.fn(async () => over.versions ?? []) },
     quoteTemplate: { findMany: vi.fn(async () => over.templates ?? []) },
@@ -145,6 +145,17 @@ describe('claims and posts in the inbox (AI-30)', () => {
     expect(by.CLAIM!.checks.map((c) => c.result)).toEqual(['pass', 'manual']);
     expect(by.CONTENT).toMatchObject({ href: '/konten/' + ID(7), overdue: false });
     expect(by.CONTENT!.checks.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'manual']);
+  });
+
+  it('checks a video with frames by its 8 rules, and one with unreadable frames by a failed check, never the old four (AK-7b)', async () => {
+    const asset = (frames: unknown) => ({ durationSec: 10, shotList: 'Adegan 1: grafik.', onScreenText: '', frames });
+    const good = [{ n: 1, name: 'Pembuka', startSec: 0, endSec: 10, subtitle: 'Halo.', motion: [], aspect: 'VERTICAL' }];
+    const checks = async (frames: unknown) => {
+      const items = await loadInbox(fakeDb({ posts: [post('APPROVED', { videoAsset: asset(frames) } as never)] }).db, me('DIREKTUR', true), NOW);
+      return items.find((i) => i.kind === 'CONTENT')!.checks;
+    };
+    expect(await checks(good)).toHaveLength(8);
+    expect(await checks([{ n: 9 }])).toEqual([{ result: 'fail', text: 'Frame video tidak terbaca', automatic: true }]);
   });
 
   it('shows neither to someone who may not decide them', async () => {
