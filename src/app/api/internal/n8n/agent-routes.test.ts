@@ -9,7 +9,7 @@ vi.mock('@/lib/agents/team', () => ({
 }));
 vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ created: 1, unreadableDays: 0 })) }));
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
-vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })), machineToken: vi.fn(async () => null) }));
+vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
 vi.mock('@/lib/crm/suggestion-service', () => ({ makeSuggestions: vi.fn(async () => ({ created: 2, withdrawn: 1 })) }));
 import { scanFinance } from '@/lib/agents/finance/scan';
 import { machineConfigured, machineReader } from '@/lib/agents/machine';

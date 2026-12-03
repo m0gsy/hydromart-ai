@@ -12,8 +12,7 @@ import { wibDate } from '@/lib/read/format';
 
 import { HORIZON_DAYS, lateCutoff, slaLate } from './board';
 import { changePic, createFollowUp, history, lockProspect, type Ctx, type Fail, type Ok } from './service';
-import { assignPicWords, leastLoaded, MAX_DISMISS_NOTE, sendAgreementWords, WITHDRAWN_NOTE, type PicLoad, type Words } from './suggestions';
-import { shortId } from './pics';
+import { assignPicWords, leastLoaded, MAX_DISMISS_NOTE, PLAIN, sendAgreementWords, WITHDRAWN_NOTE, type PicLoad, type Words } from './suggestions';
 import { reportEntities } from './weekly';
 
 const OPEN: ProspectStage[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'CONSULTATION', 'PRESENTATION', 'NEGOTIATION'];
@@ -24,7 +23,7 @@ type Wanted = Words & { prospectId: string; kind: SuggestionKind; picAccountId: 
 export type MakeResult = { created: number; withdrawn: number };
 
 /** What each rule wants right now in one entity (inside its scope). */
-async function wanted(tx: Prisma.TransactionClient, now: Date, names: ReadonlyMap<string, string>): Promise<Wanted[]> {
+async function wanted(tx: Prisma.TransactionClient, now: Date): Promise<Wanted[]> {
   const today = wibDate(now);
   const out: Wanted[] = [];
 
@@ -47,11 +46,11 @@ async function wanted(tx: Prisma.TransactionClient, now: Date, names: ReadonlyMa
   if (late.length > 0) {
     const all = await tx.prospect.groupBy({ by: ['picAccountId'], _count: { _all: true } });
     const open = new Map((await tx.prospect.groupBy({ by: ['picAccountId'], where: { stage: { in: OPEN } }, _count: { _all: true } })).map((g) => [g.picAccountId, g._count._all]));
-    const people: PicLoad[] = all.filter((g) => !isQueue(g.picAccountId)).map((g) => ({ id: g.picAccountId, name: names.get(g.picAccountId) ?? shortId(g.picAccountId), load: open.get(g.picAccountId) ?? 0 }));
+    const people: PicLoad[] = all.filter((g) => !isQueue(g.picAccountId)).map((g) => ({ id: g.picAccountId, load: open.get(g.picAccountId) ?? 0 }));
     for (const lead of late) {
       const pic = leastLoaded(people);
       if (!pic) break;
-      out.push({ prospectId: lead.id, kind: 'ASSIGN_PIC', picAccountId: pic.id, ...assignPicWords(workingMinutesBetween(lead.createdAt, now), pic) });
+      out.push({ prospectId: lead.id, kind: 'ASSIGN_PIC', picAccountId: pic.id, ...assignPicWords(workingMinutesBetween(lead.createdAt, now), pic.load) });
       pic.load += 1; // the next lead goes to whoever is lightest after this one
     }
   }
@@ -78,13 +77,13 @@ async function wanted(tx: Prisma.TransactionClient, now: Date, names: ReadonlyMa
 /**
  * Brings the open suggestions in line with the rules, for every legal entity that has calon mitra. Idempotent: an open
  * suggestion of the same kind is left alone; one whose condition no longer holds is set DIABAIKAN with a note; one a person
- * already decided is not made again. `names` is the display name of a PIC account (a short id when unknown).
+ * already decided is not made again. The stored text carries no name (PIC_SLOT): the board fills it in for the viewer.
  */
-export async function makeSuggestions(db: PrismaClient, now: Date, names: ReadonlyMap<string, string> = new Map()): Promise<MakeResult> {
+export async function makeSuggestions(db: PrismaClient, now: Date): Promise<MakeResult> {
   const out: MakeResult = { created: 0, withdrawn: 0 };
   for (const entity of await reportEntities(db)) {
     await withLegalEntities(db, [entity], async (tx) => {
-      const want = await wanted(tx, now, names);
+      const want = await wanted(tx, now);
       const key = (r: { prospectId: string; kind: string }) => `${r.prospectId}:${r.kind}`;
       const wantKeys = new Set(want.map(key));
       const open = await tx.prospectSuggestion.findMany({ where: { status: 'BARU' }, select: { id: true, prospectId: true, kind: true } });
@@ -119,7 +118,7 @@ const dueToday = (now: Date) => new Date(`${wibDate(now)}T17:00:00+07:00`);
  * Terima: the suggestion becomes DITERIMA, a follow-up due today is made for the PIC (through the CRM's own follow-up
  * code), and for ASSIGN_PIC the suggested account is made PIC first (history row kept). All or nothing.
  */
-export async function acceptSuggestion(ctx: Ctx, suggestionId: string): Promise<Ok<{ followUpId: string }> | Fail> {
+export async function acceptSuggestion(ctx: Ctx, suggestionId: string, activePics: readonly string[]): Promise<Ok<{ followUpId: string }> | Fail> {
   const at = ctx.now ?? new Date();
   if (!UUID.test(suggestionId) || !UUID.test(ctx.actor)) return { ok: false, error: 'INVALID' };
   return withLegalEntities(ctx.db, ctx.legalEntityIds, async (tx): Promise<Ok<{ followUpId: string }> | Fail> => {
@@ -127,6 +126,9 @@ export async function acceptSuggestion(ctx: Ctx, suggestionId: string): Promise<
     if (!s) return { ok: false, error: 'NOT_FOUND' };
     const p = await lockProspect(tx, s.prospectId);
     if (!p) return { ok: false, error: 'NOT_FOUND' };
+    // ponytail: the daily job cannot list the active PICs (its machine account is refused by hydromart), so it may pick an
+    // account that has left; this check against the signed-in person's own list is the guard. An empty list fails closed.
+    if (s.kind === 'ASSIGN_PIC' && !(s.picAccountId && activePics.some((id) => id.toLowerCase() === s.picAccountId))) return { ok: false, error: 'SUGGESTION_PIC_INACTIVE' };
     // Claimed first: of two people who press at once, one wins.
     const claim = await tx.prospectSuggestion.updateMany({ where: { id: s.id, status: 'BARU' }, data: { status: 'DITERIMA', decidedBy: ctx.actor, decidedAt: at } });
     if (claim.count === 0) return { ok: false, error: 'SUGGESTION_DECIDED' };
@@ -136,13 +138,16 @@ export async function acceptSuggestion(ctx: Ctx, suggestionId: string): Promise<
       await changePic(tx, p, ctx.actor, s.picAccountId, 'saran AI diterima', at);
     }
     const assignedTo = s.kind === 'ASSIGN_PIC' && s.picAccountId ? s.picAccountId : isQueue(p.picAccountId) ? ctx.actor : p.picAccountId;
-    const followUpId = await createFollowUp(tx, p, ctx.actor, { dueAt: dueToday(at), assignedTo, note: s.text }, at);
+    const followUpId = await createFollowUp(tx, p, ctx.actor, { dueAt: dueToday(at), assignedTo, note: `Saran AI: ${PLAIN[s.kind]}` }, at);
     await tx.prospectSuggestion.update({ where: { id: s.id }, data: { followUpId } });
-    await history(tx, p, 'SUGGESTION', ctx.actor, { from: s.kind, to: 'DITERIMA', note: s.text }, at);
+    await history(tx, p, 'SUGGESTION', ctx.actor, { from: s.kind, to: 'DITERIMA', note: PLAIN[s.kind] }, at);
     return { ok: true, followUpId };
   }).catch((error) => {
-    if (error instanceof Taken) return { ok: false as const, error: 'ALREADY_TAKEN' as const };
-    throw error;
+    if (!(error instanceof Taken)) throw error;
+    // The lead has a PIC already: the card goes now, not at the next 07.00 run (decidedBy stays empty: the system withdrew it).
+    return withLegalEntities(ctx.db, ctx.legalEntityIds, (tx) =>
+      tx.prospectSuggestion.updateMany({ where: { id: suggestionId, status: 'BARU' }, data: { status: 'DIABAIKAN', decidedAt: at, note: WITHDRAWN_NOTE } }),
+    ).then((): Fail => ({ ok: false, error: 'ALREADY_TAKEN' }));
   });
 }
 

@@ -69,7 +69,8 @@ export type CrmError =
   | 'SIM_INPUT_INVALID'
   | 'SUGGESTION_NOTE'
   | 'SUGGESTION_PERSONAL'
-  | 'SUGGESTION_DECIDED';
+  | 'SUGGESTION_DECIDED'
+  | 'SUGGESTION_PIC_INACTIVE';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });

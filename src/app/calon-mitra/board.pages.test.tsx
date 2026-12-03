@@ -103,13 +103,20 @@ describe('the board', () => {
   });
 
   it('shows an open AI suggestion in place of "Berikutnya", with Terima and Abaikan (the note required)', async () => {
-    db.rows = [row({ picAccountId: QUEUE, suggestions: [{ id: '7b7b7b7b-7b7b-4b7b-8b7b-7b7b7b7b7b7b', kind: 'ASSIGN_PIC', text: 'Tugaskan ke Dimas (beban paling kecil)', basis: 'Lewat SLA kontak pertama 3 jam; beban Dimas: 4 lead' }] })];
+    db.rows = [row({ picAccountId: QUEUE, suggestions: [{ id: '7b7b7b7b-7b7b-4b7b-8b7b-7b7b7b7b7b7b', kind: 'ASSIGN_PIC', picAccountId: ME, text: 'Tugaskan ke {PIC} (beban paling kecil)', basis: 'Lewat SLA kontak pertama 3 jam; beban {PIC}: 4 lead' }] })];
     const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
-    for (const t of ['Saran AI, bukan keputusan', 'Tugaskan ke Dimas (beban paling kecil).', 'Dasar: Lewat SLA kontak pertama 3 jam; beban Dimas: 4 lead.', 'Terima', 'Abaikan']) expect(text, t).toContain(t);
+    for (const t of ['Saran AI, bukan keputusan', 'Tugaskan ke Anda (beban paling kecil).', 'Dasar: Lewat SLA kontak pertama 3 jam; beban Anda: 4 lead.', 'Terima', 'Abaikan']) expect(text, t).toContain(t);
     expect(text).not.toContain('Berikutnya:');
     expect(document.querySelectorAll('input[name="suggestionId"]').length).toBe(2);
     expect(document.querySelector('textarea[name="note"]')?.hasAttribute('required')).toBe(true);
     expect(document.querySelector('textarea[name="note"]')?.getAttribute('maxlength')).toBe('280');
+    // The panel uses the shared buttons (48 px or more), no hand-rolled ones.
+    expect(document.querySelector('.bg-info-bg')).not.toBeNull();
+    // An account the viewer's own list does not hold is never shown by id.
+    db.rows = [row({ picAccountId: QUEUE, suggestions: [{ id: 'x', kind: 'ASSIGN_PIC', picAccountId: '3f9a1c2d-0000-4000-8000-000000000001', text: 'Tugaskan ke {PIC} (beban paling kecil)', basis: 'beban {PIC}: 1 lead' }] })];
+    const other = await show(BoardBlock({ ...p, filter, people, me: ME }));
+    expect(other).toContain('Tugaskan ke PIC yang disarankan (beban paling kecil).');
+    expect(other).not.toContain('3f9a1c2d');
     // The queue lead can still be taken by hand.
     expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Ambil')).toBe(true);
   });

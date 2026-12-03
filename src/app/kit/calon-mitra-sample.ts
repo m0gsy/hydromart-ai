@@ -1,7 +1,7 @@
 // The kit's Calon mitra board (Desain Akrab page 14): made-up cards in the shape the live board builds, so the same views draw both.
 import type { ProspectStage } from '@/generated/prisma/client';
 import { coolingNote, moveOptions, type Card } from '@/lib/crm/board';
-import { assignPicWords, sendAgreementWords } from '@/lib/crm/suggestions';
+import { assignPicWords, fillPic, sendAgreementWords } from '@/lib/crm/suggestions';
 
 import type { Column, LostRow } from '../calon-mitra/views';
 
@@ -50,7 +50,7 @@ const NEW: Card[] = [
     reasons: ['kisaran modal belum diisi', 'belum punya lokasi'],
     next: 'Lewat SLA 3 jam.',
     // The words come from the rules themselves, so the sample cannot drift from what the daily job writes.
-    suggestion: { id: 'sg-1', kind: 'ASSIGN_PIC', ...assignPicWords(180, { id: 'dimas', name: 'Dimas', load: 4 }) },
+    suggestion: { id: 'sg-1', kind: 'ASSIGN_PIC', ...fillPic(assignPicWords(180, 4), 'Dimas') },
   }),
   card('NEW', {
     id: 'cm-3',

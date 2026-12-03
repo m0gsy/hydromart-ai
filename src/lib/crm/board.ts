@@ -11,6 +11,7 @@ import { addDays, dayLabel, dayMonth, longDate, wibClock, wibDate } from '@/lib/
 import { advise } from './advice';
 import { REFUSAL, STAGES } from './labels';
 import { filterWhere, type ListFilter } from './queries';
+import { fillPic } from './suggestions';
 import { checkStageMove, COOLING_OFF_DAYS, type StageError } from './stages';
 
 /** The columns of the board, left to right (LOST is a list of its own). */
@@ -148,7 +149,7 @@ export const BOARD_SELECT = {
   handovers: { where: { status: 'ACTIVE' }, select: { handedOn: true }, take: 1 },
   attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 },
   invoices: { where: { status: 'ISSUED' }, select: { id: true }, take: 1 },
-  suggestions: { where: { status: 'BARU' }, select: { id: true, kind: true, text: true, basis: true }, orderBy: { createdAt: 'asc' }, take: 1 },
+  suggestions: { where: { status: 'BARU' }, select: { id: true, kind: true, text: true, basis: true, picAccountId: true }, orderBy: { createdAt: 'asc' }, take: 1 },
   _count: { select: { followUps: true } },
 } satisfies Prisma.ProspectSelect;
 
@@ -213,7 +214,8 @@ export function coolingNote(handedOn: string, today: string): Cooling {
   return { lead, rule: `Boleh tanda tangan sejak ${dayMonth(from)}`, ready: true };
 }
 
-export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) => string; duplicate: Card['duplicate'] }): Card {
+/** `suggestedPic`: the name of an account from the viewer's own PIC list, or null when the list does not hold it. */
+export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) => string; duplicate: Card['duplicate']; suggestedPic?: (id: string) => string | null }): Card {
   const { now } = ctx;
   const today = wibDate(now);
   const handedOn = r.handovers[0]?.handedOn ?? null;
@@ -239,7 +241,7 @@ export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) =
     cooling: (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn ? coolingNote(handedOn, today) : null,
     won: r.stage === 'WON' ? `Menang${wonDay ? ` ${dayMonth(wonDay)}` : ''}${r.invoices.length > 0 ? ', menunggu pembayaran biaya waralaba' : ''}` : null,
     moves: moveOptions(r.stage, handedOn, today),
-    suggestion: r.suggestions[0] ?? null,
+    suggestion: r.suggestions[0] ? { id: r.suggestions[0].id, kind: r.suggestions[0].kind, ...fillPic(r.suggestions[0], r.suggestions[0].picAccountId ? (ctx.suggestedPic?.(r.suggestions[0].picAccountId) ?? null) : null) } : null,
   };
 }
 

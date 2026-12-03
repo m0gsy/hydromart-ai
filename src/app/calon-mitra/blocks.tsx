@@ -64,7 +64,7 @@ export async function BoardBlock({ ids, now, filter, people, me }: Props & { fil
   const columns = board.columns.map((col) => ({
     stage: col.stage,
     count: col.count,
-    cards: col.cards.map((r) => buildCard(r, { now, picName: (id) => picName(people, id, me), duplicate: board.duplicates.get(r.id) ?? null })),
+    cards: col.cards.map((r) => buildCard(r, { now, picName: (id) => picName(people, id, me), duplicate: board.duplicates.get(r.id) ?? null, suggestedPic: (id) => (people.some((p) => p.id === id.toLowerCase()) ? picName(people, id, me) : null) })),
   }));
   return <BoardView columns={columns} action={changeStageAction} take={takeFromQueueAction} next={boardHref(filter)} accept={acceptSuggestionAction} dismiss={dismissSuggestionAction} />;
 }
