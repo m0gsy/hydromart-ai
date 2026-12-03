@@ -92,7 +92,7 @@ export function Counters({ items }: { items: Counter[] }) {
   );
 }
 
-export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; action: { label: string; href: string } };
+export type DecisionRow = { key: string; title: string; body?: React.ReactNode; meta: string; action: { label: string; href: string }; /** AK-7a: "Minta revisi", for a post or an ad (decided in the inbox). */ second?: { label: string; href: string } };
 
 /** What waits for a decision: one card, each item a bold title, its body, its source and one primary button. */
 export function DecisionsView({ rows, depot = false, notes = [], states = [], title, link, inline = false }: { rows: DecisionRow[]; depot?: boolean; /** From 48rem each item is a row: words on the left, the button on the right (the briefing, PDF page 21). */ inline?: boolean; notes?: string[]; states?: DataStatus[]; /** Another title and link (the briefing's own). */ title?: string; link?: { label: string; href: string } }) {
@@ -121,6 +121,13 @@ export function DecisionsView({ rows, depot = false, notes = [], states = [], ti
               <Link variant="primary" href={r.action.href} arrow={inline}>
                 {r.action.label}
               </Link>
+              {r.second ? (
+                <span className="ml-4">
+                  <Link variant="action" href={r.second.href}>
+                    {r.second.label}
+                  </Link>
+                </span>
+              ) : null}
             </div>
           </li>
           ),

@@ -23,8 +23,11 @@ export type AdError =
   | 'REVIEW_EXPIRED'
   | 'BAD_ACCOUNT'
   | 'GATE_PERSON'
-  | 'AGENT_STOPPED';
-export type AdDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'LIVE' | 'ENDED' | 'GATE_SAVED' | 'GENERATED';
+  | 'AGENT_STOPPED'
+  | 'REVISION_NOTE'
+  | 'BAD_RULE'
+  | 'HAS_NEXT';
+export type AdDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'LIVE' | 'ENDED' | 'GATE_SAVED' | 'GENERATED' | 'REVISION' | 'NEXT_VERSION';
 
 export const AD_ERROR: Record<AdError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -50,6 +53,9 @@ export const AD_ERROR: Record<AdError, string> = {
   REVIEW_EXPIRED: 'Tinjauan hukum itu sudah lewat masa berlakunya.',
   GATE_PERSON: 'Dua orang berbeda: yang mencatat pendapat hukum bukan yang mencatat akun Meta, dan keduanya tidak menandai iklan tayang.',
   AGENT_STOPPED: 'Agen Iklan sedang dihentikan. Nyalakan dulu di Tim AI.',
+  REVISION_NOTE: 'Tulis catatan revisi 1 sampai 500 karakter, tanpa kata terlarang, tautan, @, atau deretan 7 angka.',
+  BAD_RULE: 'Aturan yang dipilih tidak dikenal.',
+  HAS_NEXT: 'Versi berikutnya dari variasi ini sudah dibuat.',
   BAD_ACCOUNT: 'ID akun bisnis Meta berupa 5 sampai 30 angka, dan hari verifikasinya tanggal yang nyata dan bukan hari yang akan datang.',
 };
 
@@ -63,9 +69,11 @@ export const AD_DONE: Record<AdDone, string> = {
   ENDED: 'Variasi ditandai selesai.',
   GATE_SAVED: 'Gerbang iklan disimpan.',
   GENERATED: 'Variasi dibuat sebagai draf. Baca, sunting, lalu ajukan.',
+  REVISION: 'Revisi diminta. Variasi ini ditutup; penulis membuat versi berikutnya.',
+  NEXT_VERSION: 'Versi berikutnya dibuat sebagai draf. Sunting, lalu ajukan.',
 };
 
-export const AD_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', LIVE: 'Tayang', ENDED: 'Selesai' };
+export const AD_STATUS: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', LIVE: 'Tayang', ENDED: 'Selesai', REVISI: 'Revisi diminta' };
 export const AD_FORMAT: Record<string, string> = { GAMBAR: 'Gambar', KARUSEL: 'Karusel', VIDEO: 'Video' };
 export const AD_CTA: Record<string, string> = { DAFTAR: 'Daftar', HUBUNGI_KAMI: 'Hubungi kami', KIRIM_PESAN_WHATSAPP: 'Kirim pesan WhatsApp', PELAJARI_SELENGKAPNYA: 'Pelajari selengkapnya' };
 export const AD_DESTINATION: Record<string, string> = { FORMULIR: 'Formulir di situs', WHATSAPP: 'WhatsApp nomor 3', FORMULIR_META: 'Formulir Meta (Lead Ads)' };

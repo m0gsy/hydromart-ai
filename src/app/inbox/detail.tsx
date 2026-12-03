@@ -4,6 +4,7 @@
 import type { RuleCheck } from '@/components/approval';
 import { ApprovalForm } from '@/components/approval';
 import { Chip, Note } from '@/components/data-state';
+import { RevisionNote, VersionChip } from '@/components/revision';
 import { WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import type { TeamAccess } from '@/lib/agents/rules';
@@ -11,12 +12,12 @@ import { AD_FORMAT } from '@/lib/ads/labels';
 import { adVersion } from '@/lib/ads/rules';
 import { citedOf } from '@/lib/ads/service';
 import { CATEGORY_LABEL, SOURCE_LABEL } from '@/lib/claims/labels';
-import { AUTHOR_TEXT, CHANNEL_TEXT } from '@/lib/content/labels';
+import { AUTHOR_TEXT, CHANNEL_TEXT, RULE_TEXT } from '@/lib/content/labels';
 import { contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
 
-import { approveVariantAction, rejectVariantAction } from '../iklan/varian-actions';
-import { approveContentAction, rejectContentAction } from '../konten/actions';
+import { approveVariantAction, rejectVariantAction, reviseVariantAction } from '../iklan/varian-actions';
+import { approveContentAction, rejectContentAction, reviseContentAction } from '../konten/actions';
 import { BackToList, DetailHead, FigureTable, PrimaryLink, Section, type FigureRow } from './view';
 
 export type DetailRow = {
@@ -32,6 +33,8 @@ export type DetailRow = {
   href: string;
   /** "09.30 WIB": when the checks were read. */
   at: string;
+  /** AK-7a: a post or an ad already asked to be revised: shown with its note, not decided. */
+  revised?: boolean;
 };
 
 type Cited = { id: string; text: string; category: string; sourceKind: string; sourceRef: string; figureKey?: string | null; prospectusVersion?: { label: string } | null };
@@ -101,7 +104,7 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
           noteLabel="Catatan untuk revisi"
           rejectLabel="Tolak"
           dataAt={row.at}
-          decide={here ? { approve: approveContentAction, reject: rejectContentAction, hidden: { id: item.id }, approveHidden: { v: contentVersion(withVideo(item, video), claims) } } : undefined}
+          decide={here ? { approve: approveContentAction, reject: rejectContentAction, revise: reviseContentAction, hidden: { id: item.id }, approveHidden: { v: contentVersion(withVideo(item, video), claims) } } : undefined}
           readOnly={here ? undefined : <Elsewhere row={row} text={own ? OWN : mayAct ? undefined : WAITING} />}
         />
       </>
@@ -129,7 +132,7 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
         noteLabel="Catatan untuk revisi"
         rejectLabel="Tolak"
         dataAt={row.at}
-        decide={here ? { approve: approveVariantAction, reject: rejectVariantAction, hidden: { id: v.id, kampanye: v.campaignId }, approveHidden: { v: adVersion(v, citedOf(v)) } } : undefined}
+        decide={here ? { approve: approveVariantAction, reject: rejectVariantAction, revise: reviseVariantAction, hidden: { id: v.id, kampanye: v.campaignId }, approveHidden: { v: adVersion(v, citedOf(v)) } } : undefined}
         readOnly={here ? undefined : <Elsewhere row={row} text={own ? OWN : mayAct ? undefined : WAITING} />}
       />
     </>
@@ -146,12 +149,36 @@ function Elsewhere({ row, text }: { row: DetailRow; text?: React.ReactNode }) {
   );
 }
 
+/** AK-7a: an item asked to be revised: the note, the rule, the links between its versions, and nothing to decide. */
+async function Revised({ row }: { row: DetailRow }) {
+  const include = { previous: { select: { id: true, version: true, revisionNote: true } }, next: { select: { id: true, version: true } } } as const;
+  const content = row.kind === 'CONTENT';
+  const item = content ? await prisma.contentItem.findUnique({ where: { id: row.id }, include }) : await prisma.adVariant.findUnique({ where: { id: row.id }, include: { ...include, campaign: true } });
+  if (!item || item.status !== 'REVISI') return <Gone href={row.href} />;
+  const at = (id: string) => (content ? `/konten/${id}` : `/iklan/${(item as { campaignId: string }).campaignId}/varian/${id}`);
+  return (
+    <>
+      <DetailHead chips={<><Chip kind="waiting">Revisi diminta</Chip><VersionChip version={item.version} /></>} question={row.title} meta={`${row.kindLabel}. ${row.meta}`} />
+      <RevisionNote
+        version={item.version}
+        note={item.revisionNote}
+        ruleText={item.rejectRule ? (RULE_TEXT[item.rejectRule] ?? item.rejectRule) : null}
+        previous={item.previous ? { href: at(item.previous.id), version: item.previous.version, note: item.previous.revisionNote } : null}
+        next={item.next ? { href: at(item.next.id), version: item.next.version } : null}
+      />
+      <section className="rounded-hm bg-paper p-4">
+        <PrimaryLink href={row.href}>{item.next ? 'Buka halamannya' : 'Buka dan buat versi berikutnya'}</PrimaryLink>
+      </section>
+    </>
+  );
+}
+
 /** One item opened. */
 export async function Detail({ row, who, access, back }: { row: DetailRow; who: string; access: TeamAccess; back: { count: number; href: string } }) {
   let body: React.ReactNode;
   if (row.kind === 'CONTENT' || row.kind === 'IKLAN') {
     try {
-      body = await Opened({ row, who, access });
+      body = row.revised ? await Revised({ row }) : await Opened({ row, who, access });
     } catch {
       body = (
         <Note title="Isi item ini tidak bisa dibaca sekarang" icon={<WarningIcon />} look="border-attention-fill bg-attention-bg">

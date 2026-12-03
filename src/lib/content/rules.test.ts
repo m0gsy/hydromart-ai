@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
-import { breaksContentRules, checksPass, contentChecks, ctaLine, hasBannedPhrase, NO_AI_PEOPLE, numbersFromClaims, TOPIC_CATEGORIES, validOn, withBriefRule, type CitedClaim } from './rules';
+import { breaksContentRules, checksPass, contentChecks, ctaLine, hasBannedPhrase, NO_AI_PEOPLE, numbersFromClaims, revisionNoteOk, TOPIC_CATEGORIES, validOn, withBriefRule, type CitedClaim } from './rules';
 
 const claim = (over: Partial<CitedClaim> = {}): CitedClaim => ({ id: 'c1', text: 'Depot Hydromart buka setiap hari pukul 07.00 sampai 21.00.', status: 'APPROVED', validFrom: '2026-12-01', validTo: '2026-12-31', ...over });
 
@@ -117,5 +117,17 @@ describe('contentChecks', () => {
 describe('the topics', () => {
   it('know the categories they draw from', () => {
     expect(Object.keys(TOPIC_CATEGORIES).sort()).toEqual(['EDUKASI_AIR', 'KABAR_HYDROMART', 'LAYANAN_DEPOT', 'PROSES_KEMITRAAN']);
+  });
+});
+
+describe('the revision note (AK-7a)', () => {
+  it('is 1 to 500 characters of plain words', () => {
+    expect(revisionNoteOk('Tambahkan sumber angka.')).toBe(true);
+    expect(revisionNoteOk('a'.repeat(500))).toBe(true);
+    expect(revisionNoteOk('')).toBe(false);
+    expect(revisionNoteOk('a'.repeat(501))).toBe(false);
+  });
+  it.each(['Ini dijamin laku', 'Cek https://contoh.id', 'Tulis ke wa@contoh', 'Telepon 081234567890'])('refuses banned wording, a link, a handle or a long number: %s', (note) => {
+    expect(revisionNoteOk(note)).toBe(false);
   });
 });

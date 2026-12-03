@@ -30,7 +30,7 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 const loadInbox = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/approvals/inbox', () => ({ loadSeen: loadInbox }));
+vi.mock('@/lib/approvals/inbox', () => ({ loadSeen: loadInbox, recentRevisions: async () => [] }));
 
 import InboxPage from '../inbox/page';
 import KlaimPage from './page';

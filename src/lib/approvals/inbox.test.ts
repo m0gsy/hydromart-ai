@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { canApprove } from '@/components/approval';
 
-import { escalateOverdue, loadInbox, loadSeen } from './inbox';
+import { escalateOverdue, loadInbox, loadSeen, recentRevisions } from './inbox';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const DEPOT = ID(9);
@@ -320,5 +320,19 @@ describe('escalateOverdue', () => {
     expect((await escalateOverdue(db, NOW)).escalated).toBe(3);
     expect((await escalateOverdue(db, NOW)).escalated).toBe(0);
     expect(createMany.mock.calls.every(([a]) => (a as { skipDuplicates: boolean }).skipDuplicates)).toBe(true);
+  });
+});
+
+describe('recentRevisions (AK-7a)', () => {
+  it('lists posts asked to be revised in the last 30 days, newest first, with their screen', async () => {
+    const decidedAt = new Date('2026-11-30T00:00:00Z');
+    const db = {
+      contentItem: { findMany: vi.fn(async () => [{ id: ID(1), title: 'Jam buka', channel: 'INSTAGRAM', scheduledOn: '2026-12-10', version: 2, decidedAt }]) },
+      adVariant: { findMany: vi.fn(async () => []) },
+    };
+    const rows = await recentRevisions(db as never, NOW);
+    expect(rows).toEqual([{ kind: 'CONTENT', id: ID(1), title: 'Naskah INSTAGRAM, tayang 2026-12-10: Jam buka', version: 2, decidedAt, href: `/konten/${ID(1)}` }]);
+    expect((db.contentItem.findMany.mock.calls as unknown[][])[0]![0]).toMatchObject({ where: { status: 'REVISI', decidedAt: { gte: new Date('2026-11-01T00:00:00Z') } } });
+    expect(db.adVariant.findMany).not.toHaveBeenCalled(); // ADS_ENABLED is off
   });
 });

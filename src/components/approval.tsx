@@ -54,7 +54,8 @@ export function ApprovalQueue({ groups, label }: { groups: QueueGroup[]; label: 
   );
 }
 
-export type RuleCheck = { result: 'pass' | 'manual' | 'fail'; text: string; automatic?: boolean };
+/** `code` (AK-7a) is the key of an automatic check a revision request may name as the rule that failed. */
+export type RuleCheck = { result: 'pass' | 'manual' | 'fail'; text: string; automatic?: boolean; code?: string };
 
 /**
  * Whether a draft may be approved: every check passed, and every manual one ticked on its own
@@ -68,6 +69,8 @@ export function canApprove(checks: RuleCheck[], ticked: ReadonlySet<number>): bo
 export type Decide = {
   approve: (form: FormData) => Promise<void>;
   reject: (form: FormData) => Promise<void>;
+  /** AK-7a "Minta revisi": posts the note (and the rule picked, if any) to the item's revision action. */
+  revise?: (form: FormData) => Promise<void>;
   hidden: Record<string, string>;
   approveHidden?: Record<string, string>;
 };
@@ -115,6 +118,7 @@ export function ApprovalForm({
     });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
   const ok = canApprove(checks, ticked);
+  const failedRules = checks.filter((c) => c.result === 'fail' && c.code);
   // What still stands between the draft and "Setujui": failed checks first (the design counts only those), else the manual ones not ticked yet.
   const failed = count('fail');
   const unticked = checks.filter((c, i) => c.result === 'manual' && !ticked.has(i)).length;
@@ -172,6 +176,19 @@ export function ApprovalForm({
             <form id={noteId} action={decide.reject}>
               <Hidden fields={decide.hidden} />
               <NoteField label={noteLabel} defaultValue={note} name="catatan" />
+              {decide.revise && failedRules.length > 0 ? (
+                <label className="flex flex-col gap-2">
+                  <span className="type-label text-ink">Aturan yang belum lolos (boleh dikosongkan)</span>
+                  <select name="aturan" defaultValue="" className="min-h-12 rounded-control border border-ink bg-paper px-3 text-ink">
+                    <option value="">Tidak menyebut aturan</option>
+                    {failedRules.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.text}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </form>
           ) : (
             <NoteField label={noteLabel} defaultValue={note} />
@@ -189,6 +206,11 @@ export function ApprovalForm({
                 Setujui
               </Button>
             )}
+            {decide?.revise ? (
+              <Button variant="secondary" type="submit" form={noteId} formAction={decide.revise}>
+                Minta revisi
+              </Button>
+            ) : null}
             <Button variant="secondary" type={decide ? 'submit' : 'button'} form={decide ? noteId : undefined}>
               {rejectLabel}
             </Button>

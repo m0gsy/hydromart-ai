@@ -980,6 +980,8 @@ enum ContentStatus {
   APPROVED
   REJECTED
   TAYANG
+  /// AK-7a: asked to be revised, closed; a person makes the next version.
+  REVISI
 }
 
 enum ContentAuthor {
@@ -1131,6 +1133,13 @@ model ContentItem {
   rejectNote  String?        @map("reject_note")
   tayangOn    String?        @map("tayang_on") @db.Char(10)
   tayangUrl   String?        @map("tayang_url")
+  /// AK-7a: v1, v2 ...; a REVISI row keeps the note and the rule code that failed, and the row whose previousVersionId is this one is its next version.
+  version           Int      @default(1)
+  revisionNote      String?  @map("revision_note")
+  rejectRule        String?  @map("reject_rule")
+  previousVersionId String?  @unique @map("previous_version_id") @db.Uuid
+  previous          ContentItem? @relation("ContentVersions", fields: [previousVersionId], references: [id], onDelete: Restrict)
+  next              ContentItem? @relation("ContentVersions")
 
   claims     ContentClaim[]
   videoAsset VideoAsset?
@@ -2368,6 +2377,8 @@ enum AdStatus {
   REJECTED
   LIVE
   ENDED
+  /// AK-7a: asked to be revised, closed; a person makes the next version.
+  REVISI
 }
 
 /// AI-30c: one ad's words, in Meta's visible limits (headline 40, primary text 500, description 30). Prepared and approved by people,
@@ -2404,6 +2415,13 @@ model AdVariant {
   metaAdId       String?       @map("meta_ad_id")
   endedOn        String?       @map("ended_on") @db.Char(10)
   endedBy        String?       @map("ended_by") @db.Uuid
+  /// AK-7a: as on ContentItem.
+  version           Int       @default(1)
+  revisionNote      String?   @map("revision_note")
+  rejectRule        String?   @map("reject_rule")
+  previousVersionId String?   @unique @map("previous_version_id") @db.Uuid
+  previous          AdVariant? @relation("AdVariantVersions", fields: [previousVersionId], references: [id], onDelete: Restrict)
+  next              AdVariant? @relation("AdVariantVersions")
 
   campaign     AdCampaign        @relation(fields: [campaignId], references: [id])
   videoContent ContentItem?      @relation(fields: [videoContentId], references: [id])

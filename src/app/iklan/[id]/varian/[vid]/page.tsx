@@ -2,19 +2,21 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
 import { Chip } from '@/components/data-state';
+import { RevisionNote, VersionChip } from '@/components/revision';
 import { Link } from '@/components/ui';
 import { AD_CTA, AD_DESTINATION, AD_DONE, AD_ERROR, AD_FORMAT, AD_STATUS } from '@/lib/ads/labels';
 import { adChecksPass, adsOn, destinationUsable } from '@/lib/ads/rules';
 import { checksOf, citedOf, gateOpen } from '@/lib/ads/service';
 import { adVersion } from '@/lib/ads/rules';
 import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { RULE_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
 import { isUuid, longDate, wibClock, wibDate } from '@/lib/read/format';
 
-import { Act, Area, Field, one, shortId, Submit } from '../../../../calon-mitra/ui';
+import { Act, Area, Field, Pick, one, shortId, Submit } from '../../../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../../../tim-ai/ui';
-import { approveVariantAction, endVariantAction, liveVariantAction, rejectVariantAction, submitVariantAction, updateVariantAction } from '../../../varian-actions';
+import { approveVariantAction, endVariantAction, liveVariantAction, nextVariantVersionAction, rejectVariantAction, reviseVariantAction, submitVariantAction, updateVariantAction } from '../../../varian-actions';
 import { VariantFields } from '../../../varian-ui';
 
 export const dynamic = 'force-dynamic';
@@ -37,7 +39,7 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
     );
   }
   if (!isUuid(id) || !isUuid(vid)) notFound();
-  const v = await prisma.adVariant.findUnique({ where: { id: vid }, include: { campaign: true, claims: { include: { claim: true } } } });
+  const v = await prisma.adVariant.findUnique({ where: { id: vid }, include: { campaign: true, claims: { include: { claim: true } }, previous: { select: { id: true, version: true, revisionNote: true } }, next: { select: { id: true, version: true } } } });
   if (!v || v.campaignId !== id) notFound();
   const cited = citedOf(v);
   const checks = checksOf(v);
@@ -48,6 +50,8 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
     ? await prisma.claim.findMany({ where: { OR: [{ id: { in: cited.map((c) => c.id) } }, { status: 'APPROVED', OR: [{ validTo: null }, { validTo: { gte: today } }] }] }, orderBy: { createdAt: 'desc' }, take: 200 })
     : [];
   const own = [v.createdBy, v.submittedBy, v.lastEditedBy].includes(session.sub);
+  // The checks that failed, as the choices of "Minta revisi".
+  const failedRules = Object.fromEntries((Object.keys(checks) as (keyof typeof checks)[]).filter((k) => !checks[k]).map((k) => [k, RULE_TEXT[k]!]));
   // A claim withdrawn or past its end day while the ad runs: a red line, computed on read. The code never stops an ad.
   const mustStop = v.status === 'LIVE' && cited.some((c) => c.status !== 'APPROVED' || (c.validTo !== null && c.validTo < today));
   const base = (process.env.AI_WEB_URL ?? '').replace(/\/+$/, '');
@@ -57,6 +61,7 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
       <h1 className="type-display mt-4">{v.headline}</h1>
       <div className="mt-2 flex flex-wrap gap-2">
         <StatusChip status={v.status === 'LIVE' ? 'APPROVED' : v.status === 'ENDED' ? 'DRAFT' : v.status} text={AD_STATUS[v.status] ?? v.status} />
+        <VersionChip version={v.version} />
         {!open && (v.status === 'APPROVED' || v.status === 'PENDING') ? <Chip kind="attention">Menunggu pendapat hukum</Chip> : null}
         {mustStop ? <Chip kind="hold">Hentikan iklan ini di Meta</Chip> : null}
       </div>
@@ -71,6 +76,15 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
         </p>
       ) : null}
       {v.status === 'REJECTED' && v.rejectNote ? <p className="mt-2">Ditolak: {v.rejectNote}</p> : null}
+      <div className="mt-2">
+        <RevisionNote
+          version={v.version}
+          note={v.revisionNote}
+          ruleText={v.rejectRule ? (RULE_TEXT[v.rejectRule] ?? v.rejectRule) : null}
+          previous={v.previous ? { href: `/iklan/${id}/varian/${v.previous.id}`, version: v.previous.version, note: v.previous.revisionNote } : null}
+          next={v.next ? { href: `/iklan/${id}/varian/${v.next.id}`, version: v.next.version } : null}
+        />
+      </div>
 
       {editable ? (
         <>
@@ -141,12 +155,23 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
             ) : (
               <p>Variasi belum bisa disetujui: ada pemeriksaan otomatis yang belum lolos.</p>
             )}
+            <Act action={reviseVariantAction} hidden={{ id: vid, kampanye: id }}>
+              <Area label="Catatan revisi" name="catatan" required maxLength={500} />
+              <Pick label="Aturan yang belum lolos (boleh dikosongkan)" name="aturan" options={failedRules} empty="Tidak menyebut aturan" />
+              <Submit tone="secondary">Minta revisi</Submit>
+            </Act>
             <Act action={rejectVariantAction} hidden={{ id: vid, kampanye: id }}>
               <Area label="Catatan penolakan" name="catatan" required maxLength={300} />
               <Submit tone="secondary">Tolak</Submit>
             </Act>
           </>
         )
+      ) : null}
+      {v.status === 'REVISI' && !v.next && mayWriteClaim(access) ? (
+        <Act action={nextVariantVersionAction} hidden={{ id: vid, kampanye: id }}>
+          <p className="text-text-2">Variasi ini ditutup. Versi berikutnya adalah draf baru berisi teks dan klaim yang sama untuk Anda sunting.</p>
+          <Submit>Buat versi berikutnya</Submit>
+        </Act>
       ) : null}
       {v.status === 'PENDING' && !mayDecideClaim(access) ? <p>Menunggu persetujuan pemegang hak aiTeamManage.</p> : null}
       {v.status === 'APPROVED' && mayWriteClaim(access) ? (
@@ -186,7 +211,7 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
         ) : null}
         {v.decidedAt && v.decidedBy ? (
           <li>
-            {v.status === 'REJECTED' ? 'Ditolak' : 'Disetujui'} {longDate(wibDate(v.decidedAt))} {wibClock(v.decidedAt)} oleh {v.decidedBy === session.sub ? 'Anda' : shortId(v.decidedBy)}
+            {v.status === 'REJECTED' ? 'Ditolak' : v.status === 'REVISI' ? 'Revisi diminta' : 'Disetujui'} {longDate(wibDate(v.decidedAt))} {wibClock(v.decidedAt)} oleh {v.decidedBy === session.sub ? 'Anda' : shortId(v.decidedBy)}
           </li>
         ) : null}
       </ul>

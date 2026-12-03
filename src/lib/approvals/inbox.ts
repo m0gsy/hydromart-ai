@@ -94,10 +94,10 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         depotId: null,
         google: p.channel === 'GOOGLE_BUSINESS',
         auto: [
-          { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true },
-          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true },
-          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
-          ...(r.fits === undefined ? [] : [{ result: r.fits ? ('pass' as const) : ('fail' as const), text: 'Narasi muat dalam durasi video', automatic: true }]),
+          { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku pada tanggal tayang', automatic: true, code: 'claims' },
+          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang', automatic: true, code: 'wording' },
+          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true, code: 'numbers' },
+          ...(r.fits === undefined ? [] : [{ result: r.fits ? ('pass' as const) : ('fail' as const), text: 'Narasi muat dalam durasi video', automatic: true, code: 'fits' }]),
         ],
       });
     }
@@ -182,12 +182,12 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
         href: `/iklan/${p.campaignId}/varian/${p.id}`,
         depotId: null,
         auto: [
-          { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku dari hari mulai sampai hari akhir iklan', automatic: true },
-          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang atau janji dan desakan yang tidak bersumber', automatic: true },
-          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
-          { result: r.limits ? 'pass' : 'fail', text: 'Judul paling banyak 40, teks utama 500, deskripsi 30 karakter', automatic: true },
-          { result: r.brief ? 'pass' : 'fail', text: 'Brief visual berakhir dengan aturan foto asli tanpa orang buatan AI', automatic: true },
-          { result: r.destination ? 'pass' : 'fail', text: 'Tujuan iklan (formulir, WhatsApp 3, atau formulir Meta) bisa dipakai sekarang', automatic: true },
+          { result: r.claims ? 'pass' : 'fail', text: 'Semua klaim yang dikutip disetujui dan berlaku dari hari mulai sampai hari akhir iklan', automatic: true, code: 'claims' },
+          { result: r.wording ? 'pass' : 'fail', text: 'Tidak ada kata terlarang atau janji dan desakan yang tidak bersumber', automatic: true, code: 'wording' },
+          { result: r.numbers ? 'pass' : 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true, code: 'numbers' },
+          { result: r.limits ? 'pass' : 'fail', text: 'Judul paling banyak 40, teks utama 500, deskripsi 30 karakter', automatic: true, code: 'limits' },
+          { result: r.brief ? 'pass' : 'fail', text: 'Brief visual berakhir dengan aturan foto asli tanpa orang buatan AI', automatic: true, code: 'brief' },
+          { result: r.destination ? 'pass' : 'fail', text: 'Tujuan iklan (formulir, WhatsApp 3, atau formulir Meta) bisa dipakai sekarang', automatic: true, code: 'destination' },
           { result: 'manual', text: 'Pendapat hukum dan akun bisnis Meta dicek terpisah di Gerbang iklan; iklan baru bisa ditandai tayang setelah keduanya terbuka' },
         ],
       });
@@ -234,6 +234,28 @@ export async function loadSeen(db: PrismaClient, access: TeamAccess, now: Date =
     (i.kind === 'FLAG' ? mayViewFlags(access.role) : i.kind === 'REKENING' ? invoicesEnabled() : i.kind === 'TEMPLAT' ? quotesEnabled() : !i.google || gbpConfig().enabled);
   const open = (await openItems(db, KINDS, entityIds)).filter(seen);
   return (await marked(db, open, now)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
+}
+
+export type RevisedItem = { kind: 'CONTENT' | 'IKLAN'; id: string; title: string; version: number; decidedAt: Date; href: string };
+
+/**
+ * AK-7a: posts and ads asked to be revised in the last `days` days. They wait for no decision, so they are never
+ * "Menunggu Anda"; the "Semua" list shows them with the "Revisi diminta" chip. An ad needs ADS_ENABLED, a Google post the GBP switch.
+ */
+export async function recentRevisions(db: PrismaClient, now: Date = new Date(), days = 30): Promise<RevisedItem[]> {
+  const since = new Date(now.getTime() - days * 86_400_000);
+  const where = { status: 'REVISI' as const, decidedAt: { gte: since } };
+  const [posts, ads] = await Promise.all([
+    db.contentItem.findMany({ where, orderBy: { decidedAt: 'desc' }, take: 50, select: { id: true, title: true, channel: true, scheduledOn: true, version: true, decidedAt: true } }),
+    adsOn() ? db.adVariant.findMany({ where, orderBy: { decidedAt: 'desc' }, take: 50, select: { id: true, code: true, headline: true, planStart: true, campaignId: true, version: true, decidedAt: true } }) : [],
+  ]);
+  const out: RevisedItem[] = [
+    ...posts
+      .filter((p) => p.channel !== 'GOOGLE_BUSINESS' || gbpConfig().enabled)
+      .map((p) => ({ kind: 'CONTENT' as const, id: p.id, title: `Naskah ${p.channel}, tayang ${p.scheduledOn}: ${p.title}`, version: p.version, decidedAt: p.decidedAt!, href: `/konten/${p.id}` })),
+    ...ads.map((a) => ({ kind: 'IKLAN' as const, id: a.id, title: `Iklan ${a.code}, mulai ${a.planStart}: ${a.headline}`, version: a.version, decidedAt: a.decidedAt!, href: `/iklan/${a.campaignId}/varian/${a.id}` })),
+  ];
+  return out.sort((a, b) => b.decidedAt.getTime() - a.decidedAt.getTime());
 }
 
 /**
