@@ -300,6 +300,11 @@ model Prospect {
   fullName            String            @map("full_name")
   city                String
   province            String?
+  /// AK-5b: "kecamatan dan kota rencana depot" as the person typed it; personal data (a place they plan to open at).
+  locationText        String?           @map("location_text")
+  /// The BPS kecamatan (7 digits and name) the text matched, when it did.
+  districtCode        String?           @map("district_code") @db.Char(7)
+  districtName        String?           @map("district_name")
   occupation          String?
   capitalRange        CapitalRange      @default(UNKNOWN) @map("capital_range")
   locationOwnership   LocationOwnership @default(UNKNOWN) @map("location_ownership")

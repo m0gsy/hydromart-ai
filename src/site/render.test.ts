@@ -145,7 +145,7 @@ describe('the Konsultasi form (S3)', () => {
   it('renders the form hidden with every field labelled, the honeypot out of the tab order, and the no-JavaScript copy', () => {
     const html = konsul({ script: true });
     expect(html).toContain('<form id="konsul-form" data-v="2026-11-28" novalidate hidden>');
-    for (const name of ['fullName', 'phone', 'city', 'province', 'capitalRange', 'locationOwnership', 'startPlan', 'consent']) {
+    for (const name of ['fullName', 'phone', 'locationText', 'locationOwnership', 'capitalRange', 'startPlan', 'consent']) {
       expect(html).toContain(`<label`);
       expect(html).toContain(`id="f-${name}"`);
       expect(html).toContain(`id="e-${name}" hidden`);
@@ -155,6 +155,20 @@ describe('the Konsultasi form (S3)', () => {
     expect(html).toContain('<div id="konsul-tutup" hidden><h3>Formulir belum dibuka.</h3>');
     expect(html).toContain('Saya setuju Hydromart menyimpan data');
     expect(html).toContain('<option value="UNKNOWN" selected>Belum diketahui</option>');
+  });
+
+  it('asks the combined form of the design: one place field, a Lokasi depot radio group, no Kota/Provinsi, the note and the buttons', () => {
+    const html = konsul({ script: true });
+    expect(html).toContain('placeholder="08xx xxxx xxxx"');
+    expect(html).toContain('placeholder="Contoh: Setu, Kab. Bekasi"');
+    expect(html).toContain(`aria-describedby="e-locationOwnership"><legend>Lokasi depot</legend>`);
+    for (const v of ['OWNED', 'RENTED', 'NONE']) expect(html).toContain(`type="radio" name="locationOwnership" value="${v}"`);
+    expect(html).not.toContain('name="city"');
+    expect(html).not.toContain('name="province"');
+    expect(html).toContain('name="kirim">Jadwalkan konsultasi</button>');
+    expect(html).toContain('>Lanjut di WhatsApp</a>');
+    expect(konsul({ waNumber: null })).not.toContain('Lanjut di WhatsApp');
+    expect(html).toContain('Tim kami menghubungi Anda pada jam kerja, 08.00 s.d. 17.00 WIB.');
   });
 
   it('keeps the WhatsApp button outside the form, and only the Konsultasi page has the form', () => {

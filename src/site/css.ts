@@ -77,10 +77,11 @@ tbody th{font-size:1rem}
 td::before{content:attr(data-k);display:block;font-size:.875rem;color:${t.muted}}}
 .isian{margin:0 0 1rem}
 .isian label{display:block;font-weight:700;margin-bottom:.25rem}
-.isian input:not([type=checkbox]),.isian select{width:100%;min-height:48px;padding:.5rem .75rem;font:inherit;color:${t.ink};background:${t.surface};border:1px solid ${t.muted};border-radius:10px}
+.isian input:not([type=checkbox]):not([type=radio]),.isian select{width:100%;min-height:48px;padding:.5rem .75rem;font:inherit;color:${t.ink};background:${t.surface};border:1px solid ${t.muted};border-radius:10px}
 .isian [aria-invalid=true]{border-color:${t.warn}}
 .isian label.cek{display:flex;gap:.75rem;font-weight:500}
-.isian input[type=checkbox]{flex:none;width:24px;height:24px;margin:.25rem 0 0}
+.isian input[type=checkbox],.isian input[type=radio]{flex:none;width:24px;height:24px;margin:.25rem 0 0}
+.isian fieldset{border:0;margin:0;padding:0}.isian legend{font-weight:700;margin-bottom:.25rem;padding:0}
 #konsul-form,#konsul-status,#konsul-tutup{max-width:36rem}
 #konsul-form{background:${t.surface};border:1px solid ${t.rule};border-radius:12px;padding:1.25rem}
 .galat{color:${t.warn};margin:.25rem 0 0;font-size:.875rem}

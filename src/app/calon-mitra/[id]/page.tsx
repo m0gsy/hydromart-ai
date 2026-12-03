@@ -101,6 +101,7 @@ export default async function DetailPage({
       </p>
       <dl className="mt-4 grid max-w-3xl grid-cols-1 gap-x-8 gap-y-1 @min-[40rem]:grid-cols-2">
         {[
+          ['Lokasi rencana depot', p.locationText ? `${p.locationText}${p.districtName ? ` (kecamatan ${p.districtName}, kode ${p.districtCode})` : ''}` : 'belum diisi'],
           ['Pekerjaan', p.occupation ?? 'belum diisi'],
           ['Kisaran modal', CAPITAL[p.capitalRange]],
           ['Lokasi', OWNERSHIP[p.locationOwnership]],

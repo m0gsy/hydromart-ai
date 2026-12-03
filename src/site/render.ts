@@ -2,7 +2,7 @@
 // inlined stylesheet plus one small script file (script.ts: hit counts and the Konsultasi form), no framework.
 // Everything a person typed is escaped; a number reaches the page only through a registry claim (CLAIM, FIGURE).
 import { LEGAL_REQUIRED } from '@/lib/claims/rules';
-import { CAPITAL, OWNERSHIP, START_PLAN } from '@/lib/crm/labels';
+import { CAPITAL, START_PLAN } from '@/lib/crm/labels';
 import { FORM_CONSENT_TEXT, FORM_CONSENT_VERSION } from '@/lib/leads/consent-text';
 import { longDate } from '@/lib/read/format';
 
@@ -87,24 +87,31 @@ export function konsultasi(ctx: Pick<RenderCtx, 'waNumber' | 'privacyUrl'>, bare
     `<div class="isian"><label for="f-${name}">${label}</label><select id="f-${name}" name="${name}" aria-describedby="e-${name}">${Object.entries(options)
       .map(([v, t]) => `<option value="${esc(v)}"${v === chosen ? ' selected' : ''}>${esc(t)}</option>`)
       .join('')}</select><p class="galat" id="e-${name}" hidden></p></div>`;
+  // Lokasi depot: required, no radio chosen at first (the server refuses "not answered").
+  const ownership =
+    `<div class="isian"><fieldset id="f-locationOwnership" tabindex="-1" aria-describedby="e-locationOwnership"><legend>Lokasi depot</legend>` +
+    ([['OWNED', 'Sudah punya lokasi milik sendiri'], ['RENTED', 'Akan menyewa lokasi'], ['NONE', 'Belum punya lokasi']] as const)
+      .map(([v, t]) => `<label class="cek"><input type="radio" name="locationOwnership" value="${v}"><span>${esc(t)}</span></label>`)
+      .join('') +
+    `</fieldset><p class="galat" id="e-locationOwnership" hidden></p></div>`;
   const body =
     `<noscript><p class="catatan">Formulir ini memerlukan JavaScript. Aktifkan JavaScript, atau hubungi kami lewat WhatsApp.</p></noscript>` +
     `<div id="konsul-tutup" hidden><h3>Formulir belum dibuka.</h3><p>Pendaftaran calon mitra Hydromart belum dibuka. Silakan kembali lagi nanti.</p></div>` +
     `<p id="konsul-status" class="catatan" role="alert" tabindex="-1" hidden></p>` +
     `<form id="konsul-form" data-v="${esc(FORM_CONSENT_VERSION)}" novalidate hidden>` +
     input('fullName', 'Nama lengkap', 'autocomplete="name" maxlength="120"') +
-    input('phone', 'Nomor HP', 'type="tel" inputmode="tel" autocomplete="tel" maxlength="20"') +
-    input('city', 'Kota', 'autocomplete="address-level2" maxlength="80"') +
-    input('province', 'Provinsi', 'autocomplete="address-level1" maxlength="80"') +
+    input('phone', 'Nomor WhatsApp', 'type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="08xx xxxx xxxx"') +
+    input('locationText', 'Kecamatan dan kota rencana depot', 'maxlength="120" minlength="3" autocomplete="off" placeholder="Contoh: Setu, Kab. Bekasi"') +
+    ownership +
     select('capitalRange', 'Perkiraan dana', CAPITAL, 'UNKNOWN') +
-    select('locationOwnership', 'Status lokasi', OWNERSHIP, 'UNKNOWN') +
     select('startPlan', 'Rencana mulai', START_PLAN, 'UNDECIDED') +
     `<div class="sembunyi" aria-hidden="true"><label for="f-kantor_url">Kantor</label><input id="f-kantor_url" name="kantor_url" tabindex="-1" autocomplete="off"></div>` +
     `<div class="isian"><label class="cek" for="f-consent"><input type="checkbox" id="f-consent" name="consent" aria-describedby="e-consent"><span>${esc(FORM_CONSENT_TEXT)}</span></label>` +
     (ctx.privacyUrl ? `<p><a href="${esc(ctx.privacyUrl)}">Kebijakan privasi</a></p>` : '') +
     `<p class="galat" id="e-consent" hidden></p></div>` +
-    `<button class="tombol" type="submit" name="kirim">Kirim</button></form>` +
-    (ctx.waNumber ? `<p>${waLink(ctx.waNumber)}</p>` : '');
+    `<button class="tombol" type="submit" name="kirim">Jadwalkan konsultasi</button></form>` +
+    (ctx.waNumber ? `<p>${waLink(ctx.waNumber, 'Lanjut di WhatsApp')}</p>` : '') +
+    `<p class="catatan">Tim kami menghubungi Anda pada jam kerja, 08.00 s.d. 17.00 WIB.</p>`;
   // bare: the form sits inside a section the page's own blocks opened (the Beranda's #kontak), with that section's heading.
   return bare ? body : `<section id="konsul" aria-labelledby="konsul-judul"><h2 id="konsul-judul">Isi formulir konsultasi</h2>${body}</section>`;
 }

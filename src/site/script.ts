@@ -11,7 +11,7 @@ hit('VIEW');
 document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('a[data-wa]'))hit('WA_CLICK')});
 var f=g('konsul-form');
 if(!f)return;
-var st=g('konsul-status'),tk='',N=['fullName','phone','city','province','capitalRange','locationOwnership','startPlan','consent'];
+var st=g('konsul-status'),tk='',N=['fullName','phone','locationText','locationOwnership','capitalRange','startPlan','consent'];
 function say(t){st.textContent=t;st.hidden=!t;if(t)st.focus()}
 fetch(A+'/api/public/lead-token',{cache:'no-store'}).then(function(r){
 if(!r.ok)throw 0;
@@ -27,7 +27,7 @@ fetch(A+'/api/public/leads',{method:'POST',headers:{'content-type':'application/
 return r.json().catch(function(){return{}}).then(function(j){
 if(r.ok){f.hidden=true;say('Terima kasih. Sales Hydromart akan menghubungi Anda.');hit('FORM_SENT');return}
 var first=null,er=j.errors||{};
-N.forEach(function(n){var m=er[n]||(n=='consent'?er.consentVersion:''),p=g('e-'+n);p.textContent=m?F[n]||'Periksa isian ini.':'';p.hidden=!m;f.elements[n].setAttribute('aria-invalid',m?'true':'false');if(m&&!first)first=f.elements[n]});
+N.forEach(function(n){var m=er[n]||(n=='consent'?er.consentVersion:''),p=g('e-'+n);p.textContent=m?F[n]||'Periksa isian ini.':'';p.hidden=!m;var el=n=='locationOwnership'?g('f-'+n):f.elements[n];if(n!='locationOwnership')el.setAttribute('aria-invalid',m?'true':'false');if(m&&!first)first=el});
 if(first){say('Periksa isian yang ditandai.');first.focus()}else say(M[j.code]||'Formulir belum terkirim. Coba lagi sebentar.')
 })}).catch(function(){say('Formulir belum terkirim. Coba lagi sebentar.')}).then(function(){x.disabled=false})
 })
