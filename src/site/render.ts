@@ -109,7 +109,7 @@ export function konsultasi(ctx: Pick<RenderCtx, 'waNumber' | 'privacyUrl'>, bare
     select('capitalRange', 'Perkiraan dana', CAPITAL, 'UNKNOWN') +
     select('startPlan', 'Rencana mulai', START_PLAN, 'UNDECIDED') +
     `<div class="sembunyi" aria-hidden="true"><label for="f-kantor_url">Kantor</label><input id="f-kantor_url" name="kantor_url" tabindex="-1" autocomplete="off"></div>` +
-    `<div class="isian"><label class="cek" for="f-consent"><input type="checkbox" id="f-consent" name="consent" aria-describedby="e-consent"><span>${esc(FORM_CONSENT_TEXT)}</span></label>` +
+    `<div class="isian"><label class="cek ats" for="f-consent"><input type="checkbox" id="f-consent" name="consent" aria-describedby="e-consent"><span>${esc(FORM_CONSENT_TEXT)}</span></label>` +
     (ctx.privacyUrl ? `<p><a href="${esc(ctx.privacyUrl)}">Kebijakan privasi</a></p>` : '') +
     `<p class="galat" id="e-consent" hidden></p></div>` +
     // One action row inside the card, then the hours note; the page-level WhatsApp button below the form shows only while the form is hidden (closed, failed, no JavaScript).

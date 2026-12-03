@@ -85,6 +85,7 @@ td::before{content:attr(data-k);display:block;font-size:.875rem;color:${t.muted}
 .isian [aria-invalid=true]{border-color:${t.warn}}
 .isian label.cek{display:flex;align-items:center;gap:.75rem;min-height:48px;font-weight:500}
 .isian input[type=checkbox],.isian input[type=radio]{flex:none;width:24px;height:24px;margin:0}
+.isian label.cek.ats{align-items:flex-start}.isian label.cek.ats input{margin-top:.25rem}
 .isian fieldset{border:0;margin:0;padding:0}.isian legend{font-weight:700;margin-bottom:.25rem;padding:0}
 #konsul-form,#konsul-status,#konsul-tutup{max-width:36rem}
 #konsul-form{background:${t.surface};border:1px solid ${t.rule};border-radius:12px;padding:1.25rem}
