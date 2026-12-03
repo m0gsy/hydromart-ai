@@ -7,7 +7,7 @@ import { redirect } from 'next/navigation';
 import { keyReady } from '@/lib/agents/registry';
 import { generateVariants } from '@/lib/ads/agent';
 import { adsOn } from '@/lib/ads/rules';
-import { createVariant, decideVariant, markEnded, markLive, saveGate, submitVariant, updateVariant, type AdInput, type GateInput } from '@/lib/ads/service';
+import { createNextVariantVersion, createVariant, decideVariant, markEnded, markLive, requestVariantRevision, saveGate, submitVariant, updateVariant, type AdInput, type GateInput } from '@/lib/ads/service';
 import { prisma } from '@/lib/db';
 import { leadFormEntityId } from '@/lib/leads/config';
 import { isSwitchedOff } from '@/lib/llm-guard';
@@ -58,6 +58,16 @@ export async function approveVariantAction(form: FormData) {
 export async function rejectVariantAction(form: FormData) {
   on();
   await act(pathOf(form), '/iklan', false, (who, a) => decideVariant(prisma, who, a, text(form, 'id'), 'REJECTED', text(form, 'catatan'), ''));
+}
+/** AK-7a: "Minta revisi" (the note is required, the rule that failed is optional). */
+export async function reviseVariantAction(form: FormData) {
+  on();
+  await act(pathOf(form), '/iklan', false, (who, a) => requestVariantRevision(prisma, who, a, text(form, 'id'), text(form, 'catatan'), text(form, 'aturan')));
+}
+/** AK-7a: "Buat versi berikutnya" of a REVISI variant; lands on the new draft. */
+export async function nextVariantVersionAction(form: FormData) {
+  on();
+  await act(pathOf(form), base(text(form, 'kampanye')), true, (who, a) => createNextVariantVersion(prisma, who, a, text(form, 'id')));
 }
 export async function liveVariantAction(form: FormData) {
   on();

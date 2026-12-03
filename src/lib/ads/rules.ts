@@ -45,6 +45,8 @@ export type AdCheckInput = {
   planStart: string;
   planEnd: string;
 };
+/** AK-7a: the codes of the automatic checks, which a revision request may name as the rule that failed. */
+export const AD_RULE_CODES = ['claims', 'wording', 'numbers', 'limits', 'brief', 'destination'] as const;
 export type AdChecks = { claims: boolean; wording: boolean; numbers: boolean; limits: boolean; brief: boolean; destination: boolean };
 
 /** The brief without its fixed last line (which names the testimonials it bans), as the words to check. */

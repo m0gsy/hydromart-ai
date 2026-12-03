@@ -15,7 +15,7 @@ import { gbpPostOk, queuePublications } from '@/lib/gbp/publish';
 import type { ContentDone, ContentError } from './labels';
 import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
 
-import { checksPass, contentChecks, contentVersion, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
+import { checksPass, CONTENT_RULE_CODES, contentChecks, contentVersion, revisionNoteOk, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
 
 export type ContentResult = { ok: true; done: ContentDone; id: string } | { ok: false; error: ContentError };
 const fail = (error: ContentError): ContentResult => ({ ok: false, error });
@@ -175,6 +175,64 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
     await logWork(tx, { agentId: 'konten', kind: decision === 'APPROVED' ? 'CONTENT_APPROVED' : 'CONTENT_REJECTED', summary: `content=${id}`, outcome: 'DONE', at: now });
     return { ok: true, done: decision, id } as const;
   });
+}
+
+/**
+ * AK-7a "Minta revisi": a PENDING post is closed as REVISI with the note (and the rule that failed, when a check names it).
+ * The same people who may reject, and never who wrote, submitted or last edited it (as for approve).
+ */
+export async function requestContentRevision(db: PrismaClient, who: Who, access: TeamAccess, id: string, noteRaw: string, ruleRaw: string, now: Date = new Date()): Promise<ContentResult> {
+  if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  const note = noteRaw.trim();
+  const rule = ruleRaw.trim();
+  if (!revisionNoteOk(note)) return fail('REVISION_NOTE');
+  if (rule && !has(CONTENT_RULE_CODES, rule)) return fail('BAD_RULE');
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
+    const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true, createdBy: true, submittedBy: true, lastEditedBy: true } });
+    if (!item) return fail('NO_ITEM');
+    if (item.status !== 'PENDING') return fail('WRONG_STATE');
+    if ([item.createdBy, item.submittedBy, item.lastEditedBy].includes(who.sub)) return fail('SAME_PERSON');
+    await tx.contentItem.update({ where: { id }, data: { status: 'REVISI', decidedBy: who.sub, decidedAt: now, revisionNote: note, rejectRule: rule || null, rejectNote: null } });
+    await logWork(tx, { agentId: 'konten', kind: 'CONTENT_REVISION', summary: `content=${id}`, outcome: 'DONE', at: now });
+    return { ok: true, done: 'REVISION', id } as const;
+  });
+}
+
+/**
+ * AK-7a "Buat versi berikutnya": a REVISI post is copied into a new DRAFT (version + 1, the citations and the video details
+ * with it) that points back at it; the old row stays as history. One next version per row (the database holds it too).
+ */
+export async function createNextContentVersion(db: PrismaClient, who: Who, access: TeamAccess, id: string): Promise<ContentResult> {
+  if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  return retryOnCodeClash(() => db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
+    const old = await loadItem(tx, id);
+    if (!old) return fail('NO_ITEM');
+    if (old.status !== 'REVISI') return fail('WRONG_STATE');
+    if (await tx.contentItem.findUnique({ where: { previousVersionId: id }, select: { id: true } })) return fail('HAS_NEXT');
+    const row = await tx.contentItem.create({
+      data: {
+        scheduledOn: old.scheduledOn,
+        channel: old.channel,
+        format: old.format,
+        topic: old.topic,
+        title: old.title,
+        body: old.body,
+        visualBrief: old.visualBrief,
+        author: 'PERSON',
+        createdBy: who.sub,
+        lastEditedBy: who.sub,
+        version: old.version + 1,
+        previousVersionId: id,
+        claims: { create: old.claims.map(({ claimId }) => ({ claimId })) },
+        ...(old.videoAsset ? { videoAsset: { create: { durationSec: old.videoAsset.durationSec, aspect: old.videoAsset.aspect, shotList: old.videoAsset.shotList, onScreenText: old.videoAsset.onScreenText } } } : {}),
+      },
+    });
+    return { ok: true, done: 'NEXT_VERSION', id: row.id } as const;
+  }));
 }
 
 /** "Tandai sudah tayang": a record of a post made by hand on the channel, only from APPROVED, with every cited claim still approved and valid on that day. */

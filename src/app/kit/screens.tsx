@@ -2,6 +2,7 @@
 // own `@container`, so the gallery can show it at a desktop and at a phone width side by side.
 import { ApprovalForm, type RuleCheck } from '@/components/approval';
 import { Chip } from '@/components/data-state';
+import { RevisionNote } from '@/components/revision';
 import { Shell } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { ClosingFrame, OpeningFrame, StepsFrame } from '@/components/video';
@@ -25,7 +26,7 @@ const CHECKS: RuleCheck[] = [
 
 const LIST: ListRow[] = [
   { key: 'video', title: 'Draft video franchise 15 detik', meta: 'v2, Reels, TikTok, YouTube, Pemasaran, 18 Nov 08.45', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: true },
-  { key: 'iklan', title: 'Draft iklan feed: Paket [NAMA PAKET 1]', meta: 'v1, Instagram, Pemasaran, 17 Nov 15.20', chip: { kind: 'plain', text: 'Revisi diminta 17 Nov' }, href: HREF, current: false },
+  { key: 'iklan', title: 'Draft iklan feed: Paket [NAMA PAKET 1]', meta: 'v1, Instagram, Pemasaran, 17 Nov 15.20', chip: { kind: 'cool', text: 'Revisi diminta 17 Nov' }, href: HREF, current: false },
   { key: 'uji', title: 'Uji lab ulang jalur cepat, Depot Mustika Jaya', meta: 'Rp1,8 jt, HQ Operasional, 17 Nov 16.40', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: false },
   { key: 'galon', title: 'Tutup galon darurat 6.000 pcs', meta: 'Rp2,1 jt, Purchasing, 18 Nov 08.10', chip: { kind: 'attention', text: 'Menunggu Anda' }, href: HREF, current: false },
 ];
@@ -89,6 +90,12 @@ export function InboxScreen({ navLabel }: { navLabel: string }) {
             dataAt="09.30 WIB"
             hint="Nomor STPW di frame penutup masih kosong. Isi nomornya lalu minta agen Konten membuat versi 3."
           />
+          <Section question="Bagaimana item yang diminta revisi tampil?">
+            <p className="type-label text-ink">Draft iklan feed: Paket [NAMA PAKET 1], v1</p>
+            <RevisionNote version={1} note="Tambahkan nomor STPW di frame penutup." ruleText="Angka dari klaim" next={{ href: HREF, version: 2 }} />
+            <p className="type-label text-ink">Draft iklan feed: Paket [NAMA PAKET 1], v2</p>
+            <RevisionNote version={2} previous={{ href: HREF, version: 1, note: 'Tambahkan nomor STPW di frame penutup.' }} />
+          </Section>
           <p className="type-caption text-label">Semua angka dan nama adalah data contoh.</p>
         </div>
       </div>

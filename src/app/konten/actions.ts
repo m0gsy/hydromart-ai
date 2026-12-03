@@ -2,7 +2,7 @@
 
 // AI-30: the writes of the content calendar; each hands the decision to src/lib/content/service.ts.
 // Nothing here publishes: "Tandai sudah tayang" only records a post made by hand on the channel.
-import { decideContent, createContent, markTayang, submitContent, updateContent, type ContentInput } from '@/lib/content/service';
+import { decideContent, createContent, createNextContentVersion, markTayang, requestContentRevision, submitContent, updateContent, type ContentInput } from '@/lib/content/service';
 import { prisma } from '@/lib/db';
 import { leadFormEntityId } from '@/lib/leads/config';
 import { createVideoDraft } from '@/lib/video/service';
@@ -49,4 +49,14 @@ export async function rejectContentAction(form: FormData) {
 export async function tayangContentAction(form: FormData) {
   const id = text(form, 'id');
   await act(pathOf(id), '/konten', false, (_who, a) => markTayang(prisma, a, id, text(form, 'hari'), text(form, 'tautan')));
+}
+/** AK-7a: "Minta revisi" (the note is required, the rule that failed is optional). */
+export async function reviseContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (who, a) => requestContentRevision(prisma, who, a, id, text(form, 'catatan'), text(form, 'aturan')));
+}
+/** AK-7a: "Buat versi berikutnya" of a REVISI post; lands on the new draft. */
+export async function nextContentVersionAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', true, (who, a) => createNextContentVersion(prisma, who, a, id));
 }

@@ -29,6 +29,15 @@ export const hasBannedPhrase = (text: string): boolean => BANNED.test(text.norma
 /** The house rules (wording, long dash, emoji) and the banned phrases together. */
 export const breaksContentRules = (text: string): boolean => breaksHouseRules(text) || hasBannedPhrase(text);
 
+/** AK-7a: the codes of the automatic checks, which a revision request may name as the rule that failed. */
+export const CONTENT_RULE_CODES = ['claims', 'wording', 'numbers', 'fits'] as const;
+/**
+ * AK-7a: a revision note is 1 to 500 characters, keeps the house and banned wording out, and carries no link, handle or run
+ * of 7 digits (no personal data: the same plain-text line the video script details hold).
+ */
+export const revisionNoteOk = (note: string, breaks: (text: string) => boolean = breaksContentRules): boolean =>
+  note.length >= 1 && note.length <= 500 && !breaks(note) && !/https?:|www\.|@|(?:\d[\s.\-]?){7}/i.test(note);
+
 /** The last line of every visual brief: a real photo by the team, never AI people, depots or testimonials. */
 export const NO_AI_PEOPLE = 'Gunakan foto asli dari tim; tanpa orang, depot, atau testimoni buatan AI.';
 export const withBriefRule = (brief: string): string => {

@@ -29,7 +29,8 @@ const db = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 const loadSeen = vi.hoisted(() => vi.fn());
-vi.mock('@/lib/approvals/inbox', () => ({ loadSeen }));
+const recentRevisions = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/approvals/inbox', () => ({ loadSeen, recentRevisions }));
 const config = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ authConfig: config }));
 const pending = vi.hoisted(() => vi.fn());
@@ -89,7 +90,7 @@ const content = (over: Record<string, unknown> = {}) =>
     href: `/konten/${PID}`,
     checks: [
       { result: 'pass', text: 'Tidak ada kata terlarang', automatic: true },
-      { result: 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true },
+      { result: 'fail', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true, code: 'numbers' },
       { result: 'manual', text: 'Naskah sudah dibaca dan sesuai aturan' },
     ],
     ...over,
@@ -126,6 +127,7 @@ beforeEach(() => {
   config.mockReturnValue(null); // no hydromart-digital: no HD queues unless a test turns them on
   db.contentItem.findUnique.mockResolvedValue(post());
   db.adVariant.findUnique.mockResolvedValue(ad());
+  recentRevisions.mockResolvedValue([]);
   loadSeen.mockResolvedValue([item(), content(), item({ kind: 'FLAG', id: OTHER, title: 'Tanda Keuangan: selisih kas', mine: false, href: '/tim-ai/keuangan' })]);
 });
 
@@ -226,6 +228,40 @@ describe('/inbox detail', () => {
     expect(forms.length).toBe(2);
     for (const f of forms) expect(f.querySelector('input[name="id"]')?.getAttribute('value')).toBe(PID);
     expect(forms.some((f) => f.querySelector('input[name="v"]')?.getAttribute('value'))).toBe(true);
+  });
+
+  it('offers "Minta revisi" next to Tolak, posted with the note form, naming only the checks that failed (AK-7a)', async () => {
+    await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    const revise = button('Minta revisi');
+    expect(revise).not.toBeUndefined();
+    const labels = [...document.querySelectorAll('button')].map((b) => b.textContent?.trim());
+    expect(labels.indexOf('Minta revisi')).toBeLessThan(labels.indexOf('Setujui')); // a failed rule blocks approval: revision comes first
+    expect(revise?.getAttribute('form')).toBe(button('Tolak')?.getAttribute('form'));
+    expect([...document.querySelectorAll('select[name="aturan"] option')].map((o) => o.getAttribute('value'))).toEqual(['', 'numbers']);
+  });
+
+  it('lists a revised item only under Semua, with the "Revisi diminta" chip, and opens it with its note and the link to v2 (AK-7a)', async () => {
+    const NEXT = '77777777-7777-4777-8777-777777777777';
+    loadSeen.mockResolvedValue([item()]);
+    recentRevisions.mockResolvedValue([{ kind: 'CONTENT', id: PID, title: 'Naskah INSTAGRAM, tayang 2026-12-10: Video franchise 15 detik', version: 1, decidedAt: new Date('2026-12-01T10:00:00Z'), href: `/konten/${PID}` }]);
+    expect(await show()).not.toContain('Revisi diminta');
+    const all = await show({ searchParams: q({ tampil: 'semua' }) });
+    expect(all).toContain('Revisi diminta');
+    db.contentItem.findUnique.mockResolvedValue(post({ status: 'REVISI', version: 1, revisionNote: 'Tambahkan sumber angka.', rejectRule: 'numbers', previous: null, next: { id: NEXT, version: 2 } }));
+    const text = await show({ searchParams: q({ tampil: 'semua', item: `CONTENT:${PID}` }) });
+    expect(text).toContain('Tambahkan sumber angka.');
+    expect(text).toContain('Aturan yang belum lolos: Angka dari klaim');
+    expect(document.querySelector(`a[href="/konten/${NEXT}"]`)?.textContent).toBe('Lihat v2');
+    expect(button('Setujui')).toBeUndefined();
+  });
+
+  it('does not count a revised item in the tab badges (AK-7a)', async () => {
+    const before = await show({ searchParams: q({ tampil: 'semua' }) });
+    recentRevisions.mockResolvedValue([{ kind: 'IKLAN', id: AID, title: 'Iklan IK-1', version: 1, decidedAt: new Date('2026-12-01T10:00:00Z'), href: `/iklan/${CAMP}/varian/${AID}` }]);
+    const after = await show({ searchParams: q({ tampil: 'semua' }) });
+    expect(after).toContain('Iklan IK-1');
+    expect(after.match(/Semua, \d+/)?.[0]).toBe(before.match(/Semua, \d+/)?.[0]);
+    expect(after.match(/Menunggu Anda, \d+/)?.[0]).toBe(before.match(/Menunggu Anda, \d+/)?.[0]);
   });
 
   it('shows a text post as a post, not a video', async () => {

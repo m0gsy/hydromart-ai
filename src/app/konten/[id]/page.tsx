@@ -1,9 +1,10 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
+import { RevisionNote, VersionChip } from '@/components/revision';
 import { Link } from '@/components/ui';
 import { mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
-import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, FORMAT_TEXT, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
+import { AUTHOR_TEXT, CHANNEL_TEXT, CONTENT_DONE, CONTENT_ERROR, FORMAT_TEXT, RULE_TEXT, STATUS_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
 import { checksPass, contentChecks, contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
 import { gbpConfig } from '@/lib/gbp/config';
@@ -12,10 +13,10 @@ import { gbpPostOk } from '@/lib/gbp/publish';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, videoLinks } from '@/lib/video/config';
 
-import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
+import { Act, Area, Field, Pick, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
-import { approveContentAction, rejectContentAction, submitContentAction, tayangContentAction, updateContentAction } from '../actions';
+import { approveContentAction, nextContentVersionAction, rejectContentAction, reviseContentAction, submitContentAction, tayangContentAction, updateContentAction } from '../actions';
 import { retryPublicationAction } from '../gbp-actions';
 import { ContentFields } from '../ui';
 
@@ -39,7 +40,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
     );
   }
   if (!UUID.test(id)) notFound();
-  const item = await prisma.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } }, videoAsset: true } });
+  const item = await prisma.contentItem.findUnique({ where: { id }, include: { claims: { include: { claim: true } }, videoAsset: true, previous: { select: { id: true, version: true, revisionNote: true } }, next: { select: { id: true, version: true } } } });
   if (!item) notFound();
   const google = item.channel === 'GOOGLE_BUSINESS';
   if (google && !gbpConfig().enabled) notFound();
@@ -65,11 +66,16 @@ export default async function KontenDetailPage({ params, searchParams }: { param
       })
     : [];
   const own = item.createdBy === session.sub;
+  // The checks that failed, as the choices of "Minta revisi".
+  const failedRules = Object.fromEntries(
+    (['claims', 'wording', 'numbers', 'fits'] as const).filter((k) => checks[k] === false).map((k) => [k, RULE_TEXT[k]!]),
+  );
   return (
     <TimFrame section="Konten">
       <h1 className="type-display mt-4">{item.title}</h1>
-      <div className="mt-2">
+      <div className="mt-2 flex flex-wrap gap-2">
         <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />
+        <VersionChip version={item.version} />
       </div>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...CONTENT_ERROR, ...GBP_ERROR }} done={{ ...CONTENT_DONE, ...GBP_DONE }} />
       <p className="mt-4 text-text-2">
@@ -77,6 +83,15 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         {item.model ? ` (${item.model})` : ''}
       </p>
       {item.status === 'REJECTED' && item.rejectNote ? <p className="mt-2">Ditolak: {item.rejectNote}</p> : null}
+      <div className="mt-2">
+        <RevisionNote
+          version={item.version}
+          note={item.revisionNote}
+          ruleText={item.rejectRule ? (RULE_TEXT[item.rejectRule] ?? item.rejectRule) : null}
+          previous={item.previous ? { href: `/konten/${item.previous.id}`, version: item.previous.version, note: item.previous.revisionNote } : null}
+          next={item.next ? { href: `/konten/${item.next.id}`, version: item.next.version } : null}
+        />
+      </div>
 
       {editable ? (
         <>
@@ -203,12 +218,23 @@ export default async function KontenDetailPage({ params, searchParams }: { param
             ) : (
               <p>Naskah belum bisa disetujui: ada pemeriksaan otomatis yang belum lolos.</p>
             )}
+            <Act action={reviseContentAction} hidden={{ id }}>
+              <Area label="Catatan revisi" name="catatan" required maxLength={500} />
+              <Pick label="Aturan yang belum lolos (boleh dikosongkan)" name="aturan" options={failedRules} empty="Tidak menyebut aturan" />
+              <Submit tone="secondary">Minta revisi</Submit>
+            </Act>
             <Act action={rejectContentAction} hidden={{ id }}>
               <Area label="Catatan penolakan" name="catatan" required maxLength={300} />
               <Submit tone="secondary">Tolak</Submit>
             </Act>
           </>
         )
+      ) : null}
+      {item.status === 'REVISI' && !item.next && mayWriteClaim(access) ? (
+        <Act action={nextContentVersionAction} hidden={{ id }}>
+          <p className="text-text-2">Naskah ini ditutup. Versi berikutnya adalah draf baru berisi naskah dan klaim yang sama untuk Anda sunting.</p>
+          <Submit>Buat versi berikutnya</Submit>
+        </Act>
       ) : null}
       {item.status === 'PENDING' && !mayDecideClaim(access) ? <p>Menunggu persetujuan pemegang hak aiTeamManage.</p> : null}
       {item.status === 'APPROVED' && google ? <p>Tayang otomatis ke lokasi yang dicentang saat jadwalnya tiba, bila posting tidak sedang dijeda.</p> : null}
@@ -243,7 +269,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         ) : null}
         {item.decidedAt && item.decidedBy ? (
           <li>
-            {item.status === 'REJECTED' ? 'Ditolak' : 'Disetujui'} {longDate(wibDate(item.decidedAt))} {wibClock(item.decidedAt)} oleh {item.decidedBy === session.sub ? 'Anda' : shortId(item.decidedBy)}
+            {item.status === 'REJECTED' ? 'Ditolak' : item.status === 'REVISI' ? 'Revisi diminta' : 'Disetujui'} {longDate(wibDate(item.decidedAt))} {wibClock(item.decidedAt)} oleh {item.decidedBy === session.sub ? 'Anda' : shortId(item.decidedBy)}
           </li>
         ) : null}
       </ul>

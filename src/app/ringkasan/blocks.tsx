@@ -115,7 +115,7 @@ export async function DecideBlock({ run, session, webOrigin }: WithSession) {
   }
   const rows: DecisionRow[] = orderDecisions(ai, hd).map((d) =>
     d.kind === 'ai'
-      ? { key: d.id, title: d.title, body: d.overdue ? 'Lewat jatuh tempo.' : undefined, meta: d.meta, action: { label: 'Periksa di inbox', href: d.href } }
+      ? { key: d.id, title: d.title, body: d.overdue ? 'Lewat jatuh tempo.' : undefined, meta: d.meta, action: { label: 'Periksa di inbox', href: d.href }, second: /^(CONTENT|IKLAN):/.test(d.id) ? { label: 'Minta revisi', href: `/inbox?item=${encodeURIComponent(d.id)}` } : undefined }
       : {
           key: d.key,
           title: `${count(d.count, 'permintaan')} ${QUEUES[d.key] ?? d.key}`,

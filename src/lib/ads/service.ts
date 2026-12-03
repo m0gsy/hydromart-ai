@@ -9,10 +9,11 @@ import { logWork } from '@/lib/agents/spend';
 import { breaksHouseRules } from '@/lib/agents/text';
 import { newRefCode } from '@/lib/attribution/rules';
 import { isDay, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { revisionNoteOk } from '@/lib/content/rules';
 import { wibDate } from '@/lib/read/format';
 
 import type { AdDone, AdError } from './labels';
-import { adChecks, adChecksPass, adVersion, CTAS, DESTINATIONS, destinationUsable, FORMATS, gateLegalOpen, LIMITS, withBriefRule, type AdChecks } from './rules';
+import { AD_RULE_CODES, adChecks, breaksAdRules, adChecksPass, adVersion, CTAS, DESTINATIONS, destinationUsable, FORMATS, gateLegalOpen, LIMITS, withBriefRule, type AdChecks } from './rules';
 
 export type AdResult = { ok: true; done: AdDone; id: string } | { ok: false; error: AdError };
 const fail = (error: AdError): AdResult => ({ ok: false, error });
@@ -78,8 +79,9 @@ const data = (i: AdInput) => ({
 });
 
 /** Two variants of a campaign never carry the same words (the database holds it by a unique index too). */
+// A row asked to be revised (REVISI) is closed history: its next version starts with the same words, so it does not count.
 export const duplicate = (db: Pick<PrismaClient, 'adVariant'>, i: AdInput, exceptId?: string) =>
-  db.adVariant.findFirst({ where: { campaignId: i.campaignId, headline: i.headline, primaryText: i.primaryText, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
+  db.adVariant.findFirst({ where: { campaignId: i.campaignId, headline: i.headline, primaryText: i.primaryText, status: { not: 'REVISI' }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
 
 /** A new variant written by a person, a draft. */
 export async function createVariant(db: PrismaClient, who: Who, access: TeamAccess, input: AdInput): Promise<AdResult> {
@@ -162,6 +164,76 @@ export async function decideVariant(db: PrismaClient, who: Who, access: TeamAcce
     await logWork(tx, { agentId: 'iklan', kind: decision === 'APPROVED' ? 'AD_APPROVED' : 'AD_REJECTED', summary: `variant=${id}`, outcome: 'DONE', at: now });
     return { ok: true, done: decision, id } as const;
   });
+}
+
+/** AK-7a "Minta revisi": as for a post. A PENDING variant is closed as REVISI with the note and the rule that failed. */
+export async function requestVariantRevision(db: PrismaClient, who: Who, access: TeamAccess, id: string, noteRaw: string, ruleRaw: string, now: Date = new Date()): Promise<AdResult> {
+  if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_VARIANT');
+  const note = noteRaw.trim();
+  const rule = ruleRaw.trim();
+  if (!revisionNoteOk(note, breaksAdRules)) return fail('REVISION_NOTE');
+  if (rule && !has(AD_RULE_CODES, rule)) return fail('BAD_RULE');
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM ad_variants WHERE id = ${id}::uuid FOR UPDATE`;
+    const v = await tx.adVariant.findUnique({ where: { id }, select: { status: true, createdBy: true, submittedBy: true, lastEditedBy: true } });
+    if (!v) return fail('NO_VARIANT');
+    if (v.status !== 'PENDING') return fail('WRONG_STATE');
+    if ([v.createdBy, v.submittedBy, v.lastEditedBy].includes(who.sub)) return fail('SAME_PERSON');
+    await tx.adVariant.update({ where: { id }, data: { status: 'REVISI', decidedBy: who.sub, decidedAt: now, revisionNote: note, rejectRule: rule || null, rejectNote: null } });
+    await logWork(tx, { agentId: 'iklan', kind: 'AD_REVISION', summary: `variant=${id}`, outcome: 'DONE', at: now });
+    return { ok: true, done: 'REVISION', id } as const;
+  });
+}
+
+/** AK-7a "Buat versi berikutnya": a REVISI variant is copied into a new DRAFT (version + 1, same campaign, a new code) that points back at it. */
+export async function createNextVariantVersion(db: PrismaClient, who: Who, access: TeamAccess, id: string): Promise<AdResult> {
+  if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_VARIANT');
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      return await db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM ad_variants WHERE id = ${id}::uuid FOR UPDATE`;
+        const old = await loadVariant(tx, id);
+        if (!old) return fail('NO_VARIANT');
+        if (old.status !== 'REVISI') return fail('WRONG_STATE');
+        if (await tx.adVariant.findUnique({ where: { previousVersionId: id }, select: { id: true } })) return fail('HAS_NEXT');
+        if ((await tx.adVariant.count({ where: { campaignId: old.campaignId } })) >= LIMITS.perCampaign) return fail('TOO_MANY');
+        // The same words may already sit in a live variant of the campaign (REVISI rows do not count): then v2 is a duplicate.
+        if (await duplicate(tx, { campaignId: old.campaignId, headline: old.headline, primaryText: old.primaryText } as AdInput)) return fail('DUPLICATE');
+        const row = await tx.adVariant.create({
+          data: {
+            campaignId: old.campaignId,
+            code: `a-${newRefCode()}`,
+            format: old.format,
+            headline: old.headline,
+            primaryText: old.primaryText,
+            description: old.description,
+            cta: old.cta,
+            destination: old.destination,
+            metaFormId: old.metaFormId,
+            videoContentId: old.videoContentId,
+            visualBrief: old.visualBrief,
+            planStart: old.planStart,
+            planEnd: old.planEnd,
+            author: 'PERSON',
+            createdBy: who.sub,
+            lastEditedBy: who.sub,
+            version: old.version + 1,
+            previousVersionId: id,
+            claims: { create: old.claims.map(({ claimId }) => ({ claimId })) },
+          },
+        });
+        return { ok: true, done: 'NEXT_VERSION', id: row.id } as const;
+      });
+    } catch (e) {
+      // A clash on the code (31^6 codes) tries a new one; a clash on the words (a race with another writer) is the duplicate rule.
+      if ((e as { code?: string }).code !== 'P2002') throw e;
+      const old = await db.adVariant.findUnique({ where: { id }, select: { campaignId: true, headline: true, primaryText: true } });
+      if (old && (await duplicate(db, { campaignId: old.campaignId, headline: old.headline, primaryText: old.primaryText } as AdInput))) return fail('DUPLICATE');
+    }
+  }
+  throw new Error('no free ad variant code after 5 tries');
 }
 
 /** What the gate says on a day: both facts entered, and the opinion not expired. */

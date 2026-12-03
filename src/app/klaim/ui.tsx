@@ -22,7 +22,7 @@ export function Notice({ e, ok, errors, done }: { e?: string; ok?: string; error
   ) : null;
 }
 
-const CHIP: Record<string, ChipKind> = { DRAFT: 'empty', PENDING: 'attention', APPROVED: 'complete', REJECTED: 'hold', WITHDRAWN: 'hold', TAYANG: 'complete' };
+const CHIP: Record<string, ChipKind> = { DRAFT: 'empty', PENDING: 'attention', APPROVED: 'complete', REJECTED: 'hold', WITHDRAWN: 'hold', TAYANG: 'complete', REVISI: 'cool' };
 export const StatusChip = ({ status, text }: { status: string; text: string }) => <Chip kind={CHIP[status] ?? 'plain'}>{text}</Chip>;
 
 

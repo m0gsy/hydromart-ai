@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { DataState, EmptyNote, Note, type DataStatus } from '@/components/data-state';
 import { WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
-import { loadSeen } from '@/lib/approvals/inbox';
+import { loadSeen, recentRevisions } from '@/lib/approvals/inbox';
 import type { ApprovalKind } from '@/lib/approvals/rules';
 import { authConfig } from '@/lib/auth/config';
 import type { Session } from '@/lib/auth/session';
@@ -96,7 +96,24 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
       count: x.count ?? 0,
       link: hd ? webLink(hd.webOrigin, x.href) : null,
     }));
-  const everyRow = [...aiRows, ...hdRows];
+  // AK-7a: posts and ads asked to be revised wait for no decision: only the "Semua" list shows them.
+  const revisedRows: Row[] = (await recentRevisions(prisma, now).catch(() => [])).map((r) => ({
+    key: `${r.kind}:${r.id}`,
+    kind: r.kind,
+    id: r.id,
+    kindLabel: KIND_LABEL[r.kind],
+    title: r.title,
+    meta: `v${r.version}, revisi diminta ${short(r.decidedAt)}`,
+    mine: false,
+    checks: [],
+    href: r.href,
+    at,
+    createdAt: r.decidedAt.getTime(),
+    overdue: false,
+    count: 0, // a revised item waits for no decision: the tab badges do not count it
+    revised: true,
+  }));
+  const everyRow = [...aiRows, ...hdRows, ...revisedRows];
   const mineRows = everyRow.filter((r) => r.mine);
   const sum = (rs: Row[]) => rs.reduce((n, r) => n + r.count, 0);
   const mineN = sum(mineRows);
@@ -114,7 +131,7 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
     key: r.key,
     title: r.title,
     meta: [r.kindLabel, r.meta].filter(Boolean).join(', '),
-    chip: r.mine ? { kind: r.overdue ? 'failed' : 'attention', text: r.overdue ? 'Menunggu Anda, lewat jatuh tempo' : 'Menunggu Anda' } : { kind: 'plain', text: 'Menunggu pemegang hak' },
+    chip: r.revised ? { kind: 'cool', text: `Revisi diminta ${dayMonth(wibDate(new Date(r.createdAt)))}` } : r.mine ? { kind: r.overdue ? 'failed' : 'attention', text: r.overdue ? 'Menunggu Anda, lewat jatuh tempo' : 'Menunggu Anda' } : { kind: 'plain', text: 'Menunggu pemegang hak' },
     href: `/inbox?${tab === 'semua' ? 'tampil=semua&' : ''}item=${encodeURIComponent(r.key)}`,
     current: r.key === current?.key,
   }));

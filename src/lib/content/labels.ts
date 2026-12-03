@@ -19,8 +19,11 @@ export type ContentError =
   | 'TOO_LONG'
   | 'NOT_CLEARED'
   | 'NO_LOCATION'
-  | 'GBP_RULES';
-export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG';
+  | 'GBP_RULES'
+  | 'REVISION_NOTE'
+  | 'BAD_RULE'
+  | 'HAS_NEXT';
+export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG' | 'REVISION' | 'NEXT_VERSION';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -41,6 +44,9 @@ export const CONTENT_ERROR: Record<ContentError, string> = {
   NOT_CLEARED: 'Ada klaim yang dikutip yang wajib tinjauan hukum dan belum lolos pada hari unggah. Video baru bisa ditandai sudah diunggah setelah klaimnya lolos.',
   NO_LOCATION: GBP_ERROR.NO_LOCATION!,
   GBP_RULES: GBP_ERROR.GBP_RULES!,
+  REVISION_NOTE: 'Tulis catatan revisi 1 sampai 500 karakter, tanpa kata terlarang, tautan, @, atau deretan 7 angka.',
+  BAD_RULE: 'Aturan yang dipilih tidak dikenal.',
+  HAS_NEXT: 'Versi berikutnya dari naskah ini sudah dibuat.',
 };
 
 export const CONTENT_DONE: Record<ContentDone, string> = {
@@ -50,9 +56,11 @@ export const CONTENT_DONE: Record<ContentDone, string> = {
   APPROVED: 'Naskah disetujui. Tayangnya dilakukan manual di kanal, lalu tandai di sini.',
   REJECTED: 'Naskah ditolak.',
   TAYANG: 'Naskah ditandai sudah tayang.',
+  REVISION: 'Revisi diminta. Naskah ini ditutup; penulis membuat versi berikutnya.',
+  NEXT_VERSION: 'Versi berikutnya dibuat sebagai draf. Sunting, lalu ajukan.',
 };
 
-export const STATUS_TEXT: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', TAYANG: 'Sudah tayang' };
+export const STATUS_TEXT: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', TAYANG: 'Sudah tayang', REVISI: 'Revisi diminta' };
 export const CHANNEL_TEXT: Record<string, string> = {
   INSTAGRAM: 'Instagram',
   FACEBOOK: 'Facebook',
@@ -71,3 +79,14 @@ export const TOPIC_TEXT: Record<string, string> = {
 };
 export const FORMAT_TEXT: Record<string, string> = { POSTINGAN: 'Postingan', KARUSEL: 'Karusel', ARTIKEL: 'Artikel', VIDEO: 'Video' };
 export const AUTHOR_TEXT: Record<string, string> = { AGENT_TEMPLATE: 'Agen (templat)', AGENT_LLM: 'Agen (LLM)', PERSON: 'Orang' };
+
+/** AK-7a: the rule a revision request names, by the code of the automatic check (a post's and an ad's). */
+export const RULE_TEXT: Record<string, string> = {
+  claims: 'Klaim yang dikutip',
+  wording: 'Kata terlarang',
+  numbers: 'Angka dari klaim',
+  fits: 'Narasi muat dalam durasi',
+  limits: 'Batas panjang teks',
+  brief: 'Brief visual',
+  destination: 'Tujuan iklan',
+};

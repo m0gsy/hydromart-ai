@@ -54,7 +54,8 @@ export function ApprovalQueue({ groups, label }: { groups: QueueGroup[]; label: 
   );
 }
 
-export type RuleCheck = { result: 'pass' | 'manual' | 'fail'; text: string; automatic?: boolean };
+/** `code` (AK-7a) is the key of an automatic check a revision request may name as the rule that failed. */
+export type RuleCheck = { result: 'pass' | 'manual' | 'fail'; text: string; automatic?: boolean; code?: string };
 
 /**
  * Whether a draft may be approved: every check passed, and every manual one ticked on its own
@@ -68,6 +69,8 @@ export function canApprove(checks: RuleCheck[], ticked: ReadonlySet<number>): bo
 export type Decide = {
   approve: (form: FormData) => Promise<void>;
   reject: (form: FormData) => Promise<void>;
+  /** AK-7a "Minta revisi": posts the note (and the rule picked, if any) to the item's revision action. */
+  revise?: (form: FormData) => Promise<void>;
   hidden: Record<string, string>;
   approveHidden?: Record<string, string>;
 };
@@ -86,7 +89,7 @@ export function ApprovalForm({
   note,
   decide,
   readOnly,
-  rejectLabel = 'Minta revisi',
+  rejectLabel = 'Tolak',
   ruleName = 'aturan iklan',
   dataAt,
   hint,
@@ -115,6 +118,17 @@ export function ApprovalForm({
     });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
   const ok = canApprove(checks, ticked);
+  // Without `decide` (the /kit sample) the form shows the live layout of an item that can be revised.
+  const canRevise = decide ? Boolean(decide.revise) : true;
+  const blocked = count('fail') > 0 && canRevise;
+  const revise = !canRevise ? null : decide?.revise ? (
+    <Button variant={blocked ? 'primary' : 'secondary'} type="submit" form={noteId} formAction={decide.revise}>
+      Minta revisi
+    </Button>
+  ) : (
+    <Button variant={blocked ? 'primary' : 'secondary'}>Minta revisi</Button>
+  );
+  const failedRules = checks.filter((c) => c.result === 'fail' && c.code);
   // What still stands between the draft and "Setujui": failed checks first (the design counts only those), else the manual ones not ticked yet.
   const failed = count('fail');
   const unticked = checks.filter((c, i) => c.result === 'manual' && !ticked.has(i)).length;
@@ -172,11 +186,26 @@ export function ApprovalForm({
             <form id={noteId} action={decide.reject}>
               <Hidden fields={decide.hidden} />
               <NoteField label={noteLabel} defaultValue={note} name="catatan" />
+              {decide.revise && failedRules.length > 0 ? (
+                <label className="flex flex-col gap-2">
+                  <span className="type-label text-ink">Aturan yang belum lolos (boleh dikosongkan)</span>
+                  <select name="aturan" defaultValue="" className="min-h-12 rounded-control border border-ink bg-paper px-3 text-ink">
+                    <option value="">Tidak menyebut aturan</option>
+                    {failedRules.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.text}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </form>
           ) : (
             <NoteField label={noteLabel} defaultValue={note} />
           )}
+          {/* PDF pages 11 and 12: when a failed rule blocks approval, "Minta revisi" is the filled button and comes first. */}
           <div className="grid grid-cols-2 gap-3 @min-[48rem]:flex">
+            {blocked ? revise : null}
             {decide ? (
               <form action={decide.approve} className="contents">
                 <Hidden fields={{ ...decide.hidden, ...decide.approveHidden }} />
@@ -189,6 +218,7 @@ export function ApprovalForm({
                 Setujui
               </Button>
             )}
+            {blocked ? null : revise}
             <Button variant="secondary" type={decide ? 'submit' : 'button'} form={decide ? noteId : undefined}>
               {rejectLabel}
             </Button>
