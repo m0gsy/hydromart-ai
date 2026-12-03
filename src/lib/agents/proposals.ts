@@ -18,7 +18,7 @@ export const SYSTEM_ACTOR = '00000000-0000-4000-8000-000000000032';
 /** New caps are proposed in steps of this many rupiah. */
 const STEP_IDR = 100_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const fail = (error: 'NOT_ALLOWED' | 'NO_DRAFT' | 'ALREADY_DONE' | 'CAP_OVER_TEAM'): Result => ({ ok: false, error });
+const fail = (error: 'NOT_ALLOWED' | 'NO_DRAFT' | 'ALREADY_DONE' | 'CAP_OVER_TEAM' | 'EXPIRED'): Result => ({ ok: false, error });
 const ok = (done: Done): Result => ({ ok: true, done });
 
 const daysInMonth = (day: string): number => new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate();
@@ -49,6 +49,8 @@ export async function proposeCaps(db: PrismaClient, now: Date): Promise<number> 
   let made = 0;
   for (const r of team.rows) {
     if (!r.built || r.capIdr === null) continue;
+    // One raise per agent per month: a second one would be put back to the first one's cap, not the original.
+    if ((await db.capProposal.count({ where: { agentId: r.id, month, approved: true, revertedAt: null } })) > 0) continue;
     const weekIdr = fromMicro(week.get(r.id) ?? 0n);
     const pace = capPace({ capIdr: r.capIdr, spentIdr: r.spentIdr, weekIdr, teamCapIdr: team.teamCapIdr }, now);
     if (!pace) continue;
@@ -103,14 +105,19 @@ export async function proposeActivations(db: PrismaClient, now: Date): Promise<n
  */
 export async function revertExpiredCaps(db: PrismaClient, now: Date): Promise<number> {
   const month = wibDate(now).slice(0, 7);
-  const rows = await db.capProposal.findMany({ where: { approved: true, revertedAt: null, month: { lt: month } } });
+  const rows = await db.capProposal.findMany({ where: { approved: true, revertedAt: null, month: { lt: month } }, orderBy: { proposedAt: 'asc' } });
+  // Per agent and month: the OLDEST proposal holds the cap as it was before any raise; the newest holds the one in force now.
+  const groups = new Map<string, typeof rows>();
+  for (const p of rows) groups.set(`${p.agentId}:${p.month}`, [...(groups.get(`${p.agentId}:${p.month}`) ?? []), p]);
   let back = 0;
-  for (const p of rows) {
+  for (const list of groups.values()) {
+    const first = list[0]!;
+    const last = list[list.length - 1]!;
     await db.$transaction(async (tx) => {
-      const cap = await tx.agentSpendCap.findUnique({ where: { agentId: p.agentId } });
-      const { count } = await tx.capProposal.updateMany({ where: { id: p.id, revertedAt: null }, data: { revertedAt: now } });
-      if (count === 1 && cap && cap.monthlyCapMicroIdr === p.capMicroIdr) {
-        await writeAgentCap(tx, p.agentId, p.previousCapMicroIdr, SYSTEM_ACTOR, now);
+      const cap = await tx.agentSpendCap.findUnique({ where: { agentId: first.agentId } });
+      const { count } = await tx.capProposal.updateMany({ where: { id: { in: list.map((p) => p.id) }, revertedAt: null }, data: { revertedAt: now } });
+      if (count > 0 && cap && cap.monthlyCapMicroIdr === last.capMicroIdr) {
+        await writeAgentCap(tx, first.agentId, first.previousCapMicroIdr, SYSTEM_ACTOR, now);
         back += 1;
       }
     });
@@ -118,8 +125,24 @@ export async function revertExpiredCaps(db: PrismaClient, now: Date): Promise<nu
   return back;
 }
 
+/** A proposal still open after its month is closed as expired (an open one would block the next through the one-open index). */
+export async function expireOldProposals(db: PrismaClient, now: Date): Promise<number> {
+  const month = wibDate(now).slice(0, 7);
+  const old = await db.capProposal.findMany({ where: { decidedAt: null, month: { lt: month } } });
+  let n = 0;
+  for (const p of old) {
+    const { count } = await db.capProposal.updateMany({ where: { id: p.id, decidedAt: null }, data: { decidedBy: SYSTEM_ACTOR, decidedAt: now, approved: false } });
+    if (count === 1) {
+      n += 1;
+      await logWork(db, { agentId: p.agentId, kind: 'CAP_PROPOSAL_EXPIRED', summary: `idr=${fromMicro(p.capMicroIdr)} proposal=${p.id}`, outcome: 'DONE' });
+    }
+  }
+  return n;
+}
+
 /** The nightly work of the Kepala Tim before the briefing is composed. */
 export async function kepalaTimWork(db: PrismaClient, now: Date): Promise<{ reverted: number; caps: number; playbooks: number }> {
+  await expireOldProposals(db, now);
   const reverted = await revertExpiredCaps(db, now);
   return { reverted, caps: await proposeCaps(db, now), playbooks: await proposeActivations(db, now) };
 }
@@ -131,11 +154,12 @@ export async function kepalaTimWork(db: PrismaClient, now: Date): Promise<{ reve
 export async function decideCapProposal(db: PrismaClient, who: { sub: string }, access: TeamAccess, id: string, approve: boolean, now: Date = new Date()): Promise<Result> {
   if (!access.manage) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_DRAFT');
-  const refusal = (e: 'ALREADY_DONE' | 'CAP_OVER_TEAM' | 'NO_DRAFT') => Object.assign(new Error(e), { refusal: e });
+  const refusal = (e: 'ALREADY_DONE' | 'CAP_OVER_TEAM' | 'NO_DRAFT' | 'EXPIRED') => Object.assign(new Error(e), { refusal: e });
   const refused = await db
     .$transaction(async (tx: Prisma.TransactionClient): Promise<null> => {
       const p = await tx.capProposal.findUnique({ where: { id } });
       if (!p) throw refusal('NO_DRAFT');
+      if (p.month < wibDate(now).slice(0, 7)) throw refusal('EXPIRED'); // its month is over: it expires, it is not decided
       const { count } = await tx.capProposal.updateMany({ where: { id, decidedAt: null }, data: { decidedBy: who.sub, decidedAt: now, approved: approve } });
       if (count !== 1) throw refusal('ALREADY_DONE');
       if (approve) {
@@ -146,7 +170,7 @@ export async function decideCapProposal(db: PrismaClient, who: { sub: string }, 
       return null;
     })
     .catch((e: unknown) => {
-      if (e instanceof Error && 'refusal' in e) return (e as Error & { refusal: 'ALREADY_DONE' | 'CAP_OVER_TEAM' | 'NO_DRAFT' }).refusal;
+      if (e instanceof Error && 'refusal' in e) return (e as Error & { refusal: 'ALREADY_DONE' | 'CAP_OVER_TEAM' | 'NO_DRAFT' | 'EXPIRED' }).refusal;
       throw e;
     });
   if (refused) return fail(refused);

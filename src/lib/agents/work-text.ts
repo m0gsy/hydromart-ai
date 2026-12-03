@@ -56,6 +56,7 @@ const MAKERS: Record<string, Maker> = {
   PLAYBOOK_APPROVED: fixed('Playbook disetujui'),
   BRIEFING: fixed('Menyusun briefing pagi'),
   CAP_PROPOSAL_REJECTED: fixed('Usulan plafon ditolak'),
+  CAP_PROPOSAL_EXPIRED: fixed('Usulan plafon kedaluwarsa'),
   CAP_PROPOSED: fixed('Mengusulkan plafon baru untuk satu agen'),
   PLAYBOOK_PROPOSED: fixed('Mengusulkan aturan playbook baru untuk satu agen'),
   SUGGESTION_ACCEPTED: fixed('Saran agen diterima menjadi draf playbook'),

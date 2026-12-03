@@ -13,6 +13,7 @@ vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ 
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
 vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
 vi.mock('@/lib/crm/suggestion-service', () => ({ makeSuggestions: vi.fn(async () => ({ created: 2, withdrawn: 1 })) }));
+import { composeAndStore } from '@/lib/agents/briefing';
 import { scanFinance } from '@/lib/agents/finance/scan';
 import { machineConfigured, machineReader } from '@/lib/agents/machine';
 import { noticeCapsReached, proposeWeeklyTargets } from '@/lib/agents/team';
@@ -122,6 +123,13 @@ describe('an agent that is switched off', () => {
     expect(await res.json()).toEqual({ day: today, skipped: 'stopped' });
     expect(isSwitchedOff).toHaveBeenCalledWith({}, 'agent:keuangan');
     expect([scanFinance, machineReader, noticeCapsReached].map((f) => vi.mocked(f).mock.calls.length)).toEqual([0, 0, 0]);
+  });
+
+  it('proposes and stores nothing for the briefing while Kepala Tim is stopped', async () => {
+    const res = await post(briefing, { eventId: `ai-briefing:${today}`, day: today });
+    expect(await res.json()).toEqual({ day: today, skipped: 'stopped' });
+    expect(isSwitchedOff).toHaveBeenCalledWith({}, 'agent:kepala-tim');
+    expect(composeAndStore).not.toHaveBeenCalled();
   });
 
   it('proposes no targets while Kepala Tim is stopped', async () => {

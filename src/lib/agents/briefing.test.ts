@@ -42,6 +42,17 @@ describe('readBriefing', () => {
     const s = await readBriefing(store([{ date: '2026-11-18', body: BODY, composedAt: at('2026-11-17T23:30:00Z') }]), next);
     expect(s.state).toBe('stale');
   });
+  it('changes day at 17.00 UTC (midnight WIB): a row of the 18th is fresh until 16.59 UTC and a day old after', async () => {
+    const rows = [{ date: '2026-11-18', body: BODY, composedAt: at('2026-11-17T23:30:00Z') }];
+    expect((await readBriefing(store(rows), at('2026-11-18T16:59:00Z'))).state).toBe('fresh');
+    expect((await readBriefing(store(rows), at('2026-11-18T17:00:00Z'))).state).toBe('stale');
+  });
+  it('is fresh at exactly 24 hours and stale a millisecond later (a row of today that was composed the day before)', async () => {
+    const now = at('2026-11-18T05:00:00Z');
+    const rows = (ms: number) => [{ date: '2026-11-18', body: BODY, composedAt: new Date(now.getTime() - ms) }];
+    expect((await readBriefing(store(rows(STALE_AFTER_MS)), now)).state).toBe('fresh');
+    expect((await readBriefing(store(rows(STALE_AFTER_MS + 1)), now)).state).toBe('stale');
+  });
   it('is "none" with nothing stored or a body this code does not know', async () => {
     expect(await readBriefing(store([]), at('2026-11-18T03:00:00Z'))).toEqual({ state: 'none' });
     expect(await readBriefing(store([{ date: '2026-11-18', body: { v: 2 }, composedAt: at('2026-11-18T00:00:00Z') }]), at('2026-11-18T03:00:00Z'))).toEqual({ state: 'none' });

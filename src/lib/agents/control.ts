@@ -28,7 +28,9 @@ export type AgentError =
   | 'NO_DRAFT'
   | 'ALREADY_DONE'
   | 'BAD_SETTINGS'
-  | 'NOTE_REQUIRED';
+  | 'NOTE_REQUIRED'
+  | 'DRAFT_WAITING'
+  | 'EXPIRED';
 export type Done =
   | 'STOPPED'
   | 'STOPPED_ALL'
@@ -228,10 +230,16 @@ export async function approvePlaybook(db: PrismaClient, who: Who, access: TeamAc
   await logWork(db, { agentId, kind: 'PLAYBOOK_APPROVED', summary: `version=${version}`, outcome: 'DONE' });
   if (!row.activateOnApproval) return ok('PLAYBOOK_APPROVED');
   // AK-9b: the Kepala Tim's draft for a paused agent also switches it on, unless a boss locked it: approval never unlocks.
-  const lock = await db.agentLock.findUnique({ where: { agentId } });
-  if (lock) return ok('PLAYBOOK_APPROVED_OFF');
-  const started = await startAgent(db, who, access, agentId, 'Playbook baru disetujui');
-  return ok(started.ok ? 'PLAYBOOK_APPROVED_ON' : 'PLAYBOOK_APPROVED_OFF');
+  // The lock is read and the switch turned on under the agent's own lock (the one stopAgent takes), so a lock made meanwhile is seen,
+  // and this never deletes a lock row.
+  const on = await db.$transaction(async (tx) => {
+    await holdLock(tx, agentId);
+    if (await tx.agentLock.findUnique({ where: { agentId } })) return false;
+    await applyKillSwitch(tx, { scope: `agent:${agentId}`, engaged: false, reason: 'Playbook baru disetujui', changedBy: who.sub });
+    return true;
+  });
+  if (on) await logWork(db, { agentId, kind: 'STARTED', summary: `by=${access.role}`, outcome: 'DONE' });
+  return ok(on ? 'PLAYBOOK_APPROVED_ON' : 'PLAYBOOK_APPROVED_OFF');
 }
 
 export async function approveTarget(db: PrismaClient, who: Who, access: TeamAccess, id: string): Promise<Result> {

@@ -3,9 +3,10 @@
 // suggestion (AI-AK9b), with the approval figures of AI-AK9a. They are drawn by the same layouts and views as the live pages
 // (app/tim-ai/*): only the view models are made up here.
 import { Chip } from '@/components/data-state';
+import { CheckCircleIcon } from '@/components/icons';
 import { Shell } from '@/components/shell';
 import { Link, Switch } from '@/components/ui';
-import { agentHeadline, breakdown, capDate, capPercent, listHeadline, matches, NEAR_CAP, paceOf, sortAgents, STATUS, type CheckReason, type StatusId } from '@/lib/agents/tim';
+import { agentHeadline, breakdown, capPercent, listHeadline, matches, NEAR_CAP, paceOf, sortAgents, STATUS, type CheckReason, type StatusId } from '@/lib/agents/tim';
 import { approvalCell, trendSentence } from '@/lib/agents/angka-text';
 import type { AgentApproval, Trend } from '@/lib/agents/angka';
 import { rupiah } from '@/lib/read/format';
@@ -22,33 +23,30 @@ const NOW = new Date(KIT_NOW);
 const TREND: Trend = { weeks: [56, 67, 71].map((percent, i) => ({ monday: ['2026-11-02', '2026-11-09', '2026-11-16'][i] as string, percent, of: 8 })), enough: false, verdict: null };
 
 const DECISIONS: DecisionRow[] = [
-  { key: 'video', title: 'Setujui draft video franchise 15 detik untuk Reels dan TikTok?', meta: 'Diajukan agen Konten; 1 butir aturan iklan belum lolos (nomor STPW). · Agen Konten, atasan Rina', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'video', title: 'Setujui draft video franchise 15 detik untuk Reels dan TikTok?', body: 'Diajukan agen Konten; 1 butir aturan iklan belum lolos (nomor STPW).', meta: 'Agen Konten, atasan Rina', action: { label: 'Buka di inbox', href: HREF } },
   { key: 'plafon', title: 'Naikkan plafon agen Iklan dari Rp1,5 jt ke Rp1,8 jt untuk sisa November?', body: 'Usulan agen Kepala Tim, bukan keputusan. Iklan sudah 95% plafon dan diperkirakan melewatinya 19 Nov.', meta: 'Agen Iklan, atasan Rina', action: { label: 'Buka di inbox', href: HREF } },
-  { key: 'nyalakan', title: 'Nyalakan lagi agen Tindak Lanjut dengan aturan baru: Janji imbal hasil?', body: 'Dijeda Dimas 17 Nov. Usulan aturan baru dari agen Kepala Tim, bukan keputusan.', meta: 'Agen Tindak Lanjut, atasan Dimas', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'nyalakan', title: 'Nyalakan lagi agen Tindak Lanjut dengan batas 1 pesan per 48 jam per lead?', body: 'Dijeda Dimas 17 Nov. Usulan aturan baru dari agen Kepala Tim, bukan keputusan.', meta: 'Agen Tindak Lanjut, atasan Dimas', action: { label: 'Buka di inbox', href: HREF } },
 ];
 
 const ATTENTION: AlertRow[] = [
   {
     key: 'iklan',
     title: 'Agen Iklan di 95% plafon bulan ini',
-    body: `${rupiah(1_420_000)} dari ${rupiah(1_500_000)} per 18 Nov. Dengan laju 7 hari terakhir, plafon terlewati sekitar ${(() => {
-      const d = capDate(1_420_000, 1_500_000, 400_000, NOW);
-      return d ? `${Number(d.slice(8))} Nov` : '19 Nov';
-    })()} dan agen berhenti otomatis.`,
+    body: 'Rp1,42 jt dari Rp1,5 jt per 17 Nov. Dengan laju 7 hari terakhir, plafon terlewati sekitar 19 Nov dan agen berhenti otomatis.',
     source: 'Sumber: log biaya platform agen. Data per 06.30 WIB.',
     action: { label: 'Iklan', href: HREF },
   },
   {
     key: 'tindak-lanjut',
     title: 'Agen Tindak Lanjut: 10 dari 24 hasil ditolak dalam 30 hari',
-    body: 'Alasan terbanyak: janji imbal hasil.',
+    body: 'Alasan terbanyak dari Dimas: pesan dikirim lebih dari sekali dalam 24 jam ke lead yang sama.',
     source: 'Sumber: inbox persetujuan. 19 Okt s.d. 17 Nov. Data per 06.30 WIB.',
     action: { label: 'Tindak Lanjut', href: HREF },
   },
   {
     key: 'konten',
     title: 'Agen Konten: 9 dari 25 hasil ditolak dalam 30 hari',
-    body: 'Alasan terbanyak: klaim yang dikutip.',
+    body: 'Alasan terbanyak: angka biaya tidak diambil dari prospektus versi aktif.',
     source: 'Sumber: inbox persetujuan. 19 Okt s.d. 17 Nov. Data per 06.30 WIB.',
     action: { label: 'Konten', href: HREF },
   },
@@ -58,15 +56,15 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
   return (
     <Shell title="Tim AI" embedded sample now={KIT_NOW} path="/briefing" flags={FLAGS} crm="full" role="DIREKTUR" inbox={3} navLabel={navLabel}>
       <BriefingLayout
-        headline={<Sentence sentence="3 hal menunggu keputusan Anda pagi ini. Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja." />}
-        bar={<DataBar stale={false} label="Data per 06.30 WIB, sudah 3 jam. Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen." />}
+        headline={<Sentence sentence="Tiga hal menunggu keputusan Anda pagi ini. Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja." />}
+        bar={<DataBar stale={false} short="Data per 06.30 WIB, sudah 3 jam" label="Data per 06.30 WIB, sudah 3 jam. Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen." />}
         counters={
           <Counters
             items={[
               { value: 3, label: 'Perlu keputusan Anda' },
               { value: 3, label: 'Agen perlu dicek', warn: true },
-              { value: 7, label: 'Lead baru kemarin' },
-              { value: '5 dari 7', label: 'Dikontak dalam 2 jam kerja' },
+              { value: 7, label: 'Lead baru kemarin', short: 'Lead kemarin', tone: 'ink' },
+              { value: '5 dari 7', label: 'Dikontak dalam 2 jam kerja', hideOnPhone: true, tone: 'ink' },
             ]}
           />
         }
@@ -74,19 +72,21 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
         attention={<AlertsView linked rows={ATTENTION} title="Agen yang perlu dicek" link={{ label: 'Lihat tim agen', href: HREF }} />}
         results={
           <ResultsView
-            caption="Selasa 17 Nov. Pembanding: hari yang sama minggu lalu, target, atau rata-rata bulan ini."
+            caption="Selasa, 17 Nov. Pembanding: Selasa sebelumnya atau target."
             rows={[
-              { key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: '7 lead', compare: 'Selasa lalu 5 lead', source: 'Sumber: CRM, Sel 17 Nov.' },
-              { key: 'kontak', icon: 'clock', title: 'Kontak pertama dalam 2 jam kerja', value: '5 dari 7', compare: '71%; target 90%', source: 'Sumber: CRM, Sel 17 Nov.' },
-              { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Ulasan Google belum dibuka', compare: 'Dibuka setelah Google Business Profile aktif.', source: 'Sumber: Google Business Profile, belum dibuka.' },
-              { key: 'perlead', icon: 'coins', title: 'Biaya per lead iklan', value: 'Rp160.000', compare: 'November, dari 5 lead iklan.', source: 'Sumber: CRM dan biaya iklan mingguan.' },
-              { key: 'biaya', icon: 'coins', title: 'Biaya tim agen kemarin', value: 'Rp310.000', compare: 'Rata-rata harian Nov Rp293.000', source: 'Sumber: log biaya platform agen, Sel 17 Nov.' },
+              { key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: '7 lead', compare: 'Selasa lalu 5 lead', source: 'Penerima Lead · CRM, 17 Nov' },
+              { key: 'kontak', icon: 'clock', title: 'Kontak pertama dalam 2 jam kerja', value: '5 dari 7', compare: '71%; target 90%', source: 'Penerima Lead dan Sales · CRM, 17 Nov' },
+              { key: 'konten', icon: 'file', title: 'Konten disetujui untuk terbit', value: '2 dari 3 draf', compare: '1 diminta revisi; Selasa lalu 1 dari 2', source: 'Konten · inbox persetujuan, 17 Nov' },
+              { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Belum dibuka', chip: true, compare: 'Ulasan Google belum dibuka: dibuka setelah Google Business Profile aktif.', source: 'Reputasi · Google Business Profile, belum dibuka' },
+              { key: 'proposal', icon: 'file', title: 'Proposal terkirim', value: '1 proposal', compare: '1 ditarik; Selasa lalu 0 proposal', source: 'Proposal · CRM, 17 Nov' },
+              { key: 'perlead', icon: 'coins', title: 'Biaya per lead iklan', value: 'Rp160.000', compare: 'Okt rata-rata Rp142.000', source: 'Iklan · CRM dan biaya iklan mingguan, 17 Nov' },
+              { key: 'biaya', icon: 'coins', title: 'Biaya tim agen kemarin', value: 'Rp310.000', compare: 'Rata-rata harian Nov Rp293.000', source: 'Log biaya platform agen, 17 Nov' },
             ]}
           />
         }
         other={
           <OffAgentsView
-            rows={[{ id: 'keuangan', name: 'Keuangan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' }]}
+            rows={[{ id: 'keuangan', name: 'Keuangan', text: 'Agen ini dimatikan Hadi (Keuangan) sejak 12 Nov, menunggu aturan penagihan baru.' }]}
             info={[
               { key: 'ulasan', question: 'Apa isi ulasan yang diteruskan ke CS?', chip: 'Ulasan Google belum dibuka', text: 'Dibuka setelah Google Business Profile aktif. Isi dan nama pengulas tetap disembunyikan dari briefing.' },
               { key: 'kepala-tim', question: 'Pertanyaan untuk agen Kepala Tim', chip: 'Belum aktif', text: 'Tanya jawab dengan Kepala Tim belum aktif. Angka di briefing ini tetap bisa dipakai.' },
@@ -247,11 +247,12 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
         suggestion={
           <SuggestionView
             title="Saran agen Konten, bukan keputusan"
-            text="Tulis angka hanya bila angka itu ada di klaim yang dikutip."
-            basis="Dasar: 6 dari 9 penolakan dalam 30 hari karena angka dari klaim. Sumber: inbox persetujuan, 19 Okt s.d. 17 Nov, data per 09.30 WIB."
-            note="Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan di inbox."
+            text="Cocokkan versi prospektus otomatis sebelum draft masuk inbox."
+            basis="Dasar: 6 dari 9 penolakan dalam 30 hari karena versi prospektus. Sumber: inbox persetujuan, data per 09.30 WIB."
+            approver="Direktur"
           >
-            <Link variant="primary" href={HREF}>
+            <Link variant="primary" href={HREF} className="gap-2">
+              <CheckCircleIcon className="size-5" />
               Terima
             </Link>
             <Link variant="secondary" href={HREF}>

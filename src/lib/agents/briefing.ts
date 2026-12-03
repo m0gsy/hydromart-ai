@@ -7,6 +7,8 @@ import { gbpConfig } from '@/lib/gbp/config';
 import { openItems } from '@/lib/approvals/inbox';
 import { KINDS, type ApprovalKind } from '@/lib/approvals/rules';
 import { readOnTime, readSources, type OnTime } from '@/lib/crm/board';
+import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { hasPersonalData } from '@/lib/ringkasan/notes';
 import { reportEntities } from '@/lib/crm/weekly';
 import { addDays, dayMonth, rupiah, waktuPendek, wibClock, wibDate } from '@/lib/read/format';
 import { roleName } from '@/lib/role-name';
@@ -30,7 +32,13 @@ export type BriefingCrm = {
   onTime: { onTime: number; of: number; complete: boolean; lastWeek: { onTime: number; of: number } } | null;
   /** "Biaya per lead" per source group (src/lib/crm/cost.ts, as the Sumber page says it); null when it could not be read. */
   perLead: { group: string; count: number; perLead: string }[] | null;
+  /** The same lines for the month before ("Okt rata-rata Rp142.000"). Absent in a row composed before AK-9b's second round. */
+  perLeadPrev?: { month: string; perLead: { group: string; count: number; perLead: string }[] } | null;
+  /** Proposals (not quotes) sent yesterday, how many were withdrawn that day, and the same weekday a week before. */
+  proposals?: { sent: number; withdrawn: number; lastWeekSent: number } | null;
 };
+/** Posts and ads of the agents that a person decided yesterday: approved, of all decided, asked to revise; and the weekday before. */
+export type BriefingContent = { approved: number; of: number; revisi: number; lastWeek: { approved: number; of: number } };
 export type BriefingBody = {
   v: 1;
   /** The WIB day the briefing is for (the day it was composed), and the instant it was. */
@@ -43,10 +51,12 @@ export type BriefingBody = {
   off: BriefingOff[];
   /** The team's cost yesterday and the month's daily average; null when it could not be read. */
   cost: DayCost | null;
+  /** Network-wide, like the cost; null when it could not be read. Absent in an older row. */
+  content?: BriefingContent | null;
   /** Per legal entity id. */
   crm: Record<string, BriefingCrm>;
   /** AK-9b: whether Google Business Profile was on when this was composed (the reviews block stays a placeholder while it is off). */
-  gbp: boolean;
+  gbp?: boolean;
 };
 
 const attempt = <T>(work: Promise<T>): Promise<T | null> => work.catch(() => null);
@@ -63,7 +73,7 @@ async function alertOf(db: PrismaClient, r: Tim['rows'][number], now: Date): Pro
   const failText = `Kerja terakhir agen ${r.name} gagal, ${r.lastWork ? `${waktuPendek(r.lastWork.at)}` : 'waktunya tidak tercatat'}.`;
   const rej = often ? await rejectionOf(db, r, now) : undefined;
   const rejTitle = rej ? `Agen ${r.name}: ${rej.n} dari ${rej.of} hasil ditolak dalam 30 hari` : `Hasil agen ${r.name} sering ditolak dalam 30 hari`;
-  const rejBody = rej?.cause ? `Alasan terbanyak: ${rej.cause.toLowerCase()}.` : 'Buka halaman agen untuk melihat hasil yang ditolak.';
+  const rejBody = rej?.reason ? `Alasan terbanyak: ${rej.reason}.` : 'Buka halaman agen untuk melihat hasil yang ditolak.';
   const parts = [cost ? costBody : '', failed ? failText : '', often ? (cost || failed ? `${rejTitle}.` : rejBody) : ''].filter(Boolean);
   return {
     id: r.id,
@@ -74,17 +84,42 @@ async function alertOf(db: PrismaClient, r: Tim['rows'][number], now: Date): Pro
   };
 }
 
+const wibStart = (day: string) => new Date(`${day}T00:00:00+07:00`);
+
+/** What the agents' posts and ads got on one WIB day: decided, approved and asked to revise (author is an agent). */
+async function contentOn(db: PrismaClient, day: string) {
+  const at = { gte: wibStart(day), lt: wibStart(addDays(day, 1)) };
+  const where = { author: { not: 'PERSON' as const }, status: { in: ['APPROVED' as const, 'TAYANG' as const, 'REJECTED' as const, 'REVISI' as const] }, decidedAt: at };
+  const posts = await db.contentItem.findMany({ where, select: { status: true } });
+  const ads = await db.adVariant.findMany({ where: { ...where, status: { in: ['APPROVED', 'LIVE', 'ENDED', 'REJECTED', 'REVISI'] } }, select: { status: true } });
+  const all = [...posts, ...ads].map((r) => r.status as string);
+  return { approved: all.filter((s) => ['APPROVED', 'TAYANG', 'LIVE', 'ENDED'].includes(s)).length, of: all.length, revisi: all.filter((s) => s === 'REVISI').length };
+}
+
+async function proposalsOn(db: PrismaClient, id: string, now: Date) {
+  const day = addDays(wibDate(now), -1);
+  const week = addDays(day, -7);
+  return withLegalEntities(db, [id], async (tx) => {
+    const sentOn = (d: string) => tx.quote.count({ where: { kind: 'PROPOSAL', sentAt: { gte: wibStart(d), lt: wibStart(addDays(d, 1)) } } });
+    const [sent, withdrawn, lastWeekSent] = await Promise.all([sentOn(day), tx.quote.count({ where: { kind: 'PROPOSAL', sentAt: { not: null }, withdrawnAt: { gte: wibStart(day), lt: wibStart(addDays(day, 1)) } } }), sentOn(week)]);
+    return { sent, withdrawn, lastWeekSent };
+  });
+}
+
 /** The composition: everything the briefing says, counted now. A part that cannot be read is null (or missing), never a 0. */
 export async function composeBriefing(db: PrismaClient, now: Date): Promise<BriefingBody> {
-  const [tim, items, cost, entities] = await Promise.all([attempt(loadTim(db, now)), attempt(openItems(db, KINDS)), attempt(teamCostYesterday(db, now)), attempt(reportEntities(db))]);
+  const [tim, items, cost, entities, content] = await Promise.all([attempt(loadTim(db, now)), attempt(openItems(db, KINDS)), attempt(teamCostYesterday(db, now)), attempt(reportEntities(db)), attempt(Promise.all([contentOn(db, addDays(wibDate(now), -1)), contentOn(db, addDays(wibDate(now), -8))]))]);
+  const prevMonth = `${addDays(`${wibDate(now).slice(0, 7)}-01`, -1).slice(0, 7)}`;
   const gbp = gbpConfig().enabled;
   const crm: Record<string, BriefingCrm> = {};
   for (const id of entities ?? []) {
-    const [scored, onTime, sources] = await Promise.all([attempt(scoredLeads(db, [id], now)), attempt(readOnTime(db, [id], now)), attempt(readSources(db, [id], now))]);
+    const [scored, onTime, sources, before, proposals] = await Promise.all([attempt(scoredLeads(db, [id], now)), attempt(readOnTime(db, [id], now)), attempt(readSources(db, [id], now)), attempt(readSources(db, [id], now, prevMonth)), attempt(proposalsOn(db, id, now))]);
     crm[id] = {
       scored: scored ? { n: scored.n, lastWeek: scored.lastWeek.n } : null,
       onTime: onTime ? { onTime: onTime.onTime, of: onTime.of, complete: onTime.complete, lastWeek: { onTime: onTime.lastWeek.onTime, of: onTime.lastWeek.of } } : null,
       perLead: sources ? sources.groups.map((g) => ({ group: g.group, count: g.count, perLead: g.perLead })) : null,
+      perLeadPrev: before ? { month: prevMonth, perLead: before.groups.map((g) => ({ group: g.group, count: g.count, perLead: g.perLead })) } : null,
+      proposals,
     };
   }
   return {
@@ -94,14 +129,20 @@ export async function composeBriefing(db: PrismaClient, now: Date): Promise<Brie
     decide: items ? items.filter((i) => !i.google || gbp).slice(0, 100).map((i) => ({ kind: i.kind, id: i.id, title: i.title, createdAt: i.createdAt.toISOString(), dueAt: i.dueAt.toISOString(), ...(i.entityId ? { entityId: i.entityId } : {}) })) : null,
     agents: tim ? await Promise.all(tim.rows.filter((r) => r.needsCheck).map((r) => alertOf(db, r, now))) : null,
     off: tim
-      ? tim.rows
-          .filter((r) => r.built && (r.chip === 'DIHENTIKAN' || r.chip === 'DIKUNCI_ATASAN'))
-          .map((r) => {
-            const since = r.lockedAt ?? r.offSince;
-            return { id: r.id, name: r.name, text: `Agen ini dimatikan${r.lock ? ` ${roleName(r.lock.lockedByRole)}` : ''}${since ? ` sejak ${dayMonth(wibDate(since))}` : ''}.` };
-          })
+      ? await Promise.all(
+          tim.rows
+            .filter((r) => r.built && (r.chip === 'DIHENTIKAN' || r.chip === 'DIKUNCI_ATASAN'))
+            .map(async (r) => {
+              const since = r.lockedAt ?? r.offSince;
+              // The reason the person gave when they switched it off, unless it names someone: this body is read by the whole team.
+              const event = await attempt(db.killSwitchEvent.findFirst({ where: { scope: `agent:${r.id}`, engaged: true }, orderBy: { changedAt: 'desc' }, select: { reason: true } }));
+              const note = event?.reason.trim() && !hasPersonalData(event.reason) ? event.reason.trim().replace(/[.]+$/, '').slice(0, 160) : null;
+              return { id: r.id, name: r.name, text: `Agen ini dimatikan${r.lock ? ` ${roleName(r.lock.lockedByRole)}` : ''}${since ? ` sejak ${dayMonth(wibDate(since))}` : ''}${note ? `, ${note}` : ''}.` };
+            }),
+        )
       : [],
     cost,
+    content: content ? { ...content[0], lastWeek: { approved: content[1].approved, of: content[1].of } } : null,
     crm,
     gbp,
   };

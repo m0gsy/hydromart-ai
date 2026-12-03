@@ -14,18 +14,18 @@ import { timOfRequest, type TimRow } from '@/lib/agents/tim-load';
 import { rejectionOf, ruleName } from '@/lib/agents/reject-rules';
 import { selfSuggestion } from '@/lib/agents/suggest';
 import { agentHeadline, breakdown, briefingHeadline, capPercent, contactSentence, isPausedOrOff, listHeadline, matches, pace, sortAgents, paceOf, STATUS, type Filter } from '@/lib/agents/tim';
-import { type ApprovalKind, isOverdue } from '@/lib/approvals/rules';
-import type { KtInput } from '@/lib/assist/kepala-tim';
+import { isOverdue } from '@/lib/approvals/rules';
 import { NO_COST, NO_LEADS } from '@/lib/crm/cost';
-import { addDays, dayLabel, dayMonth, hariSingkat, monthLabel, rupiah, span, waktuPendek, wibClock, wibDate, weekdayName } from '@/lib/read/format';
+import { addDays, dayMonth, monthLabel, rupiah, span, waktuPendek, wibClock, wibDate, weekdayName } from '@/lib/read/format';
 import { roleName } from '@/lib/role-name';
 import type { Run } from '@/lib/read/load';
 import { orderDecisions, type AiDecision } from '@/lib/ringkasan/model';
 import { ON_TIME_TARGET } from '@/lib/crm/board';
 import { Link } from '@/components/ui';
-import { PowerIcon } from '@/components/icons';
+import { CheckCircleIcon, PowerIcon } from '@/components/icons';
 
-import { Act, Field, Submit } from '../calon-mitra/ui';
+import { Act, Submit } from '../calon-mitra/ui';
+import type { Brief } from './brief';
 import { KepalaTimInfo } from './kepala-tim';
 import { AlertsView, CardState, Card, Counters, DataBar, DecisionsView, Sentence, type AlertRow, type Counter, type DecisionRow } from '../ringkasan/views';
 import { AgentSwitch } from './agent-switch';
@@ -33,18 +33,7 @@ import { acceptSuggestionAction, composeBriefingAction, decideCapAction, ignoreS
 import { SWITCH_CAPTION, TQ } from './questions';
 import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, type InfoRow, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, Section, SuggestionView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
 
-/** What one reader sees of the stored briefing: the body, when it was composed, and who they are (the kinds they decide, their legal entities). */
-export type Brief = {
-  body: BriefingBody | null;
-  composedAt: Date | null;
-  stale: boolean;
-  /** The approval kinds this reader may decide ("Menunggu Anda"). */
-  kinds: readonly ApprovalKind[];
-  /** Their legal entities with CRM counts; null when they may read none. */
-  entities: { id: string; name: string }[] | null;
-  /** aiTeamManage: may compose a stale briefing now, and sees the names of what is missing. */
-  manage: boolean;
-};
+export type { Brief };
 type B = { run: Run; session: Pick<Session, 'token' | 'role'>; brief: Brief };
 
 /** A block that could not read: its own state, saying so (not a 0). A redirect is not a failure. */
@@ -58,7 +47,6 @@ export async function Safe({ title, make, card = true }: { title: string; make: 
   }
 }
 
-const dayDate = (day: string) => new Date(`${day}T12:00:00+07:00`);
 const roleOf = (r: TimRow) => roleName(r.bossRole);
 const entityIds = (b: B) => b.brief.entities?.map((e) => e.id) ?? [];
 const bodyOf = (b: B): BriefingBody => {
@@ -83,12 +71,13 @@ export async function BriefingHeadline(b: B) {
  */
 export function BriefingBar({ now, brief }: { now: number; brief: Pick<Brief, 'composedAt' | 'stale' | 'manage'> }) {
   const sources = 'Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen.';
-  if (!brief.composedAt) {
-    return <DataBar stale label={`Briefing hari ini belum disusun. ${brief.manage ? 'Tekan Muat ulang untuk menyusunnya sekarang.' : 'Briefing disusun otomatis pukul 06.30 WIB.'}`} action={brief.manage ? <ComposeNow /> : null} />;
-  }
-  const at = `Data per ${dayMonth(wibDate(brief.composedAt))} ${wibClock(brief.composedAt)}, sudah ${span(now - brief.composedAt.getTime())}`;
-  if (!brief.stale) return <DataBar stale={false} label={`${at}. ${sources}`} />;
-  return <DataBar stale label={`${at}: basi. ${brief.manage ? 'Tekan Muat ulang untuk menyusunnya sekarang.' : 'Briefing baru disusun otomatis pukul 06.30 WIB.'}`} action={brief.manage ? <ComposeNow /> : null} />;
+  const again = brief.manage ? 'Tekan Muat ulang untuk menyusunnya sekarang.' : 'Briefing baru disusun otomatis pukul 06.30 WIB.';
+  if (!brief.composedAt) return <DataBar stale label={`Briefing hari ini belum disusun. ${brief.manage ? again : 'Briefing disusun otomatis pukul 06.30 WIB.'}`} action={brief.manage ? <ComposeNow /> : null} />;
+  // Composed today: just the clock; another day, with its date.
+  const when = wibDate(brief.composedAt) === wibDate(now) ? wibClock(brief.composedAt) : `${dayMonth(wibDate(brief.composedAt))} ${wibClock(brief.composedAt)}`;
+  const at = `Data per ${when}, sudah ${span(now - brief.composedAt.getTime())}`;
+  if (!brief.stale) return <DataBar stale={false} short={at} label={`${at}. ${sources}`} />;
+  return <DataBar stale label={`${at}: basi. ${again}`} action={brief.manage ? <ComposeNow /> : null} />;
 }
 
 /** "Muat ulang" of a stale briefing: composes it now (the same composition as the 06.30 job). */
@@ -108,10 +97,12 @@ export async function BriefingCounters(b: B) {
     { value: decisions ? decisions.length : null, label: 'Perlu keputusan Anda' },
     { value: body.agents ? body.agents.length : null, label: 'Agen perlu dicek', warn: true },
   ];
+  const ink = { tone: 'ink' } as const;
   // CRM counters only for those who may read CRM counts; "5 dari 7" is a text, not a count.
   if (b.brief.entities) {
-    items.push({ value: m ? m.of : null, label: 'Lead baru kemarin' });
-    items.push({ value: m ? `${m.onTime} dari ${m.of}` : null, label: 'Dikontak dalam 2 jam kerja' });
+    // Three tiles on a phone (PDF page 20): the fourth is from 48rem.
+    items.push({ value: m ? m.of : null, label: 'Lead baru kemarin', short: 'Lead kemarin', ...ink });
+    items.push({ value: m ? `${m.onTime} dari ${m.of}` : null, label: 'Dikontak dalam 2 jam kerja', hideOnPhone: true, ...ink });
   }
   return <Counters items={items} />;
 }
@@ -156,18 +147,20 @@ export async function BriefingAttention(b: B) {
 }
 
 const RP_PREFIX = 'Biaya per lead ';
+const without = (line: string) => (line.startsWith(RP_PREFIX) ? line.slice(RP_PREFIX.length) : line);
+const NO_DATA = 'Belum ada data, bukan nol';
 
 /** "Hasil kerja tim kemarin": only the rows whose figures exist. A row that could not be read is said, not left as 0. */
 export async function BriefingResults(b: B) {
   const body = bodyOf(b);
-  const at = b.brief.composedAt ?? new Date(b.run.now);
   const day = addDays(body.day, -1);
+  const wd = weekdayName(day);
   const crm = crmOf(b);
   const rows: ResultRow[] = [];
   let unread = 0;
-  const crmSource = `Sumber: CRM, ${hariSingkat(dayDate(day))}.`;
+  const on = `${dayMonth(day)}`;
   if (b.brief.entities) {
-    if (crm?.scored) rows.push({ key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: `${crm.scored.n} lead`, compare: `${weekdayName(day)} lalu ${crm.scored.lastWeek} lead`, source: crmSource });
+    if (crm?.scored) rows.push({ key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: `${crm.scored.n} lead`, compare: `${wd} lalu ${crm.scored.lastWeek} lead`, source: `Penerima Lead · CRM, ${on}` });
     else unread += 1;
     const v = crm?.onTime;
     if (v && v.of > 0) {
@@ -177,63 +170,77 @@ export async function BriefingResults(b: B) {
         title: 'Kontak pertama dalam 2 jam kerja',
         value: `${v.onTime} dari ${v.of}`,
         compare: `${Math.round((v.onTime / v.of) * 100)}%; target ${ON_TIME_TARGET}%${v.complete ? '' : '. Belum lengkap: ada lead yang masih dalam jam kerja kontak.'}`,
-        source: crmSource,
+        source: `Penerima Lead dan Sales · CRM, ${on}`,
       });
     } else if (!v) unread += 1;
   }
+  const c = body.content;
+  if (c === undefined || c === null) rows.push({ key: 'konten', icon: 'file', title: 'Konten disetujui untuk terbit', value: NO_DATA, chip: true, compare: 'Keputusan atas draf kemarin belum bisa dibaca.', source: `Konten · inbox persetujuan, ${on}` });
+  else if (c.of === 0) rows.push({ key: 'konten', icon: 'file', title: 'Konten disetujui untuk terbit', value: 'Belum ada keputusan', chip: true, compare: `Tidak ada draf yang diputuskan kemarin. ${wd} lalu ${c.lastWeek.approved} dari ${c.lastWeek.of}.`, source: `Konten · inbox persetujuan, ${on}` });
+  else rows.push({ key: 'konten', icon: 'file', title: 'Konten disetujui untuk terbit', value: `${c.approved} dari ${c.of} draf`, compare: `${c.revisi} diminta revisi; ${wd} lalu ${c.lastWeek.approved} dari ${c.lastWeek.of}`, source: `Konten · inbox persetujuan, ${on}` });
+  // Proposals sent: CRM-side, so only for a reader of CRM counts, and only when every one of their entities was read.
+  if (b.brief.entities) {
+    const mine = b.brief.entities.map((e) => body.crm[e.id]?.proposals ?? null);
+    if (mine.length === 0 || mine.includes(null)) rows.push({ key: 'proposal', icon: 'file', title: 'Proposal terkirim', value: NO_DATA, chip: true, compare: 'Proposal kemarin belum bisa dibaca.', source: `Proposal · CRM, ${on}` });
+    else {
+      const sum = (f: (p: NonNullable<(typeof mine)[number]>) => number) => mine.reduce((n, p) => n + (p ? f(p) : 0), 0);
+      rows.push({ key: 'proposal', icon: 'file', title: 'Proposal terkirim', value: `${sum((p) => p.sent)} proposal`, compare: `${sum((p) => p.withdrawn)} ditarik; ${wd} lalu ${sum((p) => p.lastWeekSent)} proposal`, source: `Proposal · CRM, ${on}` });
+    }
+  }
   // AK-9b: Google reviews are not read until Google Business Profile is on (its own gate): the row says so, it is not a 0.
   rows.push(
-    body.gbp
-      ? { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Belum ada data', compare: 'Bukan nol: ulasan belum dihitung di briefing ini.', source: 'Sumber: Google Business Profile.' }
-      : { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Ulasan Google belum dibuka', compare: 'Dibuka setelah Google Business Profile aktif.', source: 'Sumber: Google Business Profile, belum dibuka.' },
+    body.gbp === true
+      ? { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Belum ada data', chip: true, compare: 'Bukan nol: ulasan belum dihitung di briefing ini.', source: 'Reputasi · Google Business Profile' }
+      : { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Belum dibuka', chip: true, compare: 'Ulasan Google belum dibuka: dibuka setelah Google Business Profile aktif.', source: 'Reputasi · Google Business Profile, belum dibuka' },
   );
   // Biaya per lead: the lines of the Sumber page (src/lib/crm/cost.ts), as the CRM stored them; never recomputed here.
-  const mine = (b.brief.entities ?? []).map((e) => ({ e, line: body.crm[e.id]?.perLead?.find((g) => g.group === 'Iklan') ?? null }));
-  for (const { e, line } of mine) {
+  const mine = (b.brief.entities ?? []).map((e) => ({ e, line: body.crm[e.id]?.perLead?.find((g) => g.group === 'Iklan') ?? null, prev: body.crm[e.id]?.perLeadPrev ?? null }));
+  for (const { e, line, prev } of mine) {
     if (!line) {
       unread += 1;
       continue;
     }
+    const before = prev?.perLead.find((g) => g.group === 'Iklan')?.perLead;
+    const month = prev ? dayMonth(`${prev.month}-01`).split(' ')[1] : '';
     rows.push({
       key: `perlead-${e.id}`,
       icon: 'coins',
       title: mine.length > 1 ? `Biaya per lead iklan, ${e.name}` : 'Biaya per lead iklan',
-      value: line.perLead.startsWith(RP_PREFIX) ? line.perLead.slice(RP_PREFIX.length) : line.perLead,
-      compare: line.perLead === NO_COST ? 'Isi biaya iklan mingguan di Setelan calon mitra.' : line.perLead === NO_LEADS ? 'Belum ada lead iklan bulan ini.' : `${monthLabel(`${body.day}`).split(' ')[0]}, dari ${line.count} lead iklan.`,
-      source: 'Sumber: CRM dan biaya iklan mingguan.',
+      value: without(line.perLead),
+      chip: line.perLead === NO_COST || line.perLead === NO_LEADS,
+      compare:
+        line.perLead === NO_COST
+          ? 'Isi biaya iklan mingguan di Setelan calon mitra.'
+          : line.perLead === NO_LEADS
+            ? 'Belum ada lead iklan bulan ini.'
+            : before && before !== NO_COST && before !== NO_LEADS
+              ? `${month} rata-rata ${without(before)}`
+              : `${monthLabel(body.day).split(' ')[0]}, dari ${line.count} lead iklan.`,
+      source: `Iklan · CRM dan biaya iklan mingguan, ${on}`,
     });
   }
   if (body.cost) {
-    const c = body.cost;
+    const k = body.cost;
     const month = dayMonth(`${body.day.slice(0, 7)}-01`).split(' ')[1];
     rows.push({
       key: 'biaya',
       icon: 'coins',
       title: 'Biaya tim agen kemarin',
-      value: rupiah(c.yesterdayIdr),
-      compare: c.monthAvgIdr === null ? 'Rata-rata harian bulan ini belum ada: hari pertama bulan.' : `Rata-rata harian ${month} ${rupiah(c.monthAvgIdr)}`,
-      source: `Sumber: log biaya platform agen, ${hariSingkat(dayDate(day))}.`,
+      value: rupiah(k.yesterdayIdr),
+      compare: k.monthAvgIdr === null ? 'Rata-rata harian bulan ini belum ada: hari pertama bulan.' : `Rata-rata harian ${month} ${rupiah(k.monthAvgIdr)}`,
+      source: `Log biaya platform agen, ${on}`,
     });
   } else unread += 1;
-  void at;
-  return <ResultsView caption={`${dayLabel(day)}. Pembanding: hari yang sama minggu lalu, target, atau rata-rata bulan ini.`} rows={rows} note={unread > 0 ? `${unread} baris belum bisa dibaca, bukan nol` : undefined} />;
-}
-
-/** The numbers of the reader's own briefing, for the Kepala Tim's answers. */
-function ktInput(b: B): KtInput {
-  const body = bodyOf(b);
-  const decisions = decisionsFor(body, b.brief.kinds, entityIds(b));
-  const m = crmOf(b)?.onTime ?? null;
-  return { decisions: decisions ? decisions.length : null, check: body.agents ? { n: body.agents.length, names: body.agents.map((a) => a.name) } : null, leads: m ? m.of : null, costYesterdayIdr: body.cost?.yesterdayIdr ?? null };
+  return <ResultsView caption={`${wd}, ${dayMonth(day)}. Pembanding: ${wd} sebelumnya atau target.`} rows={rows} note={unread > 0 ? `${unread} baris belum bisa dibaca, bukan nol` : undefined} />;
 }
 
 /** "Info lainnya": each built agent that a person switched off or whose boss locked it, then the two questions that stay closed until their switch is on. */
-export async function BriefingOther(b: B, tanya?: string) {
+export async function BriefingOther(b: B) {
   const body = bodyOf(b);
-  const gbp: InfoRow = body.gbp
+  const gbp: InfoRow = body.gbp === true
     ? { key: 'ulasan', question: TQ.reviewsIn, chip: 'Belum ada data, bukan nol', text: 'Google Business Profile aktif, tetapi ulasan yang diteruskan ke CS belum dihitung di briefing ini. Isi dan nama pengulas tidak ditampilkan di sini.' }
     : { key: 'ulasan', question: TQ.reviewsIn, chip: 'Ulasan Google belum dibuka', text: 'Dibuka setelah Google Business Profile aktif. Isi dan nama pengulas tetap disembunyikan dari briefing.' };
-  const kt = await KepalaTimInfo({ input: ktInput(b), manage: b.brief.manage, composedAt: b.brief.composedAt ?? new Date(b.run.now), entityIds: entityIds(b), role: b.session.role, now: b.run.now, tanya });
+  const kt = await KepalaTimInfo({ manage: b.brief.manage, now: b.run.now });
   return <OffAgentsView rows={body.off} info={[gbp, kt]} />;
 }
 
@@ -503,22 +510,38 @@ export async function SuggestionBlock({ id, name, access, bossRole, now }: { id:
   const s = await selfSuggestion(prisma, id, now);
   if (!s) return null;
   const may = access.manage || access.role === bossRole;
+  const form = `abaikan-${id}`;
+  const BTN = 'inline-flex min-h-13 w-full items-center justify-center gap-2 rounded-control px-5 font-semibold';
   return (
     <SuggestionView
       title={TQ.suggestion(name)}
       text={s.text}
       basis={`Dasar: ${s.n} dari ${s.of} penolakan dalam 30 hari karena ${ruleName(s.rule)}. Sumber: inbox persetujuan, ${dayMonth(s.from)} s.d. ${dayMonth(s.to)}, data per ${wibClock(now)}.`}
-      note="Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan di inbox."
+      approver={roleName('DIREKTUR')}
+      below={
+        may ? (
+          <label className="mt-3 flex flex-col gap-1">
+            <span className="type-caption text-text-2">Alasan mengabaikan (wajib untuk Abaikan)</span>
+            <input form={form} name="catatan" required maxLength={300} className="min-h-12 w-full rounded-control border border-ink bg-paper px-3 text-ink" />
+          </label>
+        ) : null
+      }
     >
       {may ? (
         <>
           <Act action={acceptSuggestionAction} hidden={{ agent: id, aturan: s.rule }} className="m-0">
-            <Submit>Terima</Submit>
+            <button type="submit" className={`${BTN} bg-data text-paper`}>
+              <CheckCircleIcon className="size-5" />
+              Terima
+            </button>
           </Act>
-          <Act action={ignoreSuggestionAction} hidden={{ agent: id, aturan: s.rule }} className="flex max-w-xl flex-col gap-2">
-            <Field label="Alasan mengabaikan (wajib)" name="catatan" required maxLength={300} />
-            <Submit tone="secondary">Abaikan</Submit>
-          </Act>
+          <form id={form} action={ignoreSuggestionAction} className="m-0">
+            <input type="hidden" name="agent" value={id} />
+            <input type="hidden" name="aturan" value={s.rule} />
+            <button type="submit" className={`${BTN} border border-ink bg-paper text-ink`}>
+              Abaikan
+            </button>
+          </form>
         </>
       ) : null}
     </SuggestionView>

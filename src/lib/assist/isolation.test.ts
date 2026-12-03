@@ -64,7 +64,7 @@ describe('the assist door', () => {
       });
     const importsDoor = (f: string) => literals(read(f)).some((l) => ['src/lib/assist/run', 'src/lib/assist/grounding', 'src/lib/assist/mask'].includes(resolves(f, l) ?? ''));
     expect(['src/app/cs', 'src/app/calon-mitra'].flatMap(walk).filter(importsDoor)).toEqual([]);
-    expect(walk('src/app').filter(importsDoor).filter((f) => !f.startsWith('src/app/asisten/')).filter((f) => f !== 'src/app/tim-ai/kepala-tim.tsx')).toEqual([]);
+    expect(walk('src/app').filter(importsDoor).filter((f) => !f.startsWith('src/app/asisten/')).filter((f) => f !== 'src/app/tim-ai/kepala-tim-action.ts')).toEqual([]);
   });
 
   it('sees every way of writing such an import', () => {

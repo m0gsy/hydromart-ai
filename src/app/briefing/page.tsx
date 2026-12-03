@@ -1,15 +1,12 @@
 import type { Metadata } from 'next';
 
 import { Wait } from '@/app/ringkasan/views';
-import { BriefingAttention, BriefingBar, BriefingCounters, BriefingDecide, BriefingHeadline, BriefingOther, BriefingResults, type Brief, Safe } from '@/app/tim-ai/blocks';
+import { loadBrief } from '@/app/tim-ai/brief';
+import { BriefingAttention, BriefingBar, BriefingCounters, BriefingDecide, BriefingHeadline, BriefingOther, BriefingResults, Safe } from '@/app/tim-ai/blocks';
 import { BriefingLayout } from '@/app/tim-ai/compose';
 import { TQ } from '@/app/tim-ai/questions';
 import { gate, openTeam, Result, TimFrame } from '@/app/tim-ai/ui';
-import { readBriefing } from '@/lib/agents/briefing';
-import { decidable } from '@/lib/approvals/inbox';
-import { prisma } from '@/lib/db';
 import { readerFor, Run } from '@/lib/read/load';
-import { readCrm } from '@/lib/ringkasan/inbox';
 
 import { one } from '../calon-mitra/ui';
 
@@ -33,15 +30,7 @@ export default async function BriefingPage({ searchParams }: { searchParams?: Pr
     );
   }
   const run = new Run(readerFor(session).reader, Date.now(), session.role, '/briefing');
-  const [stored, crm, kinds] = await Promise.all([readBriefing(prisma, new Date(run.now)).catch(() => null), readCrm(run, session).catch(() => null), decidable(prisma, access).catch(() => [])]);
-  const brief: Brief = {
-    body: stored && stored.state !== 'none' ? stored.body : null,
-    composedAt: stored && stored.state !== 'none' ? stored.composedAt : null,
-    stale: stored?.state !== 'fresh',
-    kinds,
-    entities: crm && (crm.kind === 'full' || crm.kind === 'aggregate') ? crm.legalEntities : null,
-    manage: access.manage,
-  };
+  const { unreadable, ...brief } = await loadBrief(session, access, run);
   const b = { run, session, brief };
   if (!brief.body) {
     return (
@@ -49,7 +38,7 @@ export default async function BriefingPage({ searchParams }: { searchParams?: Pr
         <Result e={one(q.e)} ok={one(q.ok)} />
         <h1 className="type-display mt-4">Briefing pagi</h1>
         <BriefingBar now={run.now} brief={brief} />
-        {stored === null ? <p className="mt-4">Briefing belum bisa dibaca sekarang. Ini bukan nol. Muat ulang sebentar lagi.</p> : null}
+        {unreadable ? <p className="mt-4">Briefing belum bisa dibaca sekarang. Ini bukan nol. Muat ulang sebentar lagi.</p> : null}
       </TimFrame>
     );
   }
@@ -85,7 +74,7 @@ export default async function BriefingPage({ searchParams }: { searchParams?: Pr
         }
         other={
           <Wait title={TQ.other}>
-            <Safe title={TQ.other} make={() => BriefingOther(b, one(q.tanya))} />
+            <Safe title={TQ.other} make={() => BriefingOther(b)} />
           </Wait>
         }
       />

@@ -4,6 +4,7 @@
 import type { RuleCheck } from '@/components/approval';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { RULE } from '@/lib/agents/labels';
+import { RULE_WORDS } from '@/lib/agents/reject-rules';
 import { RULE_TEXT } from '@/lib/content/labels';
 import { roleName } from '@/lib/role-name';
 import { fromMicro, NOT_A_DECISION, type TeamAccess } from '@/lib/agents/rules';
@@ -60,7 +61,7 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
       out.push({
         kind: 'PLAYBOOK',
         id: d.id,
-        title: d.activateOnApproval ? `Nyalakan lagi agen ${name(d.agentId)} dengan aturan baru: ${RULE_TEXT[d.proposedRule ?? ''] ?? 'aturan playbook'}?` : `Playbook ${name(d.agentId)}, versi ${d.version}`,
+        title: d.activateOnApproval ? `Nyalakan lagi agen ${name(d.agentId)} dengan ${RULE_WORDS[d.proposedRule ?? '']?.limit ?? `aturan baru: ${RULE_TEXT[d.proposedRule ?? ''] ?? 'aturan playbook'}`}?` : `Playbook ${name(d.agentId)}, versi ${d.version}`,
         createdAt: d.createdAt,
         dueAt: dueAt('PLAYBOOK', d.createdAt),
         href: `/tim-ai/${d.agentId}`,

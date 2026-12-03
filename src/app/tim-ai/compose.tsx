@@ -50,11 +50,22 @@ export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactN
 }
 
 export function AgentLayout(p: { head: React.ReactNode; /** AK-9b: the agent's own suggestion, between the head and the tabs (PDF page 24). */ suggestion?: React.ReactNode; tabs: React.ReactNode; cost: React.ReactNode; approval?: React.ReactNode; trend?: React.ReactNode; log: React.ReactNode; playbook: React.ReactNode; examples?: React.ReactNode; more?: React.ReactNode }) {
-  return (
+  // One instance of each block, placed by CSS: the suggestion sits beside the head on a desktop and under the tabs on a phone (PDF pages 24 and 25).
+  const top = p.suggestion ? (
+    <div className="flex flex-col @min-[64rem]:grid @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
+      <div className="order-1">{p.head}</div>
+      <div className="order-3 -mx-4 mt-4 @min-[64rem]:order-2 @min-[64rem]:mx-0">{p.suggestion}</div>
+      <div className="order-2 @min-[64rem]:order-3 @min-[64rem]:col-span-2">{p.tabs}</div>
+    </div>
+  ) : (
     <>
       {p.head}
-      {p.suggestion ? <div className={STACK}>{p.suggestion}</div> : null}
       {p.tabs}
+    </>
+  );
+  return (
+    <>
+      {top}
       <div className={STACK}>
         <section className="overflow-hidden bg-paper @min-[64rem]:rounded-hm">
           <h2 className="type-h2 px-4 pt-4 @min-[64rem]:sr-only">Biaya dan persetujuan</h2>

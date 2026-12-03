@@ -86,11 +86,14 @@ const BODY: BriefingBody = {
     { id: 'penagihan', name: 'Penagihan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' },
   ],
   cost: { day: '2026-11-17', yesterdayIdr: 310_000, monthAvgIdr: 293_000 },
+  content: { approved: 2, of: 3, revisi: 1, lastWeek: { approved: 1, of: 2 } },
   crm: {
     [E1]: {
       scored: { n: 7, lastWeek: 5 },
       onTime: { onTime: 5, of: 7, complete: true, lastWeek: { onTime: 4, of: 5 } },
       perLead: [{ group: 'Iklan', count: 5, perLead: 'Biaya per lead Rp160.000' }],
+      perLeadPrev: { month: '2026-10', perLead: [{ group: 'Iklan', count: 9, perLead: 'Biaya per lead Rp142.000' }] },
+      proposals: { sent: 1, withdrawn: 1, lastWeekSent: 0 },
     },
   },
   gbp: false,
@@ -201,7 +204,8 @@ describe('the three pages: who may open them', () => {
   it('the briefing says when it was composed, from the stored row', async () => {
     const t = await text(BriefingPage({}));
     expect(t).toContain('Briefing pagi');
-    expect(t).toContain('Data per 18 Nov 07.00 WIB, sudah 3 jam. Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen.');
+    expect(t).toContain('Data per 07.00 WIB, sudah 3 jam');
+    expect(t).toContain('Data per 07.00 WIB, sudah 3 jam. Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen.');
     expect(t).toContain('Muat ulang');
   });
   it('a stale briefing says so; whoever manages the team may compose it now, the others see the note only', async () => {
@@ -319,17 +323,21 @@ describe('the list: access, filter and the figures', () => {
 
 describe('the briefing', () => {
   it('counts what waits for the reader and says the first-contact sentence only to readers of CRM counts', async () => {
-    expect(await text(blocks.BriefingHeadline(b()))).toBe('2 hal menunggu keputusan Anda pagi ini. Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja.');
-    expect(await text(blocks.BriefingHeadline(b({ entities: null })))).toBe('2 hal menunggu keputusan Anda pagi ini.');
+    expect(await text(blocks.BriefingHeadline(b()))).toBe('Dua hal menunggu keputusan Anda pagi ini. Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja.');
+    expect(await text(blocks.BriefingHeadline(b({ entities: null })))).toBe('Dua hal menunggu keputusan Anda pagi ini.');
   });
   it('counts only the kinds the reader may decide', async () => {
-    expect(await text(blocks.BriefingHeadline(b({ kinds: ['TARGET'], entities: null })))).toBe('1 hal menunggu keputusan Anda pagi ini.');
+    expect(await text(blocks.BriefingHeadline(b({ kinds: ['TARGET'], entities: null })))).toBe('Satu hal menunggu keputusan Anda pagi ini.');
     expect(await text(blocks.BriefingHeadline(b({ kinds: [], entities: null })))).toBe('Tidak ada hal yang menunggu keputusan Anda pagi ini.');
   });
   it('shows four counters with CRM counts and two without them', async () => {
     await text(blocks.BriefingCounters(b()));
-    expect([...document.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Perlu keputusan Anda', 'Agen perlu dicek', 'Lead baru kemarin', 'Dikontak dalam 2 jam kerja']);
+    expect([...document.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Perlu keputusan Anda', 'Agen perlu dicek', 'Lead kemarinLead baru kemarin', 'Dikontak dalam 2 jam kerja']);
     expect([...document.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['2', '2', '7', '5 dari 7']);
+    // Only the decisions are blue and only the agents to check amber; the lead counts are ink; the fourth tile is not on a phone.
+    const cls = [...document.querySelectorAll('dd')].map((d) => d.className);
+    expect([cls[0]!.includes('text-data'), cls[1]!.includes('text-attention-text'), cls[2]!.includes('text-ink'), cls[3]!.includes('text-ink')]).toEqual([true, true, true, true]);
+    expect([...document.querySelectorAll('dl > div')].map((d) => d.className.includes('hidden @min-[48rem]:flex'))).toEqual([false, false, false, true]);
     await text(blocks.BriefingCounters(b({ entities: null })));
     expect([...document.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Perlu keputusan Anda', 'Agen perlu dicek']);
   });
@@ -384,11 +392,13 @@ describe('the briefing', () => {
     expect(t).toContain('Biaya tim agen kemarin');
     expect(t).toContain('Rp310.000');
     expect(t).toContain('Rata-rata harian Nov Rp293.000');
-    expect(t).toContain('Sumber: CRM, Sel 17 Nov.');
-    expect(t).toContain('Sumber: log biaya platform agen, Sel 17 Nov.');
+    expect(t).toContain('Selasa, 17 Nov. Pembanding: Selasa sebelumnya atau target.');
+    expect(t).toContain('Penerima Lead · CRM, 17 Nov');
+    expect(t).toContain('Penerima Lead dan Sales · CRM, 17 Nov');
+    expect(t).toContain('Log biaya platform agen, 17 Nov');
   });
   it('says the cost per lead as the Sumber page does (reused, not recomputed), and names what is missing', async () => {
-    expect(await text(blocks.BriefingResults(b()))).toMatch(/Biaya per lead iklan.*Rp160\.000.*November, dari 5 lead iklan\./s);
+    expect(await text(blocks.BriefingResults(b()))).toMatch(/Biaya per lead iklan.*Rp160\.000.*Okt rata-rata Rp142.000/s);
     const line = (perLead: string) => body({ crm: { [E1]: { ...BODY.crm[E1]!, perLead: [{ group: 'Iklan', count: 0, perLead }] } } });
     expect(await text(blocks.BriefingResults(b(line('Biaya belum diisi'))))).toContain('Isi biaya iklan mingguan di Setelan calon mitra.');
     expect(await text(blocks.BriefingResults(b(line('Belum ada lead'))))).toContain('Belum ada lead iklan bulan ini.');
@@ -438,25 +448,65 @@ describe('the briefing', () => {
       vi.unstubAllEnvs();
     }
   });
-  it('answers only from the briefing numbers once routed with a cap row, and refuses what the numbers cannot answer', async () => {
+  it('shows the question as a form of buttons once routed with a cap row, and asks nothing by being opened', async () => {
     vi.stubEnv('LLM_ROUTES', 'assistant:kepala-tim=anthropic:claude-sonnet-5-5');
     m.db = { ...m.db, assistantSpendCap: { findUnique: async () => ({ monthlyCapMicroIdr: 50_000_000_000n }) }, $queryRaw: async () => [] };
     try {
       const open = await text(blocks.BriefingOther(b()));
       expect(open).toContain('Pilih satu pertanyaan.');
-      expect(document.querySelectorAll('ul[aria-label="Pertanyaan yang bisa diajukan"] a').length).toBe(5);
-      // No legal entity: the model is not asked, the app's own sentence answers.
-      const own = await text(blocks.BriefingOther(b({ entities: null }), 'biaya'));
-      expect(own).toContain('Dijawab tanpa AI');
-      expect(own).toContain('Biaya tim agen kemarin Rp310.000.');
-      // A reader without CRM counts has no lead figure: not a guess.
-      expect(await text(blocks.BriefingOther(b({ entities: null }), 'lead'))).toContain('Data belum cukup');
-      const closed = await text(blocks.BriefingOther(b(), 'mitra'));
-      expect(closed).toContain('Data belum cukup');
-      expect(closed).toContain('Kepala Tim tidak menebak angka.');
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('ul[aria-label="Pertanyaan yang bisa diajukan"] button')];
+      expect(buttons.map((x) => [x.type, x.name])).toEqual(Array(5).fill(['submit', 'tanya']));
+      expect(document.querySelector('ul[aria-label="Pertanyaan yang bisa diajukan"] a')).toBeNull(); // a link would be a GET, which a prefetch could spend
+      expect(document.querySelector('form')?.getAttribute('method')).not.toBe('get');
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+  it('stays closed when routed but the cap is used up, as without a cap row', async () => {
+    vi.stubEnv('LLM_ROUTES', 'assistant:kepala-tim=anthropic:claude-sonnet-5-5');
+    m.db = { ...m.db, assistantSpendCap: { findUnique: async () => ({ monthlyCapMicroIdr: 50_000_000_000n }) }, $queryRaw: async () => [{ purpose: 'assistant:kepala-tim', spent: '50000000000' }] };
+    try {
+      const t = await text(blocks.BriefingOther(b()));
+      expect(t).toContain('Belum aktif: plafon belum diisi');
+      expect(t).not.toContain('Pilih satu pertanyaan.');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('shows the Ulasan row closed for a body without the gbp mark (an old row) and with it false', async () => {
+    const old = { ...BODY } as Partial<BriefingBody>;
+    delete old.gbp;
+    for (const gbp of [false, undefined]) {
+      const t = await text(blocks.BriefingResults(b({ body: { ...BODY, gbp } as BriefingBody })));
+      expect(t).toContain('Ulasan dijawab');
+      expect(t).toContain('Belum dibuka');
+      expect(t).not.toContain('Belum ada data');
+      expect(await text(blocks.BriefingOther(b({ body: { ...BODY, gbp } as BriefingBody })))).toContain('Ulasan Google belum dibuka');
+    }
+    expect(await text(blocks.BriefingResults(b({ body: old as BriefingBody })))).toContain('Belum dibuka');
+  });
+  it('never gives a reader the numbers of another legal entity: per lead, proposals and the CRM rows', async () => {
+    const E2 = '00000000-0000-4000-8000-000000000002';
+    const other = { scored: { n: 99, lastWeek: 98 }, onTime: { onTime: 97, of: 96, complete: true, lastWeek: { onTime: 1, of: 1 } }, perLead: [{ group: 'Iklan', count: 55, perLead: 'Biaya per lead Rp999.000' }], perLeadPrev: { month: '2026-10', perLead: [{ group: 'Iklan', count: 1, perLead: 'Biaya per lead Rp888.000' }] }, proposals: { sent: 77, withdrawn: 66, lastWeekSent: 44 } };
+    const t = await text(blocks.BriefingResults(b(body({ crm: { ...BODY.crm, [E2]: other } }))));
+    for (const leak of ['999.000', '888.000', '99 lead', '77 proposal', '97 dari']) expect(t, leak).not.toContain(leak);
+    expect(t).toContain('Rp160.000');
+    expect(t).toContain('1 proposal');
+  });
+  it('says the content and proposal rows, and "Belum ada data, bukan nol" when they could not be read', async () => {
+    const t = await text(blocks.BriefingResults(b()));
+    expect(t).toContain('Konten disetujui untuk terbit');
+    expect(t).toContain('2 dari 3 draf');
+    expect(t).toContain('1 diminta revisi; Selasa lalu 1 dari 2');
+    expect(t).toContain('Konten · inbox persetujuan, 17 Nov');
+    expect(t).toContain('Proposal terkirim');
+    expect(t).toContain('1 ditarik; Selasa lalu 0 proposal');
+    const lost = await text(blocks.BriefingResults(b(body({ content: null, crm: { [E1]: { ...BODY.crm[E1]!, proposals: null } } }))));
+    expect(lost.match(/Belum ada data, bukan nol/g)?.length).toBe(2);
+  });
+  it('falls back to the lead count of this month when there is no month before to compare', async () => {
+    const t = await text(blocks.BriefingResults(b(body({ crm: { [E1]: { ...BODY.crm[E1]!, perLeadPrev: null } } }))));
+    expect(t).toContain('November, dari 5 lead iklan.');
   });
 });
 
@@ -551,11 +601,11 @@ describe('AI-AK9b on the agent page and the kit', () => {
     seed(['numbers', 'numbers', 'numbers', 'wording', null]);
     const t = await text(blocks.SuggestionBlock({ id: 'konten', name: 'Konten', access: m.access as never, bossRole: 'MARKETING', now: NOW }));
     expect(t).toContain('Saran agen Konten, bukan keputusan');
-    expect(t).toContain('Tulis angka hanya bila angka itu ada di klaim yang dikutip.');
-    expect(t).toContain('Dasar: 3 dari 5 penolakan dalam 30 hari karena angka dari klaim. Sumber: inbox persetujuan, 19 Okt s.d. 17 Nov, data per 10.00 WIB.');
-    expect(t).toContain('Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan di inbox.');
+    expect(t).toContain('Cocokkan versi prospektus otomatis sebelum draft masuk inbox.');
+    expect(t).toContain('Dasar: 3 dari 5 penolakan dalam 30 hari karena versi prospektus. Sumber: inbox persetujuan, 19 Okt s.d. 17 Nov, data per 10.00 WIB.');
+    expect(t).toContain('Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan Direktur di inbox.');
     expect([...document.querySelectorAll('button')].map((x) => x.textContent)).toEqual(['Terima', 'Abaikan']);
-    expect(document.querySelector('input[name="catatan"]')).not.toBeNull();
+    expect(document.querySelector('input[name="catatan"]')?.getAttribute('form')).toBe('abaikan-konten');
   });
   it('shows nothing under 3 rejections of one rule, or after a person decided it within 30 days', async () => {
     seed(['numbers', 'numbers', 'wording', 'wording']);

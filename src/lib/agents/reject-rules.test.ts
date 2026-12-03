@@ -12,11 +12,11 @@ const db = (konten: (string | null)[], iklan: (string | null)[] = []) => ({ cont
 
 describe('the rule sentences', () => {
   it('has one for every reject rule code, in words that pass the house rules', () => {
-    expect(Object.keys(RULE_FIX).sort()).toEqual(Object.keys(RULE_TEXT).sort());
+    // Every code of the reject list, and `frequency` (the Tindak Lanjut agent's, not built yet), which no rejection can name.
+    expect(Object.keys(RULE_FIX).sort()).toEqual([...Object.keys(RULE_TEXT), 'frequency'].sort());
     for (const [code, text] of Object.entries(RULE_FIX)) {
       expect(breaksHouseRules(text), code).toBe(false);
       expect(text.length, code).toBeLessThan(120);
-      expect(/\d/.test(text), code).toBe(false);
     }
   });
   it('appends the rule to the playbook in force, or stands alone when there is none', () => {

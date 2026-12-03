@@ -12,7 +12,7 @@ import { logWork } from './spend';
 import { breaksHouseRules } from './text';
 
 const DAY_MS = 86_400_000;
-const fail = (error: 'NOT_ALLOWED' | 'NO_AGENT' | 'NO_DRAFT' | 'ALREADY_DONE' | 'NOTE_REQUIRED' | 'BAD_TEXT'): Result => ({ ok: false, error });
+const fail = (error: 'DRAFT_WAITING' | 'NOT_ALLOWED' | 'NO_AGENT' | 'NO_DRAFT' | 'ALREADY_DONE' | 'NOTE_REQUIRED' | 'BAD_TEXT'): Result => ({ ok: false, error });
 const ok = (done: Done): Result => ({ ok: true, done });
 
 export type Suggestion = RejectStats & { text: string };
@@ -45,6 +45,9 @@ async function decide(db: PrismaClient, who: { sub: string }, access: TeamAccess
     const current = await selfSuggestion(tx as unknown as PrismaClient, agentId, now);
     if (!current || current.rule !== rule) return 'ALREADY_DONE' as const;
     if (accept) {
+      // Never push aside a draft that waits (the Kepala Tim's, or a person's): it is decided first.
+      const top = await tx.playbookVersion.findFirst({ where: { agentId }, orderBy: { version: 'desc' }, select: { approvedAt: true } });
+      if (top && top.approvedAt === null) return 'DRAFT_WAITING' as const;
       const inForce = await tx.playbookVersion.findFirst({ where: { agentId, approvedAt: { not: null } }, orderBy: { version: 'desc' }, select: { body: true } });
       const body = withRule(inForce?.body ?? null, rule);
       if (body.length > 20_000 || breaksHouseRules(body)) return 'BAD_TEXT' as const;

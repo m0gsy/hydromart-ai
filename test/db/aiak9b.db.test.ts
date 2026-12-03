@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { composeAndStore, readBriefing } from '@/lib/agents/briefing';
 import { approvePlaybook, stopAgent } from '@/lib/agents/control';
-import { decideCapProposal, proposeActivations, proposeCaps, revertExpiredCaps } from '@/lib/agents/proposals';
+import { decideCapProposal, kepalaTimWork, proposeActivations, proposeCaps, revertExpiredCaps } from '@/lib/agents/proposals';
 import { RULE_FIX } from '@/lib/agents/reject-rules';
 import { acceptSuggestion, ignoreSuggestion, selfSuggestion } from '@/lib/agents/suggest';
 import { loadInbox } from '@/lib/approvals/inbox';
@@ -91,7 +91,9 @@ describeDb('AI-AK9b: the briefing and the Kepala Tim proposals on real Postgres'
     await expect(app.capProposal.update({ where: { id: p.id }, data: { capMicroIdr: 300_000n * RP } })).rejects.toThrow(); // a raise, not a cut
     await expect(app.capProposal.update({ where: { id: p.id }, data: { revertedAt: T0 } })).rejects.toThrow(); // only an approved one is put back
     // A proposal that passes the team cap is not made: it could not be approved.
-    await app.capProposal.deleteMany();
+    await db.superuser.$executeRawUnsafe('ALTER TABLE cap_proposals DISABLE TRIGGER cap_proposals_guard');
+    await db.superuser.$executeRawUnsafe('DELETE FROM cap_proposals');
+    await db.superuser.$executeRawUnsafe('ALTER TABLE cap_proposals ENABLE TRIGGER cap_proposals_guard');
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 650_000n * RP } });
     expect(await proposeCaps(app, T0)).toBe(0);
   });
@@ -236,5 +238,108 @@ describeDb('AI-AK9b: the briefing and the Kepala Tim proposals on real Postgres'
     expect(await escalateOverdue(app, new Date('2026-12-11T03:00:00Z'))).toEqual({ escalated: 1 });
     expect(await escalateOverdue(app, new Date('2026-12-11T04:00:00Z'))).toEqual({ escalated: 0 });
     expect((await app.approvalEscalation.findMany()).map((e) => [e.kind, e.escalatedTo])).toEqual([['PLAFON_AGEN', 'DIREKTUR']]);
+  });
+
+  const approveRaise = async (cap: bigint, previous: bigint, at = T0) => {
+    const p = await app.capProposal.create({ data: { agentId: 'konten', month: '2026-12', capMicroIdr: cap, previousCapMicroIdr: previous, spentMicroIdr: 1n, weekMicroIdr: 1n, projectedMicroIdr: 1n, proposedBy: 'kepala-tim', proposedAt: at } });
+    expect(await decideCapProposal(app, who, direksi, p.id, true, at)).toEqual({ ok: true, done: 'PLAFON_APPROVED' });
+    return p;
+  };
+
+  it('allows one raise per agent per month, and a month-end revert of two raises returns the cap to the original', async () => {
+    await spend();
+    await proposeCaps(app, T0);
+    const first = await onlyProposal();
+    await decideCapProposal(app, who, direksi, first.id, true, T0);
+    expect(await proposeCaps(app, T0)).toBe(0); // approved and not put back yet: no second raise this month
+    // Two approvals in one month (the second made by hand, as an older run could have): 375.000 -> 700.000 -> 900.000.
+    await approveRaise(900_000n * RP, 700_000n * RP, new Date('2026-12-10T03:00:00Z'));
+    expect((await app.agentSpendCap.findUnique({ where: { agentId: 'konten' } }))?.monthlyCapMicroIdr).toBe(900_000n * RP);
+    expect(await revertExpiredCaps(app, new Date('2027-01-01T03:00:00Z'))).toBe(1);
+    expect((await app.agentSpendCap.findUnique({ where: { agentId: 'konten' } }))?.monthlyCapMicroIdr).toBe(375_000n * RP);
+    expect((await app.capProposal.findMany()).every((p) => p.revertedAt !== null)).toBe(true);
+    expect(await revertExpiredCaps(app, new Date('2027-01-02T03:00:00Z'))).toBe(0);
+    expect(await proposeCaps(app, new Date('2027-01-09T03:00:00Z'))).toBe(0); // nothing spent in January yet
+  });
+
+  it('refuses a proposal of a past month, and the Kepala Tim closes it as expired so a new one can come', async () => {
+    await app.capProposal.create({ data: { agentId: 'konten', month: '2026-11', capMicroIdr: 500_000n * RP, previousCapMicroIdr: 375_000n * RP, spentMicroIdr: 1n, weekMicroIdr: 1n, projectedMicroIdr: 1n, proposedBy: 'kepala-tim' } });
+    const old = await onlyProposal();
+    expect(await decideCapProposal(app, who, direksi, old.id, true, T0)).toEqual({ ok: false, error: 'EXPIRED' });
+    expect((await app.agentSpendCap.findUnique({ where: { agentId: 'konten' } }))?.monthlyCapMicroIdr).toBe(375_000n * RP);
+    await spend();
+    expect(await proposeCaps(app, T0)).toBe(0); // the open one of November still blocks, through the one-open index
+    expect(await kepalaTimWork(app, T0)).toMatchObject({ caps: 1 });
+    const rows = await app.capProposal.findMany({ orderBy: { proposedAt: 'asc' } });
+    expect(rows.map((r) => [r.month, r.approved])).toEqual([['2026-11', false], ['2026-12', null]]);
+    expect(rows[0]).toMatchObject({ decidedBy: '00000000-0000-4000-8000-000000000032' });
+    expect(await app.agentWorkLog.count({ where: { agentId: 'konten', kind: 'CAP_PROPOSAL_EXPIRED' } })).toBe(1);
+  });
+
+  it('leaves two concurrent runs with exactly one open proposal and one briefing', async () => {
+    await spend();
+    await Promise.all([proposeCaps(app, T0), proposeCaps(app, T0)]);
+    expect(await app.capProposal.count({ where: { decidedAt: null } })).toBe(1);
+    await Promise.all([composeAndStore(app, T0), composeAndStore(app, T0)]);
+    expect(await app.capProposal.count({ where: { decidedAt: null } })).toBe(1);
+    expect(await app.teamBriefing.count()).toBe(1);
+  });
+
+  it('keeps decisions as records: a decided or reverted proposal is not rewritten, nothing is deleted, a suggestion decision is append only', async () => {
+    await spend();
+    await proposeCaps(app, T0);
+    const p = await onlyProposal();
+    await expect(app.$executeRawUnsafe(`UPDATE cap_proposals SET proposed_by = 'x' WHERE id = '${p.id}'`)).rejects.toThrow();
+    await decideCapProposal(app, who, direksi, p.id, true, T0);
+    for (const set of ["approved = false", "decided_by = gen_random_uuid()", "decided_at = now()", "approved = NULL, decided_at = NULL, decided_by = NULL", "cap_micro_idr = cap_micro_idr + 1"]) {
+      await expect(app.$executeRawUnsafe(`UPDATE cap_proposals SET ${set} WHERE id = '${p.id}'`), set).rejects.toThrow();
+    }
+    await expect(app.$executeRawUnsafe(`DELETE FROM cap_proposals WHERE id = '${p.id}'`)).rejects.toThrow();
+    await revertExpiredCaps(app, new Date('2027-01-01T03:00:00Z'));
+    await expect(app.$executeRawUnsafe(`UPDATE cap_proposals SET reverted_at = NULL WHERE id = '${p.id}'`)).rejects.toThrow();
+    await expect(app.$executeRawUnsafe(`UPDATE cap_proposals SET reverted_at = now() WHERE id = '${p.id}'`)).rejects.toThrow();
+    await rejected(['numbers', 'numbers', 'numbers']);
+    await ignoreSuggestion(app, who, direksi, 'konten', 'numbers', 'sudah diperbaiki', T0);
+    await expect(app.$executeRawUnsafe(`UPDATE agent_suggestion_decisions SET note = 'lain'`)).rejects.toThrow();
+    await expect(app.$executeRawUnsafe(`DELETE FROM agent_suggestion_decisions`)).rejects.toThrow();
+    await expect(app.$executeRawUnsafe(`TRUNCATE agent_suggestion_decisions`)).rejects.toThrow();
+  });
+
+  it('refuses to change the switch-on mark of a draft, before or after it is approved', async () => {
+    await stopAgent(app, who, direksi, 'konten', 'dijeda untuk uji');
+    await rejected(['wording', 'wording', 'wording']);
+    await proposeActivations(app, T0);
+    const d = (await app.playbookVersion.findMany({ where: { agentId: 'konten' } }))[0]!;
+    const bad = (set: string) => expect(app.$executeRawUnsafe(`UPDATE playbook_versions SET ${set} WHERE id = '${d.id}'`), set).rejects.toThrow();
+    for (const set of ['activate_on_approval = false', "proposed_rule = 'numbers'", "proposed_by = 'orang'"]) await bad(set);
+    await approvePlaybook(app, who, direksi, 'konten', 1);
+    for (const set of ['activate_on_approval = false', "proposed_rule = 'numbers'", "proposed_by = 'orang'", 'approved_by = gen_random_uuid()']) await bad(set);
+  });
+
+  it('never removes a lock when approving: a lock made at the same moment is kept and the agent stays off', async () => {
+    await stopAgent(app, who, direksi, 'konten', 'dijeda untuk uji');
+    await app.agentLock.deleteMany({ where: { agentId: 'konten' } });
+    await rejected(['wording', 'wording', 'wording']);
+    await proposeActivations(app, T0);
+    // The boss stops it again while the approval runs: whichever lands first, the lock stands and the switch is on.
+    await Promise.all([stopAgent(app, { sub: ME, role: 'MARKETING' }, boss, 'konten', 'dihentikan atasan'), approvePlaybook(app, who, direksi, 'konten', 1)]);
+    expect(await app.agentLock.count({ where: { agentId: 'konten' } })).toBe(1);
+    expect(await app.killSwitch.count({ where: { scope: 'agent:konten', engaged: true } })).toBe(1);
+    expect((await app.playbookVersion.findFirst({ where: { agentId: 'konten' } }))?.approvedAt).not.toBeNull();
+  });
+
+  it('refuses "Terima" while any playbook draft of the agent waits, and leaves it alone', async () => {
+    await stopAgent(app, who, direksi, 'konten', 'dijeda untuk uji');
+    await rejected(['wording', 'wording', 'wording']);
+    await proposeActivations(app, T0);
+    expect(await acceptSuggestion(app, who, direksi, 'konten', 'wording', T0)).toEqual({ ok: false, error: 'DRAFT_WAITING' });
+    expect(await app.playbookVersion.count({ where: { agentId: 'konten' } })).toBe(1);
+    expect(await app.agentSuggestionDecision.count()).toBe(0);
+    await app.agentLock.deleteMany({ where: { agentId: 'konten' } });
+    await approvePlaybook(app, who, direksi, 'konten', 1);
+    // The draft is decided: the suggestion (the playbook in force already holds its sentence, so its own rule is the next one to count) may be taken.
+    await db.superuser.$executeRawUnsafe('DELETE FROM content_items');
+    await rejected(['numbers', 'numbers', 'numbers']);
+    expect(await acceptSuggestion(app, who, direksi, 'konten', 'numbers', T0)).toEqual({ ok: true, done: 'SUGGESTION_ACCEPTED' });
   });
 });

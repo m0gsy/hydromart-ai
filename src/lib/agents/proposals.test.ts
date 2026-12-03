@@ -27,6 +27,25 @@ describe('capPace', () => {
   });
 });
 
+describe('capPace across the length of a month', () => {
+  const at = (day: string) => new Date(`${day}T03:00:00Z`);
+  const pace = (day: string) => capPace({ capIdr: 1, spentIdr: 0, weekIdr: 700, teamCapIdr: null }, at(day));
+  it('counts the days still to come in a 28, 29, 30 and 31 day month (100 a day)', () => {
+    expect(pace('2027-02-01')?.projectedIdr).toBe(2_700); // 27 days after the 1st of a 28 day February
+    expect(pace('2028-02-01')?.projectedIdr).toBe(2_800); // a leap year
+    expect(pace('2026-04-01')?.projectedIdr).toBe(2_900);
+    expect(pace('2026-01-01')?.projectedIdr).toBe(3_000);
+  });
+  it('proposes nothing on the last day of any of them: no day is left', () => {
+    for (const day of ['2027-02-28', '2028-02-29', '2026-04-30', '2026-01-31']) expect(pace(day), day).toBeNull();
+    expect(pace('2028-02-28')).not.toBeNull();
+  });
+  it('takes the WIB day, not the UTC one (17.00 UTC is already the next day)', () => {
+    expect(capPace({ capIdr: 1, spentIdr: 0, weekIdr: 700, teamCapIdr: null }, new Date('2026-04-29T17:00:00Z'))).toBeNull(); // 30 Apr WIB: the last day
+    expect(capPace({ capIdr: 1, spentIdr: 0, weekIdr: 700, teamCapIdr: null }, new Date('2026-04-29T16:59:00Z'))?.projectedIdr).toBe(100);
+  });
+});
+
 describe('decideCapProposal refuses before it touches anything', () => {
   const db = { $transaction: vi.fn() } as never;
   it('needs aiTeamManage and a real id', async () => {

@@ -288,11 +288,13 @@ export async function readHead(db: PrismaClient, ids: readonly string[], now: Da
 }
 
 /** Lead counts this month per PDF group. */
-export async function readSources(db: PrismaClient, ids: readonly string[], now: Date): Promise<{ since: string; groups: { group: SourceGroup; count: number; perLead: string }[] }> {
-  const since = monthStart(wibDate(now));
+export async function readSources(db: PrismaClient, ids: readonly string[], now: Date, month?: string): Promise<{ since: string; groups: { group: SourceGroup; count: number; perLead: string }[] }> {
+  // `month` (YYYY-MM): that whole month instead of the one `now` is in (AK-9b: "Okt rata-rata" beside this month's figure).
+  const since = month ? `${month}-01` : monthStart(wibDate(now));
+  const until = month ? `${addDays(since, 31).slice(0, 7)}-01` : null;
   const { rows, costs } = await withLegalEntities(db, ids, async (tx) => ({
     rows: await tx.prospect.findMany({
-      where: { createdAt: { gte: wibStart(since) } },
+      where: { createdAt: { gte: wibStart(since), ...(until ? { lt: wibStart(until) } : {}) } },
       select: { source: true, attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 } },
       take: 20_000,
     }),

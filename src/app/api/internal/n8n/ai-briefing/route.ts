@@ -1,5 +1,6 @@
 import { composeAndStore } from '@/lib/agents/briefing';
 import { prisma } from '@/lib/db';
+import { isSwitchedOff } from '@/lib/llm-guard';
 import { json, readN8nCall } from '@/lib/n8n-route';
 import { wibDate } from '@/lib/read/format';
 
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
   const now = new Date();
   if (typeof day !== 'string' || day !== wibDate(now) || eventId !== `ai-briefing:${day}`) return json(400);
   try {
+    // A stopped Kepala Tim proposes nothing and writes no work log (a manager's "Muat ulang" still composes, through the page).
+    if (await isSwitchedOff(prisma, 'agent:kepala-tim')) return json(200, { day, skipped: 'stopped' });
     return json(200, await composeAndStore(prisma, now));
   } catch (error) {
     console.error(`ai briefing: ${(error as Error).name}`);

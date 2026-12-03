@@ -183,9 +183,10 @@ export function agentHeadline(a: {
   return parts.join(' ');
 }
 
-/** "Tiga hal menunggu keputusan Anda pagi ini.": the number as a figure, never an invented word. */
+/** "Tiga hal menunggu keputusan Anda pagi ini.": a count under 10 spelled out at the start of the sentence, as the design writes it. */
+const WORDS = ['Nol', 'Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', 'Sembilan'];
 export const briefingHeadline = (waiting: number | null): string =>
-  waiting === null ? 'Jumlah keputusan yang menunggu belum bisa dibaca.' : waiting === 0 ? 'Tidak ada hal yang menunggu keputusan Anda pagi ini.' : `${waiting} hal menunggu keputusan Anda pagi ini.`;
+  waiting === null ? 'Jumlah keputusan yang menunggu belum bisa dibaca.' : waiting === 0 ? 'Tidak ada hal yang menunggu keputusan Anda pagi ini.' : `${waiting < 10 ? WORDS[waiting] : waiting} hal menunggu keputusan Anda pagi ini.`;
 
 /** "Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja." Null when there was no lead to count. */
 export const contactSentence = (m: { onTime: number; of: number } | null): string | null =>

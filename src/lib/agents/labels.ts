@@ -14,6 +14,8 @@ export const ERROR: Record<AgentError, string> = {
   ALREADY_DONE: 'Sudah diputuskan sebelumnya.',
   BAD_SETTINGS: 'Setelan tidak masuk akal: periksa rentang tiap angka.',
   NOTE_REQUIRED: 'Tulis alasan penolakan (1 sampai 300 karakter).',
+  EXPIRED: 'Usulan ini sudah kedaluwarsa: bulannya sudah lewat. Kepala Tim membuat usulan baru bila masih perlu.',
+  DRAFT_WAITING: 'Masih ada draf playbook agen ini yang menunggu persetujuan di inbox. Putuskan draf itu dulu; saran ini tidak menimpanya.',
 };
 
 export const DONE: Record<Done, string> = {

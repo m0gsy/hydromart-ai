@@ -1,8 +1,9 @@
 -- AI-AK9b: the stored morning briefing, the Kepala Tim's cap proposals, a playbook draft that switches its agent on when approved, and
 -- what a person did with an agent's own suggestion.
--- Rollback: DROP TABLE agent_suggestion_decisions; DROP TABLE cap_proposals; DROP TABLE team_briefings;
--- ALTER TABLE playbook_versions DROP CONSTRAINT playbook_versions_proposal, DROP COLUMN activate_on_approval, DROP COLUMN proposed_rule, DROP COLUMN proposed_by;
--- then CREATE OR REPLACE playbook_version_immutable() as in 20261126160000_ai29_agent_team (without the three new columns).
+-- Rollback, in this order: first CREATE OR REPLACE FUNCTION playbook_version_immutable() as in 20261126160000_ai29_agent_team (without
+-- the three new columns); then ALTER TABLE playbook_versions DROP CONSTRAINT playbook_versions_proposal, DROP COLUMN activate_on_approval,
+-- DROP COLUMN proposed_rule, DROP COLUMN proposed_by; then DROP TABLE agent_suggestion_decisions; DROP TABLE cap_proposals;
+-- DROP TABLE team_briefings; DROP FUNCTION cap_proposal_guard().
 
 CREATE TABLE "team_briefings" (
     "date" CHAR(10) NOT NULL,
@@ -71,4 +72,40 @@ BEGIN
     RAISE EXCEPTION 'a playbook version is immutable; only its first approval may be written';
   END IF;
   RETURN NEW;
+END $$;
+
+-- A decision is a record: a cap proposal changes only by its first decision (who, when, approved) and, once, by being put back;
+-- the rest of it never. Nothing is deleted.
+CREATE FUNCTION "cap_proposal_guard"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN RAISE EXCEPTION 'a cap proposal is never deleted'; END IF;
+  IF NEW."id" IS DISTINCT FROM OLD."id" OR NEW."agent_id" IS DISTINCT FROM OLD."agent_id" OR NEW."month" IS DISTINCT FROM OLD."month"
+     OR NEW."cap_micro_idr" IS DISTINCT FROM OLD."cap_micro_idr" OR NEW."previous_cap_micro_idr" IS DISTINCT FROM OLD."previous_cap_micro_idr"
+     OR NEW."spent_micro_idr" IS DISTINCT FROM OLD."spent_micro_idr" OR NEW."week_micro_idr" IS DISTINCT FROM OLD."week_micro_idr"
+     OR NEW."projected_micro_idr" IS DISTINCT FROM OLD."projected_micro_idr" OR NEW."proposed_by" IS DISTINCT FROM OLD."proposed_by"
+     OR NEW."proposed_at" IS DISTINCT FROM OLD."proposed_at" THEN
+    RAISE EXCEPTION 'a cap proposal is never rewritten; only its decision and its putting back may be written';
+  END IF;
+  IF OLD."decided_at" IS NOT NULL AND (NEW."decided_at" IS DISTINCT FROM OLD."decided_at" OR NEW."decided_by" IS DISTINCT FROM OLD."decided_by" OR NEW."approved" IS DISTINCT FROM OLD."approved") THEN
+    RAISE EXCEPTION 'a cap proposal is decided once';
+  END IF;
+  IF OLD."reverted_at" IS NOT NULL AND NEW."reverted_at" IS DISTINCT FROM OLD."reverted_at" THEN
+    RAISE EXCEPTION 'a cap proposal is put back once';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "cap_proposals_guard" BEFORE UPDATE OR DELETE ON "cap_proposals" FOR EACH ROW EXECUTE FUNCTION "cap_proposal_guard"();
+
+-- What a person did with a suggestion is append only, for every role (the pattern of agent_spend_cap_events and agent_work_logs).
+CREATE TRIGGER "agent_suggestion_decisions_append_only" BEFORE UPDATE OR DELETE ON "agent_suggestion_decisions" FOR EACH ROW EXECUTE FUNCTION "append_only"();
+CREATE TRIGGER "agent_suggestion_decisions_no_truncate" BEFORE TRUNCATE ON "agent_suggestion_decisions" FOR EACH STATEMENT EXECUTE FUNCTION "append_only"();
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT grantee FROM information_schema.role_table_grants
+    WHERE table_schema = 'public' AND table_name = 'agent_suggestion_decisions' AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON public.agent_suggestion_decisions FROM %I', r.grantee);
+  END LOOP;
 END $$;
