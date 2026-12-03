@@ -66,7 +66,10 @@ export type CrmError =
   | 'FORBIDDEN'
   | 'POINTS_INVALID'
   | 'LABEL_NOTE_REQUIRED'
-  | 'SIM_INPUT_INVALID';
+  | 'SIM_INPUT_INVALID'
+  | 'SUGGESTION_NOTE'
+  | 'SUGGESTION_PERSONAL'
+  | 'SUGGESTION_DECIDED';
 export type Fail = { ok: false; error: CrmError; earliestOn?: string };
 export type Ok<T = object> = { ok: true } & T;
 const fail = (error: CrmError, extra: { earliestOn?: string } = {}): Fail => ({ ok: false, error, ...extra });
@@ -86,8 +89,8 @@ export async function lockProspect(tx: Prisma.TransactionClient, id: string) {
   return tx.prospect.findUnique({ where: { id } });
 }
 
-type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
-type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION' | 'QUOTE' | 'INVOICE';
+export type Prospect = NonNullable<Awaited<ReturnType<typeof lockProspect>>>;
+type Kind = 'STAGE' | 'PIC' | 'LABEL_OVERRIDE' | 'CHECKLIST' | 'PROSPECTUS' | 'DRAFT' | 'ONBOARDED' | 'CONSENT' | 'ASSESSMENT' | 'DETAILS' | 'SIMULATION' | 'QUOTE' | 'INVOICE' | 'SUGGESTION';
 
 export const history = (
   tx: Prisma.TransactionClient,
@@ -250,11 +253,16 @@ export async function assignPic(ctx: Ctx, prospectId: string, picAccountId: stri
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
-    if (p.picAccountId === picAccountId) return { ok: true };
-    await tx.prospect.update({ where: { id: p.id }, data: { picAccountId } });
-    await history(tx, p, 'PIC', ctx.actor, { from: p.picAccountId, to: picAccountId, note: text(note) || null }, nowOf(ctx));
+    await changePic(tx, p, ctx.actor, picAccountId, text(note) || null, nowOf(ctx));
     return { ok: true };
   });
+}
+
+/** The PIC change itself, inside a transaction that holds the prospect's lock (also used by a suggestion that is accepted). */
+export async function changePic(tx: Prisma.TransactionClient, p: Prospect, actor: string, picAccountId: string, note: string | null, at: Date) {
+  if (p.picAccountId === picAccountId) return;
+  await tx.prospect.update({ where: { id: p.id }, data: { picAccountId } });
+  await history(tx, p, 'PIC', actor, { from: p.picAccountId, to: picAccountId, note }, at);
 }
 
 /**
@@ -435,12 +443,17 @@ export async function addFollowUp(ctx: Ctx, prospectId: string, f: { dueAt: Date
   return run(ctx, async (tx) => {
     const p = await lockProspect(tx, prospectId);
     if (!p) return fail('NOT_FOUND');
-    const row = await tx.prospectFollowUp.create({
-      data: { prospectId: p.id, legalEntityId: p.legalEntityId, dueAt: f.dueAt, assignedTo: f.assignedTo ?? ctx.actor, note: text(f.note) || null, createdBy: ctx.actor, createdAt: nowOf(ctx) },
-    });
-    await refreshNextFollowUp(tx, p.id);
-    return { ok: true, followUpId: row.id };
+    return { ok: true, followUpId: await createFollowUp(tx, p, ctx.actor, { ...f, assignedTo: f.assignedTo ?? ctx.actor }, nowOf(ctx)) };
   });
+}
+
+/** The follow-up itself, inside a transaction that holds the prospect's lock (also used by a suggestion that is accepted). */
+export async function createFollowUp(tx: Prisma.TransactionClient, p: Prospect, actor: string, f: { dueAt: Date; assignedTo: string; note?: string }, at: Date): Promise<string> {
+  const row = await tx.prospectFollowUp.create({
+    data: { prospectId: p.id, legalEntityId: p.legalEntityId, dueAt: f.dueAt, assignedTo: f.assignedTo, note: text(f.note) || null, createdBy: actor, createdAt: at },
+  });
+  await refreshNextFollowUp(tx, p.id);
+  return row.id;
 }
 
 export async function completeFollowUp(ctx: Ctx, followUpId: string): Promise<Ok | Fail> {

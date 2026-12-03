@@ -42,6 +42,7 @@ import {
   type Fail,
   type Ok,
 } from '@/lib/crm/service';
+import { acceptSuggestion, dismissSuggestion } from '@/lib/crm/suggestion-service';
 import { setPoints, setSourceCost, setThresholds } from '@/lib/crm/settings';
 import { DEFAULT_POINTS, FACTOR_KEYS, parsePoints } from '@/lib/crm/score';
 import { STAGES, SOURCE, LABEL, SERIOUSNESS, RESPONSIVENESS, CAPITAL, OWNERSHIP, START_PLAN, CHECKLIST_ITEM, CHECKLIST_STATUS } from '@/lib/crm/labels';
@@ -150,6 +151,10 @@ export const changeStageAction = async (form: FormData) =>
 
 export const assignPicAction = async (form: FormData) =>
   onProspect(form, 'pic', (o, id) => assignPic(o.ctx, id, text(form, 'pic') || o.ctx.actor, text(form, 'note') || undefined));
+
+/** AI-AK8a: Terima and Abaikan on a "Saran AI" card; the person is the session's, the suggestion's own entity is checked by row level security. */
+export const acceptSuggestionAction = async (form: FormData) => onProspect(form, 'suggestionyes', (o) => acceptSuggestion(o.ctx, text(form, 'suggestionId')), true);
+export const dismissSuggestionAction = async (form: FormData) => onProspect(form, 'suggestionno', (o) => dismissSuggestion(o.ctx, text(form, 'suggestionId'), text(form, 'note')), true);
 
 export const takeFromQueueAction = async (form: FormData) => onProspect(form, 'take', (o, id) => takeFromQueue(o.ctx, id));
 

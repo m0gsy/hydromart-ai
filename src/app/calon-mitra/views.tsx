@@ -5,6 +5,7 @@ import { Chip } from '@/components/data-state';
 import { CheckCircleIcon, ClockIcon, EyeOffIcon } from '@/components/icons';
 import { FOCUS, Link } from '@/components/ui';
 import type { ProspectStage } from '@/generated/prisma/client';
+import { KIND_TITLE, MAX_DISMISS_NOTE } from '@/lib/crm/suggestions';
 import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
 import { LABEL, STAGE, WON_CHIP } from '@/lib/crm/labels';
 import { dayLabel, dayMonth } from '@/lib/read/format';
@@ -98,7 +99,47 @@ const SCORE: Record<'HOT' | 'WARM' | 'COLD', 'complete' | 'stale' | 'cool'> = { 
 /** A lead's name: bold ink, underlined on hover and focus (PDF page 14), still the link to its page. */
 const NAME = `text-ink no-underline hover:underline focus-visible:underline ${FOCUS}`;
 
-export function LeadCardView({ c, action, take, next }: { c: CardModel; action: Action | null; take?: Action; next?: string }) {
+const BUTTON = 'inline-flex min-h-12 items-center rounded-control border border-ink bg-paper px-5 font-semibold text-ink';
+
+/** "Saran AI, bukan keputusan": the text, its basis, Terima, and Abaikan with a note that is required. */
+function SuggestionView({ c, accept, dismiss, next }: { c: CardModel & { suggestion: NonNullable<CardModel['suggestion']> }; accept: Action; dismiss: Action; next?: string }) {
+  const { suggestion: s } = c;
+  const hidden = (
+    <>
+      <input type="hidden" name="id" value={c.id} />
+      <input type="hidden" name="suggestionId" value={s.id} />
+      {next ? <input type="hidden" name="next" value={next} /> : null}
+    </>
+  );
+  return (
+    <div className="flex flex-col gap-2 rounded-hm border border-ink p-3">
+      <p className="type-label text-ink">{KIND_TITLE}</p>
+      <p className="font-semibold text-ink">{s.text}.</p>
+      <p className="type-caption text-text-2">Dasar: {s.basis}.</p>
+      <form action={accept}>
+        {hidden}
+        <button type="submit" className={BUTTON}>
+          Terima
+        </button>
+      </form>
+      <details>
+        <summary className={`${BUTTON} cursor-pointer`}>Abaikan</summary>
+        <form action={dismiss} className="mt-2 flex flex-col gap-2">
+          {hidden}
+          <label className="flex flex-col gap-1">
+            <span className="type-caption text-ink">Catatan (wajib, paling banyak {MAX_DISMISS_NOTE} huruf)</span>
+            <textarea name="note" required maxLength={MAX_DISMISS_NOTE} rows={2} className="w-full rounded-hm border border-ink bg-surface p-2 text-ink" />
+          </label>
+          <button type="submit" className={BUTTON}>
+            Abaikan saran
+          </button>
+        </form>
+      </details>
+    </div>
+  );
+}
+
+export function LeadCardView({ c, action, take, next, accept, dismiss }: { c: CardModel; action: Action | null; take?: Action; next?: string; accept?: Action; dismiss?: Action }) {
   const title = (
     <h4 className="font-bold">
       <a href={`/calon-mitra/${c.id}`} className={NAME}>
@@ -163,21 +204,25 @@ export function LeadCardView({ c, action, take, next }: { c: CardModel; action: 
           </ul>
         </>
       ) : null}
-      <p className="type-caption text-ink">
-        <strong>Berikutnya:</strong> {c.next}
-        {c.pic === null ? (
-          <>
-            {' '}
-            <Link variant="inline" href={`/calon-mitra/${c.id}#pic`}>
-              Tugaskan PIC
-            </Link>
-          </>
-        ) : null}
-      </p>
+      {c.suggestion && accept && dismiss ? (
+        <SuggestionView c={{ ...c, suggestion: c.suggestion }} accept={accept} dismiss={dismiss} next={next} />
+      ) : (
+        <p className="type-caption text-ink">
+          <strong>Berikutnya:</strong> {c.next}
+          {c.pic === null ? (
+            <>
+              {' '}
+              <Link variant="inline" href={`/calon-mitra/${c.id}#pic`}>
+                Tugaskan PIC
+              </Link>
+            </>
+          ) : null}
+        </p>
+      )}
       {c.pic === null && take ? (
         <form action={take}>
           <input type="hidden" name="id" value={c.id} />
-          <button type="submit" className="inline-flex min-h-12 items-center rounded-control border border-ink bg-paper px-5 font-semibold text-ink">
+          <button type="submit" className={BUTTON}>
             Ambil
           </button>
         </form>
@@ -190,7 +235,7 @@ export function LeadCardView({ c, action, take, next }: { c: CardModel; action: 
 export type Column = { stage: ProspectStage; count: number; cards: CardModel[] };
 
 /** The board: on a phone the stage chips (scrollable) above stacked columns; from 64rem a grid of four columns in two rows. */
-export function BoardView({ columns, action, take, next }: { columns: Column[]; action: Action | null; take?: Action; next?: string }) {
+export function BoardView({ columns, action, take, next, accept, dismiss }: { columns: Column[]; action: Action | null; take?: Action; next?: string; accept?: Action; dismiss?: Action }) {
   return (
     <Card title={CM.board} caption={CM.boardCaption}>
       <ul aria-label="Tahap" className="-mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1 @min-[64rem]:hidden">
@@ -218,7 +263,7 @@ export function BoardView({ columns, action, take, next }: { columns: Column[]; 
             ) : (
               <ul className="mt-2 flex flex-col gap-2">
                 {col.cards.map((c) => (
-                  <LeadCardView key={c.id} c={c} action={action} take={take} next={next} />
+                  <LeadCardView key={c.id} c={c} action={action} take={take} next={next} accept={accept} dismiss={dismiss} />
                 ))}
               </ul>
             )}

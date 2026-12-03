@@ -9,7 +9,8 @@ vi.mock('@/lib/agents/team', () => ({
 }));
 vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ created: 1, unreadableDays: 0 })) }));
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
-vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
+vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })), machineToken: vi.fn(async () => null) }));
+vi.mock('@/lib/crm/suggestion-service', () => ({ makeSuggestions: vi.fn(async () => ({ created: 2, withdrawn: 1 })) }));
 import { scanFinance } from '@/lib/agents/finance/scan';
 import { machineConfigured, machineReader } from '@/lib/agents/machine';
 import { noticeCapsReached, proposeWeeklyTargets } from '@/lib/agents/team';
@@ -18,6 +19,7 @@ import { n8nConfig } from '@/lib/events/config';
 import { isSwitchedOff } from '@/lib/llm-guard';
 import { wibDate } from '@/lib/read/format';
 import { POST as finance } from './ai-finance-scan/route';
+import { POST as suggest } from './ai-crm-suggest/route';
 import { POST as targets } from './ai-weekly-targets/route';
 
 const today = wibDate(new Date());
@@ -28,6 +30,7 @@ const post = (route: (r: Request) => Promise<Response>, body: unknown, token: st
 const cases = [
   ['finance scan', finance, { eventId: `ai-finance-scan:${today}`, day: today }, { eventId: 'ai-finance-scan:other', day: today }],
   ['weekly targets', targets, { eventId: `ai-weekly-targets:${monday}`, weekStart: monday }, { eventId: 'ai-weekly-targets:2026-01-05', weekStart: '2026-01-05' }],
+  ['crm suggestions', suggest, { eventId: `ai-crm-suggest:${today}`, day: today }, { eventId: 'ai-crm-suggest:2026-01-05', day: '2026-01-05' }],
 ] as const;
 
 describe.each(cases)('the n8n route for the %s', (_name, route, good, bad) => {

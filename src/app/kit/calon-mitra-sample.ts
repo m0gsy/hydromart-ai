@@ -1,6 +1,7 @@
 // The kit's Calon mitra board (Desain Akrab page 14): made-up cards in the shape the live board builds, so the same views draw both.
 import type { ProspectStage } from '@/generated/prisma/client';
 import { coolingNote, moveOptions, type Card } from '@/lib/crm/board';
+import { assignPicWords, sendAgreementWords } from '@/lib/crm/suggestions';
 
 import type { Column, LostRow } from '../calon-mitra/views';
 
@@ -22,6 +23,7 @@ function card(stage: ProspectStage, over: Partial<Card> & Pick<Card, 'id' | 'nam
     cooling: null,
     won: null,
     moves: moveOptions(stage, handedOn, TODAY),
+    suggestion: null,
     ...over,
   };
 }
@@ -47,6 +49,8 @@ const NEW: Card[] = [
     score: { label: 'COLD', value: 20, deferred: false },
     reasons: ['kisaran modal belum diisi', 'belum punya lokasi'],
     next: 'Lewat SLA 3 jam.',
+    // The words come from the rules themselves, so the sample cannot drift from what the daily job writes.
+    suggestion: { id: 'sg-1', kind: 'ASSIGN_PIC', ...assignPicWords(180, { id: 'dimas', name: 'Dimas', load: 4 }) },
   }),
   card('NEW', {
     id: 'cm-3',
@@ -125,6 +129,8 @@ export const CM_COLUMNS: Column[] = [
         ago: '11 hari lalu',
         phone: '0858 •••• 6610',
         reasons: ['Cileungsi peringkat 1 wilayah peluang', 'modal belum dikonfirmasi'],
+        // A rule of AI-AK8b: drawn here only because the PDF shows it.
+        suggestion: { id: 'sg-3', kind: 'INVITE_MEETING', text: 'Undang ke konsultasi tatap muka minggu ini', basis: 'Cileungsi peringkat 1 wilayah peluang' },
         next: 'Kirim hasil survei lokasi, Jum 20 Nov',
       }),
     ],
@@ -169,6 +175,7 @@ export const CM_COLUMNS: Column[] = [
           score: { label: 'HOT', value: 85, deferred: false },
           reasons: ['masa 14 hari selesai hari ini', 'lokasi lolos survei'],
           next: 'Tanda tangan perjanjian, jadwalkan hari ini',
+          suggestion: { id: 'sg-2', kind: 'SEND_AGREEMENT', ...(sendAgreementWords('2026-11-04', '2026-11-16', TODAY) as { text: string; basis: string }) },
           cooling: coolingNote('2026-11-04', TODAY),
         },
         '2026-11-04',

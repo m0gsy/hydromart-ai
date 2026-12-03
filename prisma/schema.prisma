@@ -270,6 +270,18 @@ enum HistoryKind {
   QUOTE
   INVOICE
   UPSELL
+  SUGGESTION
+}
+
+enum SuggestionKind {
+  ASSIGN_PIC
+  SEND_AGREEMENT
+}
+
+enum SuggestionStatus {
+  BARU
+  DITERIMA
+  DIABAIKAN
 }
 
 enum HandoverStatus {
@@ -357,6 +369,7 @@ model Prospect {
   invoices  Invoice[]
   slaMarks  LeadSlaMark[]
   attributions LeadAttribution[]
+  suggestions ProspectSuggestion[]
 
   /// Children point at (id, legal_entity_id), so a child can never name another entity's prospect.
   @@unique([id, legalEntityId])
@@ -443,6 +456,32 @@ model ProspectFollowUp {
   @@index([prospectId])
   @@index([legalEntityId, assignedTo, dueAt])
   @@map("prospect_follow_ups")
+}
+
+/// AI-AK8a: a rule-made suggestion on a calon mitra (src/lib/crm/suggestions.ts), decided by a person. At most one BARU
+/// per prospect and kind (a partial unique index in the migration). Never read by an LLM.
+model ProspectSuggestion {
+  id            String           @id @default(uuid()) @db.Uuid
+  legalEntityId String           @map("legal_entity_id") @db.Uuid
+  prospectId    String           @map("prospect_id") @db.Uuid
+  kind          SuggestionKind
+  text          String
+  basis         String
+  /// ASSIGN_PIC: the account to take the lead.
+  picAccountId  String?          @map("pic_account_id") @db.Uuid
+  status        SuggestionStatus @default(BARU)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Null on a decision: the system withdrew it (the condition no longer holds).
+  decidedBy     String?          @map("decided_by") @db.Uuid
+  decidedAt     DateTime?        @map("decided_at") @db.Timestamptz(3)
+  note          String?
+  followUpId    String?          @map("follow_up_id") @db.Uuid
+
+  prospect Prospect @relation(fields: [prospectId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
+
+  @@index([prospectId, kind])
+  @@index([legalEntityId, status])
+  @@map("prospect_suggestions")
 }
 
 model ProspectNote {

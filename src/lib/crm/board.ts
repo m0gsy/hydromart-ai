@@ -148,6 +148,7 @@ export const BOARD_SELECT = {
   handovers: { where: { status: 'ACTIVE' }, select: { handedOn: true }, take: 1 },
   attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 },
   invoices: { where: { status: 'ISSUED' }, select: { id: true }, take: 1 },
+  suggestions: { where: { status: 'BARU' }, select: { id: true, kind: true, text: true, basis: true }, orderBy: { createdAt: 'asc' }, take: 1 },
   _count: { select: { followUps: true } },
 } satisfies Prisma.ProspectSelect;
 
@@ -172,11 +173,13 @@ export type Card = {
   /** "Menang 10 Nov, menunggu pembayaran biaya waralaba". */
   won: string | null;
   moves: MoveOption[];
+  /** An open AI suggestion (AI-AK8a): when there is one it stands where "Berikutnya" would. */
+  suggestion: { id: string; kind: string; text: string; basis: string } | null;
 };
 
 const DAY_MS = 86_400_000;
 /** Older leads are not chased (the sweep's horizon, sla.ts). */
-const HORIZON_DAYS = 30;
+export const HORIZON_DAYS = 30;
 
 /** The conditions of the SLA sweep (sla.ts): a NEW lead of a public door, consented, not imported, past the first reminder. */
 export const slaLate = (r: { stage: ProspectStage; source: ProspectSource; createdAt: Date; legacyApplicationId: string | null; formConsentAt: Date | null }, now: Date) =>
@@ -236,6 +239,7 @@ export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) =
     cooling: (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn ? coolingNote(handedOn, today) : null,
     won: r.stage === 'WON' ? `Menang${wonDay ? ` ${dayMonth(wonDay)}` : ''}${r.invoices.length > 0 ? ', menunggu pembayaran biaya waralaba' : ''}` : null,
     moves: moveOptions(r.stage, handedOn, today),
+    suggestion: r.suggestions[0] ?? null,
   };
 }
 
