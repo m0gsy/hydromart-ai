@@ -334,10 +334,18 @@ jobs:
             sleep 1
           done
           if [ -z "$ok" ]; then docker ps -a --filter name=site; docker logs site; exit 1; fi
-          for path in /situs /situs/tentang /situs/peluang /situs/faq /situs/konsultasi /situs/kelola /situs/sitemap.xml /situs/robots.txt; do
+          for path in /situs /situs/tentang /situs/peluang /situs/faq /situs/konsultasi /situs/kelola /situs/depot /situs/sitemap.xml /situs/robots.txt; do
             test "$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:3100$path")" = 200
           done
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/situs/nope)" = 404
+          # The site font (AK-5a): named by the page, served as woff2 for a year, under no other name.
+          font="$(curl -sS http://localhost:3100/situs | grep -o '/situs/font/[0-9a-f]*\.woff2' | head -1)"
+          test -n "$font"
+          fh="$(curl -sS -D - -o /dev/null "http://localhost:3100$font")"
+          echo "$fh" | head -1 | grep -q ' 200'
+          echo "$fh" | grep -qi '^content-type: font/woff2'
+          echo "$fh" | grep -qi '^cache-control: public, max-age=31536000, immutable'
+          test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/situs/font/0000000000000000.woff2)" = 404
           headers="$(curl -sS -D - -o /dev/null http://localhost:3100/situs)"
           echo "$headers"
           echo "$headers" | grep -qi "^content-security-policy: default-src 'none'; style-src 'sha256-"

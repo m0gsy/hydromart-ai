@@ -38,13 +38,12 @@ END $$;
 
 INSERT INTO "site_pages" ("id", "slug") VALUES (gen_random_uuid(), 'depot');
 
--- The beranda draft (only when the page has no open version, see the end) is the next number after the newest version; the author is the same fixed system id as the first seed,
--- so a person can approve it. The TABLE is bound to the package figure keys the "peluang" draft already uses: until the
--- registry holds an approved claim for each key the version cannot be submitted (FIGURE_UNRESOLVED). The depot page's CLAIM
--- holds a nil id on purpose for the same reason: the owner picks the real depot-count claim in the editor.
-INSERT INTO "site_page_versions" ("id", "page_id", "number", "title", "meta_title", "meta_description", "blocks", "created_by")
-SELECT gen_random_uuid(), p."id", v."number", v."title", v."meta_title", v."meta_description", v."blocks"::jsonb, '00000000-0000-4000-8000-000000000015'
-FROM "site_pages" p JOIN (VALUES
+-- The new content, one row per page. The Beranda's number is the next after its newest version. The TABLE is bound to the
+-- package figure keys the "peluang" draft already uses: until the registry holds an approved claim for each key the version
+-- cannot be submitted (FIGURE_UNRESOLVED). The depot page's CLAIM holds a nil id on purpose for the same reason.
+CREATE TEMP TABLE "ak5a_new" AS
+SELECT v."slug", v."number"::integer AS "number", v."title", v."meta_title", v."meta_description", v."blocks"::jsonb AS "blocks"
+FROM (VALUES
   ('beranda', (SELECT COALESCE(max(x."number"), 0) + 1 FROM "site_page_versions" x JOIN "site_pages" q ON q."id" = x."page_id" WHERE q."slug" = 'beranda'),
    'Buka depot air minum isi ulang HYDROMART di lingkungan Anda', 'Hydromart: waralaba depot air minum isi ulang',
    'Waralaba depot air minum isi ulang dari PT Indowater Air Minum: lima tahap dari konsultasi sampai depot buka.',
@@ -52,7 +51,21 @@ FROM "site_pages" p JOIN (VALUES
   ('depot', 1, 'Depot kami', 'Depot kami | Hydromart',
    'Depot HYDROMART yang beroperasi dan dikelola PT Hydromart Kelola Profesional bersama mitra waralaba.',
    '[{"type":"PARAGRAPH","text":"Depot HYDROMART dikelola PT Hydromart Kelola Profesional dan mitra waralaba."},{"type":"CLAIM","claimId":"00000000-0000-4000-8000-000000000000"},{"type":"CTA","kind":"KONSULTASI"}]')
-) AS v("slug", "number", "title", "meta_title", "meta_description", "blocks") ON v."slug" = p."slug"
--- A page holds at most one open version (site_page_versions_one_open): when someone already has a draft, a pending or an
--- approved version of the page open, this migration adds nothing for it and the new content is entered in the editor.
+) AS v("slug", "number", "title", "meta_title", "meta_description", "blocks");
+
+-- Beranda, case 1: its open version is still the untouched seed (a DRAFT nobody edited or submitted, blocks equal to the
+-- seed's, jsonb to jsonb): that draft is replaced in place. Nobody's work is overwritten: any other draft stays as it is.
+UPDATE "site_page_versions" v SET "title" = n."title", "meta_title" = n."meta_title", "meta_description" = n."meta_description", "blocks" = n."blocks"
+FROM "site_pages" p, "ak5a_new" n
+WHERE p."slug" = 'beranda' AND n."slug" = 'beranda' AND v."page_id" = p."id" AND v."status" = 'DRAFT' AND v."last_edited_by" IS NULL AND v."submitted_at" IS NULL
+  AND v."blocks" = '[{"type":"PARAGRAPH","text":"Hydromart membantu calon mitra membuka dan menjalankan depot dengan pedoman, aplikasi, dan pendampingan dari Indowater."},{"type":"CTA","kind":"PELUANG"},{"type":"CTA","kind":"KONSULTASI"},{"type":"HEADING","level":2,"text":"Bagaimana prosesnya"},{"type":"STEPS","items":["Konsultasi","Penjelasan prospektus","Kunjungan lokasi","Keputusan Anda"]}]'::jsonb;
+
+-- Case 2 (no open version at all): insert the new version. Case 3 (an open version someone has worked on, or that is
+-- pending or approved, or the seed replaced above): nothing is added, because a page holds at most one open version
+-- (site_page_versions_one_open). The depot page is new, so it always gets its draft.
+INSERT INTO "site_page_versions" ("id", "page_id", "number", "title", "meta_title", "meta_description", "blocks", "created_by")
+SELECT gen_random_uuid(), p."id", n."number", n."title", n."meta_title", n."meta_description", n."blocks", '00000000-0000-4000-8000-000000000015'
+FROM "site_pages" p JOIN "ak5a_new" n ON n."slug" = p."slug"
 WHERE NOT EXISTS (SELECT 1 FROM "site_page_versions" o WHERE o."page_id" = p."id" AND o."status" IN ('DRAFT', 'REJECTED', 'PENDING', 'APPROVED'));
+
+DROP TABLE "ak5a_new";

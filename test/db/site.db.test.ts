@@ -54,7 +54,7 @@ describeDb('AI-15: the public site on real Postgres', () => {
     return approve(v.id);
   };
 
-  it('seeds the seven fixed pages, each with one DRAFT version of skeleton copy (AK-5a: the Beranda draft waits while the skeleton is open)', async () => {
+  it('seeds the seven fixed pages, each with one DRAFT version of skeleton copy (AK-5a: the Beranda draft replaced the seed in place)', async () => {
     const pages = await app.sitePage.findMany({ include: { versions: true }, orderBy: { slug: 'asc' } });
     expect(pages.map((p) => p.slug)).toEqual(['beranda', 'depot', 'faq', 'kelola', 'konsultasi', 'peluang', 'tentang']);
     for (const p of pages) expect(p.versions.map((v) => [v.number, v.status]), p.slug).toEqual([[1, 'DRAFT']]);
