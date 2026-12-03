@@ -30,7 +30,7 @@ describeDb('AI-AK7b: video frames on real Postgres', () => {
     const id = randomUUID();
     await app.contentItem.create({
       data: {
-        id, scheduledOn: '2026-12-10', channel: 'TIKTOK', format: 'VIDEO', topic: 'KABAR_HYDROMART', title: 'Video', body: 'Halo.', author: 'AGENT_TEMPLATE', createdBy: WRITER, lastEditedBy: WRITER,
+        id, scheduledOn: '2026-12-10', channel: 'TIKTOK', format: 'VIDEO', topic: 'KABAR_HYDROMART', title: 'Video', body: 'Halo.', author: 'AGENT_TEMPLATE', lastEditedBy: WRITER,
         videoAsset: { create: { durationSec: 10, aspect: 'VERTICAL', shotList: 'Adegan 1: grafik.', onScreenText: '', ...(frames === undefined ? {} : { frames }) } },
       } as never,
     });
