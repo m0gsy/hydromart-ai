@@ -7,6 +7,7 @@ vi.mock('@/lib/agents/team', () => ({
   noticeCapsReached: vi.fn(async () => ({ reached: ['keuangan'] })),
   proposeWeeklyTargets: vi.fn(async () => ({ proposed: 2 })),
 }));
+vi.mock('@/lib/agents/status-daily', () => ({ writeDailyStatus: vi.fn(async (_db: unknown, day: string) => ({ day, written: 15 })) }));
 vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ created: 1, unreadableDays: 0 })) }));
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
 vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
@@ -21,9 +22,12 @@ import { wibDate } from '@/lib/read/format';
 import { POST as finance } from './ai-finance-scan/route';
 import { POST as suggest } from './ai-crm-suggest/route';
 import { POST as targets } from './ai-weekly-targets/route';
+import { POST as status } from './ai-agent-status/route';
+import { snapshotDay } from '@/lib/agents/angka';
 
 const today = wibDate(new Date());
 const monday = mondayOf(today);
+const yesterday = snapshotDay(new Date());
 const post = (route: (r: Request) => Promise<Response>, body: unknown, token: string | null = TOKEN, extra: Record<string, string> = {}) =>
   route(new Request('http://aiweb:3000/api/internal/n8n/x', { method: 'POST', headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra }, body: typeof body === 'string' ? body : JSON.stringify(body) }));
 
@@ -31,6 +35,7 @@ const cases = [
   ['finance scan', finance, { eventId: `ai-finance-scan:${today}`, day: today }, { eventId: 'ai-finance-scan:other', day: today }],
   ['weekly targets', targets, { eventId: `ai-weekly-targets:${monday}`, weekStart: monday }, { eventId: 'ai-weekly-targets:2026-01-05', weekStart: '2026-01-05' }],
   ['crm suggestions', suggest, { eventId: `ai-crm-suggest:${today}`, day: today }, { eventId: 'ai-crm-suggest:2026-01-05', day: '2026-01-05' }],
+  ['agent status', status, { eventId: `ai-agent-status:${yesterday}`, day: yesterday }, { eventId: `ai-agent-status:${today}`, day: today }],
 ] as const;
 
 describe.each(cases)('the n8n route for the %s', (_name, route, good, bad) => {

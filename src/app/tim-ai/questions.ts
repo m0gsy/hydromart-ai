@@ -1,6 +1,6 @@
 // AK-4d: every question and caption of the Tim AI screens (Desain Akrab pages 20 to 25), once, for the views, the live
-// blocks and the kit's samples. Nothing of AI-AK9 is written here: no approval rate, no stored briefing, no review, no
-// cost per lead, no agent suggestion.
+// blocks and the kit's samples. AI-AK9a added the approval figures; the stored briefing, the review, the cost per lead and
+// the agent's own suggestion come with AI-AK9b.
 export const TQ = {
   briefing: 'Briefing pagi',
   decide: 'Perlu keputusan Anda',
@@ -12,12 +12,15 @@ export const TQ = {
   noData: 'Belum ada data, bukan nol',
   list: 'Tim agen AI',
   cost: 'Berapa biaya tim agen bulan ini?',
+  approvalKpi: 'Seberapa sering hasil agen disetujui?',
   normal: 'Berapa agen yang bekerja normal?',
   check: 'Agen mana yang perlu dicek?',
   stopAll: 'Hentikan semua agen',
   assistants: 'Asisten',
   costMonth: 'Biaya bulan ini',
-  log: 'Apa saja yang dikerjakan agen ini?',
+  log: 'Apa saja yang dikerjakan agen ini, dari sumber apa?',
+  approval: 'Hasil disetujui, 30 hari',
+  trend: 'Apakah persetujuan membaik per minggu?',
   playbook: 'Playbook apa yang dipakai, versi berapa?',
   examples: 'Seperti apa hasil yang disetujui dan ditolak?',
 } as const;

@@ -702,6 +702,13 @@ model AgentWorkLog {
   costMicroIdr BigInt   @default(0) @map("cost_micro_idr")
   outcome      String
   at           DateTime @default(now()) @db.Timestamptz(3)
+  /// AK-9a: what the agent used, `[{ label, ref }]`, shape-checked like `summary` (here and in the database).
+  sources      Json?
+  /// What the line is about (a kind in CAPS and an id), for a link; both or neither.
+  refType      String?  @map("ref_type")
+  refId        String?  @map("ref_id")
+  /// The line holds names or personal data: a reader without the agent's access sees "1 baris disembunyikan".
+  sensitive    Boolean  @default(false)
 
   @@index([agentId, at])
   @@map("agent_work_logs")
@@ -717,9 +724,29 @@ model WeeklyTarget {
   proposedAt DateTime  @default(now()) @map("proposed_at") @db.Timestamptz(3)
   approvedBy String?   @map("approved_by") @db.Uuid
   approvedAt DateTime? @map("approved_at") @db.Timestamptz(3)
+  /// AK-9a: a rejected proposal stays as history; approving and rejecting are exclusive (a check holds it).
+  rejectedAt   DateTime? @map("rejected_at") @db.Timestamptz(3)
+  rejectedBy   String?   @map("rejected_by") @db.Uuid
+  rejectedNote String?   @map("rejected_note")
 
   @@unique([agentId, weekStart])
   @@map("weekly_targets")
+}
+
+/// AK-9a: one row per agent per WIB day, written once at 00.05 for the day just ended (n8n): the status then, the day's
+/// cost and its decisions. "Kemarin 8 dari 11" reads it. Network-wide, like the other agent tables.
+model AgentStatusDaily {
+  /// WIB, YYYY-MM-DD.
+  date         String @db.Char(10)
+  agentId      String @map("agent_id")
+  status       String
+  costMicroIdr BigInt @default(0) @map("cost_micro_idr")
+  approved     Int    @default(0)
+  /// Rejected and asked-to-revise together: everything decided that was not approved.
+  rejected     Int    @default(0)
+
+  @@id([date, agentId])
+  @@map("agent_status_daily")
 }
 
 enum FinanceRule {

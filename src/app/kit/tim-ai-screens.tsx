@@ -1,20 +1,24 @@
-// The kit's Tim AI screens (Desain Akrab pages 20 to 25) with the PDF's own texts, minus what comes with AI-AK9 (approval
-// rates, the stored briefing, the agent's suggestion, reviews, cost per lead). They are drawn by the same layouts and
+// The kit's Tim AI screens (Desain Akrab pages 20 to 25) with the PDF's own texts, minus what comes with AI-AK9b (the stored
+// briefing, the agent's suggestion, reviews, cost per lead). The approval figures are here (AI-AK9a). They are drawn by the same layouts and
 // views as the live pages (app/tim-ai/*): only the view models are made up here.
 import { Chip } from '@/components/data-state';
 import { Shell } from '@/components/shell';
 import { Link, Switch } from '@/components/ui';
-import { agentHeadline, breakdown, capDate, capPercent, listHeadline, matches, paceOf, STATUS, type CheckReason, type StatusId } from '@/lib/agents/tim';
+import { agentHeadline, breakdown, capDate, capPercent, listHeadline, matches, NEAR_CAP, paceOf, sortAgents, STATUS, type CheckReason, type StatusId } from '@/lib/agents/tim';
+import { approvalCell, trendSentence } from '@/lib/agents/angka-text';
+import type { AgentApproval, Trend } from '@/lib/agents/angka';
 import { rupiah } from '@/lib/read/format';
 
 import { AlertsView, Counters, DataBar, DecisionsView, Sentence, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { AgentLayout, BriefingLayout, TimListLayout } from '../tim-ai/compose';
 import { SWITCH_CAPTION } from '../tim-ai/questions';
-import { AgentHead, AnchorTabs, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, type AgentRowView } from '../tim-ai/views';
+import { AgentHead, AnchorTabs, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView } from '../tim-ai/views';
 import { FLAGS, KIT_NOW } from './screens';
 import { HREF } from './samples';
 
 const NOW = new Date(KIT_NOW);
+// The PDF's three weeks: fewer than six, so the card says "Data belum cukup" and gives the weeks that exist.
+const TREND: Trend = { weeks: [56, 67, 71].map((percent, i) => ({ monday: ['2026-11-02', '2026-11-09', '2026-11-16'][i] as string, percent, of: 8 })), enough: false, verdict: null };
 
 const DECISIONS: DecisionRow[] = [
   { key: 'playbook', title: 'Playbook Konten, versi 3', meta: 'Diajukan 17 Nov 16.10 · jatuh tempo 19 Nov 16.10', action: { label: 'Buka di inbox', href: HREF } },
@@ -83,24 +87,42 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
   );
 }
 
-type Sample = { id: string; name: string; boss: string; status: StatusId; last: string | null; spent: number; cap: number | null; reasons: CheckReason[]; lock?: string };
+type Sample = {
+  id: string;
+  name: string;
+  boss: string;
+  status: StatusId;
+  last: string | null;
+  /** The sentence of the last work, as the PDF writes it. */
+  text?: string;
+  /** Approved, decided: the last 30 days. */
+  ok?: [number, number];
+  spent: number;
+  cap: number | null;
+  reasons: CheckReason[];
+  lock?: string;
+  /** The last line holds names: the reader sees only that it is hidden. */
+  hidden?: string;
+};
+const approvalOf = (s: Sample): AgentApproval | null =>
+  s.ok ? { counts: { approved: s.ok[0], rejected: s.ok[1] - s.ok[0], revisi: 0 }, percent: s.ok[1] < 5 ? null : Math.round((s.ok[0] / s.ok[1]) * 100), before: null } : null;
 // The registry as the migrations seed it (ids, names, boss roles, sort order); the numbers are made up, the PDF's mapped on the closest agent.
 const SAMPLES: Sample[] = [
-  { id: 'kepala-tim', name: 'Kepala Tim', boss: 'Direktur', status: 'BERJALAN', last: '18 Nov 06.30 WIB', spent: 520_000, cap: 600_000, reasons: [] },
-  { id: 'keuangan', name: 'Keuangan', boss: 'Keuangan', status: 'MATI', last: '12 Nov 16.00 WIB', spent: 40_000, cap: 300_000, reasons: [], lock: 'Keuangan' },
-  { id: 'riset-pasar', name: 'Riset Pasar', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 06.10 WIB', spent: 410_000, cap: 800_000, reasons: [] },
-  { id: 'konten', name: 'Konten', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.45 WIB', spent: 1_180_000, cap: 1_500_000, reasons: [] },
-  { id: 'iklan', name: 'Iklan', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 07.55 WIB', spent: 1_420_000, cap: 1_500_000, reasons: [{ kind: 'cost', percent: 95 }] },
-  { id: 'penerima-lead', name: 'Penerima Lead', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.12 WIB', spent: 150_000, cap: 400_000, reasons: [] },
-  { id: 'tindak-lanjut', name: 'Tindak Lanjut', boss: 'Pemasaran', status: 'DIJEDA', last: '17 Nov 16.00 WIB', spent: 260_000, cap: 400_000, reasons: [] },
-  { id: 'penjadwal', name: 'Penjadwal Konsultasi', boss: 'Pemasaran', status: 'GAGAL', last: '18 Nov 07.40 WIB', spent: 380_000, cap: 600_000, reasons: [{ kind: 'failed' }] },
+  { id: 'kepala-tim', name: 'Kepala Tim', boss: 'Direktur', status: 'BERJALAN', last: '18 Nov 06.30 WIB', text: 'Menyusun briefing pagi 18 Nov', ok: [17, 17], spent: 520_000, cap: 600_000, reasons: [] },
+  { id: 'keuangan', name: 'Keuangan', boss: 'Keuangan', status: 'MATI', last: '12 Nov 16.00 WIB', hidden: 'Memuat nama mitra dan tagihan; hanya Keuangan yang melihat.', ok: [9, 10], spent: 40_000, cap: 300_000, reasons: [], lock: 'Keuangan' },
+  { id: 'riset-pasar', name: 'Riset Pasar', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 06.10 WIB', text: 'Memperbarui model wilayah, 7 kecamatan', ok: [12, 13], spent: 410_000, cap: 800_000, reasons: [] },
+  { id: 'konten', name: 'Konten', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.45 WIB', text: 'Mengirim draft video franchise v2 ke inbox', ok: [16, 25], spent: 1_180_000, cap: 1_500_000, reasons: [{ kind: 'approval', percent: 64 }] },
+  { id: 'iklan', name: 'Iklan', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 07.55 WIB', text: 'Menyiapkan 3 variasi iklan untuk uji A/B', ok: [15, 17], spent: 1_420_000, cap: 1_500_000, reasons: [{ kind: 'cost', percent: 95 }] },
+  { id: 'penerima-lead', name: 'Penerima Lead', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.12 WIB', text: 'Menyaring 4 lead baru dan memberi skor saran', ok: [63, 65], spent: 150_000, cap: 400_000, reasons: [] },
+  { id: 'tindak-lanjut', name: 'Tindak Lanjut', boss: 'Pemasaran', status: 'DIJEDA', last: '17 Nov 16.00 WIB', text: 'Dijeda Dimas: pesan terlalu sering ke lead yang sama', ok: [14, 24], spent: 260_000, cap: 400_000, reasons: [{ kind: 'approval', percent: 58 }] },
+  { id: 'penjadwal', name: 'Penjadwal Konsultasi', boss: 'Pemasaran', status: 'GAGAL', last: '18 Nov 07.40 WIB', text: 'Gagal: versi prospektus di template tidak sama dengan versi aktif', ok: [13, 16], spent: 380_000, cap: 600_000, reasons: [{ kind: 'failed' }] },
   { id: 'stok-depot', name: 'Stok Depot', boss: 'Keuangan', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
   { id: 'sdm-ops', name: 'SDM dan Operasional', boss: 'Kantor pusat', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
-  { id: 'layanan-pelanggan', name: 'Layanan Pelanggan', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 08.20 WIB', spent: 90_000, cap: 300_000, reasons: [] },
+  { id: 'layanan-pelanggan', name: 'Layanan Pelanggan', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 08.20 WIB', text: 'Menyusun checklist onboarding Joko Santoso', ok: [0, 0], spent: 90_000, cap: 300_000, reasons: [] },
   { id: 'kepatuhan', name: 'Kepatuhan', boss: 'Direktur', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
-  { id: 'reputasi', name: 'Reputasi', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.40 WIB', spent: 220_000, cap: 500_000, reasons: [] },
-  { id: 'cs-faq', name: 'Asisten CS', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 07.15 WIB', spent: 310_000, cap: 500_000, reasons: [] },
-  { id: 'sales-asisten', name: 'Asisten Sales', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.00 WIB', spent: 120_000, cap: 400_000, reasons: [] },
+  { id: 'reputasi', name: 'Reputasi', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.40 WIB', text: 'Menjawab 6 ulasan; 2 keluhan rasa air diteruskan ke CS', ok: [38, 40], spent: 220_000, cap: 500_000, reasons: [] },
+  { id: 'cs-faq', name: 'Asisten CS', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 07.15 WIB', text: 'Menyiapkan ringkasan bulanan untuk 6 mitra waralaba', ok: [9, 10], spent: 310_000, cap: 500_000, reasons: [] },
+  { id: 'sales-asisten', name: 'Asisten Sales', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.00 WIB', text: 'Menyiapkan 3 draf balasan untuk lead baru', ok: [11, 12], spent: 120_000, cap: 400_000, reasons: [] },
 ];
 
 const rowView = (s: Sample): AgentRowView => {
@@ -111,6 +133,11 @@ const rowView = (s: Sample): AgentRowView => {
     boss: s.boss,
     status: s.status,
     lastAt: s.last,
+    lastText: s.hidden ? null : (s.text ?? null),
+    lastHidden: s.hidden ?? null,
+    approval: approvalCell(approvalOf(s), { built: s.status !== 'BELUM_DIBANGUN', off: s.status === 'MATI' }),
+    needsCheck: s.reasons.length > 0,
+    nearCap: (capPercent(s.spent, s.cap) ?? 0) >= NEAR_CAP,
     spent: rupiah(s.spent),
     cap: s.cap === null ? null : rupiah(s.cap),
     percent: capPercent(s.spent, s.cap),
@@ -132,15 +159,18 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
           <>
             <KpiStrip
               items={[
-                { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over },
-                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`] },
-                { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true },
+                { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over, short: 'Biaya bulan ini', detail: '67% dari plafon Rp7,40 jt' },
+                { question: 'Seberapa sering hasil agen disetujui?', icon: 'check', value: '87%', lines: ['197 dari 227 hasil', 'Naik 5 poin dari 30 hari sebelumnya'], short: 'Hasil disetujui', detail: '197 dari 227, 30 hari' },
+                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`, `Kemarin 8 dari ${builtRows.length}`], short: 'Agen berjalan', detail: `Kemarin 8 dari ${builtRows.length}` },
+                { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true, short: 'Perlu dicek', detail: check.map((s) => s.name).join(', ') },
               ]}
             />
-            <p className="type-caption mt-2 text-text-2">Biaya: log platform agen, tanpa belanja iklan, 1 s.d. 18 Nov (hari ini belum lengkap). Data per 10.00 WIB.</p>
+            <p className="type-caption mt-2 text-text-2">Biaya: log platform agen, tanpa belanja iklan, 1 s.d. 18 Nov (hari ini belum lengkap). Persetujuan: inbox, 19 Okt s.d. 17 Nov. Data per 10.00 WIB.</p>
           </>
         }
         list={
+          <>
+          <ListHeading />
           <ListCard label={`Agen (${navLabel})`}
             bar={
               <FilterBar label={`Saring agen (${navLabel})`}
@@ -154,8 +184,9 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
               />
             }
           >
-            <TeamList rows={SAMPLES.map(rowView)} />
+            <TeamList rows={sortAgents(SAMPLES.map((s) => ({ s, built: s.status !== 'BELUM_DIBANGUN', status: s.status, reasons: s.reasons }))).map((x) => rowView(x.s))} />
           </ListCard>
+          </>
         }
         more={
           <section className="rounded-hm bg-paper p-4 @min-[64rem]:hidden">
@@ -190,8 +221,14 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
             name="Konten"
             description="Draf konten untuk disetujui manusia."
             boss="Pemasaran"
-            chips={<Chip kind={STATUS.BERJALAN.kind}>{STATUS.BERJALAN.text}</Chip>}
-            headline={agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB' })}
+            chips={
+              <>
+                <Chip kind={STATUS.BERJALAN.kind}>{STATUS.BERJALAN.text}</Chip>
+                <Chip kind="attention">Perlu dicek</Chip>
+                <Chip kind="rejected">Sering ditolak</Chip>
+              </>
+            }
+            headline={agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB', rejection: { n: 9, of: 25, cause: 'versi prospektus' } })}
             control={<Switch isSelected>Aktif</Switch>}
             caption={SWITCH_CAPTION}
           />
@@ -213,15 +250,21 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
             }}
           />
         }
+        approval={
+          <ApprovalView
+            m={{ value: '64%', lines: ['16 dari 25 hasil'], often: true, note: 'Target 85%. 30 hari sebelumnya 71%. Rata-rata tim 87%.', source: 'Inbox persetujuan, 19 Okt s.d. 17 Nov.' }}
+          />
+        }
+        trend={<TrendView m={{ enough: TREND.enough, verdict: null, sentence: trendSentence(TREND), source: 'Inbox persetujuan. Data per 09.30 WIB.' }} />}
         log={
           <LogView
-            stamp="Log kerja platform agen, 5 entri terakhir. Data per 10.00 WIB."
+            stamp="Log kerja platform agen, 6 entri terakhir. Data per 09.30 WIB."
+            hidden={1}
             rows={[
-              { id: '1', at: '18 Nov 08.45 WIB', text: 'CONTENT_DRAFT: n=1', outcome: { kind: 'complete', text: 'Selesai' } },
-              { id: '2', at: '18 Nov 08.10 WIB', text: 'CONTENT_REVISE: n=1', outcome: { kind: 'complete', text: 'Selesai' } },
-              { id: '3', at: '17 Nov 15.20 WIB', text: 'AD_DRAFT: campaign=c1', outcome: { kind: 'failed', text: 'Gagal' } },
-              { id: '4', at: '17 Nov 11.02 WIB', text: 'CONTENT_CALENDAR: days=7', outcome: { kind: 'complete', text: 'Selesai' } },
-              { id: '5', at: '17 Nov 09.30 WIB', text: 'CONTENT_DRAFT: n=2', outcome: { kind: 'complete', text: 'Selesai' } },
+              { id: '1', at: '18 Nov 08.45 WIB', text: 'Mengirim draft video franchise v2 ke inbox', sources: ['Prospektus versi [VERSI PROSPEKTUS]', 'storyboard v2'], dataAt: '08.40 WIB', outcome: { kind: 'waiting', text: 'Menunggu persetujuan' } },
+              { id: '2', at: '18 Nov 08.10 WIB', text: 'Merevisi draft video v1 menjadi v2 sesuai catatan Rina', sources: ['Catatan revisi 17 Nov 17.05'], dataAt: '08.05 WIB', outcome: { kind: 'complete', text: 'Selesai' } },
+              { id: '3', at: '17 Nov 15.20 WIB', text: 'Draft iklan feed Paket [NAMA PAKET 1]', sources: ['Prospektus versi lama [VERSI LAMA]'], dataAt: '15.10 WIB', outcome: { kind: 'rejected', text: 'Ditolak' } },
+              { id: '4', at: '17 Nov 11.02 WIB', text: 'Jadwal konten 7 hari, 18 s.d. 24 Nov', sources: ['Kalender konten', 'wilayah peluang versi 17 Nov'], dataAt: '10.55 WIB', outcome: { kind: 'complete', text: 'Disetujui' } },
             ]}
           />
         }

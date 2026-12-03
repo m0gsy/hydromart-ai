@@ -2,6 +2,7 @@
 // check, and the cost pace. Pure, so every rule is tested without a database. Approval rates are not here (AI-AK9).
 import { addDays, wibDate } from '@/lib/read/format';
 
+import { CHECK_CAP, NEAR_CAP, OFTEN_REJECTED } from './angka';
 import type { Chip } from './rules';
 
 /** Log lines that record a person's control of the agent, not work the agent did. */
@@ -42,21 +43,23 @@ export function statusOf(chip: Chip, lastOutcome: string | null): StatusId {
   }
 }
 
-/** "Hampir habis" from here (the design's amber), and the share at which an agent needs a check. */
-export const NEAR_CAP = 85;
-export const CHECK_CAP = 90;
+export { CHECK_CAP, NEAR_CAP };
 
 /** Spent as a whole percent of the cap; null without a cap (or a cap of 0). */
 export const capPercent = (spent: number, cap: number | null): number | null => (cap && cap > 0 ? Math.round((spent / cap) * 100) : null);
 
-export type CheckReason = { kind: 'cost'; percent: number } | { kind: 'failed' };
+export type CheckReason = { kind: 'cost'; percent: number } | { kind: 'failed' } | { kind: 'approval'; percent: number };
 
-/** The rule of today: cost at 90 % of the cap or more, or the latest work failed. Only a built agent can need a check. */
-export function checkReasons(a: { built: boolean; spentIdr: number; capIdr: number | null; lastOutcome: string | null }): CheckReason[] {
+/**
+ * The rule: cost at 90 % of the cap or more, the latest work failed, or approval under 70 % (AK-9a; `approval` is null
+ * when there are too few decisions, which is never a reason). Only a built agent can need a check.
+ */
+export function checkReasons(a: { built: boolean; spentIdr: number; capIdr: number | null; lastOutcome: string | null; approval?: number | null }): CheckReason[] {
   if (!a.built) return [];
   const out: CheckReason[] = [];
   if (a.capIdr && a.capIdr > 0 && (a.spentIdr / a.capIdr) * 100 >= CHECK_CAP) out.push({ kind: 'cost', percent: capPercent(a.spentIdr, a.capIdr) as number });
   if (a.lastOutcome === 'FAILED') out.push({ kind: 'failed' });
+  if (a.approval != null && a.approval < OFTEN_REJECTED) out.push({ kind: 'approval', percent: a.approval });
   return out;
 }
 
@@ -113,22 +116,69 @@ const joined = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? '') : `${pa
 
 type Headed = { name: string; status: StatusId; reasons: CheckReason[]; built: boolean };
 
-/** The sentence under "Tim agen AI": what needs a check or is paused, or "Semua agen bekerja normal." */
+/** How bad an agent's state is, for ordering: a failure, then a cost at the cap, then low approval, then a pause. */
+export const severityOf = (reasons: readonly CheckReason[], status: StatusId): number =>
+  (reasons.some((x) => x.kind === 'failed') ? 8 : 0) + (reasons.some((x) => x.kind === 'cost') ? 4 : 0) + (reasons.some((x) => x.kind === 'approval') ? 2 : 0) + (status === 'DIJEDA' ? 1 : 0);
+
+type Ordered = { built: boolean; status: StatusId; reasons: readonly CheckReason[] };
+
+/**
+ * "Urut dari yang paling perlu dicek": agents to check first (most severe first), then the other working agents, then the
+ * paused or switched off ones, then the ones not built yet. Within a group the roster order stays.
+ */
+export function sortAgents<T extends Ordered>(rows: readonly T[]): T[] {
+  const group = (r: T): number => (!r.built ? 3 : r.reasons.length > 0 ? 0 : r.status === 'DIJEDA' || r.status === 'MATI' ? 2 : 1);
+  return rows
+    .map((r, order) => ({ r, order, g: group(r) }))
+    .sort((a, b) => a.g - b.g || (a.g === 0 ? severityOf(b.r.reasons, b.r.status) - severityOf(a.r.reasons, a.r.status) : 0) || a.order - b.order)
+    .map((x) => x.r);
+}
+
+/** How many agents the headline names: the most severe first, the rest are in the KPI "Agen mana yang perlu dicek?". */
+const HEADLINE_AGENTS = 2;
+
+/**
+ * The sentence under "Tim agen AI": what needs a check or is paused, phrases grouped per agent ("Follow-up sering ditolak dan
+ * sedang dijeda"), at most two agents, a failure first, then a cost at the cap, then approval, then a pause; or "Semua agen
+ * bekerja normal.".
+ */
 export function listHeadline(rows: Headed[]): string {
-  const parts: string[] = [];
-  for (const r of rows) {
-    if (r.reasons.some((x) => x.kind === 'cost')) parts.push(`${r.name} ${r.status === 'PLAFON' ? 'sudah' : 'hampir'} mencapai plafon`);
-    if (r.reasons.some((x) => x.kind === 'failed')) parts.push(`kerja terakhir ${r.name} gagal`);
-    if (r.status === 'DIJEDA') parts.push(`${r.name} sedang dijeda`);
-  }
-  const done = [...new Set(parts)];
-  return done.length === 0 ? 'Semua agen bekerja normal.' : `${upper(joined(done))}.`;
+  const said = rows
+    .map((r, order) => {
+      const cost = r.reasons.find((x) => x.kind === 'cost');
+      const failed = r.reasons.some((x) => x.kind === 'failed');
+      const often = r.reasons.some((x) => x.kind === 'approval');
+      const paused = r.status === 'DIJEDA';
+      // Words after the first one leave the name out.
+      const words: [boolean, (first: boolean) => string][] = [
+        [failed, (f) => (f ? `kerja terakhir ${r.name} gagal` : 'kerja terakhirnya gagal')],
+        [!!cost, (f) => `${f ? `${r.name} ` : ''}${r.status === 'PLAFON' ? 'sudah' : 'hampir'} mencapai plafon`],
+        [often, (f) => `${f ? `${r.name} ` : ''}sering ditolak`],
+        [paused, (f) => `${f ? `${r.name} ` : ''}sedang dijeda`],
+      ];
+      const parts = words.filter(([on]) => on).map(([, say], k) => say(k === 0));
+      return { order, parts, severity: severityOf(r.reasons, r.status) };
+    })
+    .filter((x) => x.parts.length > 0)
+    .sort((a, b) => b.severity - a.severity || a.order - b.order)
+    .slice(0, HEADLINE_AGENTS)
+    .map((x) => joined(x.parts));
+  return said.length === 0 ? 'Semua agen bekerja normal.' : `${upper(joined(said))}.`;
 }
 
 /** The sentence under an agent's name, from the facts of today only. */
-export function agentHeadline(a: { name: string; status: StatusId; percent: number | null; lastAt: string | null; lastUnreadable?: boolean }): string {
+export function agentHeadline(a: {
+  name: string;
+  status: StatusId;
+  percent: number | null;
+  lastAt: string | null;
+  lastUnreadable?: boolean;
+  /** Only for an agent flagged "Sering ditolak": its rejections of the last 30 days, and the rule behind most of them. */
+  rejection?: { n: number; of: number; cause: string | null };
+}): string {
   const parts = [`Agen ${a.name} ${lower(STATUS[a.status].text)}.`];
   if (a.percent !== null) parts.push(`Biaya bulan ini ${a.percent}% dari plafon.`);
+  if (a.rejection) parts.push(`${a.rejection.n} dari ${a.rejection.of} hasilnya ditolak dalam 30 hari${a.rejection.cause ? `, sebagian besar karena ${lower(a.rejection.cause)}` : ''}.`);
   parts.push(a.lastUnreadable ? 'Kerja terakhir tidak terbaca.' : a.lastAt ? `Kerja terakhir ${a.lastAt}.` : 'Belum ada kerja tercatat.');
   return parts.join(' ');
 }

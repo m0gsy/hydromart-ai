@@ -13,6 +13,7 @@ import { KEY_SLOTS, type KeySlot } from '@/lib/llm/vendors';
 import { type AssistantId, isAssistantId } from '@/lib/assistants/registry';
 import { setAssistantCap } from '@/lib/assistants/spend';
 import { logWork } from './spend';
+import { revisionNoteOk } from '@/lib/content/rules';
 import { breaksHouseRules } from './text';
 
 export type Who = { sub: string; role: string };
@@ -26,7 +27,8 @@ export type AgentError =
   | 'BAD_TEXT'
   | 'NO_DRAFT'
   | 'ALREADY_DONE'
-  | 'BAD_SETTINGS';
+  | 'BAD_SETTINGS'
+  | 'NOTE_REQUIRED';
 export type Done =
   | 'STOPPED'
   | 'STOPPED_ALL'
@@ -37,6 +39,7 @@ export type Done =
   | 'PLAYBOOK_DRAFTED'
   | 'PLAYBOOK_APPROVED'
   | 'TARGET_APPROVED'
+  | 'TARGET_REJECTED'
   | 'FLAG_ACKNOWLEDGED'
   | 'FLAG_DISMISSED'
   | 'SETTINGS_SET'
@@ -221,8 +224,20 @@ export async function approvePlaybook(db: PrismaClient, who: Who, access: TeamAc
 export async function approveTarget(db: PrismaClient, who: Who, access: TeamAccess, id: string): Promise<Result> {
   if (!access.manage) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_DRAFT');
-  const { count } = await db.weeklyTarget.updateMany({ where: { id, approvedAt: null }, data: { approvedBy: who.sub, approvedAt: new Date() } });
+  // The first decision only, approve or reject: a rejected proposal is not approved afterwards.
+  const { count } = await db.weeklyTarget.updateMany({ where: { id, approvedAt: null, rejectedAt: null }, data: { approvedBy: who.sub, approvedAt: new Date() } });
   return count === 1 ? ok('TARGET_APPROVED') : fail('ALREADY_DONE');
+}
+
+/** AK-9a: "Tolak" a proposed target, with a note (1 to 300 characters, no banned words, no link, e-mail or phone number). The row stays as history. */
+export async function rejectTarget(db: PrismaClient, who: Who, access: TeamAccess, id: string, noteRaw: string, now: Date = new Date()): Promise<Result> {
+  if (!access.manage) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_DRAFT');
+  const note = noteRaw.trim();
+  if (note.length < 1 || note.length > 300) return fail('NOTE_REQUIRED');
+  if (!revisionNoteOk(note)) return fail('BAD_TEXT');
+  const { count } = await db.weeklyTarget.updateMany({ where: { id, approvedAt: null, rejectedAt: null }, data: { rejectedBy: who.sub, rejectedAt: now, rejectedNote: note } });
+  return count === 1 ? ok('TARGET_REJECTED') : fail('ALREADY_DONE');
 }
 
 /** Acknowledge or dismiss a flag: the one write to a finance flag. The Keuangan boss may, as well as a manager. */
