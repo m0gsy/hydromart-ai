@@ -356,7 +356,7 @@ export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
     <Shell title="Calon mitra" embedded sample now={KIT_NOW} path="/calon-mitra" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel}>
       <CalonMitraLayout
         head={<HeadView canAdd sentence="46 lead baru sejak 1 Nov. Bpk. Bambang Sutrisno boleh tanda tangan hari ini; Bpk. Agus Pranoto belum dikontak setelah 5 jam." />}
-        counters={<CmCounters items={[{ value: 46, label: 'Lead baru bulan ini' }, { value: 1, label: 'Lewat SLA', warn: true }]} />}
+        counters={<CmCounters items={[{ value: 46, label: 'Lead baru bulan ini' }, { value: 1, label: 'Lewat SLA', warn: true }, { value: 3, label: 'Saran AI menunggu' }]} />}
         filters={null}
         sources={
           <SourcesView
@@ -371,7 +371,7 @@ export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
           />
         }
         onTime={<OnTimeView m={{ day: '2026-11-17', onTime: 5, of: 7, complete: true, lastWeek: { day: '2026-11-10', onTime: 4, of: 5 } }} />}
-        board={<BoardView columns={CM_COLUMNS} action="/kit#layar" />}
+        board={<BoardView columns={CM_COLUMNS} action="/kit#layar" accept="/kit#layar" dismiss="/kit#layar" />}
         lost={<LostView rows={CM_LOST} />}
       />
     </Shell>

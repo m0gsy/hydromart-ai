@@ -91,10 +91,15 @@ export const HISTORY_KIND: Record<HistoryKind, string> = {
   QUOTE: 'Penawaran',
   INVOICE: 'Invoice',
   UPSELL: 'Tawaran tambahan',
+  SUGGESTION: 'Saran AI',
 };
 
 /** Why an action was refused, in words for the person who pressed the button. */
 export const REFUSAL: Record<string, string> = {
+  SUGGESTION_NOTE: 'Mengabaikan saran wajib disertai catatan 1 sampai 280 huruf, tanpa kata yang dilarang atau garis panjang.',
+  SUGGESTION_PERSONAL: 'Catatan tidak boleh memuat nomor telepon, alamat surel, tautan, atau nama orang.',
+  SUGGESTION_PIC_INACTIVE: 'PIC yang disarankan sudah tidak aktif. Pilih PIC di halaman calon mitra.',
+  SUGGESTION_DECIDED: 'Saran itu sudah diputuskan atau sudah tidak berlaku.',
   SIM_INPUT_INVALID: 'Isian simulasi tidak valid: galon per hari 10 sampai 2.000, bauran penjualan bilangan bulat berjumlah 100, modal Rp1 juta sampai Rp50 miliar.',
   POINTS_INVALID: 'Poin harus bilangan bulat 0 sampai 20 untuk setiap pilihan di kelima faktor.',
   LABEL_NOTE_REQUIRED: 'Mengubah label dengan tangan wajib disertai catatan.',
@@ -173,4 +178,6 @@ export const DONE: Record<string, string> = {
   points: 'Poin disimpan dan skor semua calon mitra dihitung ulang.',
   pointsreset: 'Poin dikembalikan ke bawaan dan skor semua calon mitra dihitung ulang.',
   cost: 'Biaya mingguan disimpan.',
+  suggestionyes: 'Saran diterima dan tindak lanjut dibuat.',
+  suggestionno: 'Saran diabaikan.',
 };

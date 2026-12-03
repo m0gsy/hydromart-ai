@@ -123,6 +123,8 @@ writes at most one history row a day and never edits the record. Abuse: honeypot
 - SLA: first call within 2 working hours (reminder) and 4 (escalation), Monday to Saturday 08.00-17.00 WIB;
   n8n `ai-lead-sla` calls `/api/internal/n8n/ai-lead-sla` every 30 minutes, which raises `ai.lead_overdue`
   once per level. Staff are told by hydromart's `notifications/external/ai-lead-notice`.
+- AI suggestions on calon mitra (AI-AK8a): n8n `ai-crm-suggest` calls `/api/internal/n8n/ai-crm-suggest` at 07.00 WIB; two rules
+  (`src/lib/crm/suggestions.ts`) write `ProspectSuggestion` rows that a person accepts (Terima makes a follow-up) or ignores (a note).
 - Nothing under `src/lib/leads` or `src/app/daftar-mitra` may reach an LLM (isolation test).
 
 ## Klaim dan konten (AI-30)

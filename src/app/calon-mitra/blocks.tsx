@@ -9,11 +9,12 @@ import type { DataStatus } from '@/components/data-state';
 import { prisma } from '@/lib/db';
 import { boardHref, buildCard, headSentence, readBoard, readHead, readLost, readOnTime, readPics, readQueue, readSources } from '@/lib/crm/board';
 import { LABEL, SOURCE, STAGE } from '@/lib/crm/labels';
+import { countOpen } from '@/lib/crm/suggestion-service';
 import { picName, type PicPerson } from '@/lib/crm/pics';
 import type { ListFilter } from '@/lib/crm/queries';
 import { dayMonth, wibDate } from '@/lib/read/format';
 
-import { changeStageAction, takeFromQueueAction } from './actions';
+import { acceptSuggestionAction, changeStageAction, dismissSuggestionAction, takeFromQueueAction } from './actions';
 import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from './views';
 import { CM } from './questions';
 import { Pick, Submit } from './ui';
@@ -36,12 +37,13 @@ export async function HeadBlock({ ids, now, canAdd }: Props & { canAdd: boolean 
   );
 }
 
-/** "Lead baru bulan ini" and "Lewat SLA". */
+/** "Lead baru bulan ini", "Lewat SLA" and "Saran AI menunggu". */
 export async function CountersBlock({ ids, now }: Props) {
-  const head = await headOf(ids.join(','), now.getTime()).catch(() => null);
+  const [head, waiting] = await Promise.all([headOf(ids.join(','), now.getTime()).catch(() => null), countOpen(prisma, ids).catch(() => null)]);
   const items: Counter[] = [
     { value: head?.newThisMonth ?? null, label: 'Lead baru bulan ini' },
     { value: head?.slaLate ?? null, label: 'Lewat SLA', warn: true },
+    { value: waiting, label: 'Saran AI menunggu' },
   ];
   return <Counters items={items} />;
 }
@@ -62,9 +64,9 @@ export async function BoardBlock({ ids, now, filter, people, me }: Props & { fil
   const columns = board.columns.map((col) => ({
     stage: col.stage,
     count: col.count,
-    cards: col.cards.map((r) => buildCard(r, { now, picName: (id) => picName(people, id, me), duplicate: board.duplicates.get(r.id) ?? null })),
+    cards: col.cards.map((r) => buildCard(r, { now, picName: (id) => picName(people, id, me), duplicate: board.duplicates.get(r.id) ?? null, suggestedPic: (id) => (people.some((p) => p.id === id.toLowerCase()) ? picName(people, id, me) : null) })),
   }));
-  return <BoardView columns={columns} action={changeStageAction} take={takeFromQueueAction} next={boardHref(filter)} />;
+  return <BoardView columns={columns} action={changeStageAction} take={takeFromQueueAction} next={boardHref(filter)} accept={acceptSuggestionAction} dismiss={dismissSuggestionAction} />;
 }
 
 export async function LostBlock({ ids, now }: Props) {

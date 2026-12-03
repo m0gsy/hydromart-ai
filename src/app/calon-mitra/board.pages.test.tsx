@@ -40,6 +40,7 @@ vi.mock('@/lib/legal-entity-scope', () => ({
         groupBy: async () => [{ picAccountId: ME, _count: { _all: 1 } }],
       },
       prospectPhone: { findMany: async () => db.phones },
+      prospectSuggestion: { count: async () => db.rows.filter((r) => (r.suggestions as unknown[]).length > 0).length },
     });
   },
 }));
@@ -60,7 +61,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   id: '5a5a5a5a-5a5a-4a5a-8a5a-5a5a5a5a5a5a', fullName: 'Ibu Sri Wahyuni', city: 'Cikarang', stage: 'NEW', source: 'LEAD_ADS', picAccountId: ME,
   scoreValue: 55, scoreLabel: 'WARM', scoreLabelOverride: null, scoreFactors: [{ key: 'lokasi', input: 'NONE', points: 4 }, { key: 'modal', input: 'UNKNOWN', points: 0 }],
   nextFollowUpAt: null, createdAt: new Date('2026-11-18T01:00:00Z'), wonAt: null, agreementSignedOn: null,
-  legacyApplicationId: null, formConsentAt: new Date('2026-11-18T01:00:00Z'), phones: [{ e164: PHONE, isPrimary: true }], followUps: [], handovers: [], attributions: [], invoices: [], _count: { followUps: 0 }, ...over,
+  legacyApplicationId: null, formConsentAt: new Date('2026-11-18T01:00:00Z'), phones: [{ e164: PHONE, isPrimary: true }], followUps: [], handovers: [], attributions: [], invoices: [], suggestions: [], _count: { followUps: 0 }, ...over,
 });
 
 beforeAll(() => {
@@ -99,6 +100,32 @@ describe('the board', () => {
     expect(document.querySelector('a[href$="#pic"]')?.textContent).toBe('Tugaskan PIC');
     expect(document.querySelector('form input[name="id"]')).not.toBeNull();
     expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Ambil')).toBe(true);
+  });
+
+  it('shows an open AI suggestion in place of "Berikutnya", with Terima and Abaikan (the note required)', async () => {
+    db.rows = [row({ picAccountId: QUEUE, suggestions: [{ id: '7b7b7b7b-7b7b-4b7b-8b7b-7b7b7b7b7b7b', kind: 'ASSIGN_PIC', picAccountId: ME, text: 'Tugaskan ke {PIC} (beban paling kecil)', basis: 'Lewat SLA kontak pertama 3 jam; beban {PIC}: 4 lead' }] })];
+    const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
+    for (const t of ['Saran AI, bukan keputusan', 'Tugaskan ke Anda (beban paling kecil).', 'Dasar: Lewat SLA kontak pertama 3 jam; beban Anda: 4 lead.', 'Terima', 'Abaikan']) expect(text, t).toContain(t);
+    expect(text).not.toContain('Berikutnya:');
+    expect(document.querySelectorAll('input[name="suggestionId"]').length).toBe(2);
+    expect(document.querySelector('textarea[name="note"]')?.hasAttribute('required')).toBe(true);
+    expect(document.querySelector('textarea[name="note"]')?.getAttribute('maxlength')).toBe('280');
+    // The panel uses the shared buttons (48 px or more), no hand-rolled ones.
+    expect(document.querySelector('.bg-info-bg')).not.toBeNull();
+    // An account the viewer's own list does not hold is never shown by id.
+    db.rows = [row({ picAccountId: QUEUE, suggestions: [{ id: 'x', kind: 'ASSIGN_PIC', picAccountId: '3f9a1c2d-0000-4000-8000-000000000001', text: 'Tugaskan ke {PIC} (beban paling kecil)', basis: 'beban {PIC}: 1 lead' }] })];
+    const other = await show(BoardBlock({ ...p, filter, people, me: ME }));
+    expect(other).toContain('Tugaskan ke PIC yang disarankan (beban paling kecil).');
+    expect(other).not.toContain('3f9a1c2d');
+    // The queue lead can still be taken by hand.
+    expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Ambil')).toBe(true);
+  });
+
+  it('counts the open suggestions on the third counter', async () => {
+    db.rows = [row({ suggestions: [{ id: 'x', kind: 'SEND_AGREEMENT', text: 'Kirim draf perjanjian', basis: 'b' }] }), row({ id: '6a6a6a6a-6a6a-4a6a-8a6a-6a6a6a6a6a6a' })];
+    const text = await show(CountersBlock(p));
+    expect(text).toContain('Saran AI menunggu');
+    expect(document.body.textContent).toMatch(/Saran AI menunggu\s*1/);
   });
 
   it('marks a number shared with another lead as a duplicate, and defers the score', async () => {

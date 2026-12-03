@@ -50,6 +50,9 @@ const BUTTONS = {
   locked: 'justify-center rounded-control border border-dashed border-ink bg-range px-5 text-ink data-disabled:cursor-not-allowed',
 } as const;
 
+/** The look of the secondary button for an element that is not a Button (a <summary>): same height, border and radius. */
+export const SECONDARY_LOOK = `inline-flex min-h-13 w-full cursor-pointer list-none [&::-webkit-details-marker]:hidden items-center gap-2 text-center font-semibold outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data ${BUTTONS.secondary}`;
+
 export type ButtonProps = Omit<AriaButtonProps, 'className'> & {
   /** `link` is the old name of `text`. */
   variant?: keyof typeof BUTTONS | 'link';
