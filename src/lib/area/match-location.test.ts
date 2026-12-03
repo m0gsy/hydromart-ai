@@ -22,6 +22,12 @@ describe('matchLocation', () => {
     expect(matchLocation('Bekasi', KEC)).toEqual({ city: 'Bekasi', province: null, districtCode: null, districtName: null });
     expect(matchLocation('Setu, Bekasi', KEC).province).toBeNull();
   });
+  it('reads Kab.Bekasi and Kab. Bekasi, but not a name that merely starts with kota or kab', () => {
+    expect(kabKotaOf('Kab.Bekasi')?.code).toBe('3216');
+    expect(kabKotaOf('Kab. Bekasi')?.code).toBe('3216');
+    expect(kabKotaOf('Kotamobagu')).toBeNull();
+    expect(matchLocation('Kotamobagu').city).toBe('Kotamobagu');
+  });
   it('accepts a name that is only one kind', () => {
     expect(matchLocation('Depok').province).toBe('Jawa Barat');
     expect(matchLocation('Kota Depok').city).toBe('Kota Depok');

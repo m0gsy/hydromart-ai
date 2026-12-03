@@ -15,13 +15,13 @@ var st=g('konsul-status'),tk='',N=['fullName','phone','locationText','locationOw
 function say(t){st.textContent=t;st.hidden=!t;if(t)st.focus()}
 fetch(A+'/api/public/lead-token',{cache:'no-store'}).then(function(r){
 if(!r.ok)throw 0;
-return r.json().then(function(j){if(j.code=='CLOSED'){g('konsul-tutup').hidden=false;return}tk=j.token;f.hidden=false})
+return r.json().then(function(j){if(j.code=='CLOSED'){g('konsul-tutup').hidden=false;return}tk=j.token;f.hidden=false;var w=g('konsul-wa');if(w)w.hidden=true})
 }).catch(function(){say('Formulir belum bisa dimuat. Muat ulang halaman ini.')});
-var M={LIMIT:'Terlalu banyak percobaan. Coba lagi nanti.',TOKEN:'Muat ulang halaman ini, lalu coba lagi.',EXPIRED:'Formulir sudah kedaluwarsa. Muat ulang halaman ini.',TOO_FAST:'Isi formulir dengan tenang, lalu kirim lagi.',BUSY:'Formulir sedang ramai. Coba lagi besok.',ORIGIN:'Formulir tidak bisa dikirim dari halaman ini.'},F={consent:'Centang persetujuan untuk melanjutkan.'};
+var M={LIMIT:'Terlalu banyak percobaan. Coba lagi nanti.',TOKEN:'Muat ulang halaman ini, lalu coba lagi.',EXPIRED:'Formulir sudah kedaluwarsa. Muat ulang halaman ini.',TOO_FAST:'Isi formulir dengan tenang, lalu kirim lagi.',BUSY:'Formulir sedang ramai. Coba lagi besok.',ORIGIN:'Formulir tidak bisa dikirim dari halaman ini.'},F={consent:'Centang persetujuan untuk melanjutkan.',locationText:'Tulis kecamatan dan kota, contoh: Setu, Kab. Bekasi.',locationOwnership:'Pilih salah satu keadaan lokasi depot.'};
 f.addEventListener('submit',function(e){
 e.preventDefault();
 var b={formToken:tk,consentVersion:f.dataset.v,kantor_url:f.elements.kantor_url.value,consent:f.elements.consent.checked,src:new URLSearchParams(location.search).get('src')||''},x=f.elements.kirim;
-N.slice(0,7).forEach(function(n){b[n]=f.elements[n].value});
+N.slice(0,6).forEach(function(n){b[n]=f.elements[n].value});
 x.disabled=true;say('');
 fetch(A+'/api/public/leads',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){
 return r.json().catch(function(){return{}}).then(function(j){

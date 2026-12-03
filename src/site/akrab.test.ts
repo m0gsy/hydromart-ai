@@ -121,7 +121,8 @@ describe('the new blocks', () => {
     expect(html.match(/<h1>/g)).toHaveLength(1);
     expect(html).toContain('<h1>Buka depot</h1><p class="lead">Waralaba dari Indowater.</p>');
     expect(html).toContain('href="/#kontak">Jadwalkan konsultasi</a>');
-    expect(html).toContain('data-wa href="https://wa.me/628123456789" rel="noopener noreferrer">Lanjut di WhatsApp</a>');
+    expect(html).toContain('data-wa href="https://wa.me/628123456789" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"');
+    expect(html).toContain('</svg>Lanjut di WhatsApp</a>');
     expect(html).toContain('<p class="angka">Modal paket owner Rp100 juta.</p>');
     expect(renderPage(ctx([hero], { waNumber: null }), '/')).not.toContain('Lanjut di WhatsApp');
     // claim missing: the line is left out, the rest stays

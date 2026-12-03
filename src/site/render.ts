@@ -77,7 +77,10 @@ export const steps = (items: StepItem[]): string =>
         .map((i) => (typeof i === 'string' ? `<li class="kartu"><div><p>${esc(i)}</p></div></li>` : `<li class="kartu"><div><h3>${esc(i.title)}</h3><p>${esc(i.text)}</p></div></li>`))
         .join('')}</ol>`;
 
-const waLink = (number: string, label = 'Chat WhatsApp'): string => `<a class="tombol kedua" data-wa href="${esc(WA_ORIGIN + number)}" rel="noopener noreferrer">${esc(label)}</a>`;
+// The WhatsApp mark, drawn inline as the site draws everything else (no image request); decorative, the label names the link.
+const WA_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.200Zm4.500-6.100c-.2-.1-1.500-.7-1.700-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.200-.3.200-.5.100-1.500-.7-2.400-1.300-3.300-2.800-.2-.3.200-.3.700-1.200.1-.2 0-.3 0-.5l-.8-1.800c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.100-.7.300-.8.800-1 1.600-.9 2.500.3 1.100.9 2.100 1.700 3 1.400 1.600 3 2.500 5 3.100.6.200 1.100.2 1.600.1.600-.1 1.500-.6 1.700-1.200.2-.6.2-1.100.1-1.200l-.5-.2Z"/></svg>';
+const waLink = (number: string, label = 'Chat WhatsApp'): string =>
+  `<a class="tombol kedua" data-wa href="${esc(WA_ORIGIN + number)}" rel="noopener noreferrer">${label === 'Lanjut di WhatsApp' ? WA_ICON : ''}${esc(label)}</a>`;
 
 /** The Konsultasi form: hidden until the script has a token; closed copy and no-JavaScript copy beside it. The WhatsApp button never depends on the form. */
 export function konsultasi(ctx: Pick<RenderCtx, 'waNumber' | 'privacyUrl'>, bare = false): string {
@@ -109,9 +112,10 @@ export function konsultasi(ctx: Pick<RenderCtx, 'waNumber' | 'privacyUrl'>, bare
     `<div class="isian"><label class="cek" for="f-consent"><input type="checkbox" id="f-consent" name="consent" aria-describedby="e-consent"><span>${esc(FORM_CONSENT_TEXT)}</span></label>` +
     (ctx.privacyUrl ? `<p><a href="${esc(ctx.privacyUrl)}">Kebijakan privasi</a></p>` : '') +
     `<p class="galat" id="e-consent" hidden></p></div>` +
-    `<button class="tombol" type="submit" name="kirim">Jadwalkan konsultasi</button></form>` +
-    (ctx.waNumber ? `<p>${waLink(ctx.waNumber, 'Lanjut di WhatsApp')}</p>` : '') +
-    `<p class="catatan">Tim kami menghubungi Anda pada jam kerja, 08.00 s.d. 17.00 WIB.</p>`;
+    // One action row inside the card, then the hours note; the page-level WhatsApp button below the form shows only while the form is hidden (closed, failed, no JavaScript).
+    `<div class="aksi-form"><button class="tombol" type="submit" name="kirim">Jadwalkan konsultasi</button>${ctx.waNumber ? waLink(ctx.waNumber, 'Lanjut di WhatsApp') : ''}</div>` +
+    `<p class="nota">Tim kami menghubungi Anda pada jam kerja, 08.00 s.d. 17.00 WIB.</p></form>` +
+    (ctx.waNumber ? `<p id="konsul-wa">${waLink(ctx.waNumber, 'Lanjut di WhatsApp')}</p>` : '');
   // bare: the form sits inside a section the page's own blocks opened (the Beranda's #kontak), with that section's heading.
   return bare ? body : `<section id="konsul" aria-labelledby="konsul-judul"><h2 id="konsul-judul">Isi formulir konsultasi</h2>${body}</section>`;
 }

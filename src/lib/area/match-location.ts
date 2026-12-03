@@ -15,7 +15,7 @@ function split(text: string): { kec: string; kota: string } {
 /** The kab/kota the text names, or null when none or more than one fits ("Bekasi" alone is both a kabupaten and a kota). */
 export function kabKotaOf(text: string): KabKota | null {
   const { kota } = split(text);
-  const m = /^(kabupaten|kab\.?|kota)\s*(.*)$/.exec(kota);
+  const m = /^(kabupaten|kab|kota)(?:\.\s*|\s+)(.*)$/.exec(kota);
   const kind = m ? (m[1] === 'kota' ? 'kota' : 'kab') : null;
   const name = (m ? m[2]! : kota).trim();
   const hits = KAB_KOTA.filter((r) => r.name.toLowerCase() === name && (kind === null || r.kind === kind));
