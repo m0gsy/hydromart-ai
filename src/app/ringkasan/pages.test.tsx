@@ -14,6 +14,7 @@ const db = vi.hoisted(() => ({
   items: [] as unknown[],
   flags: [] as unknown[],
   flagCount: null as number | null,
+  notes: [] as unknown[],
   hold: null as null | { status: string; changedAt: Date },
 }));
 vi.mock('@/lib/db', () => ({
@@ -22,6 +23,7 @@ vi.mock('@/lib/db', () => ({
       findMany: async () => (db.down ? Promise.reject(new Error('db down')) : db.flags),
       count: async () => (db.down ? Promise.reject(new Error('db down')) : db.flagCount ?? db.flags.length),
     },
+    chartNote: { findMany: async () => (db.down ? Promise.reject(new Error('db down')) : db.notes) },
     depotHoldState: { findUnique: async () => (db.down ? Promise.reject(new Error('db down')) : db.hold) },
   },
 }));
@@ -59,6 +61,24 @@ const money: Route = (q) => {
   const metric = q.get('metric') as string;
   const date = q.get('date') as string;
   const rows = date === '2026-11-17' ? YEST : BASE;
+  if (metric === 'D-01') {
+    // 17 Nov: Kemang (D4) has not closed. 18 Nov 09.30: Jatiasih (D3) has no order yet, though it usually opens at 07.10.
+    const byDepot = DEPOTS.map((d) => ({ depotId: d.depotId, code: d.code, dailyClosed: date === '2026-11-18' ? false : d.depotId !== D4, firstOrderAt: date === '2026-11-18' && d.depotId === D3 ? null : `${date}T00:10:00.000Z`, lastOrderAt: date === '2026-11-18' && d.depotId === D3 ? null : `${date}T02:28:00.000Z`, usualFirstOrderTime: '07:10' }));
+    return { body: envelope({ metricId: 'D-01', unit: 'depot-hari', period: { unit: 'day', from: date, to: date }, value: { byDepot } }) };
+  }
+  if ((metric === 'P-01' || metric === 'P-04') && q.get('bucket')) {
+    const from = q.get('from') as string;
+    const to = q.get('to') as string;
+    const days = [];
+    for (let d = from; d <= to; d = new Date(Date.parse(`${d}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)) {
+      const r = d === '2026-11-17' ? YEST : BASE;
+      days.push({ date: d, total: Object.values(r).reduce((a, b) => a + b, 0), byDepot: Object.entries(r).map(([depotId, value]) => ({ depotId, value })) });
+    }
+    return { body: envelope({ metricId: metric, unit: 'Rp', period: { unit: 'range', from, to }, value: { days } }) };
+  }
+  if ((metric === 'P-01' || metric === 'P-04') && q.get('untilTime')) {
+    return { body: envelope({ metricId: metric, period: { unit: 'day', from: date, to: date }, value: metric === 'P-01' ? 1_580_000 : 241 }) };
+  }
   if (metric === 'P-01' || metric === 'P-04') {
     const scaled = Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, metric === 'P-04' ? v / 10_000 : v]));
     if (q.get('split')) return { body: split(metric, date, scaled) };
@@ -117,6 +137,7 @@ beforeEach(() => {
   db.items = [];
   db.flags = [];
   db.flagCount = null;
+  db.notes = [];
   db.hold = null;
   serve();
 });
@@ -149,6 +170,16 @@ describe('Ringkasan: the sentence, the bar and the counters', () => {
     expect(await text(ring.BarBlock({ run: later }))).toContain('Data per 09.30 WIB, basi 1 jam');
   });
 
+  it('a remembered D-01 never raises a 0 transaksi card: stale day facts are unreadable, not zero', async () => {
+    const mine = { ...session, sub: 'staff-stale' };
+    const first = new Run(readerFor(mine).reader, Date.now(), mine.role, '/');
+    expect(await text(ring.FollowUpBlock({ run: first, session: mine as never, webOrigin: ORIGIN }))).toContain('Depot Kemang: 0 transaksi');
+    vi.setSystemTime(NOW + 3_600_000);
+    serve({ [P]: () => 'network', [SCOPE]: () => 'network' });
+    const later = new Run(readerFor(mine).reader, Date.now(), mine.role, '/');
+    expect(await text(ring.FollowUpBlock({ run: later, session: mine as never, webOrigin: ORIGIN }))).not.toContain('0 transaksi');
+  });
+
   it('says it has no data time, rather than the clock, when nothing could be read', async () => {
     serve({ [P]: () => ({ status: 503, body: {} }), [SCOPE]: () => ({ status: 503, body: {} }) });
     expect(await text(ring.BarBlock({ run: run().run }))).toContain('Data belum terbaca');
@@ -159,15 +190,17 @@ describe('Ringkasan: the sentence, the bar and the counters', () => {
     db.flags = [flag()];
     const { run: r, s } = run();
     const out = await text(ring.CountersBlock({ run: r, session: s as never }));
+    // 1 open flag + Kemang with 0 orders 80 minutes after its usual 07.10 (the info card for Jatiasih is not counted); Jatiasih has not closed 17 Nov.
     expect(out).toContain('Perlu keputusan7');
-    expect(out).toContain('Peringatan1');
+    expect(out).toContain('Peringatan2');
+    expect(out).toContain('Depot lengkap kemarin3 dari 4');
   });
 
   it('counts Peringatan with a count query, not the first 50 rows', async () => {
     db.flags = [flag()];
     db.flagCount = 73;
     const { run: r, s } = run();
-    expect(await text(ring.CountersBlock({ run: r, session: s as never }))).toContain('Peringatan73');
+    expect(await text(ring.CountersBlock({ run: r, session: s as never }))).toContain('Peringatan74');
   });
 
   it('gives no number, not 0, for a part it could not read', async () => {
@@ -215,24 +248,36 @@ describe('Ringkasan: decisions and follow-up', () => {
   it('turns each open Keuangan flag into one alert with "Buka di Inbox"', async () => {
     db.flags = [flag(), flag({ id: 'f2', rule: 'PAYMENT_AGE_8_PLUS', severity: 'MEDIUM', period: '2026-11' })];
     const { run: r, s } = run();
-    const out = await text(ring.FollowUpBlock({ run: r, session: s as never }));
+    const out = await text(ring.FollowUpBlock({ run: r, session: s as never, webOrigin: ORIGIN }));
     expect(out).toContain('Apa yang perlu ditindaklanjuti?');
-    expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Selisih kas besar dalam sehari', 'Pembayaran menunggu 8 hari atau lebih']);
+    expect([...document.querySelectorAll('a[aria-label]')].map((a) => a.getAttribute('aria-label'))).toEqual(['Selisih kas besar dalam sehari. Buka di Inbox', 'Pembayaran menunggu 8 hari atau lebih. Buka di Inbox', 'Depot Kemang: 0 transaksi hari ini s.d. 09.30. Hubungi lewat HYDROMART', 'Data Depot Jatiasih 17 Nov belum lengkap. Lihat depot di HYDROMART']);
     expect(document.querySelectorAll('a[href="/inbox"]')).toHaveLength(2);
+    expect(out).toContain('Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir di jaringan masuk 09.28 WIB, jadi angka nol ini nyata.');
+    expect(out).toContain('Selisih pada 17 Nov.');
+    expect(out).toContain('Belum tutup hari 17 Nov. Angka kemarin dihitung dari 3 depot yang lengkap; Depot Jatiasih tidak diperingkat.');
+    expect(document.querySelector(`a[href^="${ORIGIN}/hq/depots/detail?id="]`)?.textContent).toContain('Hubungi lewat HYDROMART');
     expect(out).toContain('Buka di Inbox');
   });
 
-  it('renders nothing when no flag is open, and says so when the database is down', async () => {
+  it('gives a role with no HYDROMART depot page the depot cards as plain rows, no link', async () => {
+    const { run: r } = run();
+    const out = await text(ring.FollowUpBlock({ run: r, session: { ...session, role: 'FINANCE' } as never, webOrigin: ORIGIN }));
+    expect(out).toContain('Depot Kemang: 0 transaksi');
+    expect(out).not.toContain('Hubungi lewat HYDROMART');
+    expect(document.querySelector(`a[href*="${ORIGIN}"]`)).toBeNull();
+  });
+
+  it('has no Keuangan card when no flag is open (the depot-day cards stay), and says so when the database is down', async () => {
     const { run: r, s } = run();
-    expect(await text(ring.FollowUpBlock({ run: r, session: s as never }))).toBe('');
+    expect(await text(ring.FollowUpBlock({ run: r, session: s as never, webOrigin: ORIGIN }))).not.toContain('Buka di Inbox');
     db.down = true;
     const other = run();
-    expect(await text(ring.FollowUpBlock({ run: other.run, session: other.s as never }))).toContain('Tanda Keuangan belum bisa dibaca');
+    expect(await text(ring.FollowUpBlock({ run: other.run, session: other.s as never, webOrigin: ORIGIN }))).toContain('Tanda Keuangan belum bisa dibaca');
   });
 });
 
 describe('Ringkasan: today and the five cards', () => {
-  it('shows today so far, always belum lengkap, with no comparison', async () => {
+  it('shows today so far, always belum lengkap, beside the same hour yesterday and the last order', async () => {
     const { run: r } = run();
     const out = await text(ring.TodayBlock({ run: r }));
     expect(out).toContain('Bagaimana penjualan hari ini sampai 09.30?');
@@ -240,6 +285,10 @@ describe('Ringkasan: today and the five cards', () => {
     expect(out).toContain('252 transaksi');
     expect(out).toContain('Hari berjalan, belum lengkap');
     expect(out).toContain('Angka hari ini dihitung sampai 09.30 WIB dan akan terus bertambah sampai depot tutup.');
+    expect(out).toContain('Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi');
+    expect(out).toContain('Pesanan terakhir masuk 09.28 WIB.');
+    const until = calls.filter((c) => c.query.get('untilTime')).map((c) => [c.query.get('metric'), c.query.get('date'), c.query.get('untilTime')]);
+    expect(until).toEqual(expect.arrayContaining([['P-01', '2026-11-17', '09:30'], ['P-04', '2026-11-17', '09:30']]));
   });
 
   it('omzet: Rp3,10 jt, Target Rp3,00 jt, Selasa lalu with its change, a 7-day line', async () => {
@@ -273,20 +322,99 @@ describe('Ringkasan: today and the five cards', () => {
     expect(calls.some((c) => c.path.endsWith('/gallons') && c.query.get('date') === '2025-11-17' && c.query.get('split') === 'depot')).toBe(true);
   });
 
-  it('pelanggan baru is the last closed month, from the 8th, against T-04', async () => {
+  it('pelanggan baru is yesterday, angka sementara, with one 7-day range call and last month official from the 8th', async () => {
     const { run: r } = run();
     const out = await text(ring.PelangganCard({ run: r }));
-    expect(out).toContain('Berapa pelanggan baru bulan lalu?');
-    expect(out).toContain('Oktober 2026');
+    expect(out).toContain('Berapa pelanggan baru kemarin?');
+    expect(out).toContain('(angka sementara)');
     expect(out).toContain('21 orang');
-    expect(out).toContain('Target 25 orang');
-    expect(calls.filter((c) => c.path === C).map((c) => c.query.get('date'))).toEqual(['2026-10-01']);
+    // The fake answers 21 for every call: the range is divided by 7 once.
+    expect(out).toContain('Rata-rata 7 hari');
+    expect(out).toContain('3 orang');
+    expect(out).toContain('Bulan lalu (resmi)');
+    expect(out).toContain('Belum lengkap, 3 dari 4 depot');
+    const c01 = calls.filter((c) => c.path === C).map((c) => [c.query.get('period'), c.query.get('date'), c.query.get('from'), c.query.get('to')]);
+    expect(c01).toEqual(expect.arrayContaining([['day', '2026-11-17', null, null], [null, null, '2026-11-11', '2026-11-17'], ['month', '2026-10-31', null, null]]));
+    expect(c01).toHaveLength(3);
   });
 
-  it('before the 8th it shows the month before it, with its label', async () => {
+  it('before the 8th the official month is its status, not a number, and is not even asked', async () => {
     vi.setSystemTime(Date.parse('2026-11-05T02:30:00Z'));
     const { run: r } = run();
-    expect(await text(ring.PelangganCard({ run: r }))).toContain('September 2026');
+    const out = await text(ring.PelangganCard({ run: r }));
+    expect(out).toContain('belum resmi');
+    expect(out).toContain('dijawab mulai tanggal 8');
+    expect(calls.filter((c) => c.path === C && c.query.get('period') === 'month')).toHaveLength(0);
+  });
+
+  it('a held (1 or 2 people) answer stays ditahan, in the card and in the 7-day row', async () => {
+    serve({ [C]: () => ({ body: envelope({ metricId: 'C-01', unit: 'orang', status: 'ditahan', reason: 'kurang dari 3' }) }) });
+    const { run: r } = run();
+    const out = await text(ring.PelangganCard({ run: r }));
+    expect(out).toContain('Disembunyikan demi privasi');
+    expect(out).not.toContain('21 orang');
+  });
+
+  it('omzet: an ACARA note replaces that depot-day by the median of its 4 same weekdays ("Tanpa lonjakan acara")', async () => {
+    db.notes = [{ date: '2026-11-17', depotId: D2, kind: 'ACARA', text: 'Bazar' }];
+    const { run: r } = run();
+    const out = await text(ring.OmzetCard({ run: r }));
+    // 3,10 jt - 1,30 jt (Bintara) + 0,70 jt (its usual) = 2,50 jt, 83% of the Rp3,00 jt target.
+    expect(out).toContain('Tanpa lonjakan acara');
+    expect(out).toContain('Rp2,50 jt');
+    expect(out).toContain('83% target');
+  });
+
+  it('omzet: no ACARA note, no adjusted row; a PROMO note does not count; unreadable notes adjust nothing', async () => {
+    const a = await text(ring.OmzetCard({ run: run().run }));
+    expect(a).not.toContain('Tanpa lonjakan acara');
+    db.notes = [{ date: '2026-11-17', depotId: D2, kind: 'PROMO', text: 'Promo' }];
+    expect(await text(ring.OmzetCard({ run: run().run }))).not.toContain('Tanpa lonjakan acara');
+    db.notes = [{ date: '2026-11-17', depotId: D2, kind: 'ACARA', text: 'Bazar' }];
+    db.down = true;
+    expect(await text(ring.OmzetCard({ run: run().run }))).not.toContain('Tanpa lonjakan acara');
+  });
+
+  it('the chart: one bucket=day call for the month and its 4 weeks back, the notes on it, the link for a writer', async () => {
+    db.notes = [{ date: '2026-11-11', depotId: null, kind: 'PROMO', text: 'Promo 11.11' }];
+    const { run: r, s } = run();
+    const out = await text(ring.ChartBlock({ run: r, session: s as never }));
+    expect(out).toContain('Bagaimana omzet harian November 2026 dibanding target?');
+    expect(out).toContain('Promo 11.11');
+    expect(out).toContain('18 Nov belum lengkap');
+    expect(document.querySelector('a[href="/ringkasan/catatan"]')?.textContent).toBe('Catatan grafik');
+    const series = calls.filter((c) => c.query.get('bucket') === 'day');
+    expect(series.map((c) => [c.query.get('metric'), c.query.get('from'), c.query.get('to'), c.query.get('split')])).toEqual([['P-01', '2026-10-20', '2026-11-18', 'depot']]);
+  });
+
+  it('the chart says it could not read the notes, and still draws', async () => {
+    db.down = true;
+    const { run: r, s } = run();
+    const out = await text(ring.ChartBlock({ run: r, session: s as never }));
+    expect(out).toContain('Catatan grafik belum bisa dibaca');
+    expect(out).toContain('18 Nov belum lengkap');
+  });
+
+  it('the chart is its own state when the series cannot be read', async () => {
+    serve({ [P]: (q) => (q.get('bucket') ? { status: 503, body: {} } : money(q)) });
+    const { run: r, s } = run();
+    expect(await text(ring.ChartBlock({ run: r, session: s as never }))).toContain('Gagal dimuat, bukan nol');
+  });
+
+  it('the 14-day trend: one line per depot; an unclosed day is "belum lengkap", a late depot says 0 transaksi', async () => {
+    const { run: r } = run();
+    const out = await text(ring.TrendBlock({ run: r }));
+    expect(out).toContain('Bagaimana tren tiap depot 14 hari terakhir?');
+    expect(out).toContain('Depot Galaxy');
+    expect(out).toContain('kemarin belum lengkap');
+    expect(out).toContain('0 transaksi hari ini s.d. 09.30');
+    expect(out).toContain('Pita biru: 90 s.d. 110% target');
+  });
+
+  it('the league leaves out a depot that has not closed yesterday, and says so', async () => {
+    const { run: r } = run();
+    const out = await text(ring.RankBlock({ run: r }));
+    expect(out).toContain('Depot Jatiasih tidak diperingkat karena data belum lengkap.');
   });
 
   it('kas: tercatat and selisih from U-04 and U-05, the unexplained chip while a flag is open', async () => {
@@ -505,7 +633,7 @@ describe('accessibility', () => {
     const { run: r, s } = run();
     const parts = [
       await ring.DecideBlock({ run: r, session: s as never, webOrigin: ORIGIN }),
-      await ring.FollowUpBlock({ run: r, session: s as never }),
+      await ring.FollowUpBlock({ run: r, session: s as never, webOrigin: ORIGIN }),
       await ring.TodayBlock({ run: r }),
       await ring.OmzetCard({ run: r }),
       await ring.KasCard({ run: r, session: s as never }),

@@ -17,7 +17,9 @@ export function RingkasanLayout(p: {
   /** The day the target cards are about, "Selasa 17 Nov". */
   day: string;
   cards: React.ReactNode;
+  chart: React.ReactNode;
   rank: React.ReactNode;
+  trend: React.ReactNode;
   ask: React.ReactNode;
 }) {
   return (
@@ -27,13 +29,15 @@ export function RingkasanLayout(p: {
       {p.bar}
       {p.counters}
       <div className={STACK}>
-        <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:gap-4">
+        <div className="grid items-start gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:gap-4">
           {p.decide}
           {p.followUp}
         </div>
         {p.today}
         <TargetsView day={p.day}>{p.cards}</TargetsView>
+        {p.chart}
         {p.rank}
+        {p.trend}
         {p.ask}
       </div>
     </>

@@ -185,26 +185,36 @@ export function DivergingBars({ items }: { items: DivergingItem[] }) {
   );
 }
 
-export type Multiple = { name: string; points: (number | null)[]; last: string; below?: boolean };
+export type Multiple = {
+  name: string;
+  points: (number | null)[];
+  last: string;
+  /** The bold lead of the caption ("103%"), before `last`. */
+  strong?: string;
+  /** The caption is the amber "not complete" one: bold amber. Any other caption is ink. */
+  below?: boolean;
+};
 
 /** One small chart per depot on one shared scale, with the 90 to 110% target band. */
 export function SmallMultiples({ items, lo = 30, hi = 130 }: { items: Multiple[]; lo?: number; hi?: number }) {
   const y = (v: number) => 40 - ((v - lo) / (hi - lo)) * 40;
   return (
-    <div className="grid min-w-0 grid-cols-2 gap-4">
+    <div className="grid min-w-0 grid-cols-1 gap-x-4 gap-y-6 @min-[48rem]:grid-cols-3 @min-[80rem]:grid-cols-5">
       {items.map((item) => {
         const scaled = scale(item.points, 120, 40, lo, hi);
         const last = scaled.at(-1);
         return (
           <div key={item.name} className="min-w-0">
-            <p className="type-label text-ink">{item.name}</p>
-            <svg viewBox="0 0 120 40" aria-hidden="true" focusable="false" className="my-1 h-10 w-full" preserveAspectRatio="none">
+            <p className="type-h3">{item.name}</p>
+            <p className={`type-caption ${item.below ? 'font-semibold text-attention-text' : 'text-ink'}`}>
+              {item.strong ? <strong>{item.strong}</strong> : null} {item.last}
+            </p>
+            <svg viewBox="0 0 120 40" aria-hidden="true" focusable="false" className="mt-2 h-9 w-full" preserveAspectRatio="none">
               <rect x="0" y={y(110)} width="120" height={y(90) - y(110)} className="fill-band" />
               <path d={`M0 ${y(100)} H120`} className="stroke-compare" strokeDasharray="2 2" vectorEffect="non-scaling-stroke" />
               <path d={path(scaled)} fill="none" className="stroke-data" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
               {last ? <circle cx={last.x - 1.5} cy={last.y} r="1.5" className="fill-data" /> : null}
             </svg>
-            <p className={`type-caption ${item.below ? 'text-attention-text' : 'text-ink'}`}>{item.last}</p>
           </div>
         );
       })}
@@ -338,6 +348,152 @@ export function TrendChart({
           style={{ left: `${x(t.at)}%` }}
         >
           {t.label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A round step for about four gridlines over `span` (1, 2, 5 times a power of ten). */
+function niceStep(span: number): number {
+  const raw = span / 4;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const f = raw / pow;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * pow;
+}
+
+export type ChartMark = { at: number; text: string };
+
+/**
+ * The month's omzet per day (line, millions on the axis) with the daily target (dashed), HQ's notes as dashed vertical
+ * lines, and under it the gap to the target per day (blue above, light orange below). A null value is a gap: no point,
+ * no bar. The last day, when `partialLast`, is drawn dotted, hollow and its bar light: it is still running.
+ *
+ * Aria-hidden like the other charts: the caller writes the figures beside it. From 48rem: the gap panel, the labels on
+ * the chart and a tick every few days. On a phone (PDF page 8): the line alone, three ticks (first, middle, last), and a
+ * number on each note's line; the caller lists the notes and says the rest in a sentence under the chart.
+ */
+export function DailyChart({
+  values,
+  target,
+  partialLast,
+  partialLabel,
+  labels,
+  marks,
+  targetLabel,
+  gapLabel,
+}: {
+  values: (number | null)[];
+  target: number | null;
+  partialLast: boolean;
+  partialLabel: string;
+  /** One label per day, "17 Nov": the ticks are chosen from them. */
+  labels: string[];
+  marks: ChartMark[];
+  targetLabel: string;
+  gapLabel: (n: number) => string;
+}) {
+  const n = values.length;
+  const known = values.filter((v): v is number => v !== null);
+  if (n === 0 || known.length === 0) return null;
+  const x = (i: number) => ((i + 0.5) / n) * 100;
+  const all = target === null ? known : [...known, target];
+  const step = niceStep(Math.max(...all) - Math.min(...all) || Math.max(...all) || 1);
+  const lo = Math.floor((Math.min(...all) - step / 2) / step) * step;
+  const hi = Math.ceil((Math.max(...all) + step / 2) / step) * step;
+  const y = (v: number) => ((hi - v) / (hi - lo)) * 100;
+  const gridAt = Array.from({ length: Math.round((hi - lo) / step) + 1 }, (_, i) => lo + i * step).filter((v) => v > lo);
+  const solid = values.map((v, i) => (partialLast && i === n - 1 ? null : v));
+  const lastKnownBefore = partialLast ? values.slice(0, n - 1).reduce<number | null>((a, v, i) => (v === null ? a : i), null) : null;
+  const dotted = partialLast && values[n - 1] !== null && lastKnownBefore !== null && lastKnownBefore === n - 2 ? values.map((v, i) => (i === n - 2 || i === n - 1 ? v : null)) : null;
+  const line = (vs: (number | null)[]) => path(vs.map((v, i) => (v === null ? null : { x: x(i), y: y(v) })));
+  const gaps = target === null ? [] : values.map((v) => (v === null ? null : v - target));
+  const gapKnown = gaps.filter((g): g is number => g !== null);
+  const gMax = Math.max(0, ...gapKnown);
+  const gMin = Math.min(0, ...gapKnown);
+  const gy = (g: number) => ((gMax - g) / (gMax - gMin || 1)) * 100;
+  const bar = 60 / n;
+  const topGap = gapKnown.length > 0 && gMax > 0 ? gaps.indexOf(gMax) : -1;
+  const lowGap = gapKnown.length > 0 && gMin < 0 ? gaps.indexOf(gMin) : -1;
+  const fmt = (v: number) => (v / 1e6).toLocaleString('id-ID', { maximumFractionDigits: 1 });
+  const lastX = x(n - 1);
+  const dayNo = (label: string) => Number(label.split(' ')[0]);
+  const wide = labels.flatMap((label, i) => ([1, 5, 10, 15, 20, 25, 30].includes(dayNo(label)) && n - 1 - i > 1) || i === n - 1 ? [i] : []);
+  const phone = [...new Set([0, Math.floor((n - 1) / 2), n - 1])];
+  const tick = (i: number, only: string) => (
+    <span key={`${only}-${i}`} className={`type-caption absolute top-full mt-1 whitespace-nowrap text-ink ${only} ${x(i) >= 94 ? '-translate-x-full' : x(i) <= 6 ? '' : '-translate-x-1/2'}`} style={{ left: `${x(i)}%` }}>
+      {labels[i]}
+    </span>
+  );
+  // A bar's figure stands beside the bar, on the side with room, past the bar's end: above every other bar for the
+  // largest gap, below every other bar for the smallest, so it never sits on a bar.
+  const beside = (i: number, text: string, up: boolean, look: string) => {
+    const right = x(i) <= 70;
+    return (
+      <span
+        className={`type-label absolute whitespace-nowrap ${look}`}
+        style={{ top: `${gy(up ? gMax : gMin)}%`, transform: up ? 'translateY(-100%)' : undefined, ...(right ? { left: `calc(${x(i)}% + ${bar / 2}% + 4px)` } : { right: `calc(${100 - x(i)}% + ${bar / 2}% + 4px)` }) }}
+      >
+        {text}
+      </span>
+    );
+  };
+  return (
+    <div aria-hidden="true" className="relative mt-10 mr-3 mb-6 ml-10 @min-[48rem]:mb-6">
+      <div className="relative h-48">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false" className="absolute inset-0 size-full overflow-visible">
+          {gridAt.map((v) => (
+            <path key={v} d={`M0 ${y(v)} H100`} className="stroke-rule" vectorEffect="non-scaling-stroke" />
+          ))}
+          {target === null ? null : <path d={`M0 ${y(target)} H100`} className="stroke-compare" strokeWidth="2" strokeDasharray="6 4" vectorEffect="non-scaling-stroke" />}
+          <path d={line(solid)} fill="none" className="stroke-data" strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+          {dotted ? <path d={line(dotted)} fill="none" className="stroke-data" strokeWidth="2" strokeDasharray="2 3" vectorEffect="non-scaling-stroke" /> : null}
+        </svg>
+        <span className="type-caption absolute -top-9 -left-10 text-label">Rp jt</span>
+        {gridAt.map((v) => (
+          <span key={v} className="type-caption absolute -left-10 -translate-y-1/2 text-label" style={{ top: `${y(v)}%` }}>
+            {fmt(v)}
+          </span>
+        ))}
+        {target === null ? null : (
+          <span className="type-label absolute left-1 hidden -translate-y-full text-ink @min-[48rem]:block" style={{ top: `${y(target)}%` }}>
+            {targetLabel}
+          </span>
+        )}
+        {partialLast && values[n - 1] !== null ? (
+          <>
+            <span className="absolute size-2.5 -translate-1/2 rounded-full border-2 border-data bg-paper" style={{ left: `${lastX}%`, top: `${y(values[n - 1] as number)}%` }} />
+            <span className="type-label absolute right-0 hidden translate-y-3 text-right text-attention-text @min-[48rem]:block" style={{ top: `${y(values[n - 1] as number)}%` }}>
+              {partialLabel}
+            </span>
+          </>
+        ) : null}
+      </div>
+      {gapKnown.length > 0 ? (
+        <div className="relative mt-10 hidden pb-5 @min-[48rem]:block">
+          <span className="type-caption absolute -top-9 -left-10 whitespace-nowrap text-label">selisih Rp jt</span>
+          <div className="relative h-16">
+            <svg viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false" className="absolute inset-0 size-full overflow-visible">
+              <path d={`M0 ${gy(0)} H100`} className="stroke-ink" vectorEffect="non-scaling-stroke" />
+              {gaps.map((g, i) =>
+                g === null ? null : (
+                  <rect key={i} x={x(i) - bar / 2} width={bar} y={Math.min(gy(0), gy(g))} height={Math.abs(gy(g) - gy(0))} className={`${g < 0 ? 'fill-attention-fill' : 'fill-data'} ${partialLast && i === n - 1 ? 'opacity-50' : ''}`} />
+                ),
+              )}
+            </svg>
+            {topGap >= 0 ? beside(topGap, gapLabel(gMax), true, 'text-data') : null}
+            {lowGap >= 0 ? beside(lowGap, gapLabel(gMin), false, 'text-attention-text') : null}
+          </div>
+        </div>
+      ) : null}
+      {wide.map((i) => tick(i, 'hidden @min-[48rem]:block'))}
+      {phone.map((i) => tick(i, '@min-[48rem]:hidden'))}
+      {marks.map((m, i) => (
+        <span key={`${m.at}-${i}`} className="absolute top-0 bottom-0 border-l border-dashed border-annot" style={{ left: `${x(m.at)}%` }}>
+          <span className="type-caption absolute -top-7 hidden whitespace-nowrap text-ink @min-[48rem]:block" style={x(m.at) > 60 ? { right: 0, paddingRight: 4 } : { left: 0, paddingLeft: 4 }}>
+            {m.text}
+          </span>
+          <span className="type-caption absolute -top-6 flex size-5 -translate-x-1/2 items-center justify-center rounded-pill bg-ink text-paper @min-[48rem]:hidden">{i + 1}</span>
         </span>
       ))}
     </div>

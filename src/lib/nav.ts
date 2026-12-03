@@ -20,8 +20,8 @@ const crmOn = (f: NavFlags) => f.crm !== 'none';
 const crmFull = (f: NavFlags) => f.crm === 'full';
 
 const TABS: TabDef[] = [
-  // /ringkasan/catatan joins when it exists (AI-AK6).
-  { id: 'ringkasan', label: 'Ringkasan', icon: 'house', href: () => '/', routes: ['/', '/kit'], subs: [] },
+  // /ringkasan/catatan is opened from the chart's link (the PDF draws no sub-page), so it has a route but no sub-menu entry.
+  { id: 'ringkasan', label: 'Ringkasan', icon: 'house', href: () => '/', routes: ['/', '/ringkasan/**', '/kit'], subs: [] },
   { id: 'depot', label: 'Depot', icon: 'storefront', href: () => '/liga', routes: ['/liga', '/depot/**'], subs: [] },
   {
     id: 'mitra',

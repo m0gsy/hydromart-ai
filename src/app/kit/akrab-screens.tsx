@@ -3,14 +3,14 @@
 import { AiAnswer, Ref } from '@/components/ai';
 import { KpiCard } from '@/components/cards';
 import { Shell } from '@/components/shell';
-import { change } from '@/lib/read/format';
-import { rupiahKira } from '@/lib/read/format';
+import { change, dayMonth, rupiahKira } from '@/lib/read/format';
+import { chartSummary, monthChart } from '@/lib/ringkasan/days';
 import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/lib/ringkasan/model';
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
 import { DepotLayout, RingkasanLayout } from '../ringkasan/compose';
 import { Q } from '../ringkasan/questions';
-import { AlertsView, AskView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, TodayView, type AlertRow, type DecisionRow } from '../ringkasan/views';
+import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, DepotHeader, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { CalonMitraLayout } from '../calon-mitra/compose';
 import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from '../calon-mitra/views';
 import { Counters as CmCounters } from '../ringkasan/views';
@@ -36,7 +36,23 @@ const PCT: [string, number | null][] = [
 const DEPOTS = PCT.map(([name], i) => ({ depotId: `depot-${i}`, name }));
 const ACTUAL = new Map(PCT.flatMap(([, p], i) => (p === null ? [] : [[`depot-${i}`, p * 10_000] as [string, number]])));
 const TARGET = new Map(PCT.map(([, p], i) => [`depot-${i}`, p === null ? null : 31_000_000] as [string, number | null]));
-const RANK = (current?: string) => ({ ...rankVsTarget(DEPOTS, ACTUAL, TARGET, '2026-11-17'), current });
+// Depot Contoh 10 has not closed 17 Nov: it is left out of the ranking, with its name under it.
+const RANK = (current?: string) => ({ ...rankVsTarget(DEPOTS.slice(0, 9), ACTUAL, TARGET, '2026-11-17'), current, incomplete: ['Depot Contoh 10'] });
+const PARTIAL = { kind: 'partial', text: 'Belum lengkap, 9 dari 10 depot' } as const;
+const orang = (n: number) => `${n} orang`;
+
+// The month so far, in millions (PDF page 7): the 17th is today, still running.
+const DAILY = [10.9, 9.6, 9.8, 9.5, 9.9, 8.1, 10.2, 11.1, 9.7, 9.6, 12.4, 9.4, 9.7, 10.3, 11, 9.5, 9.85].map((v) => v * 1e6);
+const MARKS = [
+  { at: 5, date: dayMonth('2026-11-06'), text: 'Gangguan listrik, 3 depot' },
+  { at: 10, date: dayMonth('2026-11-11'), text: 'Promo 11.11' },
+  { at: 16, date: dayMonth('2026-11-17'), text: 'Acara bazar, Summarecon' },
+];
+const TREND: [string, number | null, string?][] = [
+  ['Depot Contoh 01', 103], ['Depot Contoh 02', 96], ['Depot Contoh 03', 101], ['Depot Contoh 04', 73, ', 0 transaksi hari ini s.d. 09.30'], ['Depot Contoh 10', null],
+  ['Depot Contoh 05', 257, ', catatan acara: Acara bazar, Summarecon'], ['Depot Contoh 06', 84], ['Depot Contoh 07', 98], ['Depot Contoh 08', 49], ['Depot Contoh 09', 103],
+];
+const WOBBLE = [0, 3, -2, -4, 1, 4, 2, -3, -5, -1, 2, 4, 1];
 
 const NETWORK: VsTarget = { actual: 9_430_000, target: 9_500_000, pct: (9_430_000 / 9_500_000) * 100, used: 9, of: 9 };
 
@@ -68,16 +84,24 @@ const ALERTS: AlertRow[] = [
   {
     key: 'selisih',
     title: 'Selisih kas Rp150.000 di Depot Contoh 06 belum dijelaskan',
-    body: 'Periode 2026-11-17. Prioritas tinggi.',
+    body: 'Selisih pada 17 Nov. Prioritas tinggi.',
     source: 'Sumber: tanda Keuangan, dibuka 18 Nov 07.55 WIB',
     action: { label: 'Buka di Inbox', href: HREF },
   },
   {
-    key: 'menunggu',
-    title: 'Pembayaran menunggu 8 hari atau lebih',
-    body: 'Periode 2026-11. Prioritas sedang.',
-    source: 'Sumber: tanda Keuangan, dibuka 18 Nov 06.00 WIB',
-    action: { label: 'Buka di Inbox', href: HREF },
+    key: 'nol',
+    title: 'Depot Contoh 04: 0 transaksi hari ini s.d. 09.30',
+    body: 'Biasanya transaksi pertama sekitar 07.10. Pesanan terakhir di jaringan masuk 09.28 WIB, jadi angka nol ini nyata.',
+    source: 'Sumber: status hari depot (D-01), hari ini. Data per 09.30 WIB',
+    action: { label: 'Hubungi lewat HYDROMART', href: HREF },
+  },
+  {
+    key: 'buka',
+    title: 'Data Depot Contoh 10 17 Nov belum lengkap',
+    body: 'Belum tutup hari 17 Nov. Angka kemarin dihitung dari 9 depot yang lengkap; Depot Contoh 10 tidak diperingkat.',
+    source: 'Sumber: status hari depot (D-01), 17 Nov. Data per 09.30 WIB',
+    action: { label: 'Lihat depot di HYDROMART', href: HREF },
+    info: true,
   },
 ];
 
@@ -103,11 +127,11 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
     <Shell title="Ringkasan" embedded sample now={KIT_NOW} path="/" flags={FLAGS} crm="full" role="HEAD_OFFICE" inbox={3} navLabel={navLabel}>
       <RingkasanLayout
         sentence={<Sentence sentence={networkSentence(9_430_000, NETWORK, 9)} />}
-        bar={<DataBar stale={false} label="Data per 09.30 WIB, Rabu, 18 Nov 2026" />}
-        counters={<Counters items={[{ value: 3, label: 'Perlu keputusan' }, { value: 2, label: 'Peringatan', warn: true }]} />}
+        bar={<DataBar stale={false} label="Data per 09.30 WIB, Rabu, 18 Nov 2026. Data kemarin: 9 dari 10 depot lengkap." />}
+        counters={<Counters items={[{ value: 3, label: 'Perlu keputusan' }, { value: 2, label: 'Peringatan', warn: true }, { value: '9 dari 10', label: 'Depot lengkap kemarin' }]} />}
         decide={<DecisionsView rows={DECISIONS} />}
-        followUp={<AlertsView rows={ALERTS} />}
-        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi', at: '09.30 WIB' }} />}
+        followUp={<AlertsView linked actions rows={ALERTS} />}
+        today={<TodayView model={{ omzet: omzetFmt(1_660_000), orders: '252 transaksi, 9 depot', at: '09.30 WIB', zero: [{ name: 'Depot Contoh 04', usual: '07.10' }], compare: 'Pembanding: jam yang sama kemarin Rp1,58 jt, 241 transaksi', last: 'Penjualan hari ini. Pesanan terakhir masuk 09.28 WIB.' }} />}
         day="Selasa 17 Nov"
         cards={
           <>
@@ -120,6 +144,8 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
                 target: 9_500_000,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 8_920_000,
+                badge: PARTIAL,
+                extra: [{ label: 'Tanpa lonjakan acara', value: omzetFmt(8_400_000), note: '88% target' }],
                 trend: [9_100_000, 9_300_000, 9_000_000, 9_600_000, 9_200_000, 9_900_000, 9_430_000],
                 source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
               })}
@@ -133,6 +159,7 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
                 target: 400,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 371,
+                badge: PARTIAL,
                 extra: [{ label: 'Median depot', value: '42 pesanan per depot' }],
                 source: `${SRC} (P-04, T-03). Data per 09.30 WIB.`,
               })}
@@ -146,6 +173,7 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
                 target: 1440,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 1351,
+                badge: PARTIAL,
                 extra: [{ label: '17 Nov 2025, depot sebanding', value: galonFmt(1302), note: change(1428, 1302) ?? undefined }],
                 source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
               })}
@@ -153,11 +181,16 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
             <KpiCard
               {...targetCard({
                 question: Q.pelanggan,
-                label: 'Pelanggan baru, Oktober 2026',
-                fmt: (n) => `${n} orang`,
+                label: 'Pelanggan baru, Selasa 17 Nov (angka sementara)',
+                fmt: orang,
                 value: 21,
                 target: 25,
-                source: `${SRC} (C-01, T-04), Oktober 2026. Data per 09.30 WIB.`,
+                badge: PARTIAL,
+                extra: [
+                  { label: 'Rata-rata 7 hari', value: orang(19), note: '+2 orang' },
+                  { label: 'Bulan lalu (resmi)', value: orang(438) },
+                ],
+                source: `${SRC} (C-01, T-04), Selasa 17 Nov. Data per 09.30 WIB.`,
               })}
             />
             <KpiCard
@@ -173,7 +206,37 @@ export function RingkasanScreen({ navLabel }: { navLabel: string }) {
             />
           </>
         }
+        chart={
+          <ChartView
+            title={Q.chart('November 2026')}
+            link={{ label: 'Catatan grafik', href: '/kit#layar' }}
+            model={{
+              values: DAILY,
+              target: 10_500_000,
+              partialLast: true,
+              partialLabel: '17 Nov belum lengkap',
+              labels: DAILY.map((_, i) => `${i + 1} Nov`),
+              marks: MARKS,
+              targetLabel: 'target Rp10,5 jt/hari',
+              gapLabel: (g) => rupiahKira(g, true),
+            }}
+            summary={chartSummary(monthChart(DAILY.map((v, i) => ({ date: `2026-11-${String(i + 1).padStart(2, '0')}`, ok: true as const, total: v, byDepot: new Map() })), '2026-11-17', 10_500_000 * 30).days, 10_500_000, ['Depot Contoh 10'])}
+            caption={`${SRC}, 1 s.d. 17 Nov, juta rupiah per hari. Garis putus-putus: target Rp10,5 jt per hari. Hari ini belum lengkap. Hari yang tidak terbaca dibiarkan kosong, bukan nol. Data per 09.30 WIB.`}
+          />
+        }
         rank={<RankView model={RANK()} source={`Sumber: ${SRC}, Selasa 17 Nov. Data per 09.30 WIB.`} />}
+        trend={
+          <TrendView
+            items={TREND.map(([name, pct, extra]) => ({
+              name,
+              points: pct === null ? WOBBLE.map((w) => 100 + w) : WOBBLE.map((w, k) => (k === 12 ? pct : 100 + w * (pct > 150 ? 0.2 : 1) - (pct < 90 ? k * 2 : 0))),
+              strong: pct === null ? undefined : `${pct}%`,
+              last: pct === null ? 'kemarin belum lengkap' : `kemarin${extra ?? ''}`,
+              below: pct === null,
+            }))}
+            caption={`Omzet sebagai persen target harian tiap depot, 4 s.d. 17 Nov. Pita biru: 90 s.d. 110% target. Sumber: ${SRC}. Data per 09.30 WIB.`}
+          />
+        }
         ask={
           <>
             <AskView ready sample={ANSWER} />
