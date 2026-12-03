@@ -8,7 +8,7 @@ import type { ProspectStage } from '@/generated/prisma/client';
 import { KIND_TITLE, MAX_DISMISS_NOTE } from '@/lib/crm/suggestions';
 import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, B2B_CONTACT, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
 import { LABEL, STAGE, WON_CHIP } from '@/lib/crm/labels';
-import { dayLabel, dayMonth, monthLabel } from '@/lib/read/format';
+import { dayLabel, monthLabel } from '@/lib/read/format';
 
 import { ATTRIBUTION, kabKotaOf, type Peluang } from '@/lib/area/peluang';
 import { count } from '@/lib/read/format';
