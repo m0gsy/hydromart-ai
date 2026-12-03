@@ -5,6 +5,7 @@ import { prisma } from '@/lib/db';
 import { CAPITAL, OWNERSHIP, RESPONSIVENESS, SERIOUSNESS, SOURCE, START_PLAN } from '@/lib/crm/labels';
 import { FACTOR_KEYS, FACTOR_NAME, maxPoints, MAX_POINTS, MAX_SOURCE_POINTS, type FactorKey } from '@/lib/crm/score';
 import { fetchLegacy, IMPORT_CAP, previewLegacy } from '@/lib/crm/legacy';
+import { COSTED_SOURCES } from '@/lib/crm/cost';
 import { getScoreSettings } from '@/lib/crm/settings';
 
 import { importLegacyAction, resetPointsAction, setCostAction, setPointsAction, setThresholdsAction } from '../actions';
@@ -182,7 +183,7 @@ export default async function SetelanPage({ searchParams }: { searchParams?: Pro
           <input type="hidden" name="legalEntityId" value={ids[0] ?? ''} />
         )}
         <Field label="Minggu (tanggal)" name="weekStart" type="date" required />
-        <Pick label="Sumber" name="source" options={SOURCE} defaultValue="LEAD_ADS" />
+        <Pick label="Sumber" name="source" options={Object.fromEntries(COSTED_SOURCES.map((s) => [s, SOURCE[s]]))} defaultValue="LEAD_ADS" />
         <Field label="Biaya (Rp, bilangan bulat)" name="amountIdr" type="number" required min={0} max={2000000000} />
         <div>
           <Submit>Simpan biaya</Submit>

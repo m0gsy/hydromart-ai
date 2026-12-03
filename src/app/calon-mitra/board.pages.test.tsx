@@ -23,7 +23,7 @@ const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/crm/access', () => ({ crmAccess: (...a: unknown[]) => access(...a) }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates: async () => [{ id: ME, fullName: 'Dimas' }] }));
 
-const db = vi.hoisted(() => ({ down: false, rows: [] as Record<string, unknown>[], phones: [] as Record<string, unknown>[], lost: [] as Record<string, unknown>[], summaryCalls: 0 }));
+const db = vi.hoisted(() => ({ down: false, costs: [] as { source: string; amountIdr: number }[], rows: [] as Record<string, unknown>[], phones: [] as Record<string, unknown>[], lost: [] as Record<string, unknown>[], summaryCalls: 0 }));
 vi.mock('@/lib/legal-entity-scope', () => ({
   withLegalEntities: async (_db: unknown, _ids: unknown, fn: (tx: unknown) => unknown) => {
     if (db.down) throw new Error('db down');
@@ -39,6 +39,7 @@ vi.mock('@/lib/legal-entity-scope', () => ({
         findFirst: async () => null,
         groupBy: async () => [{ picAccountId: ME, _count: { _all: 1 } }],
       },
+      leadSourceCost: { findMany: async () => db.costs },
       prospectPhone: { findMany: async () => db.phones },
       prospectSuggestion: { count: async () => db.rows.filter((r) => (r.suggestions as unknown[]).length > 0).length },
     });
@@ -73,6 +74,7 @@ beforeEach(() => {
   db.rows = [row()];
   db.phones = [];
   db.lost = [];
+  db.costs = [];
   access.mockResolvedValue({ kind: 'full', settings: false, legalEntities: [{ id: ENTITY, name: 'PT Satu' }] });
 });
 
@@ -229,7 +231,7 @@ describe('the other blocks', () => {
     const text = await show(LostBlock(p));
     expect(text).toContain('Lead mana yang kalah, dan kenapa?');
     expect(text).toContain('Bogor. Iklan. Kalah 12 Nov, modal belum siap');
-    expect(await show(SourcesBlock(p))).toContain('Dari sumber mana lead datang?');
+    expect(await show(SourcesBlock(p))).toContain('Dari sumber mana lead datang, berapa biayanya?');
     expect(document.body.textContent).toContain('Lihat wilayah');
     expect(document.querySelector('a[href="/wilayah"]')).not.toBeNull();
     expect(await show(OnTimeBlock(p))).toContain('Apakah lead baru dikontak tepat waktu?');
@@ -265,5 +267,28 @@ describe('who sees the board', () => {
     const text = await show(CalonMitraPage({ searchParams: Promise.resolve({}) }));
     expect(text).toContain('Calon mitra waralaba');
     expect(text).toContain('Saringan');
+  });
+});
+
+describe('biaya per lead and the B2B card (AI-AK8b)', () => {
+  it('writes the cost per lead under each group, and Biaya belum diisi when no week was entered', async () => {
+    db.rows = [row(), row({ id: 'r2' }), row({ id: 'r3', source: 'B2B_RISET' })];
+    db.costs = [{ source: 'LEAD_ADS', amountIdr: 284_000 }];
+    const text = await show(SourcesBlock(p));
+    expect(text).toContain('CRM dan laporan iklan, November 2026. Biaya pameran dibagi jumlah lead pameran. Minggu dihitung pada bulan hari Seninnya.');
+    expect(text).toContain('Biaya per lead Rp142.000');
+    expect(text).toContain('Riset B2B (badan usaha)');
+    expect(text).toContain('Biaya belum diisi');
+    expect(text).not.toContain('Biaya per lead Rp0 ');
+  });
+
+  it('shows a B2B_RISET card with the public-data words instead of a number, and the verify step', async () => {
+    db.rows = [row({ source: 'B2B_RISET', phones: [{ e164: PHONE, isPrimary: true }] })];
+    const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
+    expect(text).toContain('Sumber: Riset B2B (badan usaha)');
+    expect(text).toContain('kontak dari data publik badan usaha');
+    expect(text).toContain('Berikutnya: Verifikasi kontak dari data publik sebelum dihubungi');
+    expect(text).not.toContain('0813');
+    expect(document.body.innerHTML).not.toContain('81308122290');
   });
 });

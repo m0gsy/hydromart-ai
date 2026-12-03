@@ -8,6 +8,7 @@ describe('the words of a card', () => {
     expect(sourceGroup('WA_NUMBER_3')).toBe('WhatsApp');
     expect(sourceGroup('REFERRAL')).toBe('Referral (kode mitra)');
     expect(sourceGroup('EVENT')).toBe('Pameran');
+    expect(sourceGroup('B2B_RISET')).toBe('Riset B2B (badan usaha)');
     expect(sourceGroup('FORM_WARALABA')).toBe('Lainnya');
     expect(sourceGroup('FORM_WARALABA', { channel: 'FORM', sourceBand: 'AD' })).toBe('Iklan');
     expect(sourceGroup('FORM_WARALABA', { channel: 'FORM', sourceBand: 'REFERRAL', referralCode: { code: 'HM0187' } })).toBe('Referral (kode mitra)');

@@ -246,6 +246,7 @@ enum ProspectSource {
   EVENT
   WALK_IN
   LEGACY_APPLICATION
+  B2B_RISET
   OTHER
 }
 

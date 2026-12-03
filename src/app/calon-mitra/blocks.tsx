@@ -50,7 +50,7 @@ export async function CountersBlock({ ids, now }: Props) {
 
 export async function SourcesBlock({ ids, now }: Props) {
   const s = await readSources(prisma, ids, now).catch(() => null);
-  return s ? <SourcesView since={s.since} today={wibDate(now)} groups={s.groups} /> : <CardState title={CM.sources} status={unread('Sumber lead')} />;
+  return s ? <SourcesView since={s.since} groups={s.groups} /> : <CardState title={CM.sources} status={unread('Sumber lead')} />;
 }
 
 export async function OnTimeBlock({ ids, now }: Props) {

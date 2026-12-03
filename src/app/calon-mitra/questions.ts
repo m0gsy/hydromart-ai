@@ -3,7 +3,7 @@ export const CM = {
   page: 'Calon mitra waralaba',
   note: 'Skor dan saran dibuat AI pencari mitra dari isi formulir, riwayat kontak, dan wilayah peluang. Keputusan tetap di PIC.',
   add: 'Tambah lead',
-  sources: 'Dari sumber mana lead datang?',
+  sources: 'Dari sumber mana lead datang, berapa biayanya?',
   onTime: 'Apakah lead baru dikontak tepat waktu?',
   board: 'Di tahap mana setiap calon mitra?',
   boardCaption: 'Tanda tangan perjanjian hanya setelah 14 hari sejak prospektus diserahkan. Tahap Closing terkunci sebelum itu.',

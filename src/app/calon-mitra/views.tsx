@@ -6,9 +6,9 @@ import { CheckCircleIcon, CheckIcon, ClockIcon, EyeOffIcon, InfoIcon } from '@/c
 import { Button, FOCUS, Link, SECONDARY_LOOK } from '@/components/ui';
 import type { ProspectStage } from '@/generated/prisma/client';
 import { KIND_TITLE, MAX_DISMISS_NOTE } from '@/lib/crm/suggestions';
-import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
+import { type Card as CardModel, type Lost, type OnTime, type SourceGroup, B2B_CONTACT, ON_TIME_TARGET, sourceLine } from '@/lib/crm/board';
 import { LABEL, STAGE, WON_CHIP } from '@/lib/crm/labels';
-import { dayLabel, dayMonth } from '@/lib/read/format';
+import { dayLabel, dayMonth, monthLabel } from '@/lib/read/format';
 
 import { Card } from '../ringkasan/views';
 import { MoveStage } from './move-stage';
@@ -33,10 +33,10 @@ export function HeadView({ sentence, canAdd }: { sentence: string | null; canAdd
   );
 }
 
-export function SourcesView({ since, today, groups }: { since: string; today: string; groups: { group: string; count: number }[] }) {
+export function SourcesView({ since, groups }: { since: string; groups: { group: string; count: number; perLead: string }[] }) {
   const top = Math.max(...groups.map((g) => g.count), 1);
   return (
-    <Card title={CM.sources} caption={`${dayMonth(since)} s.d. ${dayMonth(today)}.`}>
+    <Card title={CM.sources} caption={`CRM dan laporan iklan, ${monthLabel(since)}. Biaya pameran dibagi jumlah lead pameran. Minggu dihitung pada bulan hari Seninnya.`}>
       <ul className="flex flex-col gap-3">
         {groups.map((g) => (
           <li key={g.group} className="flex flex-col gap-1">
@@ -44,6 +44,7 @@ export function SourcesView({ since, today, groups }: { since: string; today: st
               <span className="font-semibold">{g.group}</span>
               <strong>{g.count} lead</strong>
             </div>
+            <span className="type-caption text-text-2">{g.perLead}</span>
             <span aria-hidden="true" className="block h-2 w-full overflow-hidden rounded-pill bg-range">
               <span className="block h-full rounded-pill bg-data" style={{ width: `${(g.count / top) * 100}%` }} />
             </span>
@@ -178,6 +179,7 @@ export function LeadCardView({ c, action, take, next, accept, dismiss }: { c: Ca
           <span>{c.phone}</span>
         </p>
       ) : null}
+      {c.publicContact ? <p className="type-caption text-label">{B2B_CONTACT}</p> : null}
       {c.slaLate ? <Chip kind="attention">Lewat SLA kontak pertama</Chip> : null}
       {c.duplicate ? (
         <>

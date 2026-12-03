@@ -15,6 +15,7 @@ function card(stage: ProspectStage, over: Partial<Card> & Pick<Card, 'id' | 'nam
     pic: 'Dimas',
     ago: '2 jam lalu',
     phone: '0813 •••• 2290',
+    publicContact: false,
     slaLate: false,
     duplicate: null,
     score: { label: 'WARM', value: 55, deferred: false },
