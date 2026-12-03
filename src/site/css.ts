@@ -59,7 +59,7 @@ section>*:last-child{margin-bottom:0}
 .kartu-langkah li::before{content:counter(n);flex:none;width:2rem;height:2rem;border-radius:50%;background:${t.btn};color:${t.onBtn};font-weight:700;display:flex;align-items:center;justify-content:center}
 .kartu-langkah p,.kartu p{margin:0;color:${t.muted}}
 .kartu-grid{display:grid;gap:1rem}
-.kartu-grid .kartu{padding:1rem}
+.kartu-grid .kartu{padding:0;background:none;border:0;border-radius:0}
 .kartu-grid .angka{margin:.75rem 0 0;color:${t.ink}}
 @media (min-width:48rem){.kartu-langkah,.kartu-grid{grid-template-columns:repeat(3,1fr)}}
 .tabel{overflow:hidden}

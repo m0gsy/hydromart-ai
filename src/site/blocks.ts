@@ -147,6 +147,7 @@ export function parseBlocks(input: unknown): { ok: true; blocks: Block[] } | { o
   for (const [i, raw] of input.entries()) {
     const b = block(raw);
     if (!b) return { ok: false, error: `Blok ${i + 1} tidak valid.` };
+    if (b.type === 'HERO' && i !== 0) return { ok: false, error: 'Blok utama hanya boleh satu, di urutan pertama.' };
     blocks.push(b);
   }
   return { ok: true, blocks };

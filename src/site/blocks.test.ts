@@ -6,6 +6,14 @@ const ID = '00000000-0000-4000-8000-000000000001';
 const ok = (v: unknown) => parseBlocks(v);
 
 describe('parseBlocks', () => {
+  it('allows a HERO only as the first block and only once (one h1 per page)', () => {
+    const hero = { type: 'HERO', title: 'T', text: 'x' };
+    const para = { type: 'PARAGRAPH', text: 'y' };
+    expect(ok([hero, para]).ok).toBe(true);
+    expect(ok([para, hero]).ok).toBe(false);
+    expect(ok([hero, hero]).ok).toBe(false);
+  });
+
   it('accepts every block type and keeps only the known keys', () => {
     const r = ok([
       { type: 'HEADING', level: 2, text: 'Bagaimana prosesnya' },

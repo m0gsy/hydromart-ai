@@ -62,6 +62,10 @@ describe('the AK-5a drafts', () => {
     expect(ids).toEqual(['cara-kerja', 'paket', 'prospektus', 'siapa', 'faq', 'kontak']);
     expect(beranda.ok && beranda.blocks[0]!.type).toBe('HERO');
     expect(beranda.ok && blockRefs(beranda.blocks).figureKeys.length).toBeGreaterThan(0);
+    const table = beranda.ok ? beranda.blocks.find((b) => b.type === 'TABLE') : undefined;
+    expect(table && table.type === 'TABLE' && table.columns).toEqual(['Paket', 'Biaya waralaba', 'Perkiraan biaya pembangunan', 'Ukuran lokasi minimum']);
+    expect(beranda.ok && blockRefs(beranda.blocks).figureKeys).toEqual(['paket.owner.biaya_waralaba', 'paket.owner.biaya_bangun', 'paket.owner.luas_minimum']);
+    expect(JSON.stringify(akRows[0]!.blocks)).not.toMatch(/impas/i);
     const depot = parseBlocks(akRows[1]!.blocks);
     expect(depot.ok && blockRefs(depot.blocks).claimIds).toEqual(['00000000-0000-4000-8000-000000000000']);
   });
