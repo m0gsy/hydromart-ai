@@ -7,7 +7,7 @@ import { Suspense } from 'react';
 import { Loading, Chip, DataState, type DataStatus } from '@/components/data-state';
 import { DailyChart, DivergingBars, RankedBars, SmallMultiples, type ChartMark, type Multiple } from '@/components/charts';
 import { Reload } from '@/components/reload';
-import { CaretRightIcon, InfoIcon, StorefrontIcon, WarningIcon } from '@/components/icons';
+import { CaretRightIcon, InfoIcon, WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
 import { percent, rupiahKira } from '@/lib/read/format';
 import type { TargetRow } from '@/lib/ringkasan/model';
@@ -267,22 +267,6 @@ export function AskView({ depot, ready, sample }: { depot?: string; ready: boole
         </div>
       )}
     </Card>
-  );
-}
-
-/** The depot's name block: storefront icon, name, "<kode>." and the hold chip (shown only while held). */
-export function DepotHeader({ name, code, holdSince }: { name: string; code: string | null; holdSince: string | null }) {
-  return (
-    <div className={`flex flex-wrap items-center gap-4 ${CARD}`}>
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-control bg-info-bg text-accent">
-        <StorefrontIcon className="size-7" />
-      </span>
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="type-display">{name}</h1>
-        {code ? <p className="type-caption text-text-2">{code}.</p> : null}
-        {holdSince ? <Chip kind="attention">Quality hold sejak {holdSince}</Chip> : null}
-      </div>
-    </div>
   );
 }
 

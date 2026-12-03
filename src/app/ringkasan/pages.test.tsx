@@ -42,6 +42,7 @@ vi.mock('@/app/asisten/actions', () => ({ askAction: async () => null }));
 import { DepotBody } from '../depot/[id]/depot-body';
 import { RingkasanBody } from '../ringkasan-body';
 import * as dep from './depot-blocks';
+import * as dp from '../depot/blocks';
 import * as ring from './blocks';
 import { worseOf } from '@/lib/ringkasan/reads';
 import { AskView } from './views';
@@ -455,7 +456,7 @@ describe('Ringkasan: today and the five cards', () => {
   it('the depot card needs a flag of this depot', async () => {
     const run1 = run();
     db.flags = [flag({ depotId: D2 })];
-    expect(await text(dep.KasCard({ run: run1.run, session: run1.s as never, id: D1 }))).toContain('Ada selisih');
+    expect(await text(dp.KasCard({ run: run1.run, session: run1.s as never, id: D1 }))).toContain('Ada selisih');
     expect(document.body.textContent).not.toContain('belum dijelaskan');
   });
 
@@ -551,45 +552,45 @@ describe('Depot', () => {
   it('names the depot, its code and its quality hold since when', async () => {
     db.hold = { status: 'ACTIVE', changedAt: new Date('2026-11-16T07:20:00Z') };
     const { run: r } = run();
-    const out = await text(dep.HeaderBlock({ run: r, id: D2 }));
+    const out = await text(dp.HeaderBlock({ run: r, id: D2, webOrigin: ORIGIN }));
     expect(out).toContain('Depot Bintara');
     expect(out).toContain('D02.');
     expect(out).toContain('Quality hold sejak 16 Nov');
     db.hold = null;
-    expect(await text(dep.HeaderBlock({ run: run().run, id: D2 }))).not.toContain('Quality hold');
+    expect(await text(dp.HeaderBlock({ run: run().run, id: D2, webOrigin: ORIGIN }))).not.toContain('Quality hold');
   });
 
   it('shows no hold chip when the database does not answer', async () => {
     db.down = true;
-    expect(await text(dep.HeaderBlock({ run: run().run, id: D2 }))).not.toContain('Quality hold');
+    expect(await text(dp.HeaderBlock({ run: run().run, id: D2, webOrigin: ORIGIN }))).not.toContain('Quality hold');
   });
 
   it('writes its omzet against its own daily target', async () => {
-    expect(await text(dep.SentenceBlock({ run: run().run, id: D2 }))).toBe('Omzet kemarin Rp1,30 jt, 130% dari target.');
+    expect(await text(dp.SentenceBlock({ run: run().run, id: D2 }))).toContain('Omzet kemarin Rp1,30 jt, 130% dari target.');
   });
 
   it('says a depot with no number yesterday has none, not 0', async () => {
-    const out = await text(dep.OmzetCard({ run: run().run, id: D3 }));
+    const out = await text(dp.OmzetCard({ run: run().run, id: D3 }));
     expect(out).toContain('Depot ini tidak ada di jawaban kemarin. Ini bukan nol.');
     expect(out).not.toMatch(/Rp0\b/);
   });
 
   it('cards: omzet with the median of the other depots, galon, kas', async () => {
-    const o = await text(dep.OmzetCard({ run: run().run, id: D2 }));
+    const o = await text(dp.OmzetCard({ run: run().run, id: D2 }));
     expect(o).toContain('Rp1,30 jt');
     expect(o).toContain('130% dari target Rp1,00 jt');
     expect(o).toContain('Median depot sebanding');
     expect(o).toContain('Rp0,90 jt');
     expect(o).toContain('2 depot');
-    const g = await text(dep.GalonCard({ run: run().run, id: D2 }));
+    const g = await text(dp.GalonCard({ run: run().run, id: D2 }));
     expect(g).toContain('1.300 galon');
     db.flags = [flag({ depotId: D1 })];
     const { run: r, s } = run();
-    const k = await text(dep.KasCard({ run: r, session: s as never, id: D1 }));
+    const k = await text(dp.KasCard({ run: r, session: s as never, id: D1 }));
     expect(k).toContain('Rp450.000');
     expect(k).toContain('Target Rp600.000 tercatat');
     expect(k).toContain('Ada selisih, belum dijelaskan');
-    expect(k).not.toContain('Selisih 30 hari');
+    expect(k).toContain('Selisih 30 hari');
   });
 
   it('shows only the inbox items of this depot, and nothing when there are none', async () => {

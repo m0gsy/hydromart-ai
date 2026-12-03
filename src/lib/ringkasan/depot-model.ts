@@ -1,6 +1,7 @@
 // AI-AK6a2: view models of the depot page that the first depot page (AK-4a) did not have: type and head in the
 // header, the 14-day percent of target, and the 30-day cash difference. Pure: raw bucket values in, numbers out.
-import { count, rupiahJt } from '@/lib/read/format';
+import { usualText, type DepotDay } from '@/lib/read/depot-day';
+import { count, dayMonth, rupiahJt, wibClock } from '@/lib/read/format';
 
 import { cashOf, dailyTarget, type Cash } from './model';
 
@@ -106,3 +107,14 @@ export const depotSummary = (yesterday: string | null, today: { at: string; orde
 
 /** One muted sentence from the D-01 lines: "Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10." */
 export const sentenceOf = (lines: readonly string[]): string | null => (lines.length === 0 ? null : lines.map((l) => `${l}.`).join(' '));
+
+// ---- D-01 lines (the rule "0 transaksi" itself is zeroOrderDepots in lib/read/depot-day.ts) ----
+
+/** "Pesanan terakhir masuk 16.30 WIB"; null while the depot had no order today. */
+export const lastOrderLine = (d: DepotDay): string | null => (d.lastOrderAt === null ? null : `Pesanan terakhir masuk ${wibClock(d.lastOrderAt)}`);
+
+/** "Biasanya transaksi pertama sekitar 07.10"; null without a usual time. */
+export const usualLine = (d: DepotDay): string | null => (d.usualFirstOrderTime === null ? null : `Biasanya transaksi pertama sekitar ${usualText(d.usualFirstOrderTime)}`);
+
+/** "Belum tutup hari 17 Nov" for a day that is over and not closed. */
+export const unclosedLine = (d: DepotDay, day: string): string | null => (d.dailyClosed ? null : `Belum tutup hari ${dayMonth(day)}`);

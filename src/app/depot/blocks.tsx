@@ -6,16 +6,16 @@ import type { DataStatus } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
 import { depotHdHref } from '@/lib/read/hd-link';
-import { lastOrderLine, readDayStatus, unclosedLine, usualLine, zeroTransactions } from '@/lib/read/day-status';
+import { zeroOrderDepots } from '@/lib/read/depot-day';
 import { addDays, dayLabel, dayMonth, monthLabel, percent, rupiah, rupiahJt, weekdayName, wibClock, wibDate } from '@/lib/read/format';
 import { PATHS, yesterdayOf, type Run } from '@/lib/read/load';
 import { depotValues, readSeries } from '@/lib/read/series';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
-import { cashHistory, cashMonth, depotLine, depotSummary, omzetTrend, onlineOf, profitOf, sentenceOf } from '@/lib/ringkasan/depot-model';
+import { cashHistory, cashMonth, depotLine, depotSummary, lastOrderLine, omzetTrend, onlineOf, profitOf, sentenceOf, unclosedLine, usualLine } from '@/lib/ringkasan/depot-model';
 import { readInbox } from '@/lib/ringkasan/inbox';
 import { depotSentence, median, shortfallExplained, vsTarget } from '@/lib/ringkasan/model';
-import { readCash, readScope, readSplit, readTargets } from '@/lib/ringkasan/reads';
+import { readCash, readDepotDay, readScope, readSplit, readTargets } from '@/lib/ringkasan/reads';
 
 import { galonFmt, lastWeekLabel, omzetFmt, sourceLine, targetCard } from '../ringkasan/cards';
 import { Q } from '../ringkasan/questions';
@@ -50,22 +50,22 @@ export async function HeaderBlock({ run, id, webOrigin }: P & { webOrigin: strin
 /** D-01: one muted sentence ("Pesanan terakhir masuk ... Biasanya ..."), "Belum tutup hari ..." and the "0 transaksi" warning. */
 export async function DayStatusBlock({ run, id }: P) {
   const yesterday = yesterdayOf(run.now);
-  const [today, before] = await Promise.all([readDayStatus(run, wibDate(run.now)), readDayStatus(run, yesterday)]);
-  const now = today.byDepot?.get(id);
-  const past = before.byDepot?.get(id);
+  const [today, before] = await Promise.all([readDepotDay(run, wibDate(run.now)), readDepotDay(run, yesterday)]);
+  const now = today.days?.find((d) => d.depotId === id);
+  const past = before.days?.find((d) => d.depotId === id);
   // An answer that is not fresh, or has no row for this depot, is said to be unread: never a warning, never "sudah tutup".
   const note =
-    today.byDepot === null || before.byDepot === null
+    today.days === null || before.days === null
       ? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".'
       : !now || !past
         ? 'Status hari depot ini belum terbaca.'
         : undefined;
   const lines = [now ? lastOrderLine(now) : null, now ? usualLine(now) : null, past ? unclosedLine(past, yesterday) : null].filter((l): l is string => l !== null);
-  return <DayStatusView model={{ sentence: sentenceOf(lines), zero: now ? zeroTransactions(now, run.now) : false, note }} />;
+  return <DayStatusView model={{ sentence: sentenceOf(lines), zero: now ? zeroOrderDepots([now], run.now).length > 0 : false, note }} />;
 }
 
 /** Yesterday's close flag for this depot from a fresh D-01; null when it is not known (then no chip claims anything). */
-const closedYesterday = async (run: Run, id: string): Promise<boolean | null> => (await readDayStatus(run, yesterdayOf(run.now))).byDepot?.get(id)?.dailyClosed ?? null;
+const closedYesterday = async (run: Run, id: string): Promise<boolean | null> => (await readDepotDay(run, yesterdayOf(run.now))).days?.find((d) => d.depotId === id)?.dailyClosed ?? null;
 
 /** "Omzet kemarin Rp0,44 jt, 49% dari target." and, from today's P-01 and P-04, "Hari ini s.d. 09.30: 17 transaksi, Rp0,11 jt." */
 export async function SentenceBlock({ run, id }: P) {

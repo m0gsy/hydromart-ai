@@ -106,6 +106,11 @@ describe('HeaderBlock: type and head', () => {
     await text(HeaderBlock({ run: make({ role: 'KEPALA_DEPOT' }).run, id: D1, webOrigin: ORIGIN }));
     expect(document.querySelector('a')?.getAttribute('href')).toBe(`${ORIGIN}/dashboard/depots`);
   });
+  it('shows no button at all to a role HYDROMART would refuse (FINANCE)', async () => {
+    const out = await text(HeaderBlock({ run: make({ role: 'FINANCE' }).run, id: D1, webOrigin: ORIGIN }));
+    expect(out).not.toContain('Lihat depot di HYDROMART');
+    expect(document.querySelector('a')).toBeNull();
+  });
   it('says no head is recorded, and shows no chip for an unknown type', async () => {
     routes[SCOPE] = (q) => ({ body: envelope({ metricId: 'meta.scope', unit: 'depot', value: 1, depots: [scope({ headName: null, ownershipType: 'ANEH' })] as never, period: { unit: 'day', from: q.get('date')!, to: q.get('date')! } }) });
     const out = await text(HeaderBlock({ run: make().run, id: D1, webOrigin: ORIGIN }));
