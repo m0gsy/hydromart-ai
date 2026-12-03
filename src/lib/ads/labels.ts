@@ -45,7 +45,7 @@ export const AD_ERROR: Record<AdError, string> = {
   NOTE_REQUIRED: 'Tulis catatan penolakan (1 sampai 300 karakter).',
   STALE: 'Iklan atau klaim yang dikutipnya berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
   DUPLICATE: 'Kampanye ini sudah punya variasi dengan judul dan teks utama yang sama.',
-  TOO_MANY: 'Satu kampanye paling banyak 20 variasi.',
+  TOO_MANY: 'Satu kampanye paling banyak 20 variasi, termasuk yang diminta revisi. Akhiri variasi lama dulu.',
   GATE_CLOSED: 'Gerbang iklan belum terbuka: pendapat hukum yang masih berlaku dan akun bisnis Meta harus dicatat dulu di Gerbang iklan.',
   NOT_CLEARED: 'Ada klaim yang dikutip yang belum lolos tinjauan hukum pada hari itu. Setiap klaim di iklan harus lolos.',
   BAD_META_ID: 'ID iklan Meta berupa 5 sampai 30 angka (boleh dikosongkan).',

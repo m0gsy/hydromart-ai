@@ -110,7 +110,7 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
     at,
     createdAt: r.decidedAt.getTime(),
     overdue: false,
-    count: 1,
+    count: 0, // a revised item waits for no decision: the tab badges do not count it
     revised: true,
   }));
   const everyRow = [...aiRows, ...hdRows, ...revisedRows];
@@ -131,7 +131,7 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
     key: r.key,
     title: r.title,
     meta: [r.kindLabel, r.meta].filter(Boolean).join(', '),
-    chip: r.revised ? { kind: 'waiting', text: `Revisi diminta ${dayMonth(wibDate(new Date(r.createdAt)))}` } : r.mine ? { kind: r.overdue ? 'failed' : 'attention', text: r.overdue ? 'Menunggu Anda, lewat jatuh tempo' : 'Menunggu Anda' } : { kind: 'plain', text: 'Menunggu pemegang hak' },
+    chip: r.revised ? { kind: 'cool', text: `Revisi diminta ${dayMonth(wibDate(new Date(r.createdAt)))}` } : r.mine ? { kind: r.overdue ? 'failed' : 'attention', text: r.overdue ? 'Menunggu Anda, lewat jatuh tempo' : 'Menunggu Anda' } : { kind: 'plain', text: 'Menunggu pemegang hak' },
     href: `/inbox?${tab === 'semua' ? 'tampil=semua&' : ''}item=${encodeURIComponent(r.key)}`,
     current: r.key === current?.key,
   }));

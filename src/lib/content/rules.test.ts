@@ -127,7 +127,7 @@ describe('the revision note (AK-7a)', () => {
     expect(revisionNoteOk('')).toBe(false);
     expect(revisionNoteOk('a'.repeat(501))).toBe(false);
   });
-  it.each(['Ini dijamin laku', 'Cek https://contoh.id', 'Tulis ke wa@contoh', 'Telepon 081234567890'])('refuses banned wording, a link, a handle or a long number: %s', (note) => {
+  it.each(['Ini dijamin laku', 'Cek https://contoh.id', 'Tulis ke wa@contoh', 'Telepon 081234567890', 'Telepon 0812 3456 789', 'Telepon 0812-3456-789', 'Telepon 0812.3456.789'])('refuses banned wording, a link, a handle or a long number: %s', (note) => {
     expect(revisionNoteOk(note)).toBe(false);
   });
 });

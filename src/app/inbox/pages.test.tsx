@@ -234,6 +234,8 @@ describe('/inbox detail', () => {
     await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
     const revise = button('Minta revisi');
     expect(revise).not.toBeUndefined();
+    const labels = [...document.querySelectorAll('button')].map((b) => b.textContent?.trim());
+    expect(labels.indexOf('Minta revisi')).toBeLessThan(labels.indexOf('Setujui')); // a failed rule blocks approval: revision comes first
     expect(revise?.getAttribute('form')).toBe(button('Tolak')?.getAttribute('form'));
     expect([...document.querySelectorAll('select[name="aturan"] option')].map((o) => o.getAttribute('value'))).toEqual(['', 'numbers']);
   });
@@ -251,6 +253,15 @@ describe('/inbox detail', () => {
     expect(text).toContain('Aturan yang belum lolos: Angka dari klaim');
     expect(document.querySelector(`a[href="/konten/${NEXT}"]`)?.textContent).toBe('Lihat v2');
     expect(button('Setujui')).toBeUndefined();
+  });
+
+  it('does not count a revised item in the tab badges (AK-7a)', async () => {
+    const before = await show({ searchParams: q({ tampil: 'semua' }) });
+    recentRevisions.mockResolvedValue([{ kind: 'IKLAN', id: AID, title: 'Iklan IK-1', version: 1, decidedAt: new Date('2026-12-01T10:00:00Z'), href: `/iklan/${CAMP}/varian/${AID}` }]);
+    const after = await show({ searchParams: q({ tampil: 'semua' }) });
+    expect(after).toContain('Iklan IK-1');
+    expect(after.match(/Semua, \d+/)?.[0]).toBe(before.match(/Semua, \d+/)?.[0]);
+    expect(after.match(/Menunggu Anda, \d+/)?.[0]).toBe(before.match(/Menunggu Anda, \d+/)?.[0]);
   });
 
   it('shows a text post as a post, not a video', async () => {

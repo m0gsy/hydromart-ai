@@ -199,6 +199,8 @@ export async function createNextVariantVersion(db: PrismaClient, who: Who, acces
         if (old.status !== 'REVISI') return fail('WRONG_STATE');
         if (await tx.adVariant.findUnique({ where: { previousVersionId: id }, select: { id: true } })) return fail('HAS_NEXT');
         if ((await tx.adVariant.count({ where: { campaignId: old.campaignId } })) >= LIMITS.perCampaign) return fail('TOO_MANY');
+        // The same words may already sit in a live variant of the campaign (REVISI rows do not count): then v2 is a duplicate.
+        if (await duplicate(tx, { campaignId: old.campaignId, headline: old.headline, primaryText: old.primaryText } as AdInput)) return fail('DUPLICATE');
         const row = await tx.adVariant.create({
           data: {
             campaignId: old.campaignId,
@@ -225,8 +227,10 @@ export async function createNextVariantVersion(db: PrismaClient, who: Who, acces
         return { ok: true, done: 'NEXT_VERSION', id: row.id } as const;
       });
     } catch (e) {
-      // A clash on the code (31^6 codes) tries a new one.
+      // A clash on the code (31^6 codes) tries a new one; a clash on the words (a race with another writer) is the duplicate rule.
       if ((e as { code?: string }).code !== 'P2002') throw e;
+      const old = await db.adVariant.findUnique({ where: { id }, select: { campaignId: true, headline: true, primaryText: true } });
+      if (old && (await duplicate(db, { campaignId: old.campaignId, headline: old.headline, primaryText: old.primaryText } as AdInput))) return fail('DUPLICATE');
     }
   }
   throw new Error('no free ad variant code after 5 tries');

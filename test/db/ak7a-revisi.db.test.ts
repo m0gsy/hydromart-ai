@@ -170,6 +170,34 @@ describeDb('AK-7a: revision requests and versions on real Postgres', () => {
     await expect(app.adVariant.create({ data: { campaignId, code: `a-${newRefCode()}`, headline: next.headline, primaryText: next.primaryText, cta: 'DAFTAR', destination: 'FORMULIR', planStart: START, planEnd: END, author: 'AGENT_TEMPLATE' } })).rejects.toThrow();
   });
 
+  it('refuses a next ad version whose words a live variant already holds, says so when the campaign is full, and lets only one of two clicks win', async () => {
+    const id = await pendingAd();
+    await requestVariantRevision(app, who(BOSS), direksi, id, 'Ubah ya', '');
+    const old = await app.adVariant.findUniqueOrThrow({ where: { id } });
+    // Another variant took the same words while v1 was REVISI (the partial index allows it).
+    await app.adVariant.create({ data: { campaignId, code: `a-${newRefCode()}`, headline: old.headline, primaryText: old.primaryText, cta: 'DAFTAR', destination: 'FORMULIR', planStart: START, planEnd: END, author: 'AGENT_TEMPLATE' } });
+    expect(await createNextVariantVersion(app, who(WRITER, 'MARKETING'), marketing, id)).toEqual({ ok: false, error: 'DUPLICATE' });
+    await app.adVariant.deleteMany({ where: { campaignId, status: 'DRAFT' } });
+    // Two clicks at once: one v2, the other is told it exists.
+    const both = await Promise.all([createNextVariantVersion(app, who(WRITER, 'MARKETING'), marketing, id), createNextVariantVersion(app, who(WRITER, 'MARKETING'), marketing, id)]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(both.find((r) => !r.ok)).toEqual({ ok: false, error: 'HAS_NEXT' });
+    // The cap of 20 counts the REVISI row too.
+    const id2 = await pendingAd();
+    await requestVariantRevision(app, who(BOSS), direksi, id2, 'Ubah ya', '');
+    const count = await app.adVariant.count({ where: { campaignId } });
+    for (let i = count; i < 20; i++) await app.adVariant.create({ data: { campaignId, code: `a-${newRefCode()}`, headline: `Pengisi ${i}`, primaryText: 'Teks', cta: 'DAFTAR', destination: 'FORMULIR', planStart: START, planEnd: END, author: 'AGENT_TEMPLATE' } });
+    expect(await createNextVariantVersion(app, who(WRITER, 'MARKETING'), marketing, id2)).toEqual({ ok: false, error: 'TOO_MANY' });
+  });
+
+  it('lets only one of two clicks on "Buat versi berikutnya" of a post win', async () => {
+    const id = await pendingPost();
+    await requestContentRevision(app, who(BOSS), direksi, id, 'Ubah ya', '');
+    const both = await Promise.all([createNextContentVersion(app, who(WRITER, 'MARKETING'), marketing, id), createNextContentVersion(app, who(WRITER, 'MARKETING'), marketing, id)]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(both.find((r) => !r.ok)).toEqual({ ok: false, error: 'HAS_NEXT' });
+  });
+
   it('refuses a REVISI ad that is live, ended or without its decision', async () => {
     const id = await pendingAd();
     const revise = (data: Record<string, unknown>) => app.adVariant.update({ where: { id }, data: { status: 'REVISI', decidedBy: BOSS, decidedAt: new Date(), revisionNote: 'Ubah', ...data } as never });

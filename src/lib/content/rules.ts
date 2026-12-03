@@ -36,7 +36,7 @@ export const CONTENT_RULE_CODES = ['claims', 'wording', 'numbers', 'fits'] as co
  * of 7 digits (no personal data: the same plain-text line the video script details hold).
  */
 export const revisionNoteOk = (note: string, breaks: (text: string) => boolean = breaksContentRules): boolean =>
-  note.length >= 1 && note.length <= 500 && !breaks(note) && !/https?:|www\.|@|[0-9]{7}/i.test(note);
+  note.length >= 1 && note.length <= 500 && !breaks(note) && !/https?:|www\.|@|(?:\d[\s.\-]?){7}/i.test(note);
 
 /** The last line of every visual brief: a real photo by the team, never AI people, depots or testimonials. */
 export const NO_AI_PEOPLE = 'Gunakan foto asli dari tim; tanpa orang, depot, atau testimoni buatan AI.';

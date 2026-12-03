@@ -118,6 +118,12 @@ export function ApprovalForm({
     });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
   const ok = canApprove(checks, ticked);
+  const blocked = count('fail') > 0 && Boolean(decide?.revise);
+  const revise = decide?.revise ? (
+    <Button variant={blocked ? 'primary' : 'secondary'} type="submit" form={noteId} formAction={decide.revise}>
+      Minta revisi
+    </Button>
+  ) : null;
   const failedRules = checks.filter((c) => c.result === 'fail' && c.code);
   // What still stands between the draft and "Setujui": failed checks first (the design counts only those), else the manual ones not ticked yet.
   const failed = count('fail');
@@ -193,7 +199,9 @@ export function ApprovalForm({
           ) : (
             <NoteField label={noteLabel} defaultValue={note} />
           )}
+          {/* PDF pages 11 and 12: when a failed rule blocks approval, "Minta revisi" is the filled button and comes first. */}
           <div className="grid grid-cols-2 gap-3 @min-[48rem]:flex">
+            {blocked ? revise : null}
             {decide ? (
               <form action={decide.approve} className="contents">
                 <Hidden fields={{ ...decide.hidden, ...decide.approveHidden }} />
@@ -206,11 +214,7 @@ export function ApprovalForm({
                 Setujui
               </Button>
             )}
-            {decide?.revise ? (
-              <Button variant="secondary" type="submit" form={noteId} formAction={decide.revise}>
-                Minta revisi
-              </Button>
-            ) : null}
+            {blocked ? null : revise}
             <Button variant="secondary" type={decide ? 'submit' : 'button'} form={decide ? noteId : undefined}>
               {rejectLabel}
             </Button>

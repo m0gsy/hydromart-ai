@@ -158,7 +158,7 @@ async function Revised({ row }: { row: DetailRow }) {
   const at = (id: string) => (content ? `/konten/${id}` : `/iklan/${(item as { campaignId: string }).campaignId}/varian/${id}`);
   return (
     <>
-      <DetailHead chips={<><Chip kind="waiting">Revisi diminta</Chip><VersionChip version={item.version} /></>} question={row.title} meta={`${row.kindLabel}. ${row.meta}`} />
+      <DetailHead chips={<><Chip kind="cool">Revisi diminta</Chip><VersionChip version={item.version} /></>} question={row.title} meta={`${row.kindLabel}. ${row.meta}`} />
       <RevisionNote
         version={item.version}
         note={item.revisionNote}
