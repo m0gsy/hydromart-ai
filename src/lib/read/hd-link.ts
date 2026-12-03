@@ -2,7 +2,7 @@
 //   /hq/depots/detail?id=<id> needs hqConsole AND depotDirectory = HEAD_OFFICE, DIREKTUR, SUPER_ADMIN
 //   /dashboard/depots         needs depotDirectory only          = KEPALA_DEPOT, MANAGER, FRANCHISE_OWNER (plus the three above)
 // Every other role (FINANCE, MARKETING, SUPERVISOR, custom roles, ...) gets null: no link, never a link that ends in access denied.
-const HQ_DEPOTS = ['HEAD_OFFICE', 'DIREKTUR', 'SUPER_ADMIN'];
+export const HQ_DEPOTS = ['HEAD_OFFICE', 'DIREKTUR', 'SUPER_ADMIN'];
 const OWN_DEPOTS = ['KEPALA_DEPOT', 'MANAGER', 'FRANCHISE_OWNER'];
 
 export function depotHdHref(origin: string, depotId: string | undefined, role: string): string | null {

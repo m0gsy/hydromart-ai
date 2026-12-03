@@ -12,7 +12,7 @@ import { wibDate } from '@/lib/read/format';
 
 import { HORIZON_DAYS, lateCutoff, slaLate } from './board';
 import { changePic, createFollowUp, history, lockProspect, type Ctx, type Fail, type Ok } from './service';
-import { assignPicWords, leastLoaded, MAX_DISMISS_NOTE, PLAIN, sendAgreementWords, WITHDRAWN_NOTE, type PicLoad, type Words } from './suggestions';
+import { assignPicWords, inviteMeetingWords, leastLoaded, MAX_DISMISS_NOTE, PLAIN, sendAgreementWords, WITHDRAWN_NOTE, type PicLoad, type Words } from './suggestions';
 import { reportEntities } from './weekly';
 
 const OPEN: ProspectStage[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'CONSULTATION', 'PRESENTATION', 'NEGOTIATION'];
@@ -86,7 +86,8 @@ export async function makeSuggestions(db: PrismaClient, now: Date): Promise<Make
       const want = await wanted(tx, now);
       const key = (r: { prospectId: string; kind: string }) => `${r.prospectId}:${r.kind}`;
       const wantKeys = new Set(want.map(key));
-      const open = await tx.prospectSuggestion.findMany({ where: { status: 'BARU' }, select: { id: true, prospectId: true, kind: true } });
+      // INVITE_MEETING is kept by syncInvite (it needs the reader's depots, which this job does not have), so it is not withdrawn here.
+      const open = await tx.prospectSuggestion.findMany({ where: { status: 'BARU', kind: { not: 'INVITE_MEETING' } }, select: { id: true, prospectId: true, kind: true } });
       const gone = open.filter((o) => !wantKeys.has(key(o)));
       if (gone.length > 0) {
         const { count } = await tx.prospectSuggestion.updateMany({ where: { id: { in: gone.map((g) => g.id) }, status: 'BARU' }, data: { status: 'DIABAIKAN', decidedAt: now, note: WITHDRAWN_NOTE } });
@@ -175,4 +176,31 @@ export async function dismissSuggestion(ctx: Ctx, suggestionId: string, note: st
 /** The number on the board's third counter: open suggestions in the reader's entities. */
 export async function countOpen(db: PrismaClient, ids: readonly string[]): Promise<number> {
   return withLegalEntities(db, ids, (tx) => tx.prospectSuggestion.count({ where: { status: 'BARU' } }));
+}
+
+/**
+ * Rule 3: an open calon mitra whose districtCode is the rank-1 kecamatan gets "Undang konsultasi tatap muka". The rank needs
+ * the distance to the reader's depots (hydromart gives those to a signed-in person only), so the Calon mitra page calls
+ * this after it ranks, not the daily job. Idempotent: one open suggestion per lead, a person's decision stands, and an
+ * open one whose lead left the kecamatan (or the rank, or an open stage) is withdrawn like the job does.
+ * ponytail: another reader's depot scope can rank another kecamatan first and move these cards; HQ marketing sees every depot.
+ */
+export async function syncInvite(db: PrismaClient, ids: readonly string[], rank1: { code: string; name: string } | null, now: Date): Promise<MakeResult> {
+  const out: MakeResult = { created: 0, withdrawn: 0 };
+  await withLegalEntities(db, ids, async (tx) => {
+    const leads = rank1 ? await tx.prospect.findMany({ where: { stage: { in: OPEN }, districtCode: rank1.code }, select: { id: true, legalEntityId: true }, orderBy: { id: 'asc' }, take: 1000 }) : [];
+    const want = new Set(leads.map((l) => l.id));
+    const open = await tx.prospectSuggestion.findMany({ where: { status: 'BARU', kind: 'INVITE_MEETING' }, select: { id: true, prospectId: true } });
+    const gone = open.filter((o) => !want.has(o.prospectId));
+    if (gone.length > 0) out.withdrawn = (await tx.prospectSuggestion.updateMany({ where: { id: { in: gone.map((g) => g.id) }, status: 'BARU' }, data: { status: 'DIABAIKAN', decidedAt: now, note: WITHDRAWN_NOTE } })).count;
+    if (!rank1 || leads.length === 0) return;
+    const have = new Set(open.map((o) => o.prospectId));
+    for (const d of await tx.prospectSuggestion.findMany({ where: { prospectId: { in: [...want] }, kind: 'INVITE_MEETING', status: { not: 'BARU' }, decidedBy: { not: null } }, select: { prospectId: true } })) have.add(d.prospectId);
+    const words = inviteMeetingWords(rank1.name);
+    const fresh = leads.filter((l) => !have.has(l.id));
+    if (fresh.length > 0) {
+      out.created = (await tx.prospectSuggestion.createMany({ data: fresh.map((l) => ({ legalEntityId: l.legalEntityId, prospectId: l.id, kind: 'INVITE_MEETING' as const, text: words.text, basis: words.basis, picAccountId: null, createdAt: now })), skipDuplicates: true })).count;
+    }
+  });
+  return out;
 }

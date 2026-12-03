@@ -59,6 +59,7 @@ export const SOURCE: Record<ProspectSource, string> = {
   EVENT: 'Acara',
   WALK_IN: 'Datang langsung',
   LEGACY_APPLICATION: 'Pengajuan lama',
+  B2B_RISET: 'Riset B2B (badan usaha)',
   OTHER: 'Lainnya',
 };
 export const SERIOUSNESS: Record<Seriousness, string> = { HIGH: 'Tinggi', MEDIUM: 'Sedang', LOW: 'Rendah', NOT_ASSESSED: 'Belum dinilai' };

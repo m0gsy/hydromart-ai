@@ -9,6 +9,7 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, dayLabel, dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
 
 import { advise } from './advice';
+import { monthCosts, perLeadLine } from './cost';
 import { REFUSAL, STAGES } from './labels';
 import { filterWhere, type ListFilter } from './queries';
 import { fillPic } from './suggestions';
@@ -24,13 +25,13 @@ export const ON_TIME_TARGET = 90;
 
 // ---- words ---------------------------------------------------------------------------------
 
-export const SOURCE_GROUPS = ['Iklan', 'WhatsApp', 'Referral (kode mitra)', 'Pameran', 'Lainnya'] as const;
+export const SOURCE_GROUPS = ['Iklan', 'WhatsApp', 'Referral (kode mitra)', 'Riset B2B (badan usaha)', 'Pameran', 'Lainnya'] as const;
 export type SourceGroup = (typeof SOURCE_GROUPS)[number];
-// ponytail: "Riset B2B (badan usaha)" has no source value yet, so it is not a group; add it with its source.
 
 /** The PDF's group of a lead: its attribution when it has one (an ad link, a code), else its source. */
 export function sourceGroup(source: ProspectSource, attr?: { channel: AttrChannel; sourceBand: SourceBand; referralCode?: { code: string } | null } | null): SourceGroup {
   if (attr?.referralCode || attr?.sourceBand === 'REFERRAL' || source === 'REFERRAL') return 'Referral (kode mitra)';
+  if (source === 'B2B_RISET') return 'Riset B2B (badan usaha)';
   if (attr?.channel === 'LEAD_ADS' || attr?.sourceBand === 'AD' || attr?.sourceBand === 'VIDEO' || source === 'LEAD_ADS') return 'Iklan';
   if (attr?.channel === 'WHATSAPP' || source === 'WA_NUMBER_3') return 'WhatsApp';
   if (source === 'EVENT') return 'Pameran';
@@ -164,6 +165,8 @@ export type Card = {
   pic: string | null;
   ago: string;
   phone: string | null;
+  /** B2B_RISET (AI-AK8b): the contact is public business data, so the card says that instead of a number. */
+  publicContact: boolean;
   slaLate: boolean;
   duplicate: { name: string; stage: ProspectStage; /** This record is the newer of the two: only it has its score deferred. */ newer: boolean } | null;
   score: { label: ScoreLabel | null; value: number | null; deferred: boolean };
@@ -214,6 +217,9 @@ export function coolingNote(handedOn: string, today: string): Cooling {
   return { lead, rule: `Boleh tanda tangan sejak ${dayMonth(from)}`, ready: true };
 }
 
+export const B2B_CONTACT = 'kontak dari data publik badan usaha';
+export const B2B_NEXT = 'Verifikasi kontak dari data publik sebelum dihubungi';
+
 /** `suggestedPic`: the name of an account from the viewer's own PIC list, or null when the list does not hold it. */
 export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) => string; duplicate: Card['duplicate']; suggestedPic?: (id: string) => string | null }): Card {
   const { now } = ctx;
@@ -232,12 +238,13 @@ export function buildCard(r: BoardRow, ctx: { now: Date; picName: (id: string) =
     referralCode: attr?.referralCode?.code ?? null,
     pic: isQueue(r.picAccountId) ? null : ctx.picName(r.picAccountId),
     ago: agoLabel(r.createdAt, now),
-    phone: maskPhone(r.phones[0]?.e164),
+    phone: r.source === 'B2B_RISET' ? null : maskPhone(r.phones[0]?.e164),
+    publicContact: r.source === 'B2B_RISET',
     slaLate: slaLate(r, now),
     duplicate: ctx.duplicate,
     score: { label, value: r.scoreValue, deferred: ctx.duplicate?.newer === true },
     reasons: ctx.duplicate?.newer ? ['skor ditunda: nomor sama dengan lead lain'] : scoreReasons(r.scoreFactors),
-    next: r.nextFollowUpAt ? `Tindak lanjut ${dayLabel(wibDate(r.nextFollowUpAt))}, ${wibClock(r.nextFollowUpAt)}` : (advice ?? 'belum ada langkah berikutnya'),
+    next: r.nextFollowUpAt ? `Tindak lanjut ${dayLabel(wibDate(r.nextFollowUpAt))}, ${wibClock(r.nextFollowUpAt)}` : r.source === 'B2B_RISET' && r.stage === 'NEW' ? B2B_NEXT : (advice ?? 'belum ada langkah berikutnya'),
     cooling: (r.stage === 'PRESENTATION' || r.stage === 'NEGOTIATION') && handedOn ? coolingNote(handedOn, today) : null,
     won: r.stage === 'WON' ? `Menang${wonDay ? ` ${dayMonth(wonDay)}` : ''}${r.invoices.length > 0 ? ', menunggu pembayaran biaya waralaba' : ''}` : null,
     moves: moveOptions(r.stage, handedOn, today),
@@ -281,21 +288,22 @@ export async function readHead(db: PrismaClient, ids: readonly string[], now: Da
 }
 
 /** Lead counts this month per PDF group. */
-export async function readSources(db: PrismaClient, ids: readonly string[], now: Date): Promise<{ since: string; groups: { group: SourceGroup; count: number }[] }> {
+export async function readSources(db: PrismaClient, ids: readonly string[], now: Date): Promise<{ since: string; groups: { group: SourceGroup; count: number; perLead: string }[] }> {
   const since = monthStart(wibDate(now));
-  const rows = await withLegalEntities(db, ids, (tx) =>
-    tx.prospect.findMany({
+  const { rows, costs } = await withLegalEntities(db, ids, async (tx) => ({
+    rows: await tx.prospect.findMany({
       where: { createdAt: { gte: wibStart(since) } },
       select: { source: true, attributions: { select: { channel: true, sourceBand: true, referralCode: { select: { code: true } } }, take: 1 } },
       take: 20_000,
     }),
-  );
+    costs: await monthCosts(tx, since),
+  }));
   const counts = new Map<SourceGroup, number>();
   for (const r of rows) {
     const g = sourceGroup(r.source, r.attributions[0]);
     counts.set(g, (counts.get(g) ?? 0) + 1);
   }
-  return { since, groups: SOURCE_GROUPS.map((group) => ({ group, count: counts.get(group) ?? 0 })).filter((g) => g.count > 0 || g.group !== 'Lainnya') };
+  return { since, groups: SOURCE_GROUPS.map((group) => ({ group, count: counts.get(group) ?? 0, perLead: perLeadLine(group, counts.get(group) ?? 0, costs) })).filter((g) => g.count > 0 || g.group !== 'Lainnya') };
 }
 
 export type OnTime = { day: string; onTime: number; of: number; /** Every window of the day has ended, so the count is final. */ complete: boolean; lastWeek: { day: string; onTime: number; of: number } };

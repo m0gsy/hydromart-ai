@@ -6,7 +6,7 @@ import { picCandidates } from '@/lib/crm/pics';
 import { summary, type ListFilter } from '@/lib/crm/queries';
 
 import { Wait } from '../ringkasan/views';
-import { BoardBlock, CountersBlock, FiltersBlock, HeadBlock, LostBlock, OnTimeBlock, SourcesBlock } from './blocks';
+import { BoardBlock, CountersBlock, FiltersBlock, HeadBlock, LostBlock, OnTimeBlock, PeluangBlock, peluangAllowed, SourcesBlock } from './blocks';
 import { CalonMitraLayout } from './compose';
 import { CM } from './questions';
 import { SummaryView } from './summary-view';
@@ -54,6 +54,7 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
   const now = new Date();
   const people = await picCandidates(session.token);
   const p = { ids, now };
+  const showPeluang = await peluangAllowed(session.token);
   return (
     <CrmFrame access={access}>
       <SubNav access={access} current="daftar" />
@@ -83,6 +84,13 @@ export default async function CalonMitraPage({ searchParams }: { searchParams?: 
           <Wait title={CM.onTime}>
             <OnTimeBlock {...p} />
           </Wait>
+        }
+        peluang={
+          showPeluang ? (
+            <Wait title={CM.peluang}>
+              <PeluangBlock {...p} session={session} />
+            </Wait>
+          ) : null
         }
         board={
           <Wait title={CM.board}>

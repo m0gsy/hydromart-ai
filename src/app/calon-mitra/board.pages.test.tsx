@@ -20,10 +20,12 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: ME, role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 const access = vi.hoisted(() => vi.fn());
+const team = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => team(...a) }));
 vi.mock('@/lib/crm/access', () => ({ crmAccess: (...a: unknown[]) => access(...a) }));
 vi.mock('@/lib/crm/pics', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/pics')>()), picCandidates: async () => [{ id: ME, fullName: 'Dimas' }] }));
 
-const db = vi.hoisted(() => ({ down: false, rows: [] as Record<string, unknown>[], phones: [] as Record<string, unknown>[], lost: [] as Record<string, unknown>[], summaryCalls: 0 }));
+const db = vi.hoisted(() => ({ down: false, costs: [] as { source: string; amountIdr: number }[], rows: [] as Record<string, unknown>[], phones: [] as Record<string, unknown>[], lost: [] as Record<string, unknown>[], summaryCalls: 0 }));
 vi.mock('@/lib/legal-entity-scope', () => ({
   withLegalEntities: async (_db: unknown, _ids: unknown, fn: (tx: unknown) => unknown) => {
     if (db.down) throw new Error('db down');
@@ -39,12 +41,15 @@ vi.mock('@/lib/legal-entity-scope', () => ({
         findFirst: async () => null,
         groupBy: async () => [{ picAccountId: ME, _count: { _all: 1 } }],
       },
+      leadSourceCost: { findMany: async () => db.costs },
       prospectPhone: { findMany: async () => db.phones },
       prospectSuggestion: { count: async () => db.rows.filter((r) => (r.suggestions as unknown[]).length > 0).length },
     });
   },
 }));
 
+import { PeluangView } from './views';
+import { peluangAllowed } from './blocks';
 import { BoardBlock, CountersBlock, FiltersBlock, LostBlock, OnTimeBlock, SourcesBlock } from './blocks';
 import CalonMitraPage from './page';
 
@@ -73,6 +78,8 @@ beforeEach(() => {
   db.rows = [row()];
   db.phones = [];
   db.lost = [];
+  db.costs = [];
+  team.mockResolvedValue({ kind: 'ok' });
   access.mockResolvedValue({ kind: 'full', settings: false, legalEntities: [{ id: ENTITY, name: 'PT Satu' }] });
 });
 
@@ -229,9 +236,9 @@ describe('the other blocks', () => {
     const text = await show(LostBlock(p));
     expect(text).toContain('Lead mana yang kalah, dan kenapa?');
     expect(text).toContain('Bogor. Iklan. Kalah 12 Nov, modal belum siap');
-    expect(await show(SourcesBlock(p))).toContain('Dari sumber mana lead datang?');
-    expect(document.body.textContent).toContain('Lihat wilayah');
-    expect(document.querySelector('a[href="/wilayah"]')).not.toBeNull();
+    expect(await show(SourcesBlock(p))).toContain('Dari sumber mana lead datang, berapa biayanya?');
+    // The link to /wilayah sits in the kecamatan card, behind its gate, not in the sources card.
+    expect(document.body.textContent).not.toContain('Lihat wilayah');
     expect(await show(OnTimeBlock(p))).toContain('Apakah lead baru dikontak tepat waktu?');
   });
 });
@@ -265,5 +272,72 @@ describe('who sees the board', () => {
     const text = await show(CalonMitraPage({ searchParams: Promise.resolve({}) }));
     expect(text).toContain('Calon mitra waralaba');
     expect(text).toContain('Saringan');
+  });
+});
+
+describe('biaya per lead and the B2B card (AI-AK8b)', () => {
+  it('writes the cost per lead under each group, and Biaya belum diisi when no week was entered', async () => {
+    db.rows = [row(), row({ id: 'r2' }), row({ id: 'r3', source: 'B2B_RISET' })];
+    db.costs = [{ source: 'LEAD_ADS', amountIdr: 284_000 }];
+    const text = await show(SourcesBlock(p));
+    expect(text).toContain('CRM dan laporan iklan, November 2026. Biaya pameran dibagi jumlah lead pameran. Minggu dihitung pada bulan hari Seninnya.');
+    expect(text).toContain('Biaya per lead Rp142.000');
+    expect(text).toContain('Riset B2B (badan usaha)');
+    expect(text).toContain('Biaya belum diisi');
+    expect(text).not.toContain('Biaya per lead Rp0 ');
+  });
+
+  it('shows a B2B_RISET card with the public-data words instead of a number, and the verify step', async () => {
+    db.rows = [row({ source: 'B2B_RISET', phones: [{ e164: PHONE, isPrimary: true }] })];
+    const text = await show(BoardBlock({ ...p, filter, people, me: ME }));
+    expect(text).toContain('Sumber: Riset B2B (badan usaha)');
+    expect(text).toContain('kontak dari data publik badan usaha');
+    expect(text).toContain('Berikutnya: Verifikasi kontak dari data publik sebelum dihubungi');
+    expect(text).not.toContain('0813');
+    expect(document.body.innerHTML).not.toContain('81308122290');
+  });
+});
+
+describe('Kecamatan mana yang paling berpeluang?', () => {
+  it('writes the rank, the potential, the nearest depot, the active leads, the unranked and the sources', async () => {
+    const r = (code: string, name: string, galonPerDay: number | null, km: number | null, leads: number) => ({ code, name, galonPerDay, km, leads });
+    document.body.innerHTML = renderToStaticMarkup(
+      <PeluangView p={{ ranked: [r('3201010', 'Cileungsi', 2400.4, 7.84, 1), r('3216010', 'Setu', 1900, null, 0)], waiting: [r('3215010', 'Klari', null, 14, 1)], source: 'Perkiraan model wilayah, data rumah tangga BPS, versi 17 Nov; perkiraan, bukan penjualan' }} />,
+    );
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Kecamatan mana yang paling berpeluang?');
+    expect(text).toContain('1. Cileungsi, Kab. Bogor');
+    expect(text).toContain('2.400 galon per hari');
+    expect(text).toContain('Depot terdekat 7,8 km. Lead aktif: 1');
+    expect(text).toContain('2. Setu, Kab. Bekasi');
+    expect(text).toContain('Jarak belum ada. Lead aktif: 0');
+    expect(text).toContain('Data belum cukup');
+    expect(text).toContain('Klari, Kab. Karawang');
+    expect(text).toContain('Depot terdekat 14,0 km. Lead aktif: 1');
+    expect(text).toContain('perkiraan, bukan penjualan');
+    expect(document.querySelector('a[href="/wilayah"]')?.textContent).toBe('Lihat wilayah');
+    expect(text).toContain('Jarak dari titik koordinat kecamatan (Wikidata) ke depot terdekat.');
+  });
+});
+
+describe('who writes rule 3 suggestions', () => {
+  it('only the roles that see every depot', async () => {
+    const { writesInvites } = await import('./blocks');
+    for (const r of ['HEAD_OFFICE', 'DIREKTUR', 'SUPER_ADMIN']) expect(writesInvites(r)).toBe(true);
+    expect(writesInvites('KEPALA_DEPOT')).toBe(false);
+    for (const r of ['MARKETING', 'KEPALA_DEPOT', 'MANAGER', 'FINANCE', '']) expect(writesInvites(r)).toBe(false);
+  });
+});
+
+describe('who gets the kecamatan block', () => {
+  it('only a reader who passes the /wilayah gate; anyone else, or an unreadable gate, gets none', async () => {
+    team.mockResolvedValueOnce({ kind: 'ok' });
+    expect(await peluangAllowed('jwt')).toBe(true);
+    team.mockResolvedValueOnce({ kind: 'none' });
+    expect(await peluangAllowed('jwt')).toBe(false);
+    team.mockResolvedValueOnce({ kind: 'unavailable' });
+    expect(await peluangAllowed('jwt')).toBe(false);
+    team.mockRejectedValueOnce(new Error('down'));
+    expect(await peluangAllowed('jwt')).toBe(false);
   });
 });

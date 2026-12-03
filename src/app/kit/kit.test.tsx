@@ -102,7 +102,11 @@ it('draws the Tim AI list with the registry agents as the migrations seed them, 
     const text = document.body.textContent ?? '';
     for (const t of [
       'Calon mitra waralaba',
-      'Dari sumber mana lead datang?',
+      'Dari sumber mana lead datang, berapa biayanya?',
+      'Kecamatan mana yang paling berpeluang?',
+      '1. Cileungsi, Kab. Bogor',
+      'Depot terdekat 7,8 km. Lead aktif: 1',
+      'Data belum cukup',
       'Apakah lead baru dikontak tepat waktu?',
       'Di tahap mana setiap calon mitra?',
       'Tanda tangan perjanjian hanya setelah 14 hari sejak prospektus diserahkan. Tahap Closing terkunci sebelum itu.',
@@ -121,8 +125,8 @@ it('draws the Tim AI list with the registry agents as the migrations seed them, 
     ]) expect(text, t).toContain(t);
     // AI-AK8a: the counter and the three suggestion cards of the PDF's sample facts.
     for (const t of ['Saran AI menunggu', 'Tugaskan ke Dimas (beban paling kecil)', 'Dasar: Lewat SLA kontak pertama 3 jam; beban Dimas: 4 lead', 'Kirim draf perjanjian', 'Masa 14 hari selesai 18 Nov; survei lokasi terverifikasi 16 Nov', 'Undang ke konsultasi tatap muka minggu ini']) expect(text, t).toContain(t);
-    expect(text).not.toContain('Riset B2B');
-    expect(text).toContain('Lead Baru (3)');
+    expect(text).toContain('Riset B2B (badan usaha)');
+    expect(text).toContain('Lead Baru (4)');
     expect(text).toContain('Closing (1)');
   });
 

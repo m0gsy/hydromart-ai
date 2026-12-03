@@ -17,7 +17,7 @@ import { DayStatusView, DepotCards, DepotHeader, TrendView as DepotTrendView } f
 import { Q } from '../ringkasan/questions';
 import { AlertsView, AskView, ChartView, Counters, DataBar, DecisionsView, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { CalonMitraLayout } from '../calon-mitra/compose';
-import { BoardView, HeadView, LostView, OnTimeView, SourcesView } from '../calon-mitra/views';
+import { BoardView, HeadView, LostView, OnTimeView, PeluangView, SourcesView } from '../calon-mitra/views';
 import { Counters as CmCounters } from '../ringkasan/views';
 import { CM_COLUMNS, CM_LOST } from './calon-mitra-sample';
 import { FLAGS, KIT_NOW } from './screens';
@@ -363,11 +363,28 @@ export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
             since="2026-11-01"
             today="2026-11-17"
             groups={[
-              { group: 'Iklan', count: 18 },
-              { group: 'WhatsApp', count: 11 },
-              { group: 'Referral (kode mitra)', count: 7 },
-              { group: 'Pameran', count: 4 },
+              { group: 'Iklan', count: 18, perLead: 'Biaya per lead Rp142.000' },
+              { group: 'WhatsApp', count: 11, perLead: 'Biaya per lead Rp0 (organik)' },
+              { group: 'Referral (kode mitra)', count: 7, perLead: 'Biaya per lead Rp250.000' },
+              { group: 'Riset B2B (badan usaha)', count: 6, perLead: 'Biaya per lead Rp85.000' },
+              { group: 'Pameran', count: 4, perLead: 'Biaya per lead Rp1,9 jt' },
             ]}
+          />
+        }
+        peluang={
+          <PeluangView
+            p={{
+              ranked: [
+                { code: '3201130', name: 'Cileungsi', galonPerDay: 2400, km: 7.8, leads: 1 },
+                { code: '3216030', name: 'Cikarang Utara', galonPerDay: 2150, km: 9.4, leads: 2 },
+                { code: '3216110', name: 'Setu', galonPerDay: 1900, km: 5.1, leads: 0 },
+                { code: '3216100', name: 'Babelan', galonPerDay: 1750, km: 6.6, leads: 0 },
+                { code: '3275070', name: 'Jatisampurna', galonPerDay: 1500, km: 3.9, leads: 0 },
+                { code: '3216090', name: 'Cibitung', galonPerDay: 1350, km: 4.2, leads: 1 },
+              ],
+              waiting: [{ code: '3215010', name: 'Klari', galonPerDay: null, km: 14, leads: 1 }],
+              source: 'Perkiraan model wilayah, data rumah tangga BPS, versi 17 Nov; perkiraan, bukan penjualan',
+            }}
           />
         }
         onTime={<OnTimeView m={{ day: '2026-11-17', onTime: 5, of: 7, complete: true, lastWeek: { day: '2026-11-10', onTime: 4, of: 5 } }} />}
