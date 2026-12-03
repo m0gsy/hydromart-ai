@@ -12,7 +12,7 @@ const OLD = new Date('2026-11-20T00:00:00Z');
 type ClaimRow = { id: string; text: string; submittedAt: Date };
 type PostRow = { id: string; channel: string; scheduledOn: string; title: string; body: string; topic: string; submittedAt: Date; createdAt: Date; claims: { claim: { id: string; text: string; status: string; validFrom: string; validTo: string | null } }[] };
 
-function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; accounts?: unknown[]; ads?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null } = {}) {
+function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unknown[]; templates?: unknown[]; accounts?: unknown[]; ads?: unknown[]; targets?: { id: string; agentId: string; weekStart: string; proposedAt: Date }[]; escalations?: { kind: string; itemId: string; escalatedTo: string }[]; hold?: 'ACTIVE' | 'ENDED' | null; drafts?: unknown[]; locks?: unknown[]; caps?: unknown[]; teamCapMicro?: bigint | null } = {}) {
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
@@ -24,9 +24,13 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
       findMany: vi.fn(async () => [
         { id: ID(1), agentId: 'kepala-tim', version: 1, createdAt: OLD },
         { id: ID(2), agentId: 'kepala-tim', version: 2, createdAt: OLD },
+        ...(over.drafts ?? []),
       ]),
-      groupBy: vi.fn(async () => [{ agentId: 'kepala-tim', _max: { version: 2 } }]),
+      groupBy: vi.fn(async () => [{ agentId: 'kepala-tim', _max: { version: 2 } }, ...(over.drafts ? [{ agentId: 'konten', _max: { version: 3 } }] : [])]),
     },
+    agentLock: { findMany: vi.fn(async () => over.locks ?? []) },
+    capProposal: { findMany: vi.fn(async () => over.caps ?? []) },
+    spendCap: { findUnique: vi.fn(async () => (over.teamCapMicro === undefined || over.teamCapMicro === null ? null : { monthlyCapMicroIdr: over.teamCapMicro })) },
     weeklyTarget: { findMany: vi.fn(async () => over.targets ?? [{ id: ID(3), agentId: 'kepala-tim', weekStart: '2026-11-30', proposedAt: NOW }]) },
     financeFlag: { findMany: vi.fn(async () => [{ id: ID(4), rule: 'LARGE_SHORTFALL', period: '2026-11-20..2026-11-26', depotId: DEPOT, createdAt: OLD }]) },
     claim: { findMany: vi.fn(async () => over.claims ?? []), findFirst: vi.fn(async () => null) },
@@ -345,5 +349,45 @@ describe('recentRevisions (AK-7a)', () => {
     expect(rows).toEqual([{ kind: 'CONTENT', id: ID(1), title: 'Naskah INSTAGRAM, tayang 2026-12-10: Jam buka', version: 2, decidedAt, href: `/konten/${ID(1)}` }]);
     expect((db.contentItem.findMany.mock.calls as unknown[][])[0]![0]).toMatchObject({ where: { status: 'REVISI', decidedAt: { gte: new Date('2026-11-01T00:00:00Z') } } });
     expect(db.adVariant.findMany).not.toHaveBeenCalled(); // ADS_ENABLED is off
+  });
+});
+
+describe('the Kepala Tim proposals (AK-9b)', () => {
+  const ago = new Date('2026-11-30T23:00:00Z');
+  const cap = { id: ID(5), agentId: 'kepala-tim', month: '2026-12', capMicroIdr: 1_800_000_000_000n, previousCapMicroIdr: 1_500_000_000_000n, spentMicroIdr: 1_420_000_000_000n, weekMicroIdr: 400_000_000_000n, projectedMicroIdr: 1_750_000_000_000n, proposedAt: ago };
+  const activate = { id: ID(6), agentId: 'konten', version: 3, createdAt: ago, activateOnApproval: true, proposedRule: 'wording' };
+
+  it('lists a cap proposal with its words, the pace numbers and the team-cap check, for a manager only', async () => {
+    const { db } = fakeDb({ caps: [cap], teamCapMicro: 7_400_000_000_000n });
+    const items = await loadInbox(db, me('DIREKTUR', true), NOW);
+    const p = items.find((i) => i.kind === 'PLAFON_AGEN')!;
+    expect(p.title).toBe('Naikkan plafon agen Kepala Tim dari Rp1,5 jt ke Rp1,8 jt untuk sisa Desember?');
+    expect(p.href).toBe('/tim-ai/kepala-tim');
+    expect(p.checks.map((c) => c.text)).toEqual(expect.arrayContaining(['Plafon baru tidak melebihi plafon tim']));
+    expect(p.checks.find((c) => c.automatic)?.result).toBe('pass');
+    expect(p.checks.find((c) => c.result === 'manual' && c.text.includes('bukan keputusan'))?.text).toContain('akhir bulan diperkirakan Rp1,8 jt');
+    // Due a day after the Kepala Tim made it: at 1 Dec 00:00Z it was proposed 1 h ago, so not yet overdue.
+    expect(p.overdue).toBe(false);
+    expect((await loadInbox(fakeDb({ caps: [cap] }).db, me('FINANCE', false), NOW)).some((i) => i.kind === 'PLAFON_AGEN')).toBe(false);
+  });
+
+  it('fails the team-cap check when the proposed cap passes the team cap', async () => {
+    const { db } = fakeDb({ caps: [cap], teamCapMicro: 1_600_000_000_000n });
+    const p = (await loadInbox(db, me('DIREKTUR', true), NOW)).find((i) => i.kind === 'PLAFON_AGEN')!;
+    expect(p.checks.find((c) => c.automatic)?.result).toBe('fail');
+  });
+
+  it('words the playbook that switches an agent on, and says why when a boss locked it', async () => {
+    const free = (await loadInbox(fakeDb({ drafts: [activate] }).db, me('DIREKTUR', true), NOW)).find((i) => i.id === ID(6))!;
+    expect(free.title).toBe('Nyalakan lagi agen konten dengan aturan baru: Kata terlarang?');
+    expect(free.checks.find((c) => c.automatic)).toMatchObject({ result: 'pass', text: 'Tidak ada kunci atasan: agen menyala lagi setelah playbook disetujui' });
+    const locked = (await loadInbox(fakeDb({ drafts: [activate], locks: [{ agentId: 'konten', lockedByRole: 'MARKETING' }] }).db, me('DIREKTUR', true), NOW)).find((i) => i.id === ID(6))!;
+    expect(locked.checks.find((c) => c.automatic)).toMatchObject({ result: 'fail' });
+    expect(locked.checks.find((c) => c.automatic)?.text).toContain('agen tetap mati');
+  });
+
+  it('keeps a plain playbook draft as it was', async () => {
+    const items = await loadInbox(fakeDb().db, me('DIREKTUR', true), NOW);
+    expect(items.find((i) => i.kind === 'PLAYBOOK')?.title).toBe('Playbook Kepala Tim, versi 2');
   });
 });

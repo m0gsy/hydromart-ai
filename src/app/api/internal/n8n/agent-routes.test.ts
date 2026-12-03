@@ -8,6 +8,7 @@ vi.mock('@/lib/agents/team', () => ({
   proposeWeeklyTargets: vi.fn(async () => ({ proposed: 2 })),
 }));
 vi.mock('@/lib/agents/status-daily', () => ({ writeDailyStatus: vi.fn(async (_db: unknown, day: string) => ({ day, written: 15 })) }));
+vi.mock('@/lib/agents/briefing', () => ({ composeAndStore: vi.fn(async (_db: unknown, now: Date) => ({ day: now.toISOString().slice(0, 10), reverted: 0, caps: 1, playbooks: 0 })) }));
 vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ created: 1, unreadableDays: 0 })) }));
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
 vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
@@ -23,6 +24,7 @@ import { POST as finance } from './ai-finance-scan/route';
 import { POST as suggest } from './ai-crm-suggest/route';
 import { POST as targets } from './ai-weekly-targets/route';
 import { POST as status } from './ai-agent-status/route';
+import { POST as briefing } from './ai-briefing/route';
 import { snapshotDay } from '@/lib/agents/angka';
 
 const today = wibDate(new Date());
@@ -35,6 +37,7 @@ const cases = [
   ['finance scan', finance, { eventId: `ai-finance-scan:${today}`, day: today }, { eventId: 'ai-finance-scan:other', day: today }],
   ['weekly targets', targets, { eventId: `ai-weekly-targets:${monday}`, weekStart: monday }, { eventId: 'ai-weekly-targets:2026-01-05', weekStart: '2026-01-05' }],
   ['crm suggestions', suggest, { eventId: `ai-crm-suggest:${today}`, day: today }, { eventId: 'ai-crm-suggest:2026-01-05', day: '2026-01-05' }],
+  ['briefing', briefing, { eventId: `ai-briefing:${today}`, day: today }, { eventId: `ai-briefing:${yesterday}`, day: yesterday }],
   ['agent status', status, { eventId: `ai-agent-status:${yesterday}`, day: yesterday }, { eventId: `ai-agent-status:${today}`, day: today }],
 ] as const;
 

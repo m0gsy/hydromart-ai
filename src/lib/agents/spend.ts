@@ -91,3 +91,10 @@ export async function agentSpendBetween(db: Pick<PrismaClient, '$queryRaw'>, age
     WHERE scope = ${LLM_SCOPE} AND purpose = ${`agent:${agentId}`} AND status IN ('SETTLED', 'RESERVED') AND created_at >= ${from} AND created_at < ${to}`;
   return BigInt(row?.spent ?? '0');
 }
+
+/** AK-9b: sets one agent's monthly cap and keeps the event row (the one place a cap is written, for a person's form and for an approved proposal). */
+export async function writeAgentCap(db: Pick<PrismaClient, 'agentSpendCap' | 'agentSpendCapEvent'>, agentId: string, capMicro: bigint, by: string, at: Date = new Date()): Promise<void> {
+  const data = { monthlyCapMicroIdr: capMicro, changedBy: by, changedAt: at };
+  await db.agentSpendCap.upsert({ where: { agentId }, create: { agentId, ...data }, update: data });
+  await db.agentSpendCapEvent.create({ data: { agentId, ...data } });
+}

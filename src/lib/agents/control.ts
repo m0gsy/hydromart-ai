@@ -12,7 +12,7 @@ import { forgetPrimary } from '@/lib/llm/keys';
 import { KEY_SLOTS, type KeySlot } from '@/lib/llm/vendors';
 import { type AssistantId, isAssistantId } from '@/lib/assistants/registry';
 import { setAssistantCap } from '@/lib/assistants/spend';
-import { logWork } from './spend';
+import { logWork, writeAgentCap } from './spend';
 import { revisionNoteOk } from '@/lib/content/rules';
 import { breaksHouseRules } from './text';
 
@@ -38,6 +38,13 @@ export type Done =
   | 'CAP_SET'
   | 'PLAYBOOK_DRAFTED'
   | 'PLAYBOOK_APPROVED'
+  | 'PLAYBOOK_APPROVED_ON'
+  | 'PLAYBOOK_APPROVED_OFF'
+  | 'PLAFON_APPROVED'
+  | 'PLAFON_REJECTED'
+  | 'SUGGESTION_ACCEPTED'
+  | 'SUGGESTION_IGNORED'
+  | 'BRIEFING_COMPOSED'
   | 'TARGET_APPROVED'
   | 'TARGET_REJECTED'
   | 'FLAG_ACKNOWLEDGED'
@@ -184,13 +191,18 @@ export async function setAgentCap(db: PrismaClient, who: Who, access: TeamAccess
   if (idr === null) return fail('BAD_CAP');
   const team = await db.spendCap.findUnique({ where: { scope: TEAM_SCOPE } });
   if (team && toMicro(idr) > team.monthlyCapMicroIdr) return fail('CAP_OVER_TEAM');
-  const data = { monthlyCapMicroIdr: toMicro(idr), changedBy: who.sub, changedAt: new Date() };
-  await db.$transaction([
-    db.agentSpendCap.upsert({ where: { agentId: agent.id }, create: { agentId: agent.id, ...data }, update: data }),
-    db.agentSpendCapEvent.create({ data: { agentId: agent.id, ...data } }),
-  ]);
+  await db.$transaction((tx) => writeAgentCap(tx, agent.id, toMicro(idr), who.sub));
   await logWork(db, { agentId: agent.id, kind: 'CAP_SET', summary: `idr=${idr}`, outcome: 'DONE' });
   return ok('CAP_SET');
+}
+
+/** The next playbook version as a draft, under the agent's playbook lock (two writers at once get two versions, never one twice). */
+export async function newDraft(tx: Prisma.TransactionClient, agentId: string, body: string, createdBy: string, extra: { activateOnApproval: true; proposedRule: string; proposedBy: string } | null = null): Promise<number> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`playbook:${agentId}`}))`;
+  const last = await tx.playbookVersion.aggregate({ where: { agentId }, _max: { version: true } });
+  const version = (last._max.version ?? 0) + 1;
+  await tx.playbookVersion.create({ data: { agentId, version, body, createdBy, ...(extra ?? {}) } });
+  return version;
 }
 
 /** A new playbook version, a draft until approved; the version in force stays in force. */
@@ -200,11 +212,7 @@ export async function draftPlaybook(db: PrismaClient, who: Who, access: TeamAcce
   if (!access.manage && access.role !== agent.bossRole) return fail('NOT_ALLOWED');
   const text = body.trim();
   if (!text || text.length > 20_000 || breaksHouseRules(text)) return fail('BAD_TEXT');
-  await db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`playbook:${agent.id}`}))`;
-    const last = await tx.playbookVersion.aggregate({ where: { agentId: agent.id }, _max: { version: true } });
-    await tx.playbookVersion.create({ data: { agentId: agent.id, version: (last._max.version ?? 0) + 1, body: text, createdBy: who.sub } });
-  });
+  await db.$transaction((tx) => newDraft(tx, agent.id, text, who.sub));
   await logWork(db, { agentId: agent.id, kind: 'PLAYBOOK_DRAFT', summary: `by=${access.role}`, outcome: 'DONE' });
   return ok('PLAYBOOK_DRAFTED');
 }
@@ -218,7 +226,12 @@ export async function approvePlaybook(db: PrismaClient, who: Who, access: TeamAc
   const { count } = await db.playbookVersion.updateMany({ where: { id: row.id, approvedAt: null }, data: { approvedBy: who.sub, approvedAt: new Date() } });
   if (count !== 1) return fail('ALREADY_DONE');
   await logWork(db, { agentId, kind: 'PLAYBOOK_APPROVED', summary: `version=${version}`, outcome: 'DONE' });
-  return ok('PLAYBOOK_APPROVED');
+  if (!row.activateOnApproval) return ok('PLAYBOOK_APPROVED');
+  // AK-9b: the Kepala Tim's draft for a paused agent also switches it on, unless a boss locked it: approval never unlocks.
+  const lock = await db.agentLock.findUnique({ where: { agentId } });
+  if (lock) return ok('PLAYBOOK_APPROVED_OFF');
+  const started = await startAgent(db, who, access, agentId, 'Playbook baru disetujui');
+  return ok(started.ok ? 'PLAYBOOK_APPROVED_ON' : 'PLAYBOOK_APPROVED_OFF');
 }
 
 export async function approveTarget(db: PrismaClient, who: Who, access: TeamAccess, id: string): Promise<Result> {

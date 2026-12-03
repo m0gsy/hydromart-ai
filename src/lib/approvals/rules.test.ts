@@ -58,13 +58,13 @@ describe('dueAt for an ad variant (AI-30c)', () => {
 
 describe('escalation targets', () => {
   it('sends a playbook to SUPER_ADMIN and a target or flag to DIREKTUR', () => {
-    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR', REKENING: 'DIREKTUR', IKLAN: 'DIREKTUR' });
+    expect(ESCALATE_TO).toEqual({ PLAYBOOK: 'SUPER_ADMIN', TARGET: 'DIREKTUR', FLAG: 'DIREKTUR', CLAIM: 'DIREKTUR', CONTENT: 'DIREKTUR', SITUS: 'DIREKTUR', TEMPLAT: 'DIREKTUR', REKENING: 'DIREKTUR', IKLAN: 'DIREKTUR', PLAFON_AGEN: 'DIREKTUR' });
   });
 });
 
 describe('mayDecide for claims and posts', () => {
   it('needs aiTeamManage, whatever the role', () => {
-    for (const kind of ['CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT', 'REKENING', 'IKLAN'] as const) {
+    for (const kind of ['CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT', 'REKENING', 'IKLAN', 'PLAFON_AGEN'] as const) {
       expect(mayDecide(kind, access('DIREKTUR', true), 'FINANCE')).toBe(true);
       expect(mayDecide(kind, access('MARKETING', false), 'FINANCE')).toBe(false);
       expect(mayDecide(kind, access('FINANCE', false), 'FINANCE')).toBe(false);
