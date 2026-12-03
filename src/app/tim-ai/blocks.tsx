@@ -4,8 +4,9 @@
 import { Chip, DataState, type ChipKind } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
-import { isNearCap, isOftenRejected, trendOf } from '@/lib/agents/angka';
-import { approvalCell, approvalKpi, approvalNote, trendSentence, verdictText, windowText } from '@/lib/agents/angka-text';
+import { decided, isNearCap, isOftenRejected, trendOf, windows } from '@/lib/agents/angka';
+import { RULE_TEXT } from '@/lib/content/labels';
+import { approvalCell, approvalKpi, mainRejectRule, approvalNote, trendSentence, verdictText, windowText } from '@/lib/agents/angka-text';
 import { canStop, canSwitchOn, fromMicro, type TeamAccess } from '@/lib/agents/rules';
 import { maySeeSensitive, workSentence } from '@/lib/agents/work-text';
 import { agentSpendBetween } from '@/lib/agents/spend';
@@ -305,11 +306,27 @@ export async function ListTable({ access, filter }: { access: TeamAccess; filter
 const OUTCOME: Record<string, { kind: ChipKind; text: string }> = { DONE: { kind: 'complete', text: 'Selesai' }, FAILED: { kind: 'failed', text: 'Gagal' } };
 const outcomeChip = (o: string) => OUTCOME[o] ?? { kind: 'plain' as ChipKind, text: o.toLowerCase().replace(/_/g, ' ') };
 
+/** For an agent flagged "Sering ditolak": its rejections over 30 days and the rule most of them name (read for posts and ads only; a failed read leaves the cause out). */
+async function rejectionOf(r: TimRow, now: Date): Promise<{ n: number; of: number; cause: string | null } | undefined> {
+  const a = r.approval;
+  if (!a || !r.built || r.status === 'MATI' || !isOftenRejected(a.percent)) return undefined;
+  const n = a.counts.rejected + a.counts.revisi;
+  const w = windows(now).current;
+  const where = { status: 'REVISI' as const, decidedAt: { gte: new Date(`${w.from}T00:00:00+07:00`), lt: new Date(`${addDays(w.to, 1)}T00:00:00+07:00`) } };
+  const rules =
+    r.id === 'konten' ? await prisma.contentItem.findMany({ where: { ...where, author: { not: 'PERSON' } }, select: { rejectRule: true } }).catch(() => null)
+    : r.id === 'iklan' ? await prisma.adVariant.findMany({ where: { ...where, author: { not: 'PERSON' } }, select: { rejectRule: true } }).catch(() => null)
+    : null;
+  const top = rules ? mainRejectRule(rules.map((x) => x.rejectRule), n) : null;
+  return { n, of: decided(a.counts), cause: top ? (RULE_TEXT[top] ?? null) : null };
+}
+
 export async function AgentHeadBlock({ id, access }: { id: string; access: TeamAccess }) {
   const tim = await timOfRequest();
   const r = tim.rows.find((x) => x.id === id);
   if (!r) return null;
-  const headline = agentHeadline({ name: r.name, status: r.status, percent: capPercent(r.spentIdr, r.capIdr), lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null, lastUnreadable: r.lastUnreadable });
+  const rejection = await rejectionOf(r, tim.at);
+  const headline = agentHeadline({ name: r.name, status: r.status, percent: capPercent(r.spentIdr, r.capIdr), lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null, lastUnreadable: r.lastUnreadable, rejection });
   return (
     <AgentHead
       id={id}

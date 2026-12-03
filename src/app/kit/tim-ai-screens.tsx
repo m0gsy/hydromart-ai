@@ -122,7 +122,7 @@ const SAMPLES: Sample[] = [
   { id: 'kepatuhan', name: 'Kepatuhan', boss: 'Direktur', status: 'BELUM_DIBANGUN', last: null, spent: 0, cap: null, reasons: [] },
   { id: 'reputasi', name: 'Reputasi', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 08.40 WIB', text: 'Menjawab 6 ulasan; 2 keluhan rasa air diteruskan ke CS', ok: [38, 40], spent: 220_000, cap: 500_000, reasons: [] },
   { id: 'cs-faq', name: 'Asisten CS', boss: 'Kantor pusat', status: 'BERJALAN', last: '18 Nov 07.15 WIB', text: 'Menyiapkan ringkasan bulanan untuk 6 mitra waralaba', ok: [9, 10], spent: 310_000, cap: 500_000, reasons: [] },
-  { id: 'sales-asisten', name: 'Asisten Sales', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.00 WIB', spent: 120_000, cap: 400_000, reasons: [] },
+  { id: 'sales-asisten', name: 'Asisten Sales', boss: 'Pemasaran', status: 'BERJALAN', last: '18 Nov 09.00 WIB', text: 'Menyiapkan 3 draf balasan untuk lead baru', ok: [11, 12], spent: 120_000, cap: 400_000, reasons: [] },
 ];
 
 const rowView = (s: Sample): AgentRowView => {
@@ -161,7 +161,7 @@ export function TimListScreen({ navLabel }: { navLabel: string }) {
               items={[
                 { question: 'Berapa biaya tim agen bulan ini?', icon: 'coins', value: 'Rp4,98 jt', lines: ['67% dari plafon Rp7,40 jt', `${run?.over ? 'Di atas' : 'Di bawah'} laju plafon berjalan ${rupiah(run?.runningCap ?? 0)}`], warn: run?.over },
                 { question: 'Seberapa sering hasil agen disetujui?', icon: 'check', value: '87%', lines: ['197 dari 227 hasil', 'Naik 5 poin dari 30 hari sebelumnya'] },
-                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`, 'Kemarin 8 dari 11'] },
+                { question: 'Berapa agen yang bekerja normal?', icon: 'play', value: `${builtRows.filter((s) => s.status === 'BERJALAN').length} dari ${builtRows.length}`, lines: [breakdown(listed), `${listed.length - builtRows.length} agen belum dibangun`, `Kemarin 8 dari ${builtRows.length}`] },
                 { question: 'Agen mana yang perlu dicek?', icon: 'warning', value: `${check.length} agen`, lines: [check.map((s) => s.name).join(', '), 'Lihat daftar di bawah'], warn: true },
               ]}
             />
@@ -225,7 +225,7 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
                 <Chip kind="rejected">Sering ditolak</Chip>
               </>
             }
-            headline={agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB' })}
+            headline={agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB', rejection: { n: 9, of: 25, cause: 'versi prospektus' } })}
             control={<Switch isSelected>Aktif</Switch>}
             caption={SWITCH_CAPTION}
           />

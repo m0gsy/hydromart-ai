@@ -55,13 +55,11 @@ export function AgentLayout(p: { head: React.ReactNode; tabs: React.ReactNode; c
       {p.head}
       {p.tabs}
       <div className={STACK}>
-        {p.cost}
-        {p.approval || p.trend ? (
-          <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
-            {p.approval}
-            {p.trend}
-          </div>
-        ) : null}
+        <div className="grid gap-2 @min-[64rem]:grid-cols-3 @min-[64rem]:items-start @min-[64rem]:gap-4">
+          {p.cost}
+          {p.approval}
+          {p.trend}
+        </div>
         {p.log}
         <div className="grid gap-2 @min-[64rem]:grid-cols-2 @min-[64rem]:items-start @min-[64rem]:gap-4">
           {p.playbook}

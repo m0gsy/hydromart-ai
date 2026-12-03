@@ -43,3 +43,11 @@ export function trendSentence(t: Trend): string {
   if (t.enough) return `Dari ${t.weeks[0]?.percent}% ke ${t.weeks[t.weeks.length - 1]?.percent}% dalam ${t.weeks.length} minggu: ${list}.`;
   return t.weeks.length === 0 ? 'Belum ada minggu dengan hasil yang diputuskan. Tren dihitung setelah 6 minggu.' : `Baru ${t.weeks.length} minggu ditinjau: ${list}. Tren dihitung setelah 6 minggu.`;
 }
+
+/** The one rule behind more than half of the rejections (a rule is only named on a revision request); null when none is. */
+export function mainRejectRule(rules: readonly (string | null)[], total: number): string | null {
+  const n = new Map<string, number>();
+  for (const r of rules) if (r) n.set(r, (n.get(r) ?? 0) + 1);
+  const [top] = [...n].sort((a, b) => b[1] - a[1]);
+  return top && top[1] * 2 > total ? top[0] : null;
+}

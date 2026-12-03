@@ -9,6 +9,10 @@ import { loadTim } from './tim-load';
 
 const wibStart = (day: string) => new Date(`${day}T00:00:00+07:00`);
 
+/**
+ * The status is read when this runs, at 00.05 WIB the next day (it stands for the end of `day`, not an instant inside it), and
+ * the first write wins: a later run for the same day changes nothing, so a late retry never rewrites what was recorded.
+ */
 export async function writeDailyStatus(db: PrismaClient, day: string, now: Date = new Date()): Promise<{ day: string; written: number }> {
   const [tim, counts] = await Promise.all([loadTim(db, now), dayCounts(db, day)]);
   const from = wibStart(day);

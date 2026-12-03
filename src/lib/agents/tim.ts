@@ -116,23 +116,51 @@ const joined = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? '') : `${pa
 
 type Headed = { name: string; status: StatusId; reasons: CheckReason[]; built: boolean };
 
-/** The sentence under "Tim agen AI": what needs a check or is paused, or "Semua agen bekerja normal." */
+/** How many agents the headline names: the most severe first, the rest are in the KPI "Agen mana yang perlu dicek?". */
+const HEADLINE_AGENTS = 2;
+
+/**
+ * The sentence under "Tim agen AI": what needs a check or is paused, phrases grouped per agent ("Follow-up sering ditolak dan
+ * sedang dijeda"), at most two agents, a failure first, then a cost at the cap, then approval, then a pause; or "Semua agen
+ * bekerja normal.".
+ */
 export function listHeadline(rows: Headed[]): string {
-  const parts: string[] = [];
-  for (const r of rows) {
-    if (r.reasons.some((x) => x.kind === 'cost')) parts.push(`${r.name} ${r.status === 'PLAFON' ? 'sudah' : 'hampir'} mencapai plafon`);
-    if (r.reasons.some((x) => x.kind === 'failed')) parts.push(`kerja terakhir ${r.name} gagal`);
-    if (r.reasons.some((x) => x.kind === 'approval')) parts.push(`${r.name} sering ditolak`);
-    if (r.status === 'DIJEDA') parts.push(`${r.name} sedang dijeda`);
-  }
-  const done = [...new Set(parts)];
-  return done.length === 0 ? 'Semua agen bekerja normal.' : `${upper(joined(done))}.`;
+  const said = rows
+    .map((r, order) => {
+      const cost = r.reasons.find((x) => x.kind === 'cost');
+      const failed = r.reasons.some((x) => x.kind === 'failed');
+      const often = r.reasons.some((x) => x.kind === 'approval');
+      const paused = r.status === 'DIJEDA';
+      // Words after the first one leave the name out.
+      const words: [boolean, (first: boolean) => string][] = [
+        [failed, (f) => (f ? `kerja terakhir ${r.name} gagal` : 'kerja terakhirnya gagal')],
+        [!!cost, (f) => `${f ? `${r.name} ` : ''}${r.status === 'PLAFON' ? 'sudah' : 'hampir'} mencapai plafon`],
+        [often, (f) => `${f ? `${r.name} ` : ''}sering ditolak`],
+        [paused, (f) => `${f ? `${r.name} ` : ''}sedang dijeda`],
+      ];
+      const parts = words.filter(([on]) => on).map(([, say], k) => say(k === 0));
+      return { order, parts, severity: (failed ? 8 : 0) + (cost ? 4 : 0) + (often ? 2 : 0) + (paused ? 1 : 0) };
+    })
+    .filter((x) => x.parts.length > 0)
+    .sort((a, b) => b.severity - a.severity || a.order - b.order)
+    .slice(0, HEADLINE_AGENTS)
+    .map((x) => joined(x.parts));
+  return said.length === 0 ? 'Semua agen bekerja normal.' : `${upper(joined(said))}.`;
 }
 
 /** The sentence under an agent's name, from the facts of today only. */
-export function agentHeadline(a: { name: string; status: StatusId; percent: number | null; lastAt: string | null; lastUnreadable?: boolean }): string {
+export function agentHeadline(a: {
+  name: string;
+  status: StatusId;
+  percent: number | null;
+  lastAt: string | null;
+  lastUnreadable?: boolean;
+  /** Only for an agent flagged "Sering ditolak": its rejections of the last 30 days, and the rule behind most of them. */
+  rejection?: { n: number; of: number; cause: string | null };
+}): string {
   const parts = [`Agen ${a.name} ${lower(STATUS[a.status].text)}.`];
   if (a.percent !== null) parts.push(`Biaya bulan ini ${a.percent}% dari plafon.`);
+  if (a.rejection) parts.push(`${a.rejection.n} dari ${a.rejection.of} hasilnya ditolak dalam 30 hari${a.rejection.cause ? `, sebagian besar karena ${lower(a.rejection.cause)}` : ''}.`);
   parts.push(a.lastUnreadable ? 'Kerja terakhir tidak terbaca.' : a.lastAt ? `Kerja terakhir ${a.lastAt}.` : 'Belum ada kerja tercatat.');
   return parts.join(' ');
 }

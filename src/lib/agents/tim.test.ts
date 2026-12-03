@@ -137,9 +137,20 @@ describe('the filter and the sentences', () => {
     expect(breakdown(rows)).toBe('1 dijeda oleh manusia, 1 gagal, 1 mati');
   });
   it('writes the headline from the facts, or "Semua agen bekerja normal."', () => {
-    expect(listHeadline(rows)).toBe('Iklan hampir mencapai plafon, Follow-up sedang dijeda dan kerja terakhir Proposal gagal.');
+    expect(listHeadline(rows)).toBe('Kerja terakhir Proposal gagal dan Iklan hampir mencapai plafon.');
     expect(listHeadline([{ name: 'Iklan', built: true, status: 'BERJALAN', reasons: [] }])).toBe('Semua agen bekerja normal.');
     expect(listHeadline([{ name: 'Iklan', built: true, status: 'PLAFON', reasons: [{ kind: 'cost', percent: 100 }] }])).toBe('Iklan sudah mencapai plafon.');
+  });
+  it('groups the phrases per agent and names at most two, the most severe first', () => {
+    const r = (name: string, status: StatusId, reasons: Parameters<typeof listHeadline>[0][number]['reasons']) => ({ name, built: true, status, reasons });
+    expect(listHeadline([r('Follow-up', 'DIJEDA', [{ kind: 'approval', percent: 58 }]), r('Iklan', 'BERJALAN', [{ kind: 'cost', percent: 95 }])])).toBe('Iklan hampir mencapai plafon dan Follow-up sering ditolak dan sedang dijeda.');
+    expect(listHeadline([r('A', 'BERJALAN', [{ kind: 'approval', percent: 60 }]), r('B', 'GAGAL', [{ kind: 'failed' }]), r('C', 'BERJALAN', [{ kind: 'cost', percent: 91 }])])).toBe('Kerja terakhir B gagal dan C hampir mencapai plafon.');
+    expect(listHeadline([r('Proposal', 'GAGAL', [{ kind: 'failed' }, { kind: 'approval', percent: 50 }])])).toBe('Kerja terakhir Proposal gagal dan sering ditolak.');
+  });
+  it('adds the rejections of 30 days to the agent headline, with the main rule only when given', () => {
+    const base = { name: 'Konten', status: 'BERJALAN' as const, percent: 79, lastAt: '18 Nov 08.45 WIB' };
+    expect(agentHeadline({ ...base, rejection: { n: 9, of: 25, cause: 'Versi prospektus' } })).toBe('Agen Konten berjalan. Biaya bulan ini 79% dari plafon. 9 dari 25 hasilnya ditolak dalam 30 hari, sebagian besar karena versi prospektus. Kerja terakhir 18 Nov 08.45 WIB.');
+    expect(agentHeadline({ ...base, rejection: { n: 9, of: 25, cause: null } })).toBe('Agen Konten berjalan. Biaya bulan ini 79% dari plafon. 9 dari 25 hasilnya ditolak dalam 30 hari. Kerja terakhir 18 Nov 08.45 WIB.');
   });
   it('writes the agent headline and the briefing sentences', () => {
     expect(agentHeadline({ name: 'Konten', status: 'BERJALAN', percent: 79, lastAt: '18 Nov 08.45 WIB' })).toBe('Agen Konten berjalan. Biaya bulan ini 79% dari plafon. Kerja terakhir 18 Nov 08.45 WIB.');

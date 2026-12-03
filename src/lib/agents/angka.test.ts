@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { approvalOf, countOf, isNearCap, isOftenRejected, movement, rateOf, snapshotDay, trendOf, windows, type Decision, type Result } from './angka';
-import { approvalCell, approvalKpi, approvalNote, trendSentence, windowText } from './angka-text';
+import { mainRejectRule, approvalCell, approvalKpi, approvalNote, trendSentence, windowText } from './angka-text';
 
 const NOW = new Date('2026-11-18T02:30:00Z'); // 09.30 WIB, 18 Nov 2026
 const d = (day: string, result: Result, agentId = 'konten'): Decision => ({ agentId, at: new Date(`${day}T05:00:00Z`), result });
@@ -109,5 +109,14 @@ describe('the words of the list and the cards', () => {
     expect(approvalKpi(null).value).toBe('Belum terbaca');
     expect(approvalNote(ap(16, 9, 71), ap(197, 30))).toBe('Target 85%. 30 hari sebelumnya 71%. Rata-rata tim 87%.');
     expect(approvalNote(ap(16, 9), null)).toBe('Target 85%.');
+  });
+});
+
+describe('the rule behind most rejections', () => {
+  it('is a rule that covers more than half of them, else none', () => {
+    expect(mainRejectRule(['claims', 'claims', 'claims', 'wording', null], 5)).toBe('claims');
+    expect(mainRejectRule(['claims', 'claims', 'wording', null], 4)).toBeNull(); // exactly half is not more than half
+    expect(mainRejectRule([null, null, 'claims'], 3)).toBeNull();
+    expect(mainRejectRule([], 0)).toBeNull();
   });
 });

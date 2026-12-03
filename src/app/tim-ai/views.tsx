@@ -236,10 +236,14 @@ export function TeamList({ rows }: { rows: AgentRowView[] }) {
                   <Chip kind="hidden">Isi kerja disembunyikan</Chip>
                   <p className="text-text-2">{r.lastHidden}</p>
                 </>
-              ) : r.lastText && !r.lastUnreadable ? (
-                <p>{r.lastText}</p>
-              ) : null}
-              <p className={r.lastText && !r.lastUnreadable && !r.lastHidden ? 'type-caption text-text-2' : ''}>{r.lastUnreadable ? 'Kerja terakhir tidak terbaca' : (r.lastAt ?? 'Belum ada kerja tercatat')}</p>
+              ) : r.lastUnreadable ? (
+                <p>Kerja terakhir tidak terbaca</p>
+              ) : r.lastAt ? (
+                <p>{r.lastText ?? 'Mencatat pekerjaan'}</p>
+              ) : (
+                <p>Belum ada kerja tercatat</p>
+              )}
+              {r.lastAt && !r.lastUnreadable ? <p className="type-caption text-text-2">{r.lastAt}</p> : null}
             </div>
             <div className="flex flex-col gap-1">
               <Label>Biaya bulan ini vs plafon</Label>

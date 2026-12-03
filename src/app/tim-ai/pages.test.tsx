@@ -264,7 +264,7 @@ describe('the list: access, filter and the figures', () => {
   it('says "Di bawah laju" under the pace, and the headline from the facts', async () => {
     m.tim = tim({ teamSpentIdr: 2_000_000 });
     expect(await text(blocks.ListKpis())).toContain('Di bawah laju plafon berjalan Rp4,19 jt');
-    expect(await text(blocks.ListHeadline())).toBe('Iklan hampir mencapai plafon, Follow-up sedang dijeda dan kerja terakhir Proposal gagal.');
+    expect(await text(blocks.ListHeadline())).toBe('Kerja terakhir Proposal gagal dan Iklan hampir mencapai plafon.');
     m.tim = tim({ rows: [row({ id: 'konten' })] });
     expect(await text(blocks.ListHeadline())).toBe('Semua agen bekerja normal.');
   });
@@ -370,7 +370,7 @@ describe('the agent page', () => {
   });
   it('lists the latest entries with an outcome chip, control entries included as they are', async () => {
     const t = await text(blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' }));
-    expect(t).toContain('Apa saja yang dikerjakan agen ini?');
+    expect(t).toContain('Apa saja yang dikerjakan agen ini, dari sumber apa?');
     expect(t).toContain('18 Nov 08.45 WIB');
     expect(t).toContain('Menyusun draf konten');
     expect(t).toContain('Agen dihentikan oleh seorang atasan');
@@ -668,5 +668,36 @@ describe('the work log of an agent', () => {
     expect(t).toContain('Isi kerja disembunyikan');
     expect(t).toContain('hanya Keuangan yang melihat');
     expect(t).not.toContain('Menyusun draf konten');
+  });
+});
+
+describe('the agent header: rejections of the last 30 days', () => {
+  const ap = (approved: number, rejected: number, revisi = 0) => ({ counts: { approved, rejected, revisi }, percent: Math.round((approved / (approved + rejected + revisi)) * 100), before: null });
+  const content = (rules: (string | null)[]) => (m.db = { ...m.db, contentItem: { findMany: async () => rules.map((rejectRule) => ({ rejectRule })) } });
+  it('names the count and, when one rule covers more than half, the rule', async () => {
+    m.tim = tim({ rows: [row({ id: 'konten', approval: ap(16, 3, 6) })] });
+    content(['claims', 'claims', 'claims', 'claims', 'claims', 'wording']);
+    const t = await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never }));
+    expect(t).toContain('9 dari 25 hasilnya ditolak dalam 30 hari, sebagian besar karena klaim yang dikutip.');
+  });
+  it('leaves the cause out when no rule covers more than half, or the rules cannot be read', async () => {
+    m.tim = tim({ rows: [row({ id: 'konten', approval: ap(16, 3, 6) })] });
+    content(['claims', 'wording', 'numbers']);
+    expect(await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never }))).toContain('9 dari 25 hasilnya ditolak dalam 30 hari. ');
+    m.db = { ...m.db, contentItem: { findMany: async () => Promise.reject(new Error('down')) } };
+    expect(await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never }))).toContain('9 dari 25 hasilnya ditolak dalam 30 hari. ');
+  });
+  it('says nothing about rejections for an agent that is not "Sering ditolak"', async () => {
+    m.tim = tim({ rows: [row({ id: 'konten', approval: ap(22, 3) })] });
+    expect(await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never }))).not.toContain('hasilnya ditolak');
+  });
+});
+
+describe('the "Kerja terakhir" of a list row is never a bare time', () => {
+  it('an unknown kind reads "Mencatat pekerjaan", an unreadable line says so', async () => {
+    m.tim = tim({ rows: [row({ id: 'sales', lastWork: { kind: 'BRAND_NEW', summary: 'x=1', outcome: 'DONE', at: new Date('2026-11-18T02:00:00Z'), sensitive: false } })] });
+    expect(await text(blocks.ListTable({ access: { read: true, manage: true, stop: true, role: 'DIREKTUR' } as never, filter: 'semua' }))).toContain('Mencatat pekerjaan');
+    m.tim = tim({ rows: [row({ id: 'sales', lastWork: null, lastUnreadable: true })] });
+    expect(await text(blocks.ListTable({ access: { read: true, manage: true, stop: true, role: 'DIREKTUR' } as never, filter: 'semua' }))).toContain('Kerja terakhir tidak terbaca');
   });
 });

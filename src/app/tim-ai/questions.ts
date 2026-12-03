@@ -18,7 +18,7 @@ export const TQ = {
   stopAll: 'Hentikan semua agen',
   assistants: 'Asisten',
   costMonth: 'Biaya bulan ini',
-  log: 'Apa saja yang dikerjakan agen ini?',
+  log: 'Apa saja yang dikerjakan agen ini, dari sumber apa?',
   approval: 'Hasil disetujui, 30 hari',
   trend: 'Apakah persetujuan membaik per minggu?',
   playbook: 'Playbook apa yang dipakai, versi berapa?',
