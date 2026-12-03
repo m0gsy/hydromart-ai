@@ -49,8 +49,12 @@ section>*:last-child{margin-bottom:0}
 .angka{background:${t.info};border-radius:12px;padding:.75rem 1rem;margin:0 0 1rem}
 .catatan{display:block;margin-top:.5rem;color:${t.warn};background:${t.warnBg};padding:.25rem .5rem;font-size:.875rem;border:1px solid #d2671a;border-radius:8px}
 .sumber{color:${t.muted};font-size:.875rem;margin-top:1rem}
-.tombol{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.5rem 1.25rem;margin:0;background:${t.btn};color:${t.onBtn};font-weight:700;text-decoration:none;border:2px solid ${t.btn};border-radius:10px}
+.tombol{font:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:.5rem 1.25rem;margin:0;background:${t.btn};color:${t.onBtn};font-weight:700;text-decoration:none;border:2px solid ${t.btn};border-radius:10px}
 .tombol:hover{background:${t.btnHover};border-color:${t.btnHover};color:${t.onBtn}}
+.tombol svg{width:20px;height:20px;margin-right:.5rem;fill:currentColor}
+.aksi-form{display:flex;flex-direction:column;gap:.75rem}.aksi-form .tombol{width:100%}
+.nota{margin:.75rem 0 0;color:${t.muted};font-size:.875rem}
+@media (min-width:48rem){.aksi-form{flex-direction:row}.aksi-form .tombol{width:auto}}
 .tombol.kedua{background:${t.surface};color:${t.ink};border-color:${t.muted}}
 .tombol.kedua:hover{background:${t.info};color:${t.ink}}
 .kartu,.tabel,details{background:${t.surface};border:1px solid ${t.rule};border-radius:12px}
@@ -77,10 +81,12 @@ tbody th{font-size:1rem}
 td::before{content:attr(data-k);display:block;font-size:.875rem;color:${t.muted}}}
 .isian{margin:0 0 1rem}
 .isian label{display:block;font-weight:700;margin-bottom:.25rem}
-.isian input:not([type=checkbox]),.isian select{width:100%;min-height:48px;padding:.5rem .75rem;font:inherit;color:${t.ink};background:${t.surface};border:1px solid ${t.muted};border-radius:10px}
+.isian input:not([type=checkbox]):not([type=radio]),.isian select{width:100%;min-height:48px;padding:.5rem .75rem;font:inherit;color:${t.ink};background:${t.surface};border:1px solid ${t.muted};border-radius:10px}
 .isian [aria-invalid=true]{border-color:${t.warn}}
-.isian label.cek{display:flex;gap:.75rem;font-weight:500}
-.isian input[type=checkbox]{flex:none;width:24px;height:24px;margin:.25rem 0 0}
+.isian label.cek{display:flex;align-items:center;gap:.75rem;min-height:48px;font-weight:500}
+.isian input[type=checkbox],.isian input[type=radio]{flex:none;width:24px;height:24px;margin:0}
+.isian label.cek.ats{align-items:flex-start}.isian label.cek.ats input{margin-top:.25rem}
+.isian fieldset{border:0;margin:0;padding:0}.isian legend{font-weight:700;margin-bottom:.25rem;padding:0}
 #konsul-form,#konsul-status,#konsul-tutup{max-width:36rem}
 #konsul-form{background:${t.surface};border:1px solid ${t.rule};border-radius:12px;padding:1.25rem}
 .galat{color:${t.warn};margin:.25rem 0 0;font-size:.875rem}

@@ -33,6 +33,14 @@ describe('the form fields', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(Object.keys(r.errors).sort()).toEqual(['capitalRange', 'city', 'consent', 'consentVersion', 'fullName', 'locationOwnership', 'phone', 'province', 'src', 'startPlan']);
   });
+  it('takes the one place field of the site form: 3 to 120 characters, no link, and a Lokasi depot answer', () => {
+    const site = { fullName: 'Budi Santoso', phone: '0812 3456 7890', locationText: ' Setu, Kab. Bekasi ', locationOwnership: 'RENTED', consent: true, consentVersion: FORM_CONSENT_VERSION };
+    expect(parseLead(site)).toMatchObject({ ok: true, value: { locationText: 'Setu, Kab. Bekasi', city: 'Kab. Bekasi', locationOwnership: 'RENTED' } });
+    for (const locationText of ['ab', 'x'.repeat(121), 'setu.com', '']) expect(parseLead({ ...site, locationText })).toMatchObject({ ok: false, errors: { locationText: expect.any(String) } });
+    expect(parseLead({ ...site, locationOwnership: undefined })).toMatchObject({ ok: false, errors: { locationOwnership: expect.any(String) } });
+    // the older forms still send city and province
+    expect(parseLead(good)).toMatchObject({ ok: true, value: { locationText: null, city: 'Bekasi' } });
+  });
   it('lower-cases a campaign code and refuses a link or control characters in a name', () => {
     expect(parseLead({ ...good, src: 'IG-Nov' })).toMatchObject({ ok: true, value: { src: 'ig-nov' } });
     expect(parseLead({ ...good, fullName: 'Budi www.x.id' }).ok).toBe(false);

@@ -103,6 +103,7 @@ describe('the guard is the only way to a vendor', () => {
       'src/app/asisten/pages.test.tsx',
       'src/app/wilayah/pages.test.tsx',
       'src/components/shell.test.tsx',
+      'src/site/script.run.test.ts',
     ]);
     expect(sources.filter((s) => replaces.test(s.text) && !allowed.has(s.path)).map((s) => s.path)).toEqual([]);
   });

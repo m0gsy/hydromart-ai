@@ -134,6 +134,10 @@ export type NewProspect = {
   createdAt?: Date;
   /** The depot name an applicant proposed, 3 to 80 characters: the default of the draft form. */
   proposedDepotName?: string;
+  /** AK-5b: the place text of the form, 3 to 120 characters, and the BPS kecamatan it matched. */
+  locationText?: string;
+  districtCode?: string;
+  districtName?: string;
   /** The note of the creation STAGE row (null to NEW): for the import, where the application came from. */
   createNote?: string;
   /** The note of the STAGE row NEW to QUALIFIED, when initialStage is QUALIFIED. */
@@ -157,7 +161,7 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
   const interest = text(input.packageInterest) || null;
   const pic = input.picAccountId ?? ctx.actor;
   if (badId(ctx.actor, input.legalEntityId, pic) || (input.legacyApplicationId !== undefined && badId(input.legacyApplicationId))) return fail('INVALID');
-  if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, input.province, input.occupation) || tooLong(60, interest)) {
+  if (fullName.length < 2 || tooLong(120, fullName) || city.length < 1 || tooLong(80, city, input.province, input.occupation) || tooLong(60, interest) || tooLong(120, input.locationText, input.districtName) || tooLong(7, input.districtCode)) {
     return fail('INVALID');
   }
   if (input.proposedDepotName !== undefined && (input.proposedDepotName.length < 3 || input.proposedDepotName.length > 80)) return fail('INVALID');
@@ -188,6 +192,9 @@ export async function createProspect(ctx: Ctx, input: NewProspect): Promise<Ok<{
           stage: input.initialStage,
           ...(input.createdAt ? { createdAt: input.createdAt } : {}),
           proposedDepotName: input.proposedDepotName ?? null,
+          locationText: input.locationText ?? null,
+          districtCode: input.districtCode ?? null,
+          districtName: input.districtName ?? null,
           legalEntityId: entity,
           fullName,
           city,

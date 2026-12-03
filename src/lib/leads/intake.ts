@@ -1,4 +1,5 @@
 import type { PrismaClient, ProspectSource } from '@/generated/prisma/client';
+import { kabKotaOf, matchLocation } from '@/lib/area/match-location';
 import { createProspect } from '@/lib/crm/service';
 import { recordAttribution, type Attribution } from '@/lib/attribution/record';
 import { attributionOn } from '@/lib/attribution/rules';
@@ -47,6 +48,18 @@ export async function raiseSubmitted(
   return count === 1;
 }
 
+/** AK-5b: the form's place text to city, province and kecamatan. The kecamatan rows come from the current market dataset (none yet = no kecamatan, the kab/kota still matches). */
+async function place(db: PrismaClient, text: string) {
+  const kk = kabKotaOf(text);
+  const rows = kk
+    ? await db.marketRow.findMany({
+        where: { dataset: { current: { isNot: null } }, level: 'KECAMATAN', category: 'all', code: { startsWith: kk.code } },
+        select: { code: true, name: true },
+      })
+    : [];
+  return matchLocation(text, rows);
+}
+
 export type IntakeResult = { status: 'created'; eventId: string; prospectId: string } | { status: 'repeat'; prospectId: string };
 
 /** How a lead arrived: the source, the consent the person gave (null = none for this phone), and the two history words. */
@@ -79,11 +92,15 @@ export const formVia = (src: string | null, attribution?: Attribution): IntakeVi
  */
 export async function createIntake(db: PrismaClient, legalEntityId: string, input: LeadInput, now = new Date(), via: IntakeVia = formVia(input.src)): Promise<IntakeResult> {
   const ctx = { db, legalEntityIds: [legalEntityId], actor: FORM_QUEUE_ACCOUNT, now };
+  const where = input.locationText ? await place(db, input.locationText) : null;
+  const city = where?.city ?? input.city;
+  const province = where ? (where.province ?? '') : input.province;
   const result = await createProspect(ctx, {
     legalEntityId,
     fullName: input.fullName,
-    city: input.city,
-    province: input.province,
+    city,
+    province,
+    ...(where ? { locationText: input.locationText!, ...(where.districtCode ? { districtCode: where.districtCode, districtName: where.districtName! } : {}) } : {}),
     capitalRange: input.capitalRange,
     locationOwnership: input.locationOwnership,
     startPlan: input.startPlan,
@@ -96,7 +113,7 @@ export async function createIntake(db: PrismaClient, legalEntityId: string, inpu
     ...(via.attribution && attributionOn() ? { inTx: (tx, id) => recordAttribution(tx, legalEntityId.toLowerCase(), id, via.attribution!) } : {}),
   });
   if (result.ok) {
-    await raiseSubmitted(db, result.prospectId, legalEntityId, input.city, input.province, now);
+    await raiseSubmitted(db, result.prospectId, legalEntityId, city, province, now);
     return { status: 'created', eventId: `ai-lead:${result.prospectId}`, prospectId: result.prospectId };
   }
   if ('duplicateOf' in result) {

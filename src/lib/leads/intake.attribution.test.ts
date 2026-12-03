@@ -47,3 +47,24 @@ describe('createIntake and attribution', () => {
     expect(createProspect.mock.calls[0]![1]).not.toHaveProperty('inTx');
   });
 });
+
+describe('createIntake and the place text (AK-5b)', () => {
+  const find = vi.fn<(a: unknown) => Promise<{ code: string; name: string }[]>>(async () => [{ code: '3216110', name: 'Kecamatan Setu' }]);
+  const dbPlace = { hdEvent: { createMany: vi.fn(async () => ({ count: 1 })) }, marketRow: { findMany: find } } as never;
+  const typed = { ...(input as object), locationText: 'Setu, Kab. Bekasi', city: 'Kab. Bekasi', province: '' } as never;
+  it('fills city, province and kecamatan from the match and keeps the text as typed', async () => {
+    createProspect.mockResolvedValue({ ok: true, prospectId: 'p1' });
+    await createIntake(dbPlace, ENTITY, typed);
+    expect(find.mock.calls[0]![0]).toMatchObject({ where: { level: 'KECAMATAN', code: { startsWith: '3216' } } });
+    expect(createProspect.mock.calls[0]![1]).toMatchObject({ city: 'Kab. Bekasi', province: 'Jawa Barat', locationText: 'Setu, Kab. Bekasi', districtCode: '3216110', districtName: 'Kecamatan Setu' });
+  });
+  it('an unmatched text keeps the text, the city after the last comma and no province or kecamatan, and asks nothing of the dataset', async () => {
+    createProspect.mockResolvedValue({ ok: true, prospectId: 'p1' });
+    find.mockClear();
+    await createIntake(dbPlace, ENTITY, { ...(typed as object), locationText: 'Desa Antah, Kab. Berantah' } as never);
+    expect(find).not.toHaveBeenCalled();
+    const given = createProspect.mock.calls[0]![1] as Record<string, unknown>;
+    expect(given).toMatchObject({ city: 'Kab. Berantah', province: '', locationText: 'Desa Antah, Kab. Berantah' });
+    expect(given).not.toHaveProperty('districtCode');
+  });
+});

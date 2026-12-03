@@ -16,6 +16,8 @@ export type LeadInput = {
   phone: string;
   city: string;
   province: string;
+  /** AK-5b: the one place field of the site form; the intake matches it to city, province and kecamatan. Null = the older city and province fields. */
+  locationText?: string | null;
   capitalRange: CapitalRange;
   locationOwnership: LocationOwnership;
   startPlan: StartPlan;
@@ -23,7 +25,7 @@ export type LeadInput = {
 };
 
 export type LeadErrors = Partial<
-  Record<'fullName' | 'phone' | 'city' | 'province' | 'capitalRange' | 'locationOwnership' | 'startPlan' | 'src' | 'consent' | 'consentVersion', string>
+  Record<'fullName' | 'phone' | 'city' | 'province' | 'locationText' | 'capitalRange' | 'locationOwnership' | 'startPlan' | 'src' | 'consent' | 'consentVersion', string>
 >;
 
 const trimmed = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
@@ -55,14 +57,29 @@ export function parseLead(body: Record<string, unknown>): { ok: true; value: Lea
   }
   const phone = typeof body.phone === 'string' ? toE164(body.phone) : null;
   if (!phone) errors.phone = 'Nomor HP harus nomor seluler Indonesia, misalnya 0812 3456 7890.';
-  const city = place(body.city, 'Kota');
-  if (city.error) errors.city = city.error;
-  const province = place(body.province, 'Provinsi');
-  if (province.error) errors.province = province.error;
+  const locationText = trimmed(body.locationText);
+  let city: { value: string } = { value: '' };
+  let province: { value: string } = { value: '' };
+  if (body.locationText !== undefined) {
+    if (locationText.length < 3 || locationText.length > 120 || !PLACE_NAME.test(locationText)) {
+      errors.locationText = 'Isi kecamatan dan kota rencana depot, 3 sampai 120 huruf, misalnya Setu, Kab. Bekasi.';
+    }
+    // Provisional: the intake replaces both with the BPS match (or keeps the text after the last comma as the city).
+    city = { value: locationText.slice(locationText.lastIndexOf(',') + 1).trim().slice(0, 80) };
+  } else {
+    const c = place(body.city, 'Kota');
+    if (c.error) errors.city = c.error;
+    city = c;
+    const pr = place(body.province, 'Provinsi');
+    if (pr.error) errors.province = pr.error;
+    province = pr;
+  }
   const capitalRange = pick<CapitalRange>(CAPITAL, body.capitalRange, 'UNKNOWN');
   if (!capitalRange) errors.capitalRange = 'Pilihan dana tidak dikenali.';
   const locationOwnership = pick<LocationOwnership>(OWNERSHIP, body.locationOwnership, 'UNKNOWN');
   if (!locationOwnership) errors.locationOwnership = 'Pilihan lokasi usaha tidak dikenali.';
+  // The site form asks for it (a radio group); the older forms leave it open.
+  else if (body.locationText !== undefined && locationOwnership === 'UNKNOWN') errors.locationOwnership = 'Pilih salah satu keadaan lokasi depot.';
   const startPlan = pick<StartPlan>(START_PLAN, body.startPlan, 'UNDECIDED');
   if (!startPlan) errors.startPlan = 'Pilihan rencana mulai tidak dikenali.';
   const rawSrc = trimmed(body.src).toLowerCase();
@@ -77,6 +94,7 @@ export function parseLead(body: Record<string, unknown>): { ok: true; value: Lea
       phone: phone!,
       city: city.value,
       province: province.value,
+      locationText: body.locationText !== undefined ? locationText : null,
       capitalRange: capitalRange!,
       locationOwnership: locationOwnership!,
       startPlan: startPlan!,
