@@ -89,7 +89,7 @@ export function ApprovalForm({
   note,
   decide,
   readOnly,
-  rejectLabel = 'Minta revisi',
+  rejectLabel = 'Tolak',
   ruleName = 'aturan iklan',
   dataAt,
   hint,
@@ -118,12 +118,16 @@ export function ApprovalForm({
     });
   const count = (result: RuleCheck['result']) => checks.filter((c) => c.result === result).length;
   const ok = canApprove(checks, ticked);
-  const blocked = count('fail') > 0 && Boolean(decide?.revise);
-  const revise = decide?.revise ? (
+  // Without `decide` (the /kit sample) the form shows the live layout of an item that can be revised.
+  const canRevise = decide ? Boolean(decide.revise) : true;
+  const blocked = count('fail') > 0 && canRevise;
+  const revise = !canRevise ? null : decide?.revise ? (
     <Button variant={blocked ? 'primary' : 'secondary'} type="submit" form={noteId} formAction={decide.revise}>
       Minta revisi
     </Button>
-  ) : null;
+  ) : (
+    <Button variant={blocked ? 'primary' : 'secondary'}>Minta revisi</Button>
+  );
   const failedRules = checks.filter((c) => c.result === 'fail' && c.code);
   // What still stands between the draft and "Setujui": failed checks first (the design counts only those), else the manual ones not ticked yet.
   const failed = count('fail');
