@@ -47,8 +47,8 @@ export function zeroTransactions(d: DepotDay, now: number): boolean {
 /** "Pesanan terakhir masuk 16.30 WIB"; null while the depot had no order today. */
 export const lastOrderLine = (d: DepotDay): string | null => (d.lastOrderAt === null ? null : `Pesanan terakhir masuk ${wibClock(d.lastOrderAt)}`);
 
-/** "Biasanya transaksi pertama sekitar 07.10 WIB"; null without a usual time. */
-export const usualLine = (d: DepotDay): string | null => (d.usualFirstOrderTime === null ? null : `Biasanya transaksi pertama sekitar ${d.usualFirstOrderTime.replace(':', '.')} WIB`);
+/** "Biasanya transaksi pertama sekitar 07.10"; null without a usual time. */
+export const usualLine = (d: DepotDay): string | null => (d.usualFirstOrderTime === null ? null : `Biasanya transaksi pertama sekitar ${d.usualFirstOrderTime.replace(':', '.')}`);
 
 /** "Belum tutup hari 17 Nov" for a day that is over and not closed. */
 export const unclosedLine = (d: DepotDay, day: string): string | null => (d.dailyClosed ? null : `Belum tutup hari ${dayMonth(day)}`);
@@ -59,6 +59,9 @@ export type DayStatus = { view: View<Answer>; byDepot: Map<string, DepotDay> | n
 export function readDayStatus(run: Run, day: string): Promise<DayStatus> {
   return run.memo(`day status ${day}`, async () => {
     const view = run.view(await run.answer('status hari depot (D-01)', PATHS.P, { metric: 'D-01', period: 'day', date: day }), 'status hari depot', 'money');
-    return { view, byDepot: dayStatusOf(view.data) };
+    // Only a fresh answer feeds the rules: a remembered one (the API was down) may be hours old, and "0 transaksi" or
+    // "belum tutup" from it would be a guess.
+    const fresh = !view.remembered && (view.status.state === 'normal' || view.status.state === 'partial');
+    return { view, byDepot: fresh ? dayStatusOf(view.data) : null };
   });
 }

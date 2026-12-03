@@ -115,14 +115,17 @@ export function RankedBars({
           <li key={item.name} className="grid min-w-0 gap-1 @min-[30rem]:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] @min-[30rem]:gap-4">
             <span className="type-label text-ink">{item.name}</span>
             <span>
-              <span className="relative flex items-center gap-2 py-1">
+              <span className="relative block h-6">
                 <span
                   aria-hidden="true"
-                  className={`h-4 shrink-0 rounded-sm ${league && !item.current ? 'bg-band' : 'bg-data'}`}
+                  className={`absolute top-1 left-0 h-4 rounded-sm ${league && !item.current ? 'bg-band' : 'bg-data'}`}
                   style={{ width: at(item.value) }}
                 />
-                <span className="type-label min-w-0 break-words text-ink">{item.label}</span>
                 <span aria-hidden="true" className="absolute inset-y-0 border-l-2 border-dashed border-ink" style={{ left: at(100) }} />
+                {/* The label starts past whichever is further, the bar or the dashed line, so the line never runs through it. */}
+                <span className="type-label absolute top-1/2 ml-2 -translate-y-1/2 whitespace-nowrap text-ink" style={{ left: `max(${at(item.value)}, ${at(100)})` }}>
+                  {item.label}
+                </span>
               </span>
               {item.note ? <span className="type-caption block text-text-2">{item.note}</span> : null}
             </span>
@@ -313,6 +316,8 @@ export function TrendChart({
   // The last day that has a value: the dot and the label sit there, even when the days after it are gaps.
   const end = points.findLastIndex((p) => p !== null);
   const endY = y(points[end] ?? 0);
+  // Under the band (PDF): the end dot and its label turn amber.
+  const under = (points[end] ?? 100) < 90;
   return (
     <div aria-hidden="true" className="relative mt-8 mr-3 mb-6 ml-10 h-44">
       <svg viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false" className="absolute inset-0 size-full overflow-visible">
@@ -328,7 +333,7 @@ export function TrendChart({
         ) : null}
         <path d={path(points.map((v, i) => (v === null ? null : { x: x(i), y: y(v) })))} fill="none" className="stroke-data" strokeWidth="2" vectorEffect="non-scaling-stroke" />
       </svg>
-      {end >= 0 ? <span className="absolute size-2.5 -translate-1/2 rounded-full bg-data" style={{ left: `${x(end)}%`, top: `${endY}%` }} /> : null}
+      {end >= 0 ? <span className={`absolute size-2.5 -translate-1/2 rounded-full ${under ? 'bg-annot' : 'bg-data'}`} style={{ left: `${x(end)}%`, top: `${endY}%` }} /> : null}
       <span className="type-caption absolute right-0 max-w-full -translate-y-full text-right text-accent" style={{ top: `${y(110)}%` }}>
         pita target 90 s.d. 110%
       </span>
@@ -341,7 +346,7 @@ export function TrendChart({
         </span>
       ) : null}
       {end >= 0 ? (
-        <span className="type-label absolute -translate-x-full translate-y-2 pr-2 text-attention-text" style={{ left: `${x(end)}%`, top: `${endY}%` }}>
+        <span className={`type-label absolute -translate-x-full -translate-y-full whitespace-nowrap pb-2 ${under ? 'text-attention-text' : 'text-accent'}`} style={{ left: `${x(end)}%`, top: `${endY}%` }}>
           {last}
         </span>
       ) : null}

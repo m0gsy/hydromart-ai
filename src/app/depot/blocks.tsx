@@ -3,24 +3,24 @@
 // (P-08) and the profit (L-07). Each reads for itself and fails for itself; a number is never made up for a missing one.
 import { KpiCard } from '@/components/cards';
 import type { DataStatus } from '@/components/data-state';
-import { webLink } from '@/app/screens';
 import type { Session } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
+import { depotHdHref } from '@/lib/read/hd-link';
 import { lastOrderLine, readDayStatus, unclosedLine, usualLine, zeroTransactions } from '@/lib/read/day-status';
 import { addDays, dayLabel, dayMonth, monthLabel, percent, rupiah, rupiahJt, weekdayName, wibClock, wibDate } from '@/lib/read/format';
 import { PATHS, yesterdayOf, type Run } from '@/lib/read/load';
 import { depotValues, readSeries } from '@/lib/read/series';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
-import { cashHistory, cashMonth, depotLine, omzetTrend, onlineOf, profitOf } from '@/lib/ringkasan/depot-model';
+import { cashHistory, cashMonth, depotLine, depotSummary, omzetTrend, onlineOf, profitOf, sentenceOf } from '@/lib/ringkasan/depot-model';
 import { readInbox } from '@/lib/ringkasan/inbox';
-import { shortfallExplained } from '@/lib/ringkasan/model';
-import { readCash, readScope, readTargets } from '@/lib/ringkasan/reads';
+import { depotSentence, median, shortfallExplained, vsTarget } from '@/lib/ringkasan/model';
+import { readCash, readScope, readSplit, readTargets } from '@/lib/ringkasan/reads';
 
-import { lastWeekLabel, sourceLine } from '../ringkasan/cards';
+import { galonFmt, lastWeekLabel, omzetFmt, sourceLine, targetCard } from '../ringkasan/cards';
 import { Q } from '../ringkasan/questions';
-import { CardState } from '../ringkasan/views';
-import { depotCashCard, onlineCard } from './cards';
+import { CardState, Sentence } from '../ringkasan/views';
+import { dayBadge, depotCashCard, onlineCard } from './cards';
 import { DQ } from './questions';
 import { DayStatusView, DepotHeader, TrendView } from './views';
 
@@ -42,25 +42,116 @@ export async function HeaderBlock({ run, id, webOrigin }: P & { webOrigin: strin
       name={depot?.name ?? 'Depot'}
       line={depotLine(raw?.code ?? null, raw?.ownershipType, raw?.headName)}
       holdSince={hold?.status === 'ACTIVE' ? dayMonth(wibDate(hold.changedAt)) : null}
-      hdHref={webLink(webOrigin, `/hq/depots/detail?id=${id}`)}
+      hdHref={depotHdHref(webOrigin, id, run.ctx.role)}
     />
   );
 }
 
-/** D-01: "Pesanan terakhir masuk ...", "Belum tutup hari ...", "Biasanya transaksi pertama sekitar ...", and "0 transaksi". */
+/** D-01: one muted sentence ("Pesanan terakhir masuk ... Biasanya ..."), "Belum tutup hari ..." and the "0 transaksi" warning. */
 export async function DayStatusBlock({ run, id }: P) {
   const yesterday = yesterdayOf(run.now);
   const [today, before] = await Promise.all([readDayStatus(run, wibDate(run.now)), readDayStatus(run, yesterday)]);
   const now = today.byDepot?.get(id);
   const past = before.byDepot?.get(id);
-  const lines = [now ? lastOrderLine(now) : null, past ? unclosedLine(past, yesterday) : null, now ? usualLine(now) : null].filter((l): l is string => l !== null);
+  // An answer that is not fresh, or has no row for this depot, is said to be unread: never a warning, never "sudah tutup".
+  const note =
+    today.byDepot === null || before.byDepot === null
+      ? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".'
+      : !now || !past
+        ? 'Status hari depot ini belum terbaca.'
+        : undefined;
+  const lines = [now ? lastOrderLine(now) : null, now ? usualLine(now) : null, past ? unclosedLine(past, yesterday) : null].filter((l): l is string => l !== null);
+  return <DayStatusView model={{ sentence: sentenceOf(lines), zero: now ? zeroTransactions(now, run.now) : false, note }} />;
+}
+
+/** Yesterday's close flag for this depot from a fresh D-01; null when it is not known (then no chip claims anything). */
+const closedYesterday = async (run: Run, id: string): Promise<boolean | null> => (await readDayStatus(run, yesterdayOf(run.now))).byDepot?.get(id)?.dailyClosed ?? null;
+
+/** "Omzet kemarin Rp0,44 jt, 49% dari target." and, from today's P-01 and P-04, "Hari ini s.d. 09.30: 17 transaksi, Rp0,11 jt." */
+export async function SentenceBlock({ run, id }: P) {
+  const day = yesterdayOf(run.now);
+  const today = wibDate(run.now);
+  const [omzet, tg, nowOmzet, nowOrders] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readSplit(run, 'P-01', today), readSplit(run, 'P-04', today)]);
+  if (!omzet.split) return <Sentence sentence={null} status={missing(omzet.view, NOT_THERE)} />;
+  const mine = omzet.split.byDepot.get(id);
+  if (mine === undefined) return <Sentence sentence={null} status={{ state: 'empty', reason: NOT_THERE }} />;
+  const money = nowOmzet.split?.byDepot.get(id);
+  const orders = nowOrders.split?.byDepot.get(id);
+  // Today's part only when both answers are ok and have this depot.
+  const todayNow = money !== undefined && orders !== undefined ? { at: at(nowOmzet.view, run).replace(' WIB', ''), orders, omzet: money } : null;
+  return <Sentence sentence={depotSummary(depotSentence(mine, vsTarget(new Map([[id, mine]]), tg.byDepot, day)), todayNow)} />;
+}
+
+const NOT_THERE = 'Depot ini tidak ada di jawaban kemarin. Ini bukan nol.';
+/** The other depots' values: the "sebanding" median. */
+const others = (m: ReadonlyMap<string, number>, id: string) => [...m].filter(([k]) => k !== id).map(([, v]) => v);
+
+/** Omzet kemarin against the daily target, the week before, the median of the other depots, the 7-day line and the day chip. */
+export async function OmzetCard({ run, id }: P) {
+  const day = yesterdayOf(run.now);
+  const from = addDays(day, -13);
+  const [cur, past, tg, closed, series] = await Promise.all([
+    readSplit(run, 'P-01', day),
+    readSplit(run, 'P-01', addDays(day, -7)),
+    readTargets(run, 'T-01', day),
+    closedYesterday(run, id),
+    readSeries(run, 'P-01', from, day),
+  ]);
+  const label = `Omzet, ${dayLabel(day)}`;
+  const mine = cur.split?.byDepot.get(id);
+  if (!cur.split || mine === undefined) return <KpiCard question={Q.omzet} label={label} status={missing(cur.view, NOT_THERE)} />;
+  const rest = others(cur.split.byDepot, id);
+  const med = median(rest);
+  // The 7-day line comes from the 14-day answer the chart reads (one call); a gap day is a gap.
+  const week = series.days ? depotValues(series.days, range(addDays(day, -6), 7), id).map((v) => (typeof v === 'number' ? v : null)) : undefined;
   return (
-    <DayStatusView
-      model={{
-        lines,
-        zero: now ? zeroTransactions(now, run.now) : false,
-        note: today.byDepot === null || before.byDepot === null ? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".' : undefined,
-      }}
+    <KpiCard
+      {...targetCard({
+        question: Q.omzet,
+        label,
+        status: cur.view.status,
+        fmt: omzetFmt,
+        value: mine,
+        target: vsTarget(new Map([[id, mine]]), tg.byDepot, day)?.target ?? null,
+        partialTarget: 'Target depot ini belum tersedia',
+        showPct: true,
+        pastLabel: lastWeekLabel(weekdayName(day), addDays(day, -7)),
+        past: past.split?.byDepot.get(id) ?? null,
+        extra: med === null ? [] : [{ label: 'Median depot sebanding', value: omzetFmt(med), note: `${rest.length} depot` }],
+        trend: week,
+        badge: dayBadge(closed),
+        source: sourceLine('P-01, T-01', day, at(cur.view, run)),
+      })}
+    />
+  );
+}
+
+/** Galon kemarin (no daily line: G-01 has no day bucket here). */
+export async function GalonCard({ run, id }: P) {
+  const day = yesterdayOf(run.now);
+  const [cur, past, tg, closed] = await Promise.all([readSplit(run, 'G-01', day), readSplit(run, 'G-01', addDays(day, -7)), readTargets(run, 'T-02', day), closedYesterday(run, id)]);
+  const label = `Galon, ${dayLabel(day)}`;
+  const mine = cur.split?.byDepot.get(id);
+  if (!cur.split || mine === undefined) return <KpiCard question={Q.galon} label={label} status={missing(cur.view, NOT_THERE)} />;
+  const rest = others(cur.split.byDepot, id);
+  const med = median(rest);
+  return (
+    <KpiCard
+      {...targetCard({
+        question: Q.galon,
+        label,
+        status: cur.view.status,
+        fmt: galonFmt,
+        value: mine,
+        target: vsTarget(new Map([[id, mine]]), tg.byDepot, day)?.target ?? null,
+        partialTarget: 'Target depot ini belum tersedia',
+        showPct: true,
+        pastLabel: lastWeekLabel(weekdayName(day), addDays(day, -7)),
+        past: past.split?.byDepot.get(id) ?? null,
+        extra: med === null ? [] : [{ label: 'Median depot sebanding', value: galonFmt(Math.round(med)), note: `${rest.length} depot` }],
+        badge: dayBadge(closed),
+        source: sourceLine('G-01, T-02', day, at(cur.view, run)),
+      })}
     />
   );
 }
@@ -106,7 +197,7 @@ export async function TrendBlock({ run, id }: P) {
 export async function KasCard({ run, session, id }: P & { session: Session }) {
   const day = yesterdayOf(run.now);
   const dates = range(addDays(day, -29), 30);
-  const [cash, inbox, u04, u05] = await Promise.all([readCash(run, day), readInbox(run, session), readSeries(run, 'U-04', dates[0] as string, day), readSeries(run, 'U-05', dates[0] as string, day)]);
+  const [cash, inbox, closed, u04, u05] = await Promise.all([readCash(run, day), readInbox(run, session), closedYesterday(run, id), readSeries(run, 'U-04', dates[0] as string, day), readSeries(run, 'U-05', dates[0] as string, day)]);
   const question = Q.kasDepot;
   const label = `Kas tunai, ${dayLabel(day)}`;
   const mine = cash.cash?.byDepot.get(id);
@@ -123,6 +214,7 @@ export async function KasCard({ run, session, id }: P & { session: Session }) {
         status: cash.view.status,
         cash: mine,
         explained,
+        closed,
         trend: days?.slice(-7).map((c) => (c ? c.recorded - c.shortfall : null)),
         lastWeek: { label: lastWeekLabel(weekdayName(day), addDays(day, -7)), cash: weekAgo },
         month: days ? cashMonth(days) : null,

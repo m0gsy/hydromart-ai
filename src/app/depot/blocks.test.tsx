@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Run, readerFor } from '@/lib/read/load';
-import { envelope, fakeApi, D1, NOW, P, SCOPE, T, type Route } from '@/lib/read/test-api';
+import { envelope, fakeApi, D1, G, NOW, P, SCOPE, T, type Route } from '@/lib/read/test-api';
 
 const db = vi.hoisted(() => ({ hold: null as null | { status: string; changedAt: Date } }));
 vi.mock('@/lib/db', () => ({ prisma: { depotHoldState: { findUnique: async () => db.hold }, financeFlag: { findMany: async () => [], count: async () => 0 } } }));
@@ -18,7 +18,7 @@ vi.mock('next/navigation', () => ({
   },
 }));
 
-import { DayStatusBlock, HeaderBlock, KasCard, OnlineCard, ProfitCard, TrendBlock } from './blocks';
+import { DayStatusBlock, GalonCard, HeaderBlock, KasCard, OmzetCard, OnlineCard, ProfitCard, SentenceBlock, TrendBlock } from './blocks';
 
 const ORIGIN = 'https://web.example.test';
 const session = { sub: 'staff', role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt' };
@@ -36,6 +36,7 @@ let n = 0;
 const base = (): Record<string, Route> => ({
   [SCOPE]: (q) => ({ body: envelope({ metricId: 'meta.scope', unit: 'depot', value: 1, depots: [scope()] as never, period: { unit: 'day', from: q.get('date')!, to: q.get('date')! } }) }),
   [T]: (q) => ({ body: envelope({ metricId: q.get('metric')!, period: { unit: 'month', from: '2026-11-01', to: '2026-11-30' }, value: { target: 1, actual: 0, pct: null, byDepot: [{ depotId: D1, target: 30_000_000, actual: 0, pct: null }] } }) }),
+  [G]: (q) => ({ body: envelope({ metricId: 'G-01', period: { unit: 'day', from: q.get('date')!, to: q.get('date')! }, value: { total: 66, byDepot: [{ depotId: D1, code: 'D09', value: 66 }] } }) }),
   [P]: (q) => {
     const metric = q.get('metric')!;
     if (q.get('bucket') === 'day') {
@@ -58,16 +59,20 @@ const base = (): Record<string, Route> => ({
     if (metric === 'L-07') return { body: envelope({ metricId: 'L-07', period: { unit: 'month', from: '2026-11-01', to: '2026-11-30' }, status: 'ditahan', value: null, reason: 'Gaji bulan ini belum selesai: laba bersih ditahan sampai penggajian selesai.' }) };
     // a single day of U-04 / U-05 / P-01 split
     const date = q.get('date')!;
+    if (metric === 'P-04' || (metric === 'P-01' && date === '2026-11-18')) {
+      const v = metric === 'P-04' ? 17 : 110_000;
+      return { body: envelope({ metricId: metric, period: { unit: 'day', from: date, to: date }, value: { total: v, byDepot: [{ depotId: D1, code: 'D09', value: v }] } }) };
+    }
     const one = metric === 'U-04' ? { expectedIdr: 100_000, shortfallIdr: 0 } : metric === 'U-05' ? { cashIdr: 50_000, shiftVariance: { shortfallIdr: 0 } } : 490_000;
     return { body: envelope({ metricId: metric, period: { unit: 'day', from: date, to: date }, value: { total: 0, byDepot: [{ depotId: D1, code: 'D09', value: one }] } }) };
   },
 });
 
-function make() {
+function make(over: { sub?: string; role?: string } = {}) {
   const api = fakeApi({ ...base(), ...routes });
   calls = api.calls;
   // A new person each time: the reader remembers last-good answers per person.
-  const s = { ...session, sub: `staff-${(n += 1)}` };
+  const s = { ...session, sub: over.sub ?? `staff-${(n += 1)}`, role: over.role ?? session.role };
   return { run: new Run(readerFor(s, api.impl).reader, Date.now(), s.role, '/'), s };
 }
 async function text(node: Promise<React.ReactNode> | React.ReactNode): Promise<string> {
@@ -97,6 +102,10 @@ describe('HeaderBlock: type and head', () => {
     expect(out).toContain('Lihat depot di HYDROMART');
     expect(document.querySelector('a')?.getAttribute('href')).toBe(`${ORIGIN}/hq/depots/detail?id=${D1}`);
   });
+  it('sends a depot head to the depot list, a page the role may open', async () => {
+    await text(HeaderBlock({ run: make({ role: 'KEPALA_DEPOT' }).run, id: D1, webOrigin: ORIGIN }));
+    expect(document.querySelector('a')?.getAttribute('href')).toBe(`${ORIGIN}/dashboard/depots`);
+  });
   it('says no head is recorded, and shows no chip for an unknown type', async () => {
     routes[SCOPE] = (q) => ({ body: envelope({ metricId: 'meta.scope', unit: 'depot', value: 1, depots: [scope({ headName: null, ownershipType: 'ANEH' })] as never, period: { unit: 'day', from: q.get('date')!, to: q.get('date')! } }) });
     const out = await text(HeaderBlock({ run: make().run, id: D1, webOrigin: ORIGIN }));
@@ -110,7 +119,7 @@ describe('DayStatusBlock: D-01', () => {
     const out = await text(DayStatusBlock({ run: make().run, id: D1 }));
     expect(out).toContain('0 transaksi hari ini');
     expect(out).toContain('Belum tutup hari 17 Nov');
-    expect(out).toContain('Biasanya transaksi pertama sekitar 07.10 WIB');
+    expect(out).toContain('Biasanya transaksi pertama sekitar 07.10.');
     expect(out).not.toContain('Pesanan terakhir masuk');
     expect(calls.filter((c) => c.query.get('metric') === 'D-01').map((c) => c.query.get('date'))).toEqual(['2026-11-18', '2026-11-17']);
   });
@@ -123,6 +132,22 @@ describe('DayStatusBlock: D-01', () => {
     expect(out).toContain('Pesanan terakhir masuk 09.12 WIB');
     expect(out).not.toContain('0 transaksi');
     expect(out).not.toContain('Belum tutup');
+  });
+  it('does not warn from a remembered (stale) answer: it says the status could not be read', async () => {
+    await text(DayStatusBlock({ run: make({ sub: 'same' }).run, id: D1 }));
+    const was = base()[P] as Route;
+    routes[P] = (q) => (q.get('metric') === 'D-01' ? { status: 503, body: {} } : was(q));
+    const out = await text(DayStatusBlock({ run: make({ sub: 'same' }).run, id: D1 }));
+    expect(out).toContain('Status hari depot belum bisa dibaca');
+    expect(out).not.toContain('0 transaksi');
+    expect(out).not.toContain('Belum tutup');
+  });
+  it('says so when the answer has no row for this depot', async () => {
+    const was = base()[P] as Route;
+    routes[P] = (q) => (q.get('metric') === 'D-01' ? { body: envelope({ metricId: 'D-01', value: { byDepot: [] } }) } : was(q));
+    const out = await text(DayStatusBlock({ run: make().run, id: D1 }));
+    expect(out).toContain('Status hari depot ini belum terbaca.');
+    expect(out).not.toContain('0 transaksi');
   });
   it('says the status could not be read instead of guessing', async () => {
     routes[P] = () => ({ status: 503, body: {} });
@@ -203,5 +228,43 @@ describe('OnlineCard and ProfitCard: the answer as it is', () => {
     const out = await text(ProfitCard({ run: make().run, id: D1 }));
     expect(out).toContain('Satu slip gaji belum disetujui.');
     expect(out).not.toMatch(/Rp\d/);
+  });
+});
+
+describe('the header sentence and the day-card chips', () => {
+  it("adds today's transactions and omzet to yesterday's sentence", async () => {
+    const out = await text(SentenceBlock({ run: make().run, id: D1 }));
+    expect(out).toBe('Omzet kemarin Rp0,49 jt, 49% dari target. Hari ini s.d. 09.30: 17 transaksi, Rp0,11 jt.');
+  });
+  it("leaves today's part out when one of its answers is not ok", async () => {
+    const was = base()[P] as Route;
+    routes[P] = (q) => (q.get('metric') === 'P-04' ? { body: envelope({ metricId: 'P-04', status: 'belum_ada', value: null, reason: 'x' }) } : was(q));
+    const out = await text(SentenceBlock({ run: make().run, id: D1 }));
+    expect(out).toBe('Omzet kemarin Rp0,49 jt, 49% dari target.');
+  });
+  it('puts "Lengkap" on omzet and galon when yesterday is closed, with the 7-day line from the 14-day answer', async () => {
+    const was = base()[P] as Route;
+    routes[P] = (q) => (q.get('metric') === 'D-01' ? { body: envelope({ metricId: 'D-01', value: { byDepot: [{ depotId: D1, code: 'D09', dailyClosed: true, firstOrderAt: null, lastOrderAt: null, usualFirstOrderTime: null }] } }) } : was(q));
+    const k = make();
+    const o = await text(OmzetCard({ run: k.run, id: D1 }));
+    expect(o).toContain('Lengkap');
+    expect(o).toContain('7 hari terakhir, garis tipis = tren');
+    expect(calls.filter((c) => c.query.get('bucket') === 'day')).toHaveLength(1);
+    expect(await text(GalonCard({ run: make().run, id: D1 }))).toContain('Lengkap');
+  });
+  it('says "Belum lengkap" on omzet, galon and kas while yesterday is not closed, and kas is never "Lengkap"', async () => {
+    const k = make();
+    expect(await text(OmzetCard({ run: k.run, id: D1 }))).toContain('Belum lengkap');
+    expect(await text(GalonCard({ run: make().run, id: D1 }))).toContain('Belum lengkap');
+    const kk = make();
+    const kas = await text(KasCard({ run: kk.run, session: kk.s as never, id: D1 }));
+    expect(kas).toContain('Belum lengkap');
+    expect(kas).not.toContain('Lengkap');
+  });
+  it('claims no chip when the close flag is not known', async () => {
+    routes[P] = (q) => (q.get('metric') === 'D-01' ? { status: 503, body: {} } : (base()[P] as Route)(q));
+    const out = await text(OmzetCard({ run: make().run, id: D1 }));
+    expect(out).not.toContain('lengkap');
+    expect(out).not.toContain('Lengkap');
   });
 });

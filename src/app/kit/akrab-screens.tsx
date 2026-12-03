@@ -9,7 +9,8 @@ import { depotSentence, networkSentence, rankVsTarget, type VsTarget } from '@/l
 
 import { cashCard, galonFmt, omzetFmt, pesananFmt, targetCard } from '../ringkasan/cards';
 import { RingkasanLayout } from '../ringkasan/compose';
-import { depotCashCard, onlineCard } from '../depot/cards';
+import { depotSummary } from '@/lib/ringkasan/depot-model';
+import { dayBadge, depotCashCard, onlineCard } from '../depot/cards';
 import { DepotLayout } from '../depot/compose';
 import { DQ } from '../depot/questions';
 import { DayStatusView, DepotCards, DepotHeader, TrendView as DepotTrendView } from '../depot/views';
@@ -259,8 +260,8 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
       <DepotLayout
         crumb="Ringkasan / Depot Contoh 09"
         header={<DepotHeader name="Depot Contoh 09" line="D09. Waralaba. Kepala depot: Budi Santoso." holdSince="16 Nov" hdHref="https://hydromart.example/hq/depots/detail?id=contoh" />}
-        status={<DayStatusView model={{ lines: ['Pesanan terakhir masuk 09.12 WIB', 'Belum tutup hari 17 Nov', 'Biasanya transaksi pertama sekitar 07.10 WIB'], zero: false }} />}
-        sentence={<Sentence sentence={depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 })} />}
+        status={<DayStatusView model={{ sentence: 'Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10.', zero: false }} />}
+        sentence={<Sentence sentence={depotSummary(depotSentence(440_000, { actual: 440_000, target: 900_000, pct: (440_000 / 900_000) * 100, used: 1, of: 1 }), { at: '09.30', orders: 17, omzet: 110_000 })} />}
         decide={<DecisionsView depot rows={DECISIONS.slice(0, 1)} />}
         cards={
           <DepotCards day="Selasa 17 Nov">
@@ -274,6 +275,8 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
                 showPct: true,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 862_745,
+                trend: [97, 98, 95, 91, 88, 89, 93, 97, 98, 95, 91, 89, 62, 49].slice(-7).map((p) => p * 9_000),
+                badge: dayBadge(true),
                 extra: [{ label: 'Median depot sebanding', value: omzetFmt(980_000), note: '9 depot' }],
                 source: `${SRC} (P-01, T-01). Data per 09.30 WIB.`,
               })}
@@ -288,6 +291,7 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
                 showPct: true,
                 pastLabel: 'Selasa lalu, 10 Nov',
                 past: 131,
+                badge: dayBadge(true),
                 extra: [{ label: 'Median depot sebanding', value: galonFmt(158), note: '9 depot' }],
                 source: `${SRC} (G-01, T-02). Data per 09.30 WIB.`,
               })}
@@ -298,6 +302,7 @@ export function DepotScreen({ navLabel }: { navLabel: string }) {
                 label: 'Kas tunai, Selasa 17 Nov',
                 cash: { recorded: 288_000, shortfall: 0 },
                 explained: false,
+                closed: true,
                 trend: [288_000, 288_000, 288_000, 288_000, 288_000, 288_000, 288_000],
                 lastWeek: { label: 'Selasa lalu, 10 Nov', cash: { recorded: 288_000, shortfall: 0 } },
                 month: { shortfall: 0, events: 0, gaps: 0 },

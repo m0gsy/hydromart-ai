@@ -1,5 +1,7 @@
 // AI-AK6a2: view models of the depot page that the first depot page (AK-4a) did not have: type and head in the
 // header, the 14-day percent of target, and the 30-day cash difference. Pure: raw bucket values in, numbers out.
+import { count, rupiahJt } from '@/lib/read/format';
+
 import { cashOf, dailyTarget, type Cash } from './model';
 
 /** The depot types depot-service holds; any other value (or none) is no chip. */
@@ -92,3 +94,15 @@ export function profitOf(value: unknown, id: string): Profit | null {
   const o = obj(v);
   return o && typeof o.reason === 'string' ? { kind: 'none', reason: o.reason } : null;
 }
+
+// ---- the header summary ----
+
+/** "Hari ini s.d. 09.30: 17 transaksi, Rp0,11 jt." */
+export const todayPart = (t: { at: string; orders: number; omzet: number }): string => `Hari ini s.d. ${t.at}: ${count(t.orders, 'transaksi')}, ${rupiahJt(t.omzet)}.`;
+
+/** The yesterday sentence and, when today's orders and omzet were both read, today's part after it; null when neither. */
+export const depotSummary = (yesterday: string | null, today: { at: string; orders: number; omzet: number } | null): string | null =>
+  [yesterday, today ? todayPart(today) : null].filter((p): p is string => p !== null).join(' ') || null;
+
+/** One muted sentence from the D-01 lines: "Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10." */
+export const sentenceOf = (lines: readonly string[]): string | null => (lines.length === 0 ? null : lines.map((l) => `${l}.`).join(' '));

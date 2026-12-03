@@ -11,12 +11,12 @@ import { readCrm } from '@/lib/ringkasan/inbox';
 import { readScope } from '@/lib/ringkasan/reads';
 
 import { AskBlock } from '../../ringkasan/blocks';
-import { DecideBlock, GalonCard, OmzetCard, RankBlock, SentenceBlock } from '../../ringkasan/depot-blocks';
+import { DecideBlock, RankBlock } from '../../ringkasan/depot-blocks';
 import { Q } from '../../ringkasan/questions';
 import { DQ } from '../questions';
 import { Wait } from '../../ringkasan/views';
 import { Frame } from '../../screens';
-import { DayStatusBlock, HeaderBlock, KasCard, OnlineCard, ProfitCard, TrendBlock } from '../blocks';
+import { DayStatusBlock, GalonCard, HeaderBlock, KasCard, OmzetCard, OnlineCard, ProfitCard, SentenceBlock, TrendBlock } from '../blocks';
 import { DepotLayout } from '../compose';
 import { DepotCards } from '../views';
 

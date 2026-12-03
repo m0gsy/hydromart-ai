@@ -12,17 +12,19 @@ import { DQ } from './questions';
 /** The depot's name block: icon, name, "D09. Waralaba. Kepala depot: ..." and, while held, the hold chip. */
 export function DepotHeader({ name, line, holdSince, hdHref }: { name: string; line: string; holdSince: string | null; hdHref: string | null }) {
   return (
-    <div className="flex flex-wrap items-center gap-4">
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-control bg-info-bg text-accent">
-        <StorefrontIcon className="size-7" />
-      </span>
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="type-display">{name}</h1>
-        {line ? <p className="type-caption text-text-2">{line}</p> : null}
-        {holdSince ? <Chip kind="attention">Quality hold sejak {holdSince}</Chip> : null}
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+      <div className="flex min-w-0 flex-1 items-center gap-4">
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-control bg-info-bg text-accent">
+          <StorefrontIcon className="size-7" />
+        </span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="type-display">{name}</h1>
+          {line ? <p className="type-caption text-text-2">{line}</p> : null}
+          {holdSince ? <Chip kind="attention">Quality hold sejak {holdSince}</Chip> : null}
+        </div>
       </div>
       {hdHref ? (
-        <Link variant="secondary" href={hdHref} className="@min-[64rem]:ml-auto">
+        <Link variant="secondary" href={hdHref}>
           Lihat depot di HYDROMART
         </Link>
       ) : null}
@@ -31,8 +33,8 @@ export function DepotHeader({ name, line, holdSince, hdHref }: { name: string; l
 }
 
 export type DayStatusModel = {
-  /** "Pesanan terakhir masuk 09.12 WIB", "Belum tutup hari 17 Nov", "Biasanya transaksi pertama sekitar 07.10 WIB": the ones that apply. */
-  lines: string[];
+  /** One muted sentence from D-01: "Pesanan terakhir masuk 09.12 WIB. Biasanya transaksi pertama sekitar 07.10." */
+  sentence: string | null;
   /** The "0 transaksi" warning (day-status.ts: zeroTransactions). */
   zero: boolean;
   /** Said when the status could not be read: never a guess. */
@@ -40,17 +42,11 @@ export type DayStatusModel = {
 };
 
 export function DayStatusView({ model }: { model: DayStatusModel }) {
-  if (model.lines.length === 0 && !model.zero && !model.note) return null;
+  if (!model.sentence && !model.zero && !model.note) return null;
   return (
     <div className="mt-3 flex flex-col items-start gap-2">
       {model.zero ? <Chip kind="attention">0 transaksi hari ini</Chip> : null}
-      {model.lines.length > 0 ? (
-        <ul className="type-caption flex flex-col gap-1 text-text-2">
-          {model.lines.map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
-      ) : null}
+      {model.sentence ? <p className="type-caption text-text-2">{model.sentence}</p> : null}
       {model.note ? <p className="type-caption text-text-2">{model.note}</p> : null}
     </div>
   );

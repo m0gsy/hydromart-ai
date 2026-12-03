@@ -44,7 +44,7 @@ describe('zeroTransactions: no order today and 60 minutes past the usual first o
 describe('the lines', () => {
   it('writes the last order, the usual first order and an unclosed day', () => {
     expect(lastOrderLine(day({ lastOrderAt: wib('16:30') }))).toBe('Pesanan terakhir masuk 16.30 WIB');
-    expect(usualLine(day())).toBe('Biasanya transaksi pertama sekitar 07.10 WIB');
+    expect(usualLine(day())).toBe('Biasanya transaksi pertama sekitar 07.10');
     expect(unclosedLine(day(), '2026-11-17')).toBe('Belum tutup hari 17 Nov');
   });
   it('writes nothing for what is missing or done', () => {
