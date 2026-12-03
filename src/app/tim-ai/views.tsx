@@ -47,9 +47,11 @@ export function ResultsView({ caption, rows, note }: { caption: string; rows: Re
 }
 
 export type OffRow = { id: string; name: string; text: string };
+/** A question of "Info lainnya" that has no figure yet (the reviews, the question for the Kepala Tim): its state as a chip, then why. */
+export type InfoRow = { key: string; question: string; chip: string; text: string; source?: string; children?: React.ReactNode };
 
-/** "Info lainnya": a switched-off or locked agent has no figures for yesterday, said as an empty state with the reason. */
-export function OffAgentsView({ rows }: { rows: OffRow[] }) {
+/** "Info lainnya": a switched-off or locked agent has no figures for yesterday, said as an empty state with the reason; then the questions that stay closed. */
+export function OffAgentsView({ rows, info = [] }: { rows: OffRow[]; info?: InfoRow[] }) {
   return (
     <Card title={TQ.other}>
       <ul className="divide-y divide-rule">
@@ -60,8 +62,30 @@ export function OffAgentsView({ rows }: { rows: OffRow[] }) {
             <p>{r.text}</p>
           </li>
         ))}
+        {info.map((i) => (
+          <li key={i.key} className="flex flex-col items-start gap-2 py-4 first:pt-0 last:pb-0">
+            <h3 className="type-h3">{i.question}</h3>
+            <Chip kind="empty">{i.chip}</Chip>
+            <p>{i.text}</p>
+            {i.source ? <p className="type-caption text-label">{i.source}</p> : null}
+            {i.children}
+          </li>
+        ))}
       </ul>
     </Card>
+  );
+}
+
+/** The agent's own suggestion (PDF pages 24 and 25): the sentence, what it rests on, and the two answers (children). */
+export function SuggestionView({ title, text, basis, note, children }: { title: string; text: string; basis: string; note: string; children?: React.ReactNode }) {
+  return (
+    <section className={CARD}>
+      <h2 className="type-h2">{title}</h2>
+      <p className="type-h3 mt-2">{text}</p>
+      <p className="type-caption mt-1 text-label">{basis}</p>
+      {children ? <div className="mt-3 flex flex-wrap items-start gap-3">{children}</div> : null}
+      <p className="type-caption mt-3 text-text-2">{note}</p>
+    </section>
   );
 }
 

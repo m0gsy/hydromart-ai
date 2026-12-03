@@ -4,31 +4,48 @@
 import { Chip, DataState, type ChipKind } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
-import { decided, isNearCap, isOftenRejected, trendOf, windows } from '@/lib/agents/angka';
-import { RULE_TEXT } from '@/lib/content/labels';
-import { approvalCell, approvalKpi, mainRejectRule, approvalNote, trendSentence, verdictText, windowText } from '@/lib/agents/angka-text';
-import { canStop, canSwitchOn, fromMicro, type TeamAccess } from '@/lib/agents/rules';
+import { isNearCap, isOftenRejected, trendOf } from '@/lib/agents/angka';
+import { approvalCell, approvalKpi, approvalNote, trendSentence, verdictText, windowText } from '@/lib/agents/angka-text';
+import { type BriefingBody, crmFor, decisionsFor } from '@/lib/agents/briefing';
+import { canStop, canSwitchOn, fromMicro, NOT_A_DECISION, type TeamAccess } from '@/lib/agents/rules';
 import { maySeeSensitive, workSentence } from '@/lib/agents/work-text';
 import { agentSpendBetween } from '@/lib/agents/spend';
-import { scoredLeads, teamCostYesterday } from '@/lib/agents/tim-day';
 import { timOfRequest, type TimRow } from '@/lib/agents/tim-load';
-import { agentHeadline, breakdown, briefingHeadline, capDate, capPercent, contactSentence, isPausedOrOff, listHeadline, matches, pace, sortAgents, paceOf, STATUS, type Filter } from '@/lib/agents/tim';
-import { addDays, dayLabel, dayMonth, hariSingkat, rupiah, waktuPendek, wibClock, wibDate, weekdayName } from '@/lib/read/format';
+import { rejectionOf, ruleName } from '@/lib/agents/reject-rules';
+import { selfSuggestion } from '@/lib/agents/suggest';
+import { agentHeadline, breakdown, briefingHeadline, capPercent, contactSentence, isPausedOrOff, listHeadline, matches, pace, sortAgents, paceOf, STATUS, type Filter } from '@/lib/agents/tim';
+import { type ApprovalKind, isOverdue } from '@/lib/approvals/rules';
+import type { KtInput } from '@/lib/assist/kepala-tim';
+import { NO_COST, NO_LEADS } from '@/lib/crm/cost';
+import { addDays, dayLabel, dayMonth, hariSingkat, monthLabel, rupiah, span, waktuPendek, wibClock, wibDate, weekdayName } from '@/lib/read/format';
 import { roleName } from '@/lib/role-name';
 import type { Run } from '@/lib/read/load';
-import { readCrm, readInbox } from '@/lib/ringkasan/inbox';
 import { orderDecisions, type AiDecision } from '@/lib/ringkasan/model';
-import { readOnTime, ON_TIME_TARGET, type OnTime } from '@/lib/crm/board';
+import { ON_TIME_TARGET } from '@/lib/crm/board';
 import { Link } from '@/components/ui';
 import { PowerIcon } from '@/components/icons';
 
+import { Act, Field, Submit } from '../calon-mitra/ui';
+import { KepalaTimInfo } from './kepala-tim';
 import { AlertsView, CardState, Card, Counters, DataBar, DecisionsView, Sentence, type AlertRow, type Counter, type DecisionRow } from '../ringkasan/views';
 import { AgentSwitch } from './agent-switch';
-import { startAgentAction, stopAgentAction } from './actions';
+import { acceptSuggestionAction, composeBriefingAction, decideCapAction, ignoreSuggestionAction, startAgentAction, stopAgentAction } from './actions';
 import { SWITCH_CAPTION, TQ } from './questions';
-import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
+import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, type InfoRow, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, Section, SuggestionView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
 
-type B = { run: Run; session: Pick<Session, 'token' | 'role'> };
+/** What one reader sees of the stored briefing: the body, when it was composed, and who they are (the kinds they decide, their legal entities). */
+export type Brief = {
+  body: BriefingBody | null;
+  composedAt: Date | null;
+  stale: boolean;
+  /** The approval kinds this reader may decide ("Menunggu Anda"). */
+  kinds: readonly ApprovalKind[];
+  /** Their legal entities with CRM counts; null when they may read none. */
+  entities: { id: string; name: string }[] | null;
+  /** aiTeamManage: may compose a stale briefing now, and sees the names of what is missing. */
+  manage: boolean;
+};
+type B = { run: Run; session: Pick<Session, 'token' | 'role'>; brief: Brief };
 
 /** A block that could not read: its own state, saying so (not a 0). A redirect is not a failure. */
 export async function Safe({ title, make, card = true }: { title: string; make: () => Promise<React.ReactNode>; card?: boolean }): Promise<React.ReactNode> {
@@ -43,42 +60,56 @@ export async function Safe({ title, make, card = true }: { title: string; make: 
 
 const dayDate = (day: string) => new Date(`${day}T12:00:00+07:00`);
 const roleOf = (r: TimRow) => roleName(r.bossRole);
-
-/** The legal entities whose CRM counts this person may read; null when they may read none. */
-async function crmIds(b: B): Promise<string[] | null> {
-  const crm = await readCrm(b.run, b.session);
-  return crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : null;
-}
-
-async function onTime(b: B): Promise<OnTime | null> {
-  const ids = await crmIds(b);
-  return ids ? readOnTime(prisma, ids, new Date(b.run.now)) : null;
-}
+const entityIds = (b: B) => b.brief.entities?.map((e) => e.id) ?? [];
+const bodyOf = (b: B): BriefingBody => {
+  if (!b.brief.body) throw new Error('no briefing');
+  return b.brief.body;
+};
+/** The reader's own CRM figures from the stored body; null without CRM access, or when one of their entities has none stored. */
+const crmOf = (b: B) => (b.brief.entities ? crmFor(bodyOf(b), entityIds(b)) : null);
 
 // ---------- Briefing ----------
 
 /** "<N> hal menunggu keputusan Anda pagi ini." and, for those who may read CRM counts, the first-contact sentence. */
 export async function BriefingHeadline(b: B) {
-  const [inbox, m] = await Promise.all([readInbox(b.run, b.session), onTime(b).catch(() => null)]);
-  const waiting = inbox.ai === 'failed' ? null : inbox.ai.length;
-  const sentence = [briefingHeadline(waiting), contactSentence(m)].filter(Boolean).join(' ');
-  return <Sentence sentence={sentence} />;
+  const waiting = decisionsFor(bodyOf(b), b.brief.kinds, entityIds(b))?.length ?? null;
+  const m = crmOf(b)?.onTime ?? null;
+  return <Sentence sentence={[briefingHeadline(waiting), contactSentence(m)].filter(Boolean).join(' ')} />;
 }
 
-/** "Data per HH.MM WIB. Dihitung ... saat Anda membuka halaman ini": a figure made now is never stale. */
-export function BriefingBar({ now }: { now: number }) {
-  return <DataBar stale={false} label={`Data per ${wibClock(now)}. Dihitung agen Kepala Tim saat Anda membuka halaman ini, dari CRM, inbox persetujuan, dan platform agen.`} />;
+/**
+ * "Data per 06.30 WIB, sudah 3 jam": the instant the briefing was composed. A stale one (not today's, or over 24 hours old) says
+ * so; whoever manages the team may compose it now, the others see the note only.
+ */
+export function BriefingBar({ now, brief }: { now: number; brief: Pick<Brief, 'composedAt' | 'stale' | 'manage'> }) {
+  const sources = 'Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen.';
+  if (!brief.composedAt) {
+    return <DataBar stale label={`Briefing hari ini belum disusun. ${brief.manage ? 'Tekan Muat ulang untuk menyusunnya sekarang.' : 'Briefing disusun otomatis pukul 06.30 WIB.'}`} action={brief.manage ? <ComposeNow /> : null} />;
+  }
+  const at = `Data per ${dayMonth(wibDate(brief.composedAt))} ${wibClock(brief.composedAt)}, sudah ${span(now - brief.composedAt.getTime())}`;
+  if (!brief.stale) return <DataBar stale={false} label={`${at}. ${sources}`} />;
+  return <DataBar stale label={`${at}: basi. ${brief.manage ? 'Tekan Muat ulang untuk menyusunnya sekarang.' : 'Briefing baru disusun otomatis pukul 06.30 WIB.'}`} action={brief.manage ? <ComposeNow /> : null} />;
+}
+
+/** "Muat ulang" of a stale briefing: composes it now (the same composition as the 06.30 job). */
+function ComposeNow() {
+  return (
+    <Act action={composeBriefingAction} className="m-0">
+      <Submit tone="secondary">Muat ulang</Submit>
+    </Act>
+  );
 }
 
 export async function BriefingCounters(b: B) {
-  const [inbox, tim, m] = await Promise.all([readInbox(b.run, b.session), timOfRequest().catch(() => null), onTime(b).catch(() => null)]);
-  const ids = await crmIds(b).catch(() => null);
+  const body = bodyOf(b);
+  const decisions = decisionsFor(body, b.brief.kinds, entityIds(b));
+  const m = crmOf(b)?.onTime ?? null;
   const items: Counter[] = [
-    { value: inbox.ai === 'failed' ? null : inbox.ai.length, label: 'Perlu keputusan Anda' },
-    { value: tim ? tim.rows.filter((r) => r.needsCheck).length : null, label: 'Agen perlu dicek', warn: true },
+    { value: decisions ? decisions.length : null, label: 'Perlu keputusan Anda' },
+    { value: body.agents ? body.agents.length : null, label: 'Agen perlu dicek', warn: true },
   ];
   // CRM counters only for those who may read CRM counts; "5 dari 7" is a text, not a count.
-  if (ids) {
+  if (b.brief.entities) {
     items.push({ value: m ? m.of : null, label: 'Lead baru kemarin' });
     items.push({ value: m ? `${m.onTime} dari ${m.of}` : null, label: 'Dikontak dalam 2 jam kerja' });
   }
@@ -86,12 +117,17 @@ export async function BriefingCounters(b: B) {
 }
 
 export async function BriefingDecide(b: B) {
-  const inbox = await readInbox(b.run, b.session);
+  const decisions = decisionsFor(bodyOf(b), b.brief.kinds, entityIds(b));
+  const now = b.run.now;
   const notes: string[] = [];
   const ai: AiDecision[] = [];
-  if (inbox.ai === 'failed') notes.push('Inbox AI belum bisa dibaca');
+  if (!decisions) notes.push('Inbox AI belum bisa dibaca');
   else {
-    for (const i of inbox.ai) ai.push({ kind: 'ai', id: `${i.kind}:${i.id}`, title: i.title, meta: `Diajukan ${waktuPendek(i.createdAt)} · jatuh tempo ${waktuPendek(i.dueAt)}`, dueAt: i.dueAt.getTime(), overdue: i.overdue, href: '/inbox' });
+    for (const i of decisions) {
+      const created = new Date(i.createdAt);
+      const due = new Date(i.dueAt);
+      ai.push({ kind: 'ai', id: `${i.kind}:${i.id}`, title: i.title, meta: `Diajukan ${waktuPendek(created)} · jatuh tempo ${waktuPendek(due)}`, dueAt: due.getTime(), overdue: isOverdue(due, new Date(now)), href: '/inbox' });
+    }
   }
   const rows: DecisionRow[] = orderDecisions(ai, []).map((d) => ({
     key: d.kind === 'ai' ? d.id : d.key,
@@ -103,28 +139,11 @@ export async function BriefingDecide(b: B) {
   return <DecisionsView inline rows={rows} notes={notes} title={TQ.decide} link={{ label: 'Lihat inbox', href: '/inbox' }} />;
 }
 
-/** One card per agent that needs a check by today's rule: cost at 90 % of its cap, or its latest work failed. */
+/** One card per agent that needs a check: its cost at 90 % of the cap, its latest work failed, or its results are often rejected. */
 export async function BriefingAttention(b: B) {
-  const tim = await timOfRequest();
-  const now = new Date(b.run.now);
-  const today = wibDate(now);
-  const stamp = `Data per ${wibClock(now)}`;
-  const rows: AlertRow[] = tim.rows
-    .filter((r) => r.needsCheck)
-    .map((r) => {
-      const cost = r.reasons.some((x) => x.kind === 'cost');
-      const failed = r.reasons.some((x) => x.kind === 'failed');
-      const date = cost ? capDate(r.spentIdr, r.capIdr, r.weekSpentIdr, now) : null;
-      const costBody = `${rupiah(r.spentIdr)} dari ${rupiah(r.capIdr as number)} per ${dayMonth(today)}.${date ? ` Dengan laju 7 hari terakhir, plafon terlewati sekitar ${dayMonth(date)} dan agen berhenti otomatis.` : ''}`;
-      const failText = `Kerja terakhir agen ${r.name} gagal, ${r.lastWork ? waktuPendek(r.lastWork.at) : 'waktunya tidak tercatat'}.`;
-      return {
-        key: r.id,
-        title: cost ? `Agen ${r.name} di ${capPercent(r.spentIdr, r.capIdr)}% plafon bulan ini` : failText,
-        body: cost ? (failed ? `${costBody} ${failText}` : costBody) : 'Buka halaman agen untuk melihat log kerjanya.',
-        source: [cost ? `Sumber: log biaya platform agen. ${stamp}` : '', failed ? `Sumber: log kerja platform agen. ${stamp}` : ''].filter(Boolean).join(' ') + '.',
-        action: { label: r.name, href: `/tim-ai/${r.id}` },
-      };
-    });
+  const agents = bodyOf(b).agents;
+  if (!agents) return <CardState title={TQ.attention} status={{ state: 'empty', reason: 'Agen yang perlu dicek belum bisa dibaca. Ini bukan nol.' }} />;
+  const rows: AlertRow[] = agents.map((a) => ({ key: a.id, title: a.title, body: a.body, source: a.source, action: { label: a.name, href: `/tim-ai/${a.id}` } }));
   const link = { label: 'Lihat tim agen', href: '/tim-ai' };
   if (rows.length === 0) {
     return (
@@ -136,32 +155,57 @@ export async function BriefingAttention(b: B) {
   return <AlertsView linked rows={rows} title={TQ.attention} link={link} />;
 }
 
-/** "Hasil kerja tim kemarin": only the rows whose figures exist today. A row that could not be read is said, not left as 0. */
+const RP_PREFIX = 'Biaya per lead ';
+
+/** "Hasil kerja tim kemarin": only the rows whose figures exist. A row that could not be read is said, not left as 0. */
 export async function BriefingResults(b: B) {
-  const now = new Date(b.run.now);
-  const day = addDays(wibDate(now), -1);
-  const ids = await crmIds(b).catch(() => null);
-  const [scored, m, cost] = await Promise.allSettled([ids ? scoredLeads(prisma, ids, now) : Promise.reject(new Error('no crm')), ids ? readOnTime(prisma, ids, now) : Promise.reject(new Error('no crm')), teamCostYesterday(prisma, now)]);
+  const body = bodyOf(b);
+  const at = b.brief.composedAt ?? new Date(b.run.now);
+  const day = addDays(body.day, -1);
+  const crm = crmOf(b);
   const rows: ResultRow[] = [];
   let unread = 0;
   const crmSource = `Sumber: CRM, ${hariSingkat(dayDate(day))}.`;
-  if (scored.status === 'fulfilled') {
-    rows.push({ key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: `${scored.value.n} lead`, compare: `${weekdayName(day)} lalu ${scored.value.lastWeek.n} lead`, source: crmSource });
-  } else if (ids) unread += 1;
-  if (m.status === 'fulfilled' && m.value.of > 0) {
-    const v = m.value;
+  if (b.brief.entities) {
+    if (crm?.scored) rows.push({ key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: `${crm.scored.n} lead`, compare: `${weekdayName(day)} lalu ${crm.scored.lastWeek} lead`, source: crmSource });
+    else unread += 1;
+    const v = crm?.onTime;
+    if (v && v.of > 0) {
+      rows.push({
+        key: 'kontak',
+        icon: 'clock',
+        title: 'Kontak pertama dalam 2 jam kerja',
+        value: `${v.onTime} dari ${v.of}`,
+        compare: `${Math.round((v.onTime / v.of) * 100)}%; target ${ON_TIME_TARGET}%${v.complete ? '' : '. Belum lengkap: ada lead yang masih dalam jam kerja kontak.'}`,
+        source: crmSource,
+      });
+    } else if (!v) unread += 1;
+  }
+  // AK-9b: Google reviews are not read until Google Business Profile is on (its own gate): the row says so, it is not a 0.
+  rows.push(
+    body.gbp
+      ? { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Belum ada data', compare: 'Bukan nol: ulasan belum dihitung di briefing ini.', source: 'Sumber: Google Business Profile.' }
+      : { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Ulasan Google belum dibuka', compare: 'Dibuka setelah Google Business Profile aktif.', source: 'Sumber: Google Business Profile, belum dibuka.' },
+  );
+  // Biaya per lead: the lines of the Sumber page (src/lib/crm/cost.ts), as the CRM stored them; never recomputed here.
+  const mine = (b.brief.entities ?? []).map((e) => ({ e, line: body.crm[e.id]?.perLead?.find((g) => g.group === 'Iklan') ?? null }));
+  for (const { e, line } of mine) {
+    if (!line) {
+      unread += 1;
+      continue;
+    }
     rows.push({
-      key: 'kontak',
-      icon: 'clock',
-      title: 'Kontak pertama dalam 2 jam kerja',
-      value: `${v.onTime} dari ${v.of}`,
-      compare: `${Math.round((v.onTime / v.of) * 100)}%; target ${ON_TIME_TARGET}%${v.complete ? '' : '. Belum lengkap: ada lead yang masih dalam jam kerja kontak.'}`,
-      source: crmSource,
+      key: `perlead-${e.id}`,
+      icon: 'coins',
+      title: mine.length > 1 ? `Biaya per lead iklan, ${e.name}` : 'Biaya per lead iklan',
+      value: line.perLead.startsWith(RP_PREFIX) ? line.perLead.slice(RP_PREFIX.length) : line.perLead,
+      compare: line.perLead === NO_COST ? 'Isi biaya iklan mingguan di Setelan calon mitra.' : line.perLead === NO_LEADS ? 'Belum ada lead iklan bulan ini.' : `${monthLabel(`${body.day}`).split(' ')[0]}, dari ${line.count} lead iklan.`,
+      source: 'Sumber: CRM dan biaya iklan mingguan.',
     });
-  } else if (m.status === 'rejected' && ids) unread += 1;
-  if (cost.status === 'fulfilled') {
-    const c = cost.value;
-    const month = dayMonth(`${wibDate(now).slice(0, 7)}-01`).split(' ')[1];
+  }
+  if (body.cost) {
+    const c = body.cost;
+    const month = dayMonth(`${body.day.slice(0, 7)}-01`).split(' ')[1];
     rows.push({
       key: 'biaya',
       icon: 'coins',
@@ -171,20 +215,26 @@ export async function BriefingResults(b: B) {
       source: `Sumber: log biaya platform agen, ${hariSingkat(dayDate(day))}.`,
     });
   } else unread += 1;
-  if (rows.length === 0) return <CardState title={TQ.results} status={{ state: 'empty', reason: `Belum ada angka kemarin yang bisa dibaca. Ini bukan nol.` }} />;
+  void at;
   return <ResultsView caption={`${dayLabel(day)}. Pembanding: hari yang sama minggu lalu, target, atau rata-rata bulan ini.`} rows={rows} note={unread > 0 ? `${unread} baris belum bisa dibaca, bukan nol` : undefined} />;
 }
 
-/** "Info lainnya": each built agent that a person switched off, or whose boss locked it. Nothing to show, nothing rendered. */
-export async function BriefingOther() {
-  const tim = await timOfRequest();
-  const rows = tim.rows
-    .filter((r) => r.built && (r.chip === 'DIHENTIKAN' || r.chip === 'DIKUNCI_ATASAN'))
-    .map((r) => {
-      const since = r.lockedAt ?? r.offSince;
-      return { id: r.id, name: r.name, text: `Agen ini dimatikan${r.lock ? ` ${roleName(r.lock.lockedByRole)}` : ''}${since ? ` sejak ${dayMonth(wibDate(since))}` : ''}.` };
-    });
-  return rows.length === 0 ? null : <OffAgentsView rows={rows} />;
+/** The numbers of the reader's own briefing, for the Kepala Tim's answers. */
+function ktInput(b: B): KtInput {
+  const body = bodyOf(b);
+  const decisions = decisionsFor(body, b.brief.kinds, entityIds(b));
+  const m = crmOf(b)?.onTime ?? null;
+  return { decisions: decisions ? decisions.length : null, check: body.agents ? { n: body.agents.length, names: body.agents.map((a) => a.name) } : null, leads: m ? m.of : null, costYesterdayIdr: body.cost?.yesterdayIdr ?? null };
+}
+
+/** "Info lainnya": each built agent that a person switched off or whose boss locked it, then the two questions that stay closed until their switch is on. */
+export async function BriefingOther(b: B, tanya?: string) {
+  const body = bodyOf(b);
+  const gbp: InfoRow = body.gbp
+    ? { key: 'ulasan', question: TQ.reviewsIn, chip: 'Belum ada data, bukan nol', text: 'Google Business Profile aktif, tetapi ulasan yang diteruskan ke CS belum dihitung di briefing ini. Isi dan nama pengulas tidak ditampilkan di sini.' }
+    : { key: 'ulasan', question: TQ.reviewsIn, chip: 'Ulasan Google belum dibuka', text: 'Dibuka setelah Google Business Profile aktif. Isi dan nama pengulas tetap disembunyikan dari briefing.' };
+  const kt = await KepalaTimInfo({ input: ktInput(b), manage: b.brief.manage, composedAt: b.brief.composedAt ?? new Date(b.run.now), entityIds: entityIds(b), role: b.session.role, now: b.run.now, tanya });
+  return <OffAgentsView rows={body.off} info={[gbp, kt]} />;
 }
 
 // ---------- List ----------
@@ -309,26 +359,11 @@ export async function ListTable({ access, filter }: { access: TeamAccess; filter
 const OUTCOME: Record<string, { kind: ChipKind; text: string }> = { DONE: { kind: 'complete', text: 'Selesai' }, FAILED: { kind: 'failed', text: 'Gagal' } };
 const outcomeChip = (o: string) => OUTCOME[o] ?? { kind: 'plain' as ChipKind, text: o.toLowerCase().replace(/_/g, ' ') };
 
-/** For an agent flagged "Sering ditolak": its rejections over 30 days and the rule most of them name (read for posts and ads only; a failed read leaves the cause out). */
-async function rejectionOf(r: TimRow, now: Date): Promise<{ n: number; of: number; cause: string | null } | undefined> {
-  const a = r.approval;
-  if (!a || !r.built || r.status === 'MATI' || !isOftenRejected(a.percent)) return undefined;
-  const n = a.counts.rejected + a.counts.revisi;
-  const w = windows(now).current;
-  const where = { status: 'REVISI' as const, decidedAt: { gte: new Date(`${w.from}T00:00:00+07:00`), lt: new Date(`${addDays(w.to, 1)}T00:00:00+07:00`) } };
-  const rules =
-    r.id === 'konten' ? await prisma.contentItem.findMany({ where: { ...where, author: { not: 'PERSON' } }, select: { rejectRule: true } }).catch(() => null)
-    : r.id === 'iklan' ? await prisma.adVariant.findMany({ where: { ...where, author: { not: 'PERSON' } }, select: { rejectRule: true } }).catch(() => null)
-    : null;
-  const top = rules ? mainRejectRule(rules.map((x) => x.rejectRule), n) : null;
-  return { n, of: decided(a.counts), cause: top ? (RULE_TEXT[top] ?? null) : null };
-}
-
 export async function AgentHeadBlock({ id, access }: { id: string; access: TeamAccess }) {
   const tim = await timOfRequest();
   const r = tim.rows.find((x) => x.id === id);
   if (!r) return null;
-  const rejection = await rejectionOf(r, tim.at);
+  const rejection = await rejectionOf(prisma, r, tim.at);
   const headline = agentHeadline({ name: r.name, status: r.status, percent: capPercent(r.spentIdr, r.capIdr), lastAt: r.lastWork ? waktuPendek(r.lastWork.at) : null, lastUnreadable: r.lastUnreadable, rejection });
   return (
     <AgentHead
@@ -441,7 +476,7 @@ export async function ExamplesBlock({ id }: { id: string }) {
 const dayYear = (at: Date) => `${dayMonth(wibDate(at))} ${wibDate(at).slice(0, 4)}`;
 const short = (s: string) => (s.length > 200 ? `${s.slice(0, 200)}...` : s);
 
-export async function PlaybookBlock({ id, children }: { id: string; children?: (p: { inForce: number | null; drafts: { id: string; version: number; body: string }[] }) => React.ReactNode }) {
+export async function PlaybookBlock({ id, children }: { id: string; children?: (p: { inForce: number | null; drafts: { id: string; version: number; body: string; activate: boolean }[] }) => React.ReactNode }) {
   const [playbooks, tim] = await Promise.all([prisma.playbookVersion.findMany({ where: { agentId: id }, orderBy: { version: 'desc' }, take: 20 }), timOfRequest()]);
   const approved = playbooks.filter((p) => p.approvedAt);
   const inForce = approved[0] ?? null;
@@ -451,7 +486,7 @@ export async function PlaybookBlock({ id, children }: { id: string; children?: (
     body: p === inForce ? p.body : short(p.body),
     since: p === inForce ? `Berlaku sejak ${dayYear(p.approvedAt as Date)}.` : `Disetujui ${dayYear(p.approvedAt as Date)}, sudah diganti versi lebih baru.`,
   }));
-  const drafts = playbooks.filter((p) => !p.approvedAt).map((p) => ({ id: p.id, version: p.version, body: p.body }));
+  const drafts = playbooks.filter((p) => !p.approvedAt).map((p) => ({ id: p.id, version: p.version, body: p.body, activate: p.activateOnApproval }));
   return (
     <PlaybookView agent={tim.rows.find((r) => r.id === id)?.name ?? id} rows={rows} empty={inForce ? null : 'Belum ada playbook yang disetujui.'}>
       {children?.({ inForce: inForce?.version ?? null, drafts })}
@@ -459,3 +494,59 @@ export async function PlaybookBlock({ id, children }: { id: string; children?: (
   );
 }
 
+
+/**
+ * The agent's own suggestion (PDF pages 24 and 25): the rule its rejected work names most, as a sentence. "Terima" makes the normal
+ * playbook draft (it still waits in the inbox); "Abaikan" keeps a note. Nothing renders when there is no suggestion.
+ */
+export async function SuggestionBlock({ id, name, access, bossRole, now }: { id: string; name: string; access: TeamAccess; bossRole: string; now: Date }) {
+  const s = await selfSuggestion(prisma, id, now);
+  if (!s) return null;
+  const may = access.manage || access.role === bossRole;
+  return (
+    <SuggestionView
+      title={TQ.suggestion(name)}
+      text={s.text}
+      basis={`Dasar: ${s.n} dari ${s.of} penolakan dalam 30 hari karena ${ruleName(s.rule)}. Sumber: inbox persetujuan, ${dayMonth(s.from)} s.d. ${dayMonth(s.to)}, data per ${wibClock(now)}.`}
+      note="Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan di inbox."
+    >
+      {may ? (
+        <>
+          <Act action={acceptSuggestionAction} hidden={{ agent: id, aturan: s.rule }} className="m-0">
+            <Submit>Terima</Submit>
+          </Act>
+          <Act action={ignoreSuggestionAction} hidden={{ agent: id, aturan: s.rule }} className="flex max-w-xl flex-col gap-2">
+            <Field label="Alasan mengabaikan (wajib)" name="catatan" required maxLength={300} />
+            <Submit tone="secondary">Abaikan</Submit>
+          </Act>
+        </>
+      ) : null}
+    </SuggestionView>
+  );
+}
+
+/** AK-9b: the Kepala Tim's proposal to raise this agent's cap to the end of the month: decided here, or opened from the inbox. */
+export async function CapProposalBlock({ id, access }: { id: string; access: TeamAccess }) {
+  const p = await prisma.capProposal.findFirst({ where: { agentId: id, decidedAt: null } });
+  if (!p) return null;
+  return (
+    <Section title={TQ.proposals}>
+      <p>
+        Naikkan plafon dari {rupiah(fromMicro(p.previousCapMicroIdr))} ke {rupiah(fromMicro(p.capMicroIdr))} untuk sisa {monthLabel(`${p.month}-01`).split(' ')[0]}. Biaya bulan ini {rupiah(fromMicro(p.spentMicroIdr))}, 7 hari terakhir {rupiah(fromMicro(p.weekMicroIdr))}, akhir bulan diperkirakan {rupiah(fromMicro(p.projectedMicroIdr))}.
+      </p>
+      <p className="text-text-2">Usulan agen Kepala Tim, {NOT_A_DECISION}. Menyetujui tidak mengubah saklar atau kunci agen. Plafon kembali ke angka semula bulan depan.</p>
+      {access.manage ? (
+        <div className="flex flex-wrap gap-3">
+          <Act action={decideCapAction} hidden={{ agent: id, usulan: p.id, aksi: 'setuju' }} className="m-0">
+            <Submit>Setujui plafon baru</Submit>
+          </Act>
+          <Act action={decideCapAction} hidden={{ agent: id, usulan: p.id, aksi: 'tolak' }} className="m-0">
+            <Submit tone="secondary">Tolak</Submit>
+          </Act>
+        </div>
+      ) : (
+        <p className="text-text-2">Diputuskan oleh peran yang mengelola tim agen.</p>
+      )}
+    </Section>
+  );
+}

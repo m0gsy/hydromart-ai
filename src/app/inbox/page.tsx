@@ -25,7 +25,7 @@ import { BackToList, InboxHeader, InboxList, InboxTabs, PrimaryLink, type ListRo
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Inbox' };
 
-const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen', REKENING: 'Rekening resmi', IKLAN: 'Variasi iklan' } as const satisfies Record<ApprovalKind, string>;
+const KIND_LABEL = { PLAYBOOK: 'Playbook agen', TARGET: 'Target mingguan', FLAG: 'Tanda Keuangan', CLAIM: 'Klaim', CONTENT: 'Naskah konten', SITUS: 'Halaman situs', TEMPLAT: 'Templat dokumen', REKENING: 'Rekening resmi', IKLAN: 'Variasi iklan', PLAFON_AGEN: 'Usulan plafon agen' } as const satisfies Record<ApprovalKind, string>;
 /** "17 Nov 16.40" */
 const short = (d: Date) => `${dayMonth(wibDate(d))} ${wibClock(d).replace(' WIB', '')}`;
 const one = (v: string | string[] | undefined) => (typeof v === 'string' ? v : '');

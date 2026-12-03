@@ -49,10 +49,11 @@ export function TimListLayout(p: { headline: React.ReactNode; kpis: React.ReactN
   );
 }
 
-export function AgentLayout(p: { head: React.ReactNode; tabs: React.ReactNode; cost: React.ReactNode; approval?: React.ReactNode; trend?: React.ReactNode; log: React.ReactNode; playbook: React.ReactNode; examples?: React.ReactNode; more?: React.ReactNode }) {
+export function AgentLayout(p: { head: React.ReactNode; /** AK-9b: the agent's own suggestion, between the head and the tabs (PDF page 24). */ suggestion?: React.ReactNode; tabs: React.ReactNode; cost: React.ReactNode; approval?: React.ReactNode; trend?: React.ReactNode; log: React.ReactNode; playbook: React.ReactNode; examples?: React.ReactNode; more?: React.ReactNode }) {
   return (
     <>
       {p.head}
+      {p.suggestion ? <div className={STACK}>{p.suggestion}</div> : null}
       {p.tabs}
       <div className={STACK}>
         <section className="overflow-hidden bg-paper @min-[64rem]:rounded-hm">

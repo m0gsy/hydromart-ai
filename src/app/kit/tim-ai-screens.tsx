@@ -1,6 +1,7 @@
-// The kit's Tim AI screens (Desain Akrab pages 20 to 25) with the PDF's own texts, minus what comes with AI-AK9b (the stored
-// briefing, the agent's suggestion, reviews, cost per lead). The approval figures are here (AI-AK9a). They are drawn by the same layouts and
-// views as the live pages (app/tim-ai/*): only the view models are made up here.
+// The kit's Tim AI screens (Desain Akrab pages 20 to 25) with the PDF's own texts: the stored briefing (06.30), the Kepala Tim's
+// proposals among the decisions, the cost per lead, the two questions that stay closed (reviews, Kepala Tim) and the agent's own
+// suggestion (AI-AK9b), with the approval figures of AI-AK9a. They are drawn by the same layouts and views as the live pages
+// (app/tim-ai/*): only the view models are made up here.
 import { Chip } from '@/components/data-state';
 import { Shell } from '@/components/shell';
 import { Link, Switch } from '@/components/ui';
@@ -12,7 +13,7 @@ import { rupiah } from '@/lib/read/format';
 import { AlertsView, Counters, DataBar, DecisionsView, Sentence, type AlertRow, type DecisionRow } from '../ringkasan/views';
 import { AgentLayout, BriefingLayout, TimListLayout } from '../tim-ai/compose';
 import { SWITCH_CAPTION } from '../tim-ai/questions';
-import { AgentHead, AnchorTabs, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, TeamList, TrendView, type AgentRowView } from '../tim-ai/views';
+import { AgentHead, AnchorTabs, ApprovalView, CostView, ExamplesView, FilterBar, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, SuggestionView, TeamList, TrendView, type AgentRowView } from '../tim-ai/views';
 import { FLAGS, KIT_NOW } from './screens';
 import { HREF } from './samples';
 
@@ -21,9 +22,9 @@ const NOW = new Date(KIT_NOW);
 const TREND: Trend = { weeks: [56, 67, 71].map((percent, i) => ({ monday: ['2026-11-02', '2026-11-09', '2026-11-16'][i] as string, percent, of: 8 })), enough: false, verdict: null };
 
 const DECISIONS: DecisionRow[] = [
-  { key: 'playbook', title: 'Playbook Konten, versi 3', meta: 'Diajukan 17 Nov 16.10 · jatuh tempo 19 Nov 16.10', action: { label: 'Buka di inbox', href: HREF } },
-  { key: 'target', title: 'Target mingguan Penerima Lead, pekan 2026-11-16', meta: 'Diajukan 16 Nov 07.00 · jatuh tempo 18 Nov 07.00', action: { label: 'Buka di inbox', href: HREF } },
-  { key: 'playbook-iklan', title: 'Playbook Iklan, versi 2', meta: 'Diajukan 17 Nov 14.30 · jatuh tempo 19 Nov 14.30', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'video', title: 'Setujui draft video franchise 15 detik untuk Reels dan TikTok?', meta: 'Diajukan agen Konten; 1 butir aturan iklan belum lolos (nomor STPW). · Agen Konten, atasan Rina', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'plafon', title: 'Naikkan plafon agen Iklan dari Rp1,5 jt ke Rp1,8 jt untuk sisa November?', body: 'Usulan agen Kepala Tim, bukan keputusan. Iklan sudah 95% plafon dan diperkirakan melewatinya 19 Nov.', meta: 'Agen Iklan, atasan Rina', action: { label: 'Buka di inbox', href: HREF } },
+  { key: 'nyalakan', title: 'Nyalakan lagi agen Tindak Lanjut dengan aturan baru: Janji imbal hasil?', body: 'Dijeda Dimas 17 Nov. Usulan aturan baru dari agen Kepala Tim, bukan keputusan.', meta: 'Agen Tindak Lanjut, atasan Dimas', action: { label: 'Buka di inbox', href: HREF } },
 ];
 
 const ATTENTION: AlertRow[] = [
@@ -34,15 +35,22 @@ const ATTENTION: AlertRow[] = [
       const d = capDate(1_420_000, 1_500_000, 400_000, NOW);
       return d ? `${Number(d.slice(8))} Nov` : '19 Nov';
     })()} dan agen berhenti otomatis.`,
-    source: 'Sumber: log biaya platform agen. Data per 10.00 WIB.',
+    source: 'Sumber: log biaya platform agen. Data per 06.30 WIB.',
     action: { label: 'Iklan', href: HREF },
   },
   {
-    key: 'proposal',
-    title: 'Kerja terakhir agen Penjadwal Konsultasi gagal, 18 Nov 07.40 WIB.',
-    body: 'Buka halaman agen untuk melihat log kerjanya.',
-    source: 'Sumber: log kerja platform agen. Data per 10.00 WIB.',
-    action: { label: 'Penjadwal Konsultasi', href: HREF },
+    key: 'tindak-lanjut',
+    title: 'Agen Tindak Lanjut: 10 dari 24 hasil ditolak dalam 30 hari',
+    body: 'Alasan terbanyak: janji imbal hasil.',
+    source: 'Sumber: inbox persetujuan. 19 Okt s.d. 17 Nov. Data per 06.30 WIB.',
+    action: { label: 'Tindak Lanjut', href: HREF },
+  },
+  {
+    key: 'konten',
+    title: 'Agen Konten: 9 dari 25 hasil ditolak dalam 30 hari',
+    body: 'Alasan terbanyak: klaim yang dikutip.',
+    source: 'Sumber: inbox persetujuan. 19 Okt s.d. 17 Nov. Data per 06.30 WIB.',
+    action: { label: 'Konten', href: HREF },
   },
 ];
 
@@ -51,12 +59,12 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
     <Shell title="Tim AI" embedded sample now={KIT_NOW} path="/briefing" flags={FLAGS} crm="full" role="DIREKTUR" inbox={3} navLabel={navLabel}>
       <BriefingLayout
         headline={<Sentence sentence="3 hal menunggu keputusan Anda pagi ini. Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja." />}
-        bar={<DataBar stale={false} label="Data per 10.00 WIB. Dihitung agen Kepala Tim saat Anda membuka halaman ini, dari CRM, inbox persetujuan, dan platform agen." />}
+        bar={<DataBar stale={false} label="Data per 06.30 WIB, sudah 3 jam. Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen." />}
         counters={
           <Counters
             items={[
               { value: 3, label: 'Perlu keputusan Anda' },
-              { value: 2, label: 'Agen perlu dicek', warn: true },
+              { value: 3, label: 'Agen perlu dicek', warn: true },
               { value: 7, label: 'Lead baru kemarin' },
               { value: '5 dari 7', label: 'Dikontak dalam 2 jam kerja' },
             ]}
@@ -70,15 +78,18 @@ export function BriefingScreen({ navLabel }: { navLabel: string }) {
             rows={[
               { key: 'skor', icon: 'tray', title: 'Lead baru disaring dan diberi skor', value: '7 lead', compare: 'Selasa lalu 5 lead', source: 'Sumber: CRM, Sel 17 Nov.' },
               { key: 'kontak', icon: 'clock', title: 'Kontak pertama dalam 2 jam kerja', value: '5 dari 7', compare: '71%; target 90%', source: 'Sumber: CRM, Sel 17 Nov.' },
+              { key: 'ulasan', icon: 'file', title: 'Ulasan dijawab', value: 'Ulasan Google belum dibuka', compare: 'Dibuka setelah Google Business Profile aktif.', source: 'Sumber: Google Business Profile, belum dibuka.' },
+              { key: 'perlead', icon: 'coins', title: 'Biaya per lead iklan', value: 'Rp160.000', compare: 'November, dari 5 lead iklan.', source: 'Sumber: CRM dan biaya iklan mingguan.' },
               { key: 'biaya', icon: 'coins', title: 'Biaya tim agen kemarin', value: 'Rp310.000', compare: 'Rata-rata harian Nov Rp293.000', source: 'Sumber: log biaya platform agen, Sel 17 Nov.' },
             ]}
           />
         }
         other={
           <OffAgentsView
-            rows={[
-              { id: 'keuangan', name: 'Keuangan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' },
-              { id: 'tindak-lanjut', name: 'Tindak Lanjut', text: 'Agen ini dimatikan Pemasaran sejak 17 Nov.' },
+            rows={[{ id: 'keuangan', name: 'Keuangan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' }]}
+            info={[
+              { key: 'ulasan', question: 'Apa isi ulasan yang diteruskan ke CS?', chip: 'Ulasan Google belum dibuka', text: 'Dibuka setelah Google Business Profile aktif. Isi dan nama pengulas tetap disembunyikan dari briefing.' },
+              { key: 'kepala-tim', question: 'Pertanyaan untuk agen Kepala Tim', chip: 'Belum aktif', text: 'Tanya jawab dengan Kepala Tim belum aktif. Angka di briefing ini tetap bisa dipakai.' },
             ]}
           />
         }
@@ -232,6 +243,21 @@ export function AgentScreen({ navLabel }: { navLabel: string }) {
             control={<Switch isSelected>Aktif</Switch>}
             caption={SWITCH_CAPTION}
           />
+        }
+        suggestion={
+          <SuggestionView
+            title="Saran agen Konten, bukan keputusan"
+            text="Tulis angka hanya bila angka itu ada di klaim yang dikutip."
+            basis="Dasar: 6 dari 9 penolakan dalam 30 hari karena angka dari klaim. Sumber: inbox persetujuan, 19 Okt s.d. 17 Nov, data per 09.30 WIB."
+            note="Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan di inbox."
+          >
+            <Link variant="primary" href={HREF}>
+              Terima
+            </Link>
+            <Link variant="secondary" href={HREF}>
+              Abaikan
+            </Link>
+          </SuggestionView>
         }
         tabs={<AnchorTabs label={`Bagian halaman (${navLabel})`} tabs={[{ id: 'ringkasan', label: 'Ringkasan' }, { id: 'log', label: 'Log kerja' }, { id: 'playbook', label: 'Playbook' }, { id: 'contoh', label: 'Contoh hasil' }]} />}
         cost={

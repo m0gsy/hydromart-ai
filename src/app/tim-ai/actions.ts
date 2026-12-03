@@ -8,6 +8,9 @@
 import { redirect } from 'next/navigation';
 
 import { teamAccess } from '@/lib/agents/access';
+import { composeAndStore } from '@/lib/agents/briefing';
+import { decideCapProposal } from '@/lib/agents/proposals';
+import { acceptSuggestion, ignoreSuggestion } from '@/lib/agents/suggest';
 import {
   actOnFlag,
   approvePlaybook,
@@ -118,4 +121,30 @@ export async function assistantSwitchAction(form: FormData) {
 
 export async function llmPrimaryAction(form: FormData) {
   await act('/tim-ai/kunci-llm', (who, a) => setLlmPrimary(prisma, who, a, text(form, 'utama')));
+}
+
+/** AK-9b: "Setujui" or "Tolak" on the Kepala Tim's cap proposal, from the agent's page. */
+export async function decideCapAction(form: FormData) {
+  const id = text(form, 'agent');
+  await act(agentPath(id), (who, a) => decideCapProposal(prisma, who, a, text(form, 'usulan'), text(form, 'aksi') === 'setuju'));
+}
+
+/** AK-9b: "Terima" on an agent's own suggestion makes the normal playbook draft; "Abaikan" keeps a note. */
+export async function acceptSuggestionAction(form: FormData) {
+  const id = text(form, 'agent');
+  await act(agentPath(id), (who, a) => acceptSuggestion(prisma, who, a, id, text(form, 'aturan')));
+}
+
+export async function ignoreSuggestionAction(form: FormData) {
+  const id = text(form, 'agent');
+  await act(agentPath(id), (who, a) => ignoreSuggestion(prisma, who, a, id, text(form, 'aturan'), text(form, 'catatan')));
+}
+
+/** AK-9b: "Muat ulang" on a stale briefing composes it now; only whoever manages the team (aiTeamManage). */
+export async function composeBriefingAction() {
+  await act('/briefing', async (_who, a): Promise<Result> => {
+    if (!a.manage) return { ok: false, error: 'NOT_ALLOWED' };
+    await composeAndStore(prisma, new Date());
+    return { ok: true, done: 'BRIEFING_COMPOSED' };
+  });
 }

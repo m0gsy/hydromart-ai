@@ -4,18 +4,15 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { InboxItem } from '@/lib/approvals/inbox';
+import type { BriefingBody } from '@/lib/agents/briefing';
+import type { ApprovalKind } from '@/lib/approvals/rules';
 import type { TimRow } from '@/lib/agents/tim-load';
 import { Run } from '@/lib/read/load';
 
 const m = vi.hoisted(() => ({
   access: { kind: 'ok', read: true, manage: true, stop: true, role: 'DIREKTUR' } as Record<string, unknown>,
   tim: null as unknown,
-  inbox: null as unknown,
   crm: null as unknown,
-  scored: null as unknown,
-  cost: null as unknown,
-  onTime: null as unknown,
   db: {} as Record<string, unknown>,
   rows: (v: () => unknown) => async () => {
     const x = v();
@@ -27,9 +24,7 @@ const fail = () => Promise.reject(new Error('down'));
 vi.mock('@/lib/agents/access', () => ({ teamAccess: async () => m.access }));
 vi.mock('@/lib/auth/session', () => ({ requireSession: async () => ({ sub: 'x', role: 'DIREKTUR', depotId: null, exp: 0, token: 'jwt' }) }));
 vi.mock('@/lib/agents/tim-load', () => ({ timOfRequest: m.rows(() => m.tim) }));
-vi.mock('@/lib/ringkasan/inbox', () => ({ readInbox: m.rows(() => m.inbox), readCrm: m.rows(() => m.crm) }));
-vi.mock('@/lib/agents/tim-day', () => ({ scoredLeads: m.rows(() => m.scored), teamCostYesterday: m.rows(() => m.cost) }));
-vi.mock('@/lib/crm/board', async (orig) => ({ ...(await orig<typeof import('@/lib/crm/board')>()), readOnTime: m.rows(() => m.onTime) }));
+vi.mock('@/lib/ringkasan/inbox', () => ({ readCrm: m.rows(() => m.crm) }));
 vi.mock('@/lib/db', () => ({
   prisma: new Proxy({}, { get: (_t, k: string) => m.db[k] }),
 }));
@@ -44,6 +39,10 @@ vi.mock('./actions', () => ({
   flagAction: async () => undefined,
   financeSettingsAction: async () => undefined,
   assistantSwitchAction: async () => undefined,
+  composeBriefingAction: async () => undefined,
+  acceptSuggestionAction: async () => undefined,
+  ignoreSuggestionAction: async () => undefined,
+  decideCapAction: async () => undefined,
   setAssistantCapAction: async () => undefined,
   llmPrimaryAction: async () => undefined,
 }));
@@ -60,13 +59,46 @@ vi.mock('next/navigation', () => ({
 import BriefingPage from '../briefing/page';
 import AgentPage from './[id]/page';
 import * as blocks from './blocks';
+import type { Brief } from './blocks';
 import TimAiPage from './page';
-import { TimListScreen, AgentScreen, BriefingScreen } from '../kit/tim-ai-screens';
+import { AgentScreen, BriefingScreen } from '../kit/tim-ai-screens';
 
 const NOW = new Date('2026-11-18T03:00:00Z'); // 10.00 WIB, Rabu 18 Nov 2026
 const session = { token: 'jwt', role: 'DIREKTUR' };
 const run = () => new Run({} as never, NOW.getTime(), 'DIREKTUR', '/briefing');
-const b = () => ({ run: run(), session });
+const E1 = '00000000-0000-4000-8000-000000000001';
+const ALL_KINDS: ApprovalKind[] = ['PLAYBOOK', 'TARGET', 'FLAG', 'CLAIM', 'CONTENT', 'SITUS', 'TEMPLAT', 'REKENING', 'IKLAN', 'PLAFON_AGEN'];
+// The stored briefing as the 06.30 job writes it (src/lib/agents/briefing.ts), for the day of NOW.
+const BODY: BriefingBody = {
+  v: 1,
+  day: '2026-11-18',
+  composedAt: '2026-11-18T00:00:00.000Z', // 07.00 WIB, 3 hours before NOW
+  decide: [
+    { kind: 'PLAYBOOK', id: 'a', title: 'Playbook Konten, versi 3', createdAt: '2026-11-17T09:00:00.000Z', dueAt: '2026-11-19T09:00:00.000Z' },
+    { kind: 'TARGET', id: 'b', title: 'Target mingguan Iklan', createdAt: '2026-11-17T09:00:00.000Z', dueAt: '2026-11-17T09:00:00.000Z' },
+  ],
+  agents: [
+    { id: 'iklan', name: 'Iklan', title: 'Agen Iklan di 95% plafon bulan ini', body: 'Rp1,42 jt dari Rp1,50 jt per 18 Nov. Dengan laju 7 hari terakhir, plafon terlewati sekitar 20 Nov dan agen berhenti otomatis.', source: 'Sumber: log biaya platform agen. Data per 07.00 WIB.' },
+    { id: 'proposal', name: 'Proposal', title: 'Kerja terakhir agen Proposal gagal, 18 Nov 07.40 WIB.', body: 'Buka halaman agen untuk melihat log kerjanya.', source: 'Sumber: log kerja platform agen. Data per 07.00 WIB.' },
+  ],
+  off: [
+    { id: 'followup', name: 'Follow-up', text: 'Agen ini dimatikan Kantor pusat sejak 12 Nov.' },
+    { id: 'penagihan', name: 'Penagihan', text: 'Agen ini dimatikan Keuangan sejak 12 Nov.' },
+  ],
+  cost: { day: '2026-11-17', yesterdayIdr: 310_000, monthAvgIdr: 293_000 },
+  crm: {
+    [E1]: {
+      scored: { n: 7, lastWeek: 5 },
+      onTime: { onTime: 5, of: 7, complete: true, lastWeek: { onTime: 4, of: 5 } },
+      perLead: [{ group: 'Iklan', count: 5, perLead: 'Biaya per lead Rp160.000' }],
+    },
+  },
+  gbp: false,
+};
+const brief = (over: Partial<Brief> = {}): Brief => ({ body: BODY, composedAt: new Date(BODY.composedAt), stale: false, kinds: ALL_KINDS, entities: [{ id: E1, name: 'PT Satu' }], manage: true, ...over });
+const b = (over: Partial<Brief> = {}) => ({ run: run(), session, brief: brief(over) });
+/** The stored body with some parts changed. */
+const body = (over: Partial<BriefingBody>): Partial<Brief> => ({ body: { ...BODY, ...over } });
 
 const row = (o: Partial<TimRow> & { id: string }): TimRow => ({
   name: o.id.charAt(0).toUpperCase() + o.id.slice(1),
@@ -100,9 +132,6 @@ const TEAM = [
 ];
 const tim = (over: object = {}) => ({ rows: TEAM, teamCapIdr: 7_400_000, teamSpentIdr: 4_980_000, at: NOW, decisions: [], approval: null, yesterday: null, ...over });
 
-const item = (o: Partial<InboxItem>): InboxItem =>
-  ({ kind: 'PLAYBOOK', id: 'i', title: 'Playbook Konten, versi 3', createdAt: new Date('2026-11-17T09:00:00Z'), dueAt: new Date('2026-11-19T09:00:00Z'), href: '/x', depotId: null, overdue: false, escalatedTo: null, checks: [], ...o }) as InboxItem;
-
 async function text(node: Promise<React.ReactNode> | React.ReactNode): Promise<string> {
   document.body.innerHTML = renderToStaticMarkup(<>{await node}</>);
   return document.body.textContent ?? '';
@@ -119,12 +148,11 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   m.access = { kind: 'ok', read: true, manage: true, stop: true, role: 'DIREKTUR' };
   m.tim = tim();
-  m.inbox = { ai: [item({ id: 'a' }), item({ id: 'b', title: 'Target mingguan Iklan', overdue: true })], flags: 'none', flagCount: 'none' };
   m.crm = { kind: 'full', settings: false, legalEntities: [{ id: '00000000-0000-4000-8000-000000000001', name: 'PT Satu' }] };
-  m.onTime = { day: '2026-11-17', onTime: 5, of: 7, complete: true, lastWeek: { day: '2026-11-10', onTime: 4, of: 5 } };
-  m.scored = { day: '2026-11-17', n: 7, lastWeek: { day: '2026-11-10', n: 5 } };
-  m.cost = { day: '2026-11-17', yesterdayIdr: 310_000, monthAvgIdr: 293_000 };
   m.db = {
+    teamBriefing: { findUnique: async () => ({ date: '2026-11-18', body: BODY, composedAt: new Date(BODY.composedAt) }), findFirst: async () => null },
+    agent: { findUnique: async () => ({ bossRole: 'FINANCE' }) },
+    assistantSpendCap: { findUnique: async () => null },
     $queryRaw: async () => [{ spent: '940000000000' }],
     agentWorkLog: {
       findMany: async () => [
@@ -155,7 +183,7 @@ afterEach(() => vi.useRealTimers());
 
 describe('the three pages: who may open them', () => {
   const pages: [string, () => Promise<React.ReactNode>][] = [
-    ['briefing', () => BriefingPage()],
+    ['briefing', () => BriefingPage({})],
     ['tim-ai', () => TimAiPage({})],
     ['tim-ai/konten', () => AgentPage({ params: Promise.resolve({ id: 'konten' }) })],
   ];
@@ -170,12 +198,31 @@ describe('the three pages: who may open them', () => {
     m.access = { kind: 'unavailable' };
     expect(await text(page())).toContain('Akses Tim AI tidak bisa dibaca sekarang.');
   });
-  it('the briefing says it is made now, with no stored time', async () => {
-    const t = await text(BriefingPage());
+  it('the briefing says when it was composed, from the stored row', async () => {
+    const t = await text(BriefingPage({}));
     expect(t).toContain('Briefing pagi');
-    expect(t).toContain('Data per 10.00 WIB. Dihitung agen Kepala Tim saat Anda membuka halaman ini, dari CRM, inbox persetujuan, dan platform agen.');
+    expect(t).toContain('Data per 18 Nov 07.00 WIB, sudah 3 jam. Disusun agen Kepala Tim dari CRM, inbox persetujuan, dan platform agen.');
     expect(t).toContain('Muat ulang');
-    expect(t).not.toContain('Disusun');
+  });
+  it('a stale briefing says so; whoever manages the team may compose it now, the others see the note only', async () => {
+    const old = new Date('2026-11-17T00:00:00Z');
+    m.db = { ...m.db, teamBriefing: { findUnique: async () => null, findFirst: async () => ({ date: '2026-11-17', body: BODY, composedAt: old }) } };
+    const t = await text(BriefingPage({}));
+    expect(t).toContain('sudah 27 jam: basi.');
+    expect(document.querySelector('button[type="submit"]')?.textContent).toBe('Muat ulang');
+    m.access = { kind: 'ok', read: true, manage: false, stop: false, role: 'HEAD_OFFICE' };
+    const note = await text(BriefingPage({}));
+    expect(note).toContain('basi. Briefing baru disusun otomatis pukul 06.30 WIB.');
+    expect(note).not.toContain('Tekan Muat ulang');
+    expect(document.querySelector('button[type="submit"]')).toBeNull();
+  });
+  it('with nothing stored it says the briefing is not made yet, and shows no figure', async () => {
+    m.db = { ...m.db, teamBriefing: { findUnique: async () => null, findFirst: async () => null } };
+    const t = await text(BriefingPage({}));
+    expect(t).toContain('Briefing hari ini belum disusun.');
+    expect(t).not.toContain('Perlu keputusan Anda');
+    m.db = { ...m.db, teamBriefing: { findUnique: fail, findFirst: fail } };
+    expect(await text(BriefingPage({}))).toContain('Briefing belum bisa dibaca sekarang. Ini bukan nol.');
   });
   it('the agent page gives "Contoh hasil" only to konten and iklan, and an unknown agent is not found', async () => {
     expect(await text(AgentPage({ params: Promise.resolve({ id: 'konten' }) }))).toContain('Contoh hasil');
@@ -273,45 +320,57 @@ describe('the list: access, filter and the figures', () => {
 describe('the briefing', () => {
   it('counts what waits for the reader and says the first-contact sentence only to readers of CRM counts', async () => {
     expect(await text(blocks.BriefingHeadline(b()))).toBe('2 hal menunggu keputusan Anda pagi ini. Dari 7 lead kemarin, 5 dikontak dalam 2 jam kerja.');
-    m.crm = { kind: 'none', reason: 'no-capability' };
-    expect(await text(blocks.BriefingHeadline(b()))).toBe('2 hal menunggu keputusan Anda pagi ini.');
+    expect(await text(blocks.BriefingHeadline(b({ entities: null })))).toBe('2 hal menunggu keputusan Anda pagi ini.');
+  });
+  it('counts only the kinds the reader may decide', async () => {
+    expect(await text(blocks.BriefingHeadline(b({ kinds: ['TARGET'], entities: null })))).toBe('1 hal menunggu keputusan Anda pagi ini.');
+    expect(await text(blocks.BriefingHeadline(b({ kinds: [], entities: null })))).toBe('Tidak ada hal yang menunggu keputusan Anda pagi ini.');
   });
   it('shows four counters with CRM counts and two without them', async () => {
     await text(blocks.BriefingCounters(b()));
     expect([...document.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Perlu keputusan Anda', 'Agen perlu dicek', 'Lead baru kemarin', 'Dikontak dalam 2 jam kerja']);
     expect([...document.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['2', '2', '7', '5 dari 7']);
-    m.crm = { kind: 'none', reason: 'no-capability' };
-    await text(blocks.BriefingCounters(b()));
+    await text(blocks.BriefingCounters(b({ entities: null })));
     expect([...document.querySelectorAll('dt')].map((d) => d.textContent)).toEqual(['Perlu keputusan Anda', 'Agen perlu dicek']);
   });
+  it('adds up the reader\'s own legal entities, and a rekening only inside them', async () => {
+    const E2 = '00000000-0000-4000-8000-000000000002';
+    const two: Partial<Brief> = {
+      ...body({ crm: { ...BODY.crm, [E2]: { scored: { n: 3, lastWeek: 1 }, onTime: { onTime: 1, of: 2, complete: false, lastWeek: { onTime: 0, of: 1 } }, perLead: null } }, decide: [...(BODY.decide ?? []), { kind: 'REKENING', id: 'r', title: 'Rekening resmi BCA', createdAt: BODY.composedAt, dueAt: '2026-11-20T00:00:00.000Z', entityId: E2 }] }),
+      entities: [{ id: E1, name: 'PT Satu' }, { id: E2, name: 'PT Dua' }],
+    };
+    await text(blocks.BriefingCounters(b(two)));
+    expect([...document.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['3', '2', '9', '6 dari 9']);
+    await text(blocks.BriefingCounters(b({ ...two, entities: [{ id: E1, name: 'PT Satu' }] })));
+    expect([...document.querySelectorAll('dd')].map((d) => d.textContent)).toEqual(['2', '2', '7', '5 dari 7']);
+  });
   it('lists at most 3 decisions, the overdue one first, each with "Buka di inbox"', async () => {
-    m.inbox = { ai: [item({ id: 'a', title: 'Satu' }), item({ id: 'b', title: 'Dua', dueAt: new Date('2026-11-18T09:00:00Z') }), item({ id: 'c', title: 'Tiga', overdue: true }), item({ id: 'd', title: 'Empat' })], flags: 'none', flagCount: 'none' };
-    const t = await text(blocks.BriefingDecide(b()));
+    const at = (id: string, title: string, due: string) => ({ kind: 'PLAYBOOK' as const, id, title, createdAt: '2026-11-17T09:00:00.000Z', dueAt: due });
+    const decide = [at('a', 'Satu', '2026-11-19T09:00:00.000Z'), at('b', 'Dua', '2026-11-18T09:00:00.000Z'), at('c', 'Tiga', '2026-11-17T09:00:00.000Z'), at('d', 'Empat', '2026-11-20T09:00:00.000Z')];
+    const t = await text(blocks.BriefingDecide(b(body({ decide }))));
     expect(t).toContain('Perlu keputusan Anda');
     expect(t).toContain('Paling banyak 3, urut dari yang paling mendesak.');
     expect([...document.querySelectorAll('h3')].map((h) => h.textContent)).toEqual(['Tiga', 'Dua', 'Satu']);
     expect([...document.querySelectorAll('a')].filter((a) => a.textContent?.startsWith('Buka di inbox')).length).toBe(3);
     expect(document.querySelector('a[href="/inbox"]')?.textContent).toContain('Lihat inbox');
+    expect(t).toContain('Lewat jatuh tempo.');
   });
-  it('says "Inbox AI belum bisa dibaca" when the inbox failed, not an empty list', async () => {
-    m.inbox = { ai: 'failed', flags: 'none', flagCount: 'none' };
-    expect(await text(blocks.BriefingDecide(b()))).toContain('Inbox AI belum bisa dibaca');
+  it('says "Inbox AI belum bisa dibaca" when the inbox could not be read, not an empty list', async () => {
+    expect(await text(blocks.BriefingDecide(b(body({ decide: null }))))).toContain('Inbox AI belum bisa dibaca');
   });
-  it('gives one card per agent that needs a check, with its source, the projection and "Lihat tim agen"', async () => {
+  it('gives one card per agent that needs a check, with its source and "Lihat tim agen"', async () => {
     const t = await text(blocks.BriefingAttention(b()));
     expect(t).toContain('Agen Iklan di 95% plafon bulan ini');
     expect(t).toContain('Rp1,42 jt dari Rp1,50 jt per 18 Nov.');
     expect(t).toContain('Dengan laju 7 hari terakhir, plafon terlewati sekitar 20 Nov dan agen berhenti otomatis.');
     expect(t).toContain('Kerja terakhir agen Proposal gagal, 18 Nov 07.40 WIB.');
-    expect(t).toContain('Sumber: log biaya platform agen. Data per 10.00 WIB.');
+    expect(t).toContain('Sumber: log biaya platform agen. Data per 07.00 WIB.');
     expect(t).toContain('Lihat tim agen');
     expect(document.querySelectorAll('li').length).toBe(2);
   });
-  it('leaves the projection out without a real 7-day rate, and says all is normal when nothing needs a check', async () => {
-    m.tim = tim({ rows: [row({ ...TEAM[0]!, weekSpentIdr: 0 })] });
-    expect(await text(blocks.BriefingAttention(b()))).not.toContain('Dengan laju 7 hari terakhir');
-    m.tim = tim({ rows: [row({ id: 'konten', spentIdr: 1_349_999, capIdr: 1_500_000 })] });
-    expect(await text(blocks.BriefingAttention(b()))).toContain('Semua agen bekerja normal.');
+  it('says all is normal when nothing needs a check, and that the list could not be read when it could not', async () => {
+    expect(await text(blocks.BriefingAttention(b(body({ agents: [] }))))).toContain('Semua agen bekerja normal.');
+    expect(await text(blocks.BriefingAttention(b(body({ agents: null }))))).toContain('Agen yang perlu dicek belum bisa dibaca. Ini bukan nol.');
   });
   it('shows the rows of yesterday that exist, each with its comparison and source', async () => {
     const t = await text(blocks.BriefingResults(b()));
@@ -328,24 +387,76 @@ describe('the briefing', () => {
     expect(t).toContain('Sumber: CRM, Sel 17 Nov.');
     expect(t).toContain('Sumber: log biaya platform agen, Sel 17 Nov.');
   });
-  it('leaves the CRM rows out for a reader without CRM counts, and names a row that could not be read', async () => {
-    m.crm = { kind: 'none', reason: 'no-capability' };
-    const t = await text(blocks.BriefingResults(b()));
-    expect(t).not.toContain('Lead baru disaring');
-    expect(t).toContain('Biaya tim agen kemarin');
-    m.crm = { kind: 'full', settings: false, legalEntities: [{ id: '00000000-0000-4000-8000-000000000001', name: 'PT Satu' }] };
-    m.scored = new Error('down');
-    expect(await text(blocks.BriefingResults(b()))).toContain('1 baris belum bisa dibaca, bukan nol');
+  it('says the cost per lead as the Sumber page does (reused, not recomputed), and names what is missing', async () => {
+    expect(await text(blocks.BriefingResults(b()))).toMatch(/Biaya per lead iklan.*Rp160\.000.*November, dari 5 lead iklan\./s);
+    const line = (perLead: string) => body({ crm: { [E1]: { ...BODY.crm[E1]!, perLead: [{ group: 'Iklan', count: 0, perLead }] } } });
+    expect(await text(blocks.BriefingResults(b(line('Biaya belum diisi'))))).toContain('Isi biaya iklan mingguan di Setelan calon mitra.');
+    expect(await text(blocks.BriefingResults(b(line('Belum ada lead'))))).toContain('Belum ada lead iklan bulan ini.');
+    const text2 = await text(blocks.BriefingResults(b(body({ crm: { [E1]: { ...BODY.crm[E1]!, perLead: null } } }))));
+    expect(text2).toContain('1 baris belum bisa dibaca, bukan nol');
+    expect(text2).not.toContain('Biaya per lead iklan');
   });
-  it('names the switched-off agents with the role and the day, as an empty state', async () => {
-    const t = await text(blocks.BriefingOther());
+  it('leaves the CRM rows out for a reader without CRM counts, and names a row that could not be read', async () => {
+    const t = await text(blocks.BriefingResults(b({ entities: null })));
+    expect(t).not.toContain('Lead baru disaring');
+    expect(t).not.toContain('Biaya per lead iklan');
+    expect(t).toContain('Biaya tim agen kemarin');
+    expect(await text(blocks.BriefingResults(b(body({ crm: { [E1]: { scored: null, onTime: BODY.crm[E1]!.onTime, perLead: BODY.crm[E1]!.perLead } } }))))).toContain('1 baris belum bisa dibaca, bukan nol');
+  });
+  it('keeps the review row closed while Google Business Profile is off, and says it has no data (not 0) once it is on', async () => {
+    const closed = await text(blocks.BriefingResults(b()));
+    expect(closed).toContain('Ulasan dijawab');
+    expect(closed).toContain('Ulasan Google belum dibuka');
+    const open = await text(blocks.BriefingResults(b(body({ gbp: true }))));
+    expect(open).toContain('Belum ada data');
+    expect(open).not.toContain('Ulasan Google belum dibuka');
+  });
+  it('names the switched-off agents with the role and the day, then the two questions that stay closed', async () => {
+    const t = await text(blocks.BriefingOther(b()));
     expect(t).toContain('Info lainnya');
     expect(t).toContain('Apa yang dikerjakan agen Follow-up kemarin?');
     expect(t).toContain('Belum ada data, bukan nol');
     expect(t).toContain('Agen ini dimatikan Kantor pusat sejak 12 Nov.');
     expect(t).toContain('Agen ini dimatikan Keuangan sejak 12 Nov.');
-    m.tim = tim({ rows: [row({ id: 'konten' })] });
-    expect(await text(blocks.BriefingOther())).toBe('');
+    expect(t).toContain('Apa isi ulasan yang diteruskan ke CS?');
+    expect(t).toContain('Ulasan Google belum dibuka');
+    expect(t).toContain('Pertanyaan untuk agen Kepala Tim');
+    expect(t).toContain('Tanya jawab dengan Kepala Tim belum aktif.');
+    // The switch's name is for whoever manages the team only.
+    expect(t).toContain('LLM_ROUTES');
+    expect(await text(blocks.BriefingOther(b({ manage: false })))).not.toContain('LLM_ROUTES');
+    // No agent off: the card still stands for the two questions.
+    expect(await text(blocks.BriefingOther(b(body({ off: [] }))))).toContain('Info lainnya');
+  });
+  it('stays closed while routed without a cap row (fails closed), and asks nothing', async () => {
+    vi.stubEnv('LLM_ROUTES', 'assistant:kepala-tim=anthropic:claude-sonnet-5-5');
+    try {
+      const t = await text(blocks.BriefingOther(b()));
+      expect(t).toContain('Belum aktif: plafon belum diisi');
+      expect(t).not.toContain('Berapa lead baru kemarin?');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('answers only from the briefing numbers once routed with a cap row, and refuses what the numbers cannot answer', async () => {
+    vi.stubEnv('LLM_ROUTES', 'assistant:kepala-tim=anthropic:claude-sonnet-5-5');
+    m.db = { ...m.db, assistantSpendCap: { findUnique: async () => ({ monthlyCapMicroIdr: 50_000_000_000n }) }, $queryRaw: async () => [] };
+    try {
+      const open = await text(blocks.BriefingOther(b()));
+      expect(open).toContain('Pilih satu pertanyaan.');
+      expect(document.querySelectorAll('ul[aria-label="Pertanyaan yang bisa diajukan"] a').length).toBe(5);
+      // No legal entity: the model is not asked, the app's own sentence answers.
+      const own = await text(blocks.BriefingOther(b({ entities: null }), 'biaya'));
+      expect(own).toContain('Dijawab tanpa AI');
+      expect(own).toContain('Biaya tim agen kemarin Rp310.000.');
+      // A reader without CRM counts has no lead figure: not a guess.
+      expect(await text(blocks.BriefingOther(b({ entities: null }), 'lead'))).toContain('Data belum cukup');
+      const closed = await text(blocks.BriefingOther(b(), 'mitra'));
+      expect(closed).toContain('Data belum cukup');
+      expect(closed).toContain('Kepala Tim tidak menebak angka.');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -398,11 +509,11 @@ describe('the agent page', () => {
 
 describe('every block that cannot read is a state, not a crash', () => {
   const dead: [string, () => Promise<React.ReactNode>][] = [
-    ['headline', () => blocks.BriefingHeadline(b())],
-    ['counters', () => blocks.BriefingCounters(b())],
-    ['decide', () => blocks.BriefingDecide(b())],
-    ['attention', () => blocks.BriefingAttention(b())],
-    ['other', () => blocks.BriefingOther()],
+    ['headline', () => blocks.BriefingHeadline(b({ body: null }))],
+    ['counters', () => blocks.BriefingCounters(b({ body: null }))],
+    ['decide', () => blocks.BriefingDecide(b({ body: null }))],
+    ['attention', () => blocks.BriefingAttention(b({ body: null }))],
+    ['other', () => blocks.BriefingOther({ ...b(), brief: brief({ body: null }) })],
     ['list headline', () => blocks.ListHeadline()],
     ['kpis', () => blocks.ListKpis()],
     ['table', () => blocks.ListTable({ access: m.access as never, filter: 'semua' })],
@@ -414,57 +525,82 @@ describe('every block that cannot read is a state, not a crash', () => {
   ];
   it.each(dead)('%s', async (name, make) => {
     m.tim = new Error('down');
-    m.inbox = new Error('down');
     m.crm = new Error('down');
     m.db = new Proxy({}, { get: () => ({ findMany: fail, findFirst: fail, findUnique: fail, count: fail }) }) as Record<string, unknown>;
     const t = await text(blocks.Safe({ title: `Blok ${name}`, make }));
     expect(t).toContain(`Blok ${name} belum bisa dibaca sekarang. Ini bukan nol.`);
   });
   it('results with nothing readable say so', async () => {
-    m.crm = new Error('down');
-    m.cost = new Error('down');
-    expect(await text(blocks.BriefingResults(b()))).toContain('Belum ada angka kemarin yang bisa dibaca. Ini bukan nol.');
+    const t = await text(blocks.BriefingResults(b({ entities: [{ id: E1, name: 'PT Satu' }], ...body({ crm: {}, cost: null, gbp: true }) })));
+    expect(t).toContain('baris belum bisa dibaca, bukan nol');
   });
 });
 
-describe('what belongs to AI-AK9b is nowhere to be seen', () => {
-  const FORBIDDEN = [
-    'Disusun',
-    'Saran agen',
-    'Pertanyaan untuk agen Kepala Tim',
-    'Ulasan',
-    'Biaya per lead',
-    'Google Business',
-    'Menerima saran',
-  ];
-  const WORD = [/\bTerima\b/, /\bAbaikan\b/];
-  const check = (t: string) => {
-    for (const f of FORBIDDEN) expect(t, f).not.toContain(f);
-    for (const w of WORD) expect(t).not.toMatch(w);
+describe('AI-AK9b on the agent page and the kit', () => {
+  const rows = (rules: (string | null)[]) => rules.map((rejectRule) => ({ rejectRule }));
+  const seed = (rules: (string | null)[], decided: unknown = null) => {
+    m.db = {
+      ...m.db,
+      contentItem: { ...(m.db.contentItem as object), findMany: async () => rows(rules) },
+      agentSuggestionDecision: { findFirst: async () => decided },
+    };
   };
-  it('the live blocks', async () => {
-    const all = [
-      await text(BriefingPage()),
-      await text(TimAiPage({})),
-      await text(AgentPage({ params: Promise.resolve({ id: 'konten' }) })),
-      await text(blocks.BriefingHeadline(b())),
-      await text(blocks.BriefingCounters(b())),
-      await text(blocks.BriefingDecide(b())),
-      await text(blocks.BriefingAttention(b())),
-      await text(blocks.BriefingResults(b())),
-      await text(blocks.BriefingOther()),
-      await text(blocks.ListKpis()),
-      await text(blocks.ListTable({ access: m.access as never, filter: 'semua' })),
-      await text(blocks.AgentHeadBlock({ id: 'konten', access: m.access as never })),
-      await text(blocks.CostBlock({ id: 'konten', now: NOW })),
-      await text(blocks.LogBlock({ id: 'konten', now: NOW, access: m.access as never, bossRole: 'MARKETING' })),
-      await text(blocks.PlaybookBlock({ id: 'konten' })),
-      await text(blocks.ExamplesBlock({ id: 'konten' })),
-    ].join(' ');
-    check(all);
+  const ago = (access: object) => ({ ...(m.access as object), ...access }) as never;
+
+  it('shows the suggestion from the most frequent reject rule (3 or more), with its basis and both answers', async () => {
+    seed(['numbers', 'numbers', 'numbers', 'wording', null]);
+    const t = await text(blocks.SuggestionBlock({ id: 'konten', name: 'Konten', access: m.access as never, bossRole: 'MARKETING', now: NOW }));
+    expect(t).toContain('Saran agen Konten, bukan keputusan');
+    expect(t).toContain('Tulis angka hanya bila angka itu ada di klaim yang dikutip.');
+    expect(t).toContain('Dasar: 3 dari 5 penolakan dalam 30 hari karena angka dari klaim. Sumber: inbox persetujuan, 19 Okt s.d. 17 Nov, data per 10.00 WIB.');
+    expect(t).toContain('Menerima saran ini mengubah playbook, jadi tetap perlu persetujuan di inbox.');
+    expect([...document.querySelectorAll('button')].map((x) => x.textContent)).toEqual(['Terima', 'Abaikan']);
+    expect(document.querySelector('input[name="catatan"]')).not.toBeNull();
   });
-  it('the kit screens', () => {
-    for (const S of [BriefingScreen, TimListScreen, AgentScreen]) check(renderToStaticMarkup(<S navLabel="x" />).replace(/<[^>]*>/g, ' '));
+  it('shows nothing under 3 rejections of one rule, or after a person decided it within 30 days', async () => {
+    seed(['numbers', 'numbers', 'wording', 'wording']);
+    expect(await text(blocks.SuggestionBlock({ id: 'konten', name: 'Konten', access: m.access as never, bossRole: 'MARKETING', now: NOW }))).toBe('');
+    seed(['numbers', 'numbers', 'numbers'], { id: 'x' });
+    expect(await text(blocks.SuggestionBlock({ id: 'konten', name: 'Konten', access: m.access as never, bossRole: 'MARKETING', now: NOW }))).toBe('');
+  });
+  it('gives the buttons to whoever manages the team or is the boss, and the card alone to the rest', async () => {
+    seed(['numbers', 'numbers', 'numbers']);
+    await text(blocks.SuggestionBlock({ id: 'konten', name: 'Konten', access: ago({ manage: false, role: 'MARKETING' }), bossRole: 'MARKETING', now: NOW }));
+    expect(document.querySelectorAll('button').length).toBe(2);
+    expect(await text(blocks.SuggestionBlock({ id: 'konten', name: 'Konten', access: ago({ manage: false, role: 'HR' }), bossRole: 'MARKETING', now: NOW }))).toContain('Saran agen Konten');
+    expect(document.querySelectorAll('button').length).toBe(0);
+  });
+  it('puts the suggestion slot on the page of konten and iklan only', async () => {
+    expect(await text(AgentPage({ params: Promise.resolve({ id: 'konten' }) }))).toContain('Saran agen Konten, bukan keputusan');
+    m.tim = tim({ rows: [...TEAM, row({ id: 'riset-pasar' })] });
+    expect(await text(AgentPage({ params: Promise.resolve({ id: 'riset-pasar' }) }))).not.toContain('Saran agen');
+  });
+  it('writes the open cap proposal with its pace numbers and what approving does, and nothing without one', async () => {
+    m.db = { ...m.db, capProposal: { findFirst: async () => ({ id: 'p', agentId: 'konten', month: '2026-11', capMicroIdr: 1_800_000_000_000n, previousCapMicroIdr: 1_500_000_000_000n, spentMicroIdr: 1_420_000_000_000n, weekMicroIdr: 400_000_000_000n, projectedMicroIdr: 1_750_000_000_000n }) } };
+    const t = await text(blocks.CapProposalBlock({ id: 'konten', access: m.access as never }));
+    expect(t).toContain('Usulan Kepala Tim untuk agen ini');
+    expect(t).toContain('Naikkan plafon dari Rp1,50 jt ke Rp1,80 jt untuk sisa November.');
+    expect(t).toContain('akhir bulan diperkirakan Rp1,75 jt');
+    expect(t).toContain('Menyetujui tidak mengubah saklar atau kunci agen.');
+    expect([...document.querySelectorAll('button')].map((x) => x.textContent)).toEqual(['Setujui plafon baru', 'Tolak']);
+    await text(blocks.CapProposalBlock({ id: 'konten', access: { ...(m.access as object), manage: false } as never }));
+    expect(document.querySelectorAll('button').length).toBe(0);
+    m.db = { ...m.db, capProposal: { findFirst: async () => null } };
+    expect(await text(blocks.CapProposalBlock({ id: 'konten', access: m.access as never }))).toBe('');
+  });
+  it('hands the playbook draft its switch-on mark, so the page can say what approving does', async () => {
+    m.db = {
+      ...m.db,
+      playbookVersion: { findMany: async () => [{ id: 'd', agentId: 'konten', version: 4, body: 'Draf dari Kepala Tim', createdBy: 'x', createdAt: NOW, approvedBy: null, approvedAt: null, activateOnApproval: true }] },
+    };
+    const t = await text(blocks.PlaybookBlock({ id: 'konten', children: ({ drafts }) => <p>{drafts.map((d) => `v${d.version}:${String(d.activate)}`).join(',')}</p> }));
+    expect(t).toContain('v4:true');
+  });
+  it('draws the kit screens with the PDF facts: the proposals among the decisions, the cost per lead, the suggestion and the two closed questions', () => {
+    const brief = renderToStaticMarkup(<BriefingScreen navLabel="x" />).replace(/<[^>]*>/g, ' ');
+    for (const t of ['Data per 06.30 WIB, sudah 3 jam', 'Naikkan plafon agen Iklan dari Rp1,5 jt ke Rp1,8 jt untuk sisa November?', 'Nyalakan lagi agen Tindak Lanjut', 'Biaya per lead iklan', 'Ulasan Google belum dibuka', 'Pertanyaan untuk agen Kepala Tim', 'Belum aktif']) expect(brief, t).toContain(t);
+    const agent = renderToStaticMarkup(<AgentScreen navLabel="x" />).replace(/<[^>]*>/g, ' ');
+    for (const t of ['Saran agen Konten, bukan keputusan', 'Terima', 'Abaikan', 'Dasar: 6 dari 9 penolakan dalam 30 hari']) expect(agent, t).toContain(t);
   });
 });
 

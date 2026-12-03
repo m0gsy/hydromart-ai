@@ -125,6 +125,11 @@ writes at most one history row a day and never edits the record. Abuse: honeypot
   once per level. Staff are told by hydromart's `notifications/external/ai-lead-notice`.
 - AI suggestions on calon mitra (AI-AK8a): n8n `ai-crm-suggest` calls `/api/internal/n8n/ai-crm-suggest` at 07.00 WIB; two rules
   (`src/lib/crm/suggestions.ts`) write `ProspectSuggestion` rows that a person accepts (Terima makes a follow-up) or ignores (a note).
+- Morning briefing (AI-AK9b): n8n `ai-briefing` calls `/api/internal/n8n/ai-briefing` at 06.30 WIB. The Kepala Tim first does its own work
+  (`src/lib/agents/proposals.ts`: a cap raised for a month goes back; a `PLAFON_AGEN` proposal into the inbox when an agent's 7-day pace
+  passes its cap; a playbook draft that also switches a paused agent on, never past a boss's lock), then `composeBriefing`
+  (`src/lib/agents/briefing.ts`) stores the day in `team_briefings`; `/briefing` reads it and is stale after 24 h or on a new day
+  (aiTeamManage may compose it again). "Tanya Kepala Tim" stays closed until `LLM_ROUTES` names `assistant:kepala-tim` and the assistant has a cap row.
 - Nothing under `src/lib/leads` or `src/app/daftar-mitra` may reach an LLM (isolation test).
 
 ## Klaim dan konten (AI-30)

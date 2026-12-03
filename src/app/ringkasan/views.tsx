@@ -54,15 +54,13 @@ export function Sentence({ sentence, status }: { sentence: string | null; status
 }
 
 /** "Data per 09.30 WIB, Rabu, 18 Nov 2026": basi (older than 15 minutes) is said in its own words. One row, on a phone too. */
-export function DataBar({ label, stale }: { label: string; stale: boolean }) {
+export function DataBar({ label, stale, action }: { label: string; stale: boolean; /** Another answer than "Muat ulang" (the stored briefing: compose now); null for none. */ action?: React.ReactNode }) {
   return (
     <div className="mt-4 flex items-center justify-between gap-3 rounded-hm bg-info-bg p-3">
       <div className="min-w-0">
         <Chip kind={stale ? 'stale' : 'note'}>{label}</Chip>
       </div>
-      <div className="shrink-0">
-        <Reload>Muat ulang</Reload>
-      </div>
+      <div className="shrink-0">{action === undefined ? <Reload>Muat ulang</Reload> : action}</div>
     </div>
   );
 }

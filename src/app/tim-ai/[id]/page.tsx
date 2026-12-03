@@ -20,7 +20,7 @@ import { depotsOf, readerFor, SCOPE_PATH } from '@/lib/read/load';
 import { AssistStatus } from '../../asisten/draf-status';
 import { Act, Area, Field, one, Submit } from '../../calon-mitra/ui';
 import { approvePlaybookAction, approveTargetAction, draftPlaybookAction, financeSettingsAction, flagAction, setCapAction } from '../actions';
-import { AgentHeadBlock, ApprovalBlock, CostBlock, ExamplesBlock, LogBlock, PlaybookBlock, Safe, TrendBlock } from '../blocks';
+import { AgentHeadBlock, ApprovalBlock, CapProposalBlock, CostBlock, ExamplesBlock, LogBlock, PlaybookBlock, Safe, SuggestionBlock, TrendBlock } from '../blocks';
 import { AgentLayout } from '../compose';
 import { TQ } from '../questions';
 import { RejectTargetForm } from '../target-form';
@@ -237,6 +237,13 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
             <Safe title={`Agen ${row.name}`} make={() => AgentHeadBlock({ id, access })} />
           </Wait>
         }
+        suggestion={
+          examples ? (
+            <Wait title={TQ.suggestion(row.name)}>
+              <Safe title={TQ.suggestion(row.name)} make={() => SuggestionBlock({ id, name: row.name, access, bossRole: row.bossRole, now })} />
+            </Wait>
+          ) : null
+        }
         tabs={
           <AnchorTabs
             tabs={[
@@ -279,6 +286,7 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
                       {drafts.map((p) => (
                         <div key={p.id} className="mt-4 rounded-hm border border-dashed border-ink p-3">
                           <p className="type-label">Draf versi {p.version}, menunggu persetujuan (versi yang berlaku tidak berubah)</p>
+                          {p.activate ? <p className="mt-1">Usulan agen Kepala Tim, {NOT_A_DECISION}: menyetujui draf ini juga menyalakan agen, kecuali atasannya mengunci agen ini.</p> : null}
                           <pre className="mt-2 whitespace-pre-wrap">{p.body}</pre>
                           {access.manage ? (
                             <Act action={approvePlaybookAction} hidden={{ agent: id, versi: String(p.version) }}>
@@ -312,6 +320,9 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
           <>
             {links ? <Section title="Tautan">{links}</Section> : null}
             {id === 'cs-faq' || id === 'sales-asisten' ? <AssistStatus /> : null}
+            <Wait title={TQ.proposals}>
+              <Safe title={TQ.proposals} make={() => CapProposalBlock({ id, access })} />
+            </Wait>
             <Wait title="Plafon">
               <Safe title="Plafon" make={() => CapForm({ id, access })} />
             </Wait>
