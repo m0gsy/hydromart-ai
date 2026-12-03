@@ -34,7 +34,7 @@ export function Subtitle({ children }: { children: React.ReactNode }) {
 /** "Dibuat dengan AI", top left on every frame. */
 function AiLabel() {
   return (
-    <p className="absolute top-[0.6em] left-[0.6em] z-10 rounded-[0.3em] bg-ink px-[0.45em] py-[0.1em] text-[0.45em] font-bold text-paper">
+    <p className="absolute top-[0.6em] left-[0.6em] z-10 rounded-[0.3em] bg-ink px-[0.45em] py-[0.1em] text-[length:max(10px,0.45em)] font-bold text-paper">
       Dibuat dengan AI
     </p>
   );
@@ -76,7 +76,7 @@ function Hatch({ label, className }: { label: string; className: string }) {
         </defs>
         <rect width="100%" height="100%" fill={`url(#${id})`} />
       </svg>
-      <span className="absolute right-[0.3em] bottom-[0.2em] text-[0.35em] text-attention-text">{label}</span>
+      <span className="absolute right-[0.3em] bottom-[0.2em] text-[length:max(10px,0.35em)] text-attention-text">{label}</span>
     </div>
   );
 }
@@ -138,7 +138,7 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
         <Logo />
-        <p className="text-[1.15em] font-extrabold text-ink">hydromart.id</p>
+        <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>hydromart.id</p>
         <p className="rounded-control bg-data px-[0.8em] py-[0.45em] text-[0.7em] font-bold text-paper">Jadwalkan konsultasi</p>
         <p className="text-[0.4em] font-semibold text-ink">atau Lanjut di WhatsApp</p>
         <p className="text-[0.3em] font-semibold text-text-2">
@@ -174,8 +174,8 @@ export function Steps({ className, items = STEPS }: { className: string; items?:
   return (
     <ol className={`flex flex-col gap-[0.25em] font-bold text-ink ${className}`}>
       {items.map((step, i) => (
-        <li key={step} className="flex items-center gap-[0.5em]">
-          <span aria-hidden="true" className="grid size-[1.4em] shrink-0 place-items-center rounded-full bg-data text-[0.8em] text-paper">
+        <li key={step} className="flex items-start gap-[0.5em]">
+          <span aria-hidden="true" className="grid size-[1.7em] shrink-0 place-items-center rounded-full bg-data text-[0.85em] text-paper">
             {i + 1}
           </span>
           {step}

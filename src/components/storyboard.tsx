@@ -16,22 +16,24 @@ export const ASPECT_TITLE: Record<Frame['aspect'], string> = { VERTICAL: 'Frame 
 
 /**
  * One frame drawn as PDF page 18 shows it: the on-screen part inside the safe zone (the headline, the numbered steps, the
- * line under them), the subtitle where the spec puts it; the closing frame is the kit's own. `stpw` is the registry's STPW
- * text, or null while it is missing (the closing frame then says so in the warning colour).
+ * line under them), the subtitle at the bottom of the safe zone; the closing frame is the kit's own. Every size is in cqw of
+ * the frame, so the text grows and shrinks with it. `stpw` is the registry's STPW text, or null while it is missing.
  */
 export function StoryFrame({ frame, zones = false, stpw = null }: { frame: Frame; zones?: boolean; stpw?: string | null }) {
   const orientation = ORIENTATION[frame.aspect];
   if (frame.closing) return <ClosingFrame orientation={orientation} zones={zones} stpw={stpw ?? undefined} subtitle={frame.subtitle} />;
   const s = frame.screen;
   const wide = frame.aspect === 'WIDE';
+  // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred.
+  const place = wide ? 'grid flex-1 grid-cols-2 items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : 'pt-[56cqw]'}`;
   return (
     <VideoFrame orientation={orientation} zones={zones} label={`Frame ${frame.n}, ${frame.name}: ${[...(s ? [s.headline, ...(s.steps ?? []), s.note] : []), frame.subtitle].filter(Boolean).join(', ')}, dengan label Dibuat dengan AI`}>
-      <div className={wide ? 'grid flex-1 grid-cols-2 items-start gap-[1em] px-[1.5em] pt-[2.4em]' : 'flex flex-1 flex-col justify-end gap-[0.4em] px-[1.1em] pt-[3em]'}>
-        {s?.headline ? <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[1.5em]' : 'text-[1.25em]'}`}>{s.headline}</p> : null}
-        {s?.steps ? <Steps className={wide ? 'text-[0.6em]' : 'text-[0.5em]'} items={s.steps} /> : null}
-        {s?.note ? <p className="text-[0.4em] font-semibold text-ink">{s.note}</p> : null}
+      <div className={place}>
+        {s?.headline ? <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[6cqw]' : 'text-[9.5cqw]'}`}>{s.headline}</p> : null}
+        {s?.steps ? <Steps className={wide ? 'text-[3.2cqw]' : 'text-[5.5cqw]'} items={s.steps} /> : null}
+        {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[3.2cqw]' : 'text-[4.5cqw]'}`}>{s.note}</p> : null}
       </div>
-      <div className={`${wide ? 'mb-[2%] px-[1.5em]' : SUBTITLE_AT[frame.aspect]} ${wide ? '' : 'mt-[0.5em]'}`}>
+      <div className={wide ? 'mb-[7%] flex justify-start px-[6cqw] text-[4cqw] [&>p]:mx-0 [&>p]:text-left' : `${SUBTITLE_AT[frame.aspect]} mt-[2cqw] text-[6cqw]`}>
         <Subtitle>{frame.subtitle}</Subtitle>
       </div>
     </VideoFrame>
@@ -56,17 +58,17 @@ export function TimingBar({ frames, durationSec, label }: { frames: readonly Fra
   );
 }
 
-/** One frame's card: the picture, its name and time, the subtitle and the motion notes. */
-export function FrameCard({ frame, zones, stpw }: { frame: Frame; zones?: boolean; stpw?: string | null }) {
+/** "20 detik, satu adegan" for a video that is one frame; else the span "4,0 s.d. 11,0 detik". */
+const timeText = (f: Frame, only: boolean): string => (only ? `${Number.isInteger(f.endSec - f.startSec) ? f.endSec - f.startSec : sec(f.endSec - f.startSec)} detik, satu adegan` : `${sec(f.startSec)} s.d. ${sec(f.endSec)} detik`);
+
+/** A frame's name and time, its subtitle and its motion notes. */
+function Notes({ frame, only }: { frame: Frame; only: boolean }) {
   return (
-    <li className="flex w-full min-w-0 max-w-[22rem] flex-col gap-2 @min-[30rem]:max-w-none">
-      <StoryFrame frame={frame} zones={zones} stpw={stpw} />
+    <div className="flex min-w-0 flex-col gap-2">
       <p className="type-label text-ink">
         Frame {frame.n} · {frame.name}
       </p>
-      <p className="type-caption text-text-2">
-        {sec(frame.startSec)} s.d. {sec(frame.endSec)} detik
-      </p>
+      <p className="type-caption text-text-2">{timeText(frame, only)}</p>
       <p className="type-kicker text-text-2">Subtitle</p>
       <p>{frame.subtitle}</p>
       {frame.motion.length > 0 ? (
@@ -79,11 +81,25 @@ export function FrameCard({ frame, zones, stpw }: { frame: Frame; zones?: boolea
           </ul>
         </>
       ) : null}
+    </div>
+  );
+}
+
+const WHITE = 'min-w-0 rounded-hm bg-paper p-4';
+
+/** One frame and its notes in one white card; a 9:16 frame is three quarters of the card, to the left. */
+export function FrameCard({ frame, zones, stpw }: { frame: Frame; zones?: boolean; stpw?: string | null }) {
+  return (
+    <li className={`${WHITE} flex flex-col gap-3`}>
+      <div className="w-3/4">
+        <StoryFrame frame={frame} zones={zones} stpw={stpw} />
+      </div>
+      <Notes frame={frame} only={false} />
     </li>
   );
 }
 
-/** The whole storyboard: a block per aspect (9:16, 16:9, 1:1), each with its timing bar and its cards. */
+/** The whole storyboard: a block per aspect (9:16, 16:9, 1:1), each with its timing bar; 9:16 cards side by side, 16:9 as one card. */
 export function Storyboard({ frames, durationSec, zones = false, stpw = null }: { frames: readonly Frame[]; durationSec: number; zones?: boolean; stpw?: string | null }) {
   const aspects = [...new Set(frames.map((f) => f.aspect))];
   return (
@@ -94,11 +110,22 @@ export function Storyboard({ frames, durationSec, zones = false, stpw = null }: 
           <section key={a} className="flex flex-col gap-3">
             <h2 className="type-h3">{ASPECT_TITLE[a]}</h2>
             <TimingBar frames={own} durationSec={durationSec} label={`Waktu frame ${ASPECT_NAME[a]}`} />
-            <ul className={`grid gap-4 ${a === 'WIDE' ? 'grid-cols-1 @min-[48rem]:grid-cols-2' : 'grid-cols-1 @min-[30rem]:grid-cols-2 @min-[48rem]:grid-cols-3'}`}>
-              {own.map((f) => (
-                <FrameCard key={f.n} frame={f} zones={zones} stpw={stpw} />
-              ))}
-            </ul>
+            {a === 'VERTICAL' ? (
+              <ul className="grid grid-cols-1 gap-4 @min-[48rem]:grid-cols-3">
+                {own.map((f) => (
+                  <FrameCard key={f.n} frame={f} zones={zones} stpw={stpw} />
+                ))}
+              </ul>
+            ) : (
+              <ul className={`${WHITE} flex flex-col gap-6`}>
+                {own.map((f) => (
+                  <li key={f.n} className="grid gap-4 @min-[48rem]:grid-cols-[3fr_2fr]">
+                    <StoryFrame frame={f} zones={zones} stpw={stpw} />
+                    <Notes frame={f} only={own.length === 1} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         );
       })}
