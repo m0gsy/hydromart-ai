@@ -54,12 +54,30 @@ describeDb('AI-15: the public site on real Postgres', () => {
     return approve(v.id);
   };
 
-  it('seeds the six fixed pages, each with one DRAFT version of skeleton copy', async () => {
+  it('seeds the seven fixed pages, each with one DRAFT version of skeleton copy (AK-5a: the Beranda draft replaced the seed in place)', async () => {
     const pages = await app.sitePage.findMany({ include: { versions: true }, orderBy: { slug: 'asc' } });
-    expect(pages.map((p) => p.slug)).toEqual(['beranda', 'faq', 'kelola', 'konsultasi', 'peluang', 'tentang']);
+    expect(pages.map((p) => p.slug)).toEqual(['beranda', 'depot', 'faq', 'kelola', 'konsultasi', 'peluang', 'tentang']);
     for (const p of pages) expect(p.versions.map((v) => [v.number, v.status]), p.slug).toEqual([[1, 'DRAFT']]);
     await expect(app.sitePage.create({ data: { slug: 'Beranda' } })).rejects.toThrow(); // slug shape
     await expect(app.sitePage.create({ data: { slug: 'beranda' } })).rejects.toThrow(); // unique
+  });
+
+  it('AK-5a: a version cannot enter PENDING showing a claim or figure nested in a HERO, CARDS or TABLE block unless it cites it', async () => {
+    const c = await claim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
+    const nested = [
+      [{ type: 'HERO', title: 'T', text: 'x', claimId: c.id }],
+      [{ type: 'CARDS', items: [{ title: 'a', text: 'b', claimId: c.id }] }],
+    ];
+    for (const blocks of nested) {
+      const v = await version({ blocks });
+      await expect(submit(v.id), JSON.stringify(blocks)).rejects.toThrow(/does not cite/);
+      await cite(v.id, c.id);
+      await submit(v.id);
+    }
+    const t = await version({ blocks: [{ type: 'TABLE', columns: ['P', 'M'], rows: [{ label: 'O', cells: [{ figureKey: 'paket.owner.modal' }] }] }] });
+    await expect(submit(t.id)).rejects.toThrow(/does not cite/);
+    await cite(t.id, c.id);
+    await submit(t.id);
   });
 
   it('refuses a version inserted in any state but DRAFT, and holds the shape of its words', async () => {

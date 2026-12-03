@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { describe, expect, it } from 'vitest';
 
 import type { Block } from './blocks';
-import { CSS } from './css';
+import { cssFor } from './css';
 import { claimBlock, esc, faq, footer, header, hrefTo, messagePage, renderPage, resolveClaim, steps, type RenderCtx, type SiteClaim } from './render';
 
 const HOSTILE = '<img src=x onerror=alert(1)>"\'&';
@@ -20,13 +20,14 @@ const FIG: Block = { type: 'FIGURE', figureKey: 'paket.owner.modal' };
 describe('escaping', () => {
   it('escapes every person-typed string', () => {
     const html = renderPage(ctx([{ type: 'PARAGRAPH', text: HOSTILE }, { type: 'HEADING', level: 2, text: HOSTILE }, { type: 'LIST', items: [HOSTILE] }]), '/peluang');
-    expect(html).not.toContain('<img');
+    expect(html).not.toContain('<img src=x');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;');
     expect(esc(HOSTILE)).not.toMatch(/[<>"']/);
     expect(faq([{ q: HOSTILE, a: HOSTILE }])).not.toContain('<img');
     expect(steps([HOSTILE])).not.toContain('<img');
+    expect(steps([{ title: HOSTILE, text: HOSTILE }])).not.toContain('<img');
     expect(footer({ privacyUrl: HOSTILE, contactEmail: HOSTILE })).not.toContain('<img');
-    expect(messagePage('live', HOSTILE, HOSTILE, { privacyUrl: null, contactEmail: null })).not.toContain('<img');
+    expect(messagePage('live', HOSTILE, HOSTILE, { privacyUrl: null, contactEmail: null })).not.toContain('<img src=x');
   });
 
   it('turns line breaks of a paragraph into br and nothing else', () => {
@@ -89,23 +90,31 @@ describe('the document', () => {
     expect(hrefTo('preview', '/')).toBe('/situs');
     expect(hrefTo('preview', '/peluang')).toBe('/situs/peluang');
     expect(hrefTo('live', '/')).toBe('/');
-    expect(header('live', 'faq')).toContain('href="/peluang"');
-    expect(header('live', 'faq')).toContain('aria-current="page">FAQ');
+    expect(header('live', 'beranda')).toContain('href="/#cara-kerja"');
+    expect(header('preview', 'beranda')).toContain('href="/situs#cara-kerja"');
+    expect(header('live', 'depot')).toContain('aria-current="page">Depot kami');
   });
 
   it('shows the WhatsApp button only when the number exists, and the footer links only when configured', () => {
     expect(renderPage(ctx([{ type: 'CTA', kind: 'WA' }]), '/')).toContain('href="https://wa.me/628123456789"');
     expect(renderPage(ctx([{ type: 'CTA', kind: 'WA' }], { waNumber: null }), '/')).not.toContain('wa.me');
-    expect(footer({ privacyUrl: null, contactEmail: null })).toBe('<footer class="kaki"><div><p>Hydromart adalah merek Indowater.</p></div></footer>');
+    expect(footer({ privacyUrl: null, contactEmail: null })).not.toMatch(/Kebijakan privasi|Syarat penggunaan|Kontak:/);
     for (const bad of ['bukan email', 'a@b.id?cc=x@y.id', 'a@b.id#x', 'a%40b@c.id', 'a&b@c.id', 'a@b.id c']) expect(footer({ privacyUrl: null, contactEmail: bad }), bad).not.toContain('mailto');
   });
 
   it('holds the style tokens: no image, no web font, no inline style attribute, a mobile target size', () => {
     const html = renderPage(ctx([]), '/');
-    expect(html).not.toMatch(/<img|<svg|style=/);
-    expect(CSS).not.toMatch(/url\(|@font-face|@import/);
-    expect(CSS).toContain('min-height:48px');
-    expect(CSS).toContain('prefers-reduced-motion');
+    expect(html).not.toMatch(/<svg|style=/);
+    expect(html.match(/<img /g)).toHaveLength(1);
+    for (const mode of ['live', 'preview'] as const) {
+      const css = cssFor(mode);
+      expect(css.match(/url\(/g)).toHaveLength(1);
+      expect(css).toContain('font-display:swap');
+      expect(css).not.toMatch(/@import|gradient|shadow/);
+      expect(css).toContain('min-height:48px');
+      expect(css).toContain('prefers-reduced-motion');
+      expect([...css.matchAll(/font-size:\.?(\d*\.?\d+)(rem|px)/g)].filter((m) => (m[2] === 'rem' ? Number(`0${m[1]}`) * 16 : Number(m[1])) < 14)).toEqual([]);
+    }
   });
 
   it('has nothing axe-core reports on every block type', async () => {
@@ -152,7 +161,7 @@ describe('the Konsultasi form (S3)', () => {
     const html = konsul({ script: true });
     expect(html.indexOf('</form>')).toBeLessThan(html.lastIndexOf('data-wa'));
     expect(konsul({ waNumber: null })).not.toContain('wa.me');
-    expect(renderPage(ctx([]), '/peluang')).not.toContain('konsul-form');
+    expect(renderPage(ctx([]), '/peluang')).not.toContain('<form id="konsul-form"');
   });
 
   it('loads the one script by its hashed name from this origin, with the beacon path and the AI web origin', () => {

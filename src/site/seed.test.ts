@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { blockRefs, parseBlocks, typedTexts, wordsProblem } from './blocks';
+import { blockRefs, hasPlaceholder, parseBlocks, typedTexts, wordsProblem } from './blocks';
 import { PAGES } from './pages';
 
 // The six pages the migration seeds, read from the SQL itself: the skeleton must be valid blocks, hold no digit
@@ -11,8 +11,8 @@ const SQL = readFileSync(join(process.cwd(), 'prisma/migrations/20261129120000_a
 const rows = [...SQL.matchAll(/\('(\w+)', '([^']+)', '([^']+)',\n\s+'([^']+)',\n\s+'(\[.*\])'\)/g)].map((m) => ({ slug: m[1]!, title: m[2]!, metaTitle: m[3]!, metaDescription: m[4]!, blocks: JSON.parse(m[5]!) as unknown }));
 
 describe('the seeded pages', () => {
-  it('are the six fixed pages, each with valid blocks', () => {
-    expect(rows.map((r) => r.slug)).toEqual(PAGES.map((p) => p.slug));
+  it('are the six first fixed pages, each with valid blocks', () => {
+    expect(rows.map((r) => r.slug)).toEqual(PAGES.slice(0, 6).map((p) => p.slug));
     for (const r of rows) {
       const parsed = parseBlocks(r.blocks);
       expect(parsed.ok, r.slug).toBe(true);
@@ -34,6 +34,45 @@ describe('the seeded pages', () => {
     const peluang = rows.find((r) => r.slug === 'peluang');
     const parsed = parseBlocks(peluang?.blocks);
     expect(parsed.ok && blockRefs(parsed.blocks).figureKeys.length).toBeGreaterThan(0);
+  });
+});
+
+// AK-5a: the migration that adds the depot page and the new DRAFT of the Beranda. Drafts only: nothing here goes live by itself.
+const AK = readFileSync(join(process.cwd(), 'prisma/migrations/20261205160000_ak5a_site/migration.sql'), 'utf8');
+const akRows = [...AK.matchAll(/\('(\w+)', (?:\(SELECT[^\n]*\)|\d+),?\s*'([^']+)', '([^']+)',\s+'([^']+)',\s+'(\[.*\])'\)/g)].map((m) => ({ slug: m[1]!, title: m[2]!, metaTitle: m[3]!, metaDescription: m[4]!, blocks: JSON.parse(m[5]!) as unknown }));
+
+describe('the AK-5a drafts', () => {
+  it('are a Beranda and a depot page, each with valid blocks, no digit, no placeholder and no forbidden wording', () => {
+    expect(akRows.map((r) => r.slug)).toEqual(['beranda', 'depot']);
+    expect(PAGES.map((p) => p.slug)).toContain('depot');
+    for (const r of akRows) {
+      const parsed = parseBlocks(r.blocks);
+      expect(parsed.ok, r.slug).toBe(true);
+      const words = [...(parsed.ok ? typedTexts(parsed.blocks) : []), r.title, r.metaTitle, r.metaDescription];
+      expect(words.filter((w) => /\p{N}/u.test(w) || hasPlaceholder(w)), r.slug).toEqual([]);
+      expect(wordsProblem(words, []), r.slug).toBeNull();
+      expect(r.metaTitle.length).toBeLessThanOrEqual(60);
+      expect(r.metaDescription.length).toBeLessThanOrEqual(160);
+    }
+  });
+
+  it('give the Beranda the anchors the header links to, and the depot page a claim slot that cannot publish yet', () => {
+    const beranda = parseBlocks(akRows[0]!.blocks);
+    const ids = beranda.ok ? beranda.blocks.flatMap((b) => (b.type === 'HEADING' && b.id ? [b.id] : [])) : [];
+    expect(ids).toEqual(['cara-kerja', 'paket', 'prospektus', 'siapa', 'faq', 'kontak']);
+    expect(beranda.ok && beranda.blocks[0]!.type).toBe('HERO');
+    expect(beranda.ok && blockRefs(beranda.blocks).figureKeys.length).toBeGreaterThan(0);
+    const table = beranda.ok ? beranda.blocks.find((b) => b.type === 'TABLE') : undefined;
+    expect(table && table.type === 'TABLE' && table.columns).toEqual(['Paket', 'Biaya waralaba', 'Perkiraan biaya pembangunan', 'Ukuran lokasi minimum']);
+    expect(beranda.ok && blockRefs(beranda.blocks).figureKeys).toEqual(['paket.owner.biaya_waralaba', 'paket.owner.biaya_bangun', 'paket.owner.luas_minimum']);
+    expect(JSON.stringify(akRows[0]!.blocks)).not.toMatch(/impas/i);
+    const depot = parseBlocks(akRows[1]!.blocks);
+    expect(depot.ok && blockRefs(depot.blocks).claimIds).toEqual(['00000000-0000-4000-8000-000000000000']);
+  });
+
+  it('inserts through the draft-only trigger and never sets a status', () => {
+    const cols = /INSERT INTO "site_page_versions" \(([^)]*)\)/.exec(AK)![1]!;
+    expect(cols).not.toMatch(/status|live_from|decided/);
   });
 });
 

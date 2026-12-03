@@ -63,5 +63,8 @@ export const BLOCK_TEXT: Record<string, string> = {
   CLAIM: 'Klaim',
   FIGURE: 'Angka resmi',
   CTA: 'Tombol ajakan',
+  HERO: 'Pembuka halaman',
+  CARDS: 'Kartu',
+  TABLE: 'Tabel angka',
 };
 export const CTA_TEXT: Record<string, string> = { KONSULTASI: 'Konsultasi gratis', PELUANG: 'Lihat peluang dan paket', WA: 'Chat WhatsApp' };
