@@ -54,9 +54,13 @@ export async function DayStatusBlock({ run, id }: P) {
   const now = today.days?.find((d) => d.depotId === id);
   const past = before.days?.find((d) => d.depotId === id);
   // An answer that is not fresh, or has no row for this depot, is said to be unread: never a warning, never "sudah tutup".
+  // An answer the API held back (ditahan), had nothing for (belum_ada, an answer so it has asOf) or refused this role keeps
+  // the API's own reason; a failed call stays the generic "belum bisa dibaca".
+  const said = (v: View<Answer>) => v.status.state === 'hidden' || v.status.state === 'denied' || (v.status.state === 'empty' && v.asOf !== null);
+  const told = [today.view, before.view].find(said)?.status;
   const note =
     today.days === null || before.days === null
-      ? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".'
+      ? ((told && 'reason' in told ? told.reason : null) ?? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".')
       : !now || !past
         ? 'Status hari depot ini belum terbaca.'
         : undefined;

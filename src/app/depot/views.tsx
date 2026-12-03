@@ -38,8 +38,8 @@ export type DayStatusModel = {
   sentence: string | null;
   /** The "0 transaksi" warning (day-status.ts: zeroTransactions). */
   zero: boolean;
-  /** Said when the status could not be read: never a guess. */
-  note?: string;
+  /** Said when the status could not be read (or the API's reason when it held the answer back): never a guess. */
+  note?: React.ReactNode;
 };
 
 export function DayStatusView({ model }: { model: DayStatusModel }) {

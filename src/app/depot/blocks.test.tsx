@@ -154,6 +154,14 @@ describe('DayStatusBlock: D-01', () => {
     expect(out).toContain('Status hari depot ini belum terbaca.');
     expect(out).not.toContain('0 transaksi');
   });
+  it('keeps the reason of a held answer and raises no warning', async () => {
+    const was = base()[P] as Route;
+    routes[P] = (q) => (q.get('metric') === 'D-01' ? { body: envelope({ metricId: 'D-01', status: 'ditahan', value: null, reason: 'Ditahan demi privasi.' }) } : was(q));
+    const out = await text(DayStatusBlock({ run: make().run, id: D1 }));
+    expect(out).toContain('Ditahan demi privasi.');
+    expect(out).not.toContain('belum bisa dibaca');
+    expect(out).not.toContain('0 transaksi');
+  });
   it('says the status could not be read instead of guessing', async () => {
     routes[P] = () => ({ status: 503, body: {} });
     const out = await text(DayStatusBlock({ run: make().run, id: D1 }));

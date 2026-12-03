@@ -218,10 +218,10 @@ export function TodayView({ model }: { model: TodayModel }) {
 }
 
 /** "Apakah depot mencapai target kemarin?": the card around the target cards. */
-export function TargetsView({ day, depot = false, children }: { day: string; depot?: boolean; children: React.ReactNode }) {
+export function TargetsView({ day, children }: { day: string; children: React.ReactNode }) {
   return (
-    <Card title={depot ? Q.targetsDepot : Q.targets} caption={Q.targetsCaption(day)}>
-      <div className={`grid gap-4 @min-[48rem]:grid-cols-2 ${depot ? '@min-[48rem]:grid-cols-3' : '@min-[80rem]:grid-cols-5'}`}>{children}</div>
+    <Card title={Q.targets} caption={Q.targetsCaption(day)}>
+      <div className="grid gap-4 @min-[48rem]:grid-cols-2 @min-[80rem]:grid-cols-5">{children}</div>
     </Card>
   );
 }
