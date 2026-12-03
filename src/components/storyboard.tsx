@@ -25,15 +25,15 @@ export function StoryFrame({ frame, zones = false, stpw = null }: { frame: Frame
   const s = frame.screen;
   const wide = frame.aspect === 'WIDE';
   // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred.
-  const place = wide ? 'grid flex-1 grid-cols-2 items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : 'pt-[56cqw]'}`;
+  const place = wide ? 'grid flex-1 grid-cols-[45%_1fr] items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : 'pt-[56cqw]'}`;
   return (
     <VideoFrame orientation={orientation} zones={zones} label={`Frame ${frame.n}, ${frame.name}: ${[...(s ? [s.headline, ...(s.steps ?? []), s.note] : []), frame.subtitle].filter(Boolean).join(', ')}, dengan label Dibuat dengan AI`}>
       <div className={place}>
-        {s?.headline ? <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[6cqw]' : 'text-[9.5cqw]'}`}>{s.headline}</p> : null}
-        {s?.steps ? <Steps className={wide ? 'text-[3.2cqw]' : 'text-[5.5cqw]'} items={s.steps} /> : null}
-        {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[3.2cqw]' : 'text-[4.5cqw]'}`}>{s.note}</p> : null}
+        {s?.headline ? <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[4.5cqw]' : 'text-[9.5cqw]'}`}>{s.headline}</p> : null}
+        {s?.steps ? <Steps className={wide ? 'text-[2.6cqw]' : 'text-[5.5cqw]'} items={s.steps} /> : null}
+        {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[2.6cqw]' : 'text-[4.5cqw]'}`}>{s.note}</p> : null}
       </div>
-      <div className={wide ? 'mb-[7%] flex justify-start px-[6cqw] text-[4cqw] [&>p]:mx-0 [&>p]:text-left' : `${SUBTITLE_AT[frame.aspect]} mt-[2cqw] text-[6cqw]`}>
+      <div className={wide ? 'mb-[7.5%] flex justify-start px-[6cqw] text-[3cqw] [&>p]:mx-0 [&>p]:max-w-[28em]! [&>p]:text-left' : `${SUBTITLE_AT[frame.aspect]} mt-[2cqw] text-[6cqw]`}>
         <Subtitle>{frame.subtitle}</Subtitle>
       </div>
     </VideoFrame>

@@ -40,10 +40,10 @@ function AiLabel() {
   );
 }
 
-function Logo() {
+function Logo({ className = 'h-[1.1em]' }: { className?: string }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a fixed local PNG pair, nothing for the image optimizer to do
-    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className="h-[1.1em] w-auto max-w-none shrink-0 self-center" />
+    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className={`${className} w-auto max-w-none shrink-0 self-center`} />
   );
 }
 
@@ -76,7 +76,7 @@ function Hatch({ label, className }: { label: string; className: string }) {
         </defs>
         <rect width="100%" height="100%" fill={`url(#${id})`} />
       </svg>
-      <span className="absolute right-[0.3em] bottom-[0.2em] text-[length:max(10px,0.35em)] text-attention-text">{label}</span>
+      <span className="absolute right-[0.3em] bottom-[0.2em] whitespace-nowrap text-[length:max(10px,0.35em)] text-attention-text">{label}</span>
     </div>
   );
 }
@@ -137,11 +137,11 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
       label="Frame penutup: Jadwalkan konsultasi di hydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
-        <Logo />
+        <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em]'} />
         <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>hydromart.id</p>
-        <p className="rounded-control bg-data px-[0.8em] py-[0.45em] text-[0.7em] font-bold text-paper">Jadwalkan konsultasi</p>
-        <p className="text-[0.4em] font-semibold text-ink">atau Lanjut di WhatsApp</p>
-        <p className="text-[0.3em] font-semibold text-text-2">
+        <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`}>Jadwalkan konsultasi</p>
+        <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
+        <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
           PT Indowater Air Minum. STPW:{' '}
           {stpw ? stpw : <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>}
         </p>
