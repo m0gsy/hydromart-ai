@@ -84,7 +84,7 @@ const ALERTS: AlertRow[] = [
   {
     key: 'selisih',
     title: 'Selisih kas Rp150.000 di Depot Contoh 06 belum dijelaskan',
-    body: 'Tercatat Rp812.000, disetor Rp662.000 pada 17 Nov. Prioritas tinggi.',
+    body: 'Selisih pada 17 Nov. Prioritas tinggi.',
     source: 'Sumber: tanda Keuangan, dibuka 18 Nov 07.55 WIB',
     action: { label: 'Buka di Inbox', href: HREF },
   },
