@@ -190,6 +190,19 @@ describe('/inbox HYDROMART queues', () => {
     expect(button('Tolak')).toBeUndefined();
   });
 
+  it('lists each waiting item as its own row (source HYDROMART, amount, role, time), counted in the totals, linking to the item', async () => {
+    const it = (id: string, title: string, amountRp: number | null) => ({ id, title, amountRp, requesterRole: 'PURCHASING', createdAt: '2026-12-01T09:40:00Z', depotId: null, href: `/dashboard/approvals/${id}` });
+    pending.mockResolvedValue({ status: { state: 'normal' }, data: { queues: [{ key: 'approvals', count: 3, oldestAt: '2026-12-01T09:40:00Z', href: '/dashboard/approvals', items: [it('a1', 'Tutup galon darurat 6.000 pcs', 2_100_000), it('a2', 'Uji lab ulang jalur cepat', 1_800_000)] }] }, asOf: 0, remembered: false });
+    const text = await show({ searchParams: q({ item: 'HD:approvals:a1' }) });
+    expect(text).toContain('Tutup galon darurat 6.000 pcs');
+    expect(text).toContain('Uji lab ulang jalur cepat');
+    expect(text).toContain('HYDROMART, Rp2,10 jt, Purchasing, 1 Des');
+    // 2 listed items plus the 1 the queue holds beyond them.
+    expect(text).toContain('Menunggu Anda, 3');
+    expect(text).toContain('1 permintaan persetujuan lain');
+    expect([...document.querySelectorAll('a')].find((a) => a.textContent === 'Setujui di HYDROMART')?.getAttribute('href')).toBe('https://hm.test/dashboard/approvals/a1');
+  });
+
   it('says the queues cannot be read instead of leaving them out silently', async () => {
     pending.mockRejectedValue(new Error('down'));
     expect(await show()).toContain('Antrean HYDROMART belum bisa dibaca');

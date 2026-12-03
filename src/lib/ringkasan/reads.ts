@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db';
 import { depotDaysOf, type DepotDay } from '@/lib/read/depot-day';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
 import { splitOf, type Split } from '@/lib/read/league';
-import { PATHS, type Run } from '@/lib/read/load';
+import { PATHS, STOCK_PATH, type Run } from '@/lib/read/load';
 import type { DataStatus } from '@/components/data-state';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
@@ -14,6 +14,7 @@ import type { Answer } from '@/lib/read/types';
 import { dayRowsOf, type DayRow } from './days';
 import { cashByDepot, cashDay, type Cash } from './model';
 import { notesBetween, type Note } from './notes';
+import { heatOf, holdsOf, labOf, stockOf, stoppedOf, type Hold, type LabTest, type StockItem, type Stopped } from './stock-model';
 
 const SPLIT_PATH = { 'P-01': PATHS.P, 'P-04': PATHS.P, 'G-01': PATHS.G } as const;
 const GROUP: Record<string, Group> = { 'P-01': 'money', 'P-04': 'money', 'G-01': 'gallons', 'U-04': 'money', 'U-05': 'money', 'T-01': 'money', 'T-02': 'gallons', 'T-03': 'money', 'T-04': 'customers', 'C-01': 'customers' };
@@ -151,5 +152,54 @@ export function readNotes(run: Run, from: string, to: string): Promise<Note[] | 
     } catch {
       return null;
     }
+  });
+}
+
+// ---- AI-AK6b: stock, lab tests, the quality hold, the busiest hours, regular customers who stopped ----
+// S-01, S-07, Q-01 and Q-02 are about NOW (the stock group answers today whatever period is sent), so no date is sent.
+
+const nowRead = (run: Run, metric: string, what: string, params: Record<string, string> = {}) =>
+  run.memo(`stock ${metric}`, async () => run.view(await run.answer(`${what} (${metric})`, STOCK_PATH, { metric, ...params }), what, 'stock'));
+
+/** Tutup, segel and galon per depot (S-01 split=depot) with the cover days of S-07. Either answer may be unread: `view` is the worse state of the two. */
+export function readStock(run: Run): Promise<{ view: View<Answer>; stock: Map<string, StockItem[]> }> {
+  return run.memo('stock both', async () => {
+    const [a, b] = await Promise.all([nowRead(run, 'S-01', 'stok per depot', { split: 'depot' }), nowRead(run, 'S-07', 'stok cukup untuk berapa hari')]);
+    const view = { ...a, status: worseOf(a.status, b.status), asOf: a.asOf === null || b.asOf === null ? (a.asOf ?? b.asOf) : Math.min(a.asOf, b.asOf) };
+    return { view, stock: stockOf(a.data, b.data) };
+  });
+}
+
+export function readLab(run: Run): Promise<{ view: View<Answer>; lab: Map<string, LabTest[]> | null }> {
+  return run.memo('lab', async () => {
+    const view = await nowRead(run, 'Q-01', 'uji lab air');
+    return { view, lab: labOf(view.data) };
+  });
+}
+
+/** The depots on an active quality hold. `holds` null = Q-02 not read: nothing is claimed either way. */
+export function readHolds(run: Run): Promise<{ view: View<Answer>; holds: Map<string, Hold> | null }> {
+  return run.memo('holds', async () => {
+    const view = await nowRead(run, 'Q-02', 'quality hold');
+    // A remembered answer says what was true earlier: it never starts or ends a hold on the page.
+    return { view, holds: view.remembered ? null : holdsOf(view.data) };
+  });
+}
+
+/** The 4 complete weeks before today: gallons by weekday x hour, averaged per week. */
+export function readHeat(run: Run, last: string): Promise<{ view: View<Answer>; heat: number[][] | null }> {
+  // The window is fixed at 28 days (from = last - 27) = 4 weeks of each weekday: heatOf divides by 4, so a change here must change that divisor.
+  const from = addDays(last, -27);
+  return run.memo(`heat ${from} ${last}`, async () => {
+    const view = run.view(await run.answer('galon per jam (P-13)', PATHS.P, { metric: 'P-13', from, to: last }), 'galon per jam', 'money');
+    return { view, heat: heatOf(view.data, 4) };
+  });
+}
+
+/** C-11 of one depot, as of today. */
+export function readStopped(run: Run, depotId: string): Promise<{ view: View<Answer>; stopped: Stopped | null }> {
+  return run.memo(`stopped ${depotId}`, async () => {
+    const view = run.view(await run.answer('pelanggan rutin yang berhenti (C-11)', PATHS.C, { metric: 'C-11', depotId }), 'pelanggan rutin yang berhenti', 'customers');
+    return { view, stopped: stoppedOf(view.data) };
   });
 }

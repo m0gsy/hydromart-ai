@@ -8,6 +8,7 @@ import { prisma } from '@/lib/db';
 import { depotHdHref } from '@/lib/read/hd-link';
 import { zeroOrderDepots } from '@/lib/read/depot-day';
 import { addDays, dayLabel, dayMonth, monthLabel, percent, rupiah, rupiahJt, weekdayName, wibClock, wibDate } from '@/lib/read/format';
+import { holdStopsOnline } from '@/lib/ringkasan/depot-model';
 import { PATHS, yesterdayOf, type Run } from '@/lib/read/load';
 import { depotValues, readSeries } from '@/lib/read/series';
 import type { View } from '@/lib/read/status';
@@ -15,7 +16,8 @@ import type { Answer } from '@/lib/read/types';
 import { cashHistory, cashMonth, depotLine, depotSummary, lastOrderLine, omzetTrend, onlineOf, profitOf, sentenceOf, unclosedLine, usualLine } from '@/lib/ringkasan/depot-model';
 import { readInbox } from '@/lib/ringkasan/inbox';
 import { depotSentence, median, shortfallExplained, vsTarget } from '@/lib/ringkasan/model';
-import { readCash, readDepotDay, readScope, readSplit, readTargets } from '@/lib/ringkasan/reads';
+import { readCash, readDepotDay, readHolds, readScope, readSplit, readTargets } from '@/lib/ringkasan/reads';
+import { holdDay, type Hold } from '@/lib/ringkasan/stock-model';
 
 import { galonFmt, lastWeekLabel, omzetFmt, sourceLine, targetCard } from '../ringkasan/cards';
 import { Q } from '../ringkasan/questions';
@@ -36,12 +38,16 @@ export async function HeaderBlock({ run, id, webOrigin }: P & { webOrigin: strin
   const scope = await readScope(run, yesterdayOf(run.now));
   const depot = scope.depots.find((d) => d.depotId === id);
   const raw = scope.view.data?.depots?.find((d) => d.depotId === id);
-  const hold = depot ? await prisma.depotHoldState.findUnique({ where: { depotId: id }, select: { status: true, changedAt: true } }).catch(() => null) : null;
+  // Q-02 is the source of the hold. Only when it cannot be read does the AI web's own record (kept from HYDROMART's hold events) stand in.
+  const q02 = await readHolds(run);
+  // A remembered Q-02 says what was true earlier: no chip, and no fall back to the older record either.
+  const own = depot && q02.holds === null && !q02.view.remembered ? await prisma.depotHoldState.findUnique({ where: { depotId: id }, select: { status: true, changedAt: true } }).catch(() => null) : null;
+  const holdSince = q02.holds ? (q02.holds.has(id) ? holdDay(q02.holds.get(id) as Hold) : null) : own?.status === 'ACTIVE' ? dayMonth(wibDate(own.changedAt)) : null;
   return (
     <DepotHeader
       name={depot?.name ?? 'Depot'}
       line={depotLine(raw?.code ?? null, raw?.ownershipType, raw?.headName)}
-      holdSince={hold?.status === 'ACTIVE' ? dayMonth(wibDate(hold.changedAt)) : null}
+      holdSince={holdSince}
       hdHref={depotHdHref(webOrigin, id, run.ctx.role)}
     />
   );
@@ -75,7 +81,7 @@ const closedYesterday = async (run: Run, id: string): Promise<boolean | null> =>
 export async function SentenceBlock({ run, id }: P) {
   const day = yesterdayOf(run.now);
   const today = wibDate(run.now);
-  const [omzet, tg, nowOmzet, nowOrders] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readSplit(run, 'P-01', today), readSplit(run, 'P-04', today)]);
+  const [omzet, tg, nowOmzet, nowOrders, { holds }, online] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readSplit(run, 'P-01', today), readSplit(run, 'P-04', today), readHolds(run), readOnline(run, day)]);
   if (!omzet.split) return <Sentence sentence={null} status={missing(omzet.view, NOT_THERE)} />;
   const mine = omzet.split.byDepot.get(id);
   if (mine === undefined) return <Sentence sentence={null} status={{ state: 'empty', reason: NOT_THERE }} />;
@@ -83,7 +89,10 @@ export async function SentenceBlock({ run, id }: P) {
   const orders = nowOrders.split?.byDepot.get(id);
   // Today's part only when both answers are ok and have this depot.
   const todayNow = money !== undefined && orders !== undefined ? { at: at(nowOmzet.view, run).replace(' WIB', ''), orders, omzet: money } : null;
-  return <Sentence sentence={depotSummary(depotSentence(mine, vsTarget(new Map([[id, mine]]), tg.byDepot, day)), todayNow)} />;
+  const yesterday = depotSentence(mine, vsTarget(new Map([[id, mine]]), tg.byDepot, day));
+  // The hold explains the gap only when P-08 shows the online orders really stopped.
+  const why = yesterday && holdStopsOnline(holds?.get(id) ?? null, online.data ? onlineOf(online.data.value, id) : null, day) ? yesterday.replace(/\.$/, ', karena pesanan online berhenti sejak quality hold.') : yesterday;
+  return <Sentence sentence={depotSummary(why, todayNow)} />;
 }
 
 const NOT_THERE = 'Depot ini tidak ada di jawaban kemarin. Ini bukan nol.';
@@ -164,7 +173,7 @@ export async function GalonCard({ run, id }: P) {
 export async function TrendBlock({ run, id }: P) {
   const last = yesterdayOf(run.now);
   const dates = range(addDays(last, -13), 14);
-  const [series, scope] = await Promise.all([readSeries(run, 'P-01', dates[0] as string, last), readScope(run, last)]);
+  const [series, scope, { holds }] = await Promise.all([readSeries(run, 'P-01', dates[0] as string, last), readScope(run, last), readHolds(run)]);
   if (!series.days) return <CardState title={DQ.trend} status={missing(series.view, 'Omzet per hari belum terbaca. Ini bukan nol.')} />;
   // One T-01 answer per month the 14 days touch (a month's answer is shared with the cards).
   const months = [...new Set(dates.map((d) => d.slice(0, 7)))];
@@ -186,8 +195,12 @@ export async function TrendBlock({ run, id }: P) {
   ]
     .filter((s): s is string => s !== null)
     .join(' ');
+  // The hold's start is drawn as a dated marker when it falls inside these 14 days.
+  const hold = holds?.get(id);
+  const heldAt = hold ? dates.indexOf(wibDate(hold.startedAt)) : -1;
   return (
     <TrendView
+      marker={hold && heldAt >= 0 ? { at: heldAt, label: `Quality hold, ${holdDay(hold)}` } : undefined}
       points={trend.points}
       ticks={[0, 7, 13].map((at) => ({ at, label: dayMonth(dates[at] as string) }))}
       last={`${percent(known[known.length - 1] as number)}, ${dayMonth(dates[end] as string)}`}
@@ -228,14 +241,22 @@ export async function KasCard({ run, session, id }: P & { session: Session }) {
   );
 }
 
+/** P-08 of a day split by depot, shared by the sentence and the online card. */
+const readOnline = (run: Run, day: string) =>
+  run.memo(`p08 ${day}`, async () => run.view(await run.answer('pesanan online (P-08)', PATHS.P, { metric: 'P-08', period: 'day', date: day, split: 'depot' }), 'pesanan online per depot', 'money'));
+
 /** "Berapa pesanan online kemarin?": P-08, the app's orders; the answer is shown as it is, a held one with its reason. */
 export async function OnlineCard({ run, id }: P) {
   const day = yesterdayOf(run.now);
-  const view = await run.memo(`p08 ${day}`, async () =>
-    run.view(await run.answer('pesanan online (P-08)', PATHS.P, { metric: 'P-08', period: 'day', date: day, split: 'depot' }), 'pesanan online per depot', 'money'),
-  );
+  const [view, { holds }] = await Promise.all([readOnline(run, day), readHolds(run)]);
   const label = `Pesanan online, ${dayLabel(day)}`;
   const online = view.data ? onlineOf(view.data.value, id) : null;
+  const hold = holds?.get(id) ?? null;
+  // Online orders stopped by the hold: "no data", never a 0 that reads as a quiet day (PDF page 9).
+  if (holdStopsOnline(hold, online, day)) {
+    const started = `${dayMonth(wibDate((hold as Hold).startedAt))} ${wibClock((hold as Hold).startedAt).replace(' WIB', '')}`;
+    return <KpiCard question={DQ.online} label={label} status={{ state: 'empty', reason: `Layanan pesanan online depot ini dihentikan sejak ${started} karena quality hold. Sumber: aplikasi ops, data per ${at(view, run).replace(' WIB', '')} WIB.` }} />;
+  }
   if (!online) return <KpiCard question={DQ.online} label={label} status={missing(view, 'Depot ini tidak ada di jawaban kemarin. Ini bukan nol.')} />;
   return <KpiCard {...onlineCard({ question: DQ.online, label, status: view.status, online, source: sourceLine('P-08', day, at(view, run)) })} />;
 }

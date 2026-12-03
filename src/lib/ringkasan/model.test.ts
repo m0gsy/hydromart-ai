@@ -74,6 +74,12 @@ describe('orderDecisions', () => {
     expect(out.map((d) => (d.kind === 'ai' ? d.id : d.key))).toEqual(['late-1', 'late-2', 'old']);
   });
 
+  it('with HYDROMART items: the overdue AI item, then the oldest HD item, then the nearest due AI item', () => {
+    const item = (key: string, createdAt: string): HdDecision => ({ kind: 'hd', key, count: 1, oldestAt: Date.parse(createdAt), href: '/x', item: { id: key, title: key, amountRp: null, requesterRole: null, createdAt, depotId: null } });
+    const out = orderDecisions([ai('soon', 5, false), ai('late', 10, true), ai('later', 9, false)], [item('oldest', '2026-11-17T09:40:00Z')]);
+    expect(out.map((d) => (d.kind === 'ai' ? d.id : d.key))).toEqual(['late', 'oldest', 'soon']);
+  });
+
   it('fills the rest from HD and then AI by due time when nothing is overdue', () => {
     const out = orderDecisions([ai('b', 9, false), ai('a', 5, false)], [hd('q', 1)]);
     expect(out.map((d) => (d.kind === 'ai' ? d.id : d.key))).toEqual(['q', 'a', 'b']);

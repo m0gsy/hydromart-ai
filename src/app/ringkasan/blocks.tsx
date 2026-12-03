@@ -13,16 +13,18 @@ import { addDays, change, count, dayLabel, dayMonth, monthLabel, percent, rupiah
 import { yesterdayOf, type Run } from '@/lib/read/load';
 import { staleLabel, STALE_AFTER_MS, type View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
-import { QUEUES, webLink } from '@/app/screens';
 import { chartSummary, depotTrend, monthChart, readWindow, withoutSpike } from '@/lib/ringkasan/days';
 import { visibleNotes } from '@/lib/ringkasan/notes';
-import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision, type HdDecision } from '@/lib/ringkasan/model';
+import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision } from '@/lib/ringkasan/model';
 import { readInbox, readTeam } from '@/lib/ringkasan/inbox';
-import { numberOf, readCash, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
+import { holdDay, LAB_RETEST_TITLE, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
+import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
 
+import { hdDecisions, hdRow } from './decide';
 import { cashCard, galonFmt, lastWeekLabel, omzetFmt, pesananFmt, sourceLine, targetCard, type CardProps } from './cards';
 import { Q } from './questions';
 import { AlertsView, AskView, CardState, ChartView, Counters, DataBar, DecisionsView, RankView, Sentence, TodayView, TrendView, type AlertRow, type DecisionRow } from './views';
+import { HeatView, StockLabView } from './stock-views';
 
 type Props = { run: Run };
 type WithSession = Props & { session: Session; webOrigin: string };
@@ -104,25 +106,13 @@ export async function DecideBlock({ run, session, webOrigin }: WithSession) {
       ai.push({ kind: 'ai', id: `${i.kind}:${i.id}`, title: i.title, meta: `Diajukan ${waktuPendek(i.createdAt)} · jatuh tempo ${waktuPendek(i.dueAt)}`, dueAt: i.dueAt.getTime(), overdue: i.overdue, href: '/inbox' });
     }
   }
-  const hd: HdDecision[] = [];
-  // Denied, held or down: that state is shown (with "Minta akses" where it applies), not only a line of text.
-  if (!pending.data) states.push(pending.status);
-  else {
-    for (const q of pending.data.queues) {
-      if (q.error || q.count === null) notes.push(`Antrean ${QUEUES[q.key] ?? q.key} belum bisa dibaca`);
-      else if (q.count > 0 && webLink(webOrigin, q.href)) hd.push({ kind: 'hd', key: q.key, count: q.count, oldestAt: q.oldestAt ? Date.parse(q.oldestAt) : null, href: webLink(webOrigin, q.href) as string });
-    }
-  }
-  const rows: DecisionRow[] = orderDecisions(ai, hd).map((d) =>
+  const read = hdDecisions(pending, webOrigin);
+  notes.push(...read.notes);
+  states.push(...read.states);
+  const rows: DecisionRow[] = orderDecisions(ai, read.hd).map((d) =>
     d.kind === 'ai'
       ? { key: d.id, title: d.title, body: d.overdue ? 'Lewat jatuh tempo.' : undefined, meta: d.meta, action: { label: 'Periksa di inbox', href: d.href }, second: /^(CONTENT|IKLAN):/.test(d.id) ? { label: 'Minta revisi', href: `/inbox?item=${encodeURIComponent(d.id)}` } : undefined }
-      : {
-          key: d.key,
-          title: `${count(d.count, 'permintaan')} ${QUEUES[d.key] ?? d.key}`,
-          body: d.oldestAt ? `Yang paling lama diajukan ${dayMonth(wibDate(d.oldestAt))}.` : undefined,
-          meta: `${SOURCE} · data per ${at(pending, run)}`,
-          action: { label: 'Setujui di HYDROMART', href: d.href },
-        },
+      : hdRow(d, at(pending, run)),
   );
   return <DecisionsView rows={rows} notes={notes} states={states} />;
 }
@@ -386,13 +376,61 @@ export async function KasCard({ run, session }: Props & { session: Session }) {
 /** "Depot mana yang di atas dan di bawah target?": percent of the daily target, and the gap in rupiah. */
 export async function RankBlock({ run }: Props) {
   const day = yesterdayOf(run.now);
-  const [omzet, tg, scope, d01] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readScope(run, day), readDepotDay(run, day)]);
+  const [omzet, tg, scope, d01, { holds }] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readScope(run, day), readDepotDay(run, day), readHolds(run)]);
   if (!omzet.split) return <CardState title={Q.rank} status={missing(omzet.view)} />;
   if (!tg.view.data) return <CardState title={Q.rank} status={missing(tg.view, 'Target omzet belum terbaca. Ini bukan nol.')} />;
   // A depot that has not closed yesterday is left out, with its name under the ranking.
   const open = new Set(d01.days ? completeness(d01.days).open : []);
-  const model = { ...rankVsTarget(scope.depots.filter((d) => !open.has(d.depotId)), omzet.split.byDepot, tg.byDepot, day), incomplete: scope.depots.filter((d) => open.has(d.depotId)).map((d) => d.name) };
+  const model = {
+    ...rankVsTarget(scope.depots.filter((d) => !open.has(d.depotId)), omzet.split.byDepot, tg.byDepot, day),
+    incomplete: scope.depots.filter((d) => open.has(d.depotId)).map((d) => d.name),
+    // Q-02: a depot on hold says so under its bar.
+    notes: Object.fromEntries([...(holds ?? [])].map(([id]) => [id, 'quality hold'])),
+  };
   return <RankView model={model} source={`${SOURCE}, ${dayLabel(day)}. Data per ${at(omzet.view, run)}. Target harian = target bulanan dibagi jumlah hari bulan itu.`} />;
+}
+
+/** "Jam berapa depot paling ramai?": gallons by weekday and hour, the last 4 weeks, all depots in scope. */
+export async function HeatBlock({ run }: Props) {
+  const { view, heat } = await readHeat(run, yesterdayOf(run.now));
+  if (!heat) return <CardState title={Q.heat} status={missing(view, 'Jumlah galon per jam belum terbaca. Ini bukan nol.')} />;
+  return <HeatView values={heat} />;
+}
+
+/** "Apakah stok dan uji lab aman?": tutup galon with the least cover, and the lab tests that failed, are on hold or fall due within 7 days. */
+export async function StockLabBlock({ run, session }: Props & { session: Session }) {
+  const day = yesterdayOf(run.now);
+  const [stock, lab, { holds }, scope, inbox, pending] = await Promise.all([readStock(run), readLab(run), readHolds(run), readScope(run, day), readInbox(run, session), readPending(run)]);
+  // An open decision about a lab retest of a depot (an AI item or a HYDROMART one) is what "menunggu persetujuan" says.
+  const retest = LAB_RETEST_TITLE;
+  const waiting = new Set<string>([
+    ...(inbox.ai === 'failed' ? [] : inbox.ai.filter((i) => i.depotId && retest.test(i.title)).map((i) => i.depotId as string)),
+    ...(pending.data?.queues ?? []).flatMap((q) => (q.items ?? []).filter((i) => i.depotId && retest.test(i.title)).map((i) => i.depotId as string)),
+  ]);
+  const tutup = tutupTable(scope.depots, stock.stock);
+  const stale = stock.view.status.state === 'stale' ? stock.view.status.label : undefined;
+  const lt = lab.lab ? labTable(scope.depots.filter((d) => lab.lab?.has(d.depotId)).map((d) => labSummary(d.depotId, d.name, lab.lab?.get(d.depotId) ?? [])), new Set(holds?.keys() ?? []), waiting, wibDate(run.now)) : null;
+  return (
+    <StockLabView
+      tutup={{
+        status: tutup.rows.length === 0 && tutup.others === 0 && tutup.unread === 0 ? missing(stock.view, 'Stok tutup galon belum terbaca. Ini bukan nol.') : undefined,
+        rows: tutup.rows,
+        others: tutup.others,
+        unread: tutup.unread,
+        caption: `Gudang depot.${stock.view.asOf === null ? '' : ` ${stale ?? `Data per ${at(stock.view, run)}`}.`}`,
+        stale,
+        calm: stock.view.remembered,
+      }}
+      lab={{
+        status: lt ? undefined : missing(lab.view, 'Uji lab air belum terbaca. Ini bukan nol.'),
+        rows: lt?.rows ?? [],
+        others: lt?.others ?? { count: 0, next: null },
+        untested: lt?.untested ?? 0,
+        calm: lab.view.remembered,
+        caption: `Catatan uji lab HQ.${lab.view.asOf === null ? '' : ` Data per ${at(lab.view, run)}.`}`,
+      }}
+    />
+  );
 }
 
 /** The Asisten's question box; Mati while its key is not set. A role the assistant is not for sees no box. */
@@ -440,12 +478,13 @@ export async function TrendBlock({ run }: Props) {
   const w = windowOf(run);
   const day = yesterdayOf(run.now);
   const dates = [addDays(day, -13), day];
-  const [days, scope, today, yesterday, notes, ...targets] = await Promise.all([
+  const [days, scope, today, yesterday, notes, { holds }, ...targets] = await Promise.all([
     readDays(run, 'P-01', w.from, w.today),
     readScope(run, day),
     readDepotDay(run, w.today),
     readDepotDay(run, day),
     readNotes(run, day, day),
+    readHolds(run),
     ...dates.map((d) => readTargets(run, 'T-01', d)),
   ]);
   if (!days.rows) return <CardState title={Q.trend} status={missing(days.view)} />;
@@ -457,7 +496,8 @@ export async function TrendBlock({ run }: Props) {
   const items = trend.map((t) => {
     const note = visibleNotes(notes ?? [], mine).find((n) => n.kind === 'ACARA' && (n.depotId === t.depotId || n.depotId === null));
     const incomplete = open.has(t.depotId);
-    const extra = [zero.has(t.depotId) ? `0 transaksi hari ini s.d. ${hhmm(run.now)}` : null, note ? `catatan acara: ${note.text}` : null].filter(Boolean).join(', ');
+    const hold = holds?.get(t.depotId);
+    const extra = [hold ? `quality hold sejak ${holdDay(hold)}` : null, zero.has(t.depotId) ? `0 transaksi hari ini s.d. ${hhmm(run.now)}` : null, note ? `catatan acara: ${note.text}` : null].filter(Boolean).join(', ');
     return {
       name: t.name,
       points: incomplete ? [...t.points.slice(0, -1), null] : t.points,

@@ -11,7 +11,7 @@ import { readCrm } from '@/lib/ringkasan/inbox';
 import { readScope } from '@/lib/ringkasan/reads';
 
 import { AskBlock } from '../../ringkasan/blocks';
-import { DecideBlock, RankBlock } from '../../ringkasan/depot-blocks';
+import { DecideBlock, RankBlock, StockLabBlock, StoppedBlock } from '../../ringkasan/depot-blocks';
 import { Q } from '../../ringkasan/questions';
 import { DQ } from '../questions';
 import { Wait } from '../../ringkasan/views';
@@ -84,7 +84,7 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
           }
           decide={
             <Wait title={Q.decideDepot} card={false}>
-              <DecideBlock run={run} session={session} id={uid} />
+              <DecideBlock run={run} session={session} id={uid} webOrigin={webOrigin} />
             </Wait>
           }
           cards={
@@ -114,6 +114,16 @@ export async function DepotBody({ session, id }: { session: Session; id: string 
           rank={
             <Wait title={Q.rankDepot}>
               <RankBlock run={run} id={uid} />
+            </Wait>
+          }
+          stock={
+            <Wait title={Q.stock}>
+              <StockLabBlock run={run} id={uid} />
+            </Wait>
+          }
+          stopped={
+            <Wait title={Q.stopped}>
+              <StoppedBlock run={run} id={uid} />
             </Wait>
           }
           ask={

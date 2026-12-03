@@ -251,7 +251,7 @@ export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours:
   const last = shown.at(-1);
   return (
     <div className="min-w-0">
-      <div role="img" aria-label={`${lo} s.d. ${hi} ${unit} per jam; paling ramai ${peak}, ${hi} ${unit}`} className="flex flex-col gap-px">
+      <div role="img" aria-label={`${lo} s.d. ${hi} ${unit} per jam; paling ramai ${peak}, ${hi} ${unit}`} className="flex flex-col gap-0.5">
         <div className="relative ml-9 h-5" aria-hidden="true">
           {shown.map((i) => (
             <span
@@ -264,11 +264,11 @@ export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours:
           ))}
         </div>
         {days.map((day, d) => (
-          <div key={day} className="flex gap-px" aria-hidden="true">
+          <div key={day} className="flex gap-0.5" aria-hidden="true">
             <span className="type-caption w-9 shrink-0 text-label">{day}</span>
-            <div className="grid min-w-0 flex-1 gap-px" style={{ gridTemplateColumns: `repeat(${hours.length}, minmax(0, 1fr))` }}>
+            <div className="grid min-w-0 flex-1 gap-0.5" style={{ gridTemplateColumns: `repeat(${hours.length}, minmax(0, 1fr))` }}>
               {hours.map((hour, h) => (
-                <span key={hour} className={`h-4 ${SEQ[level(values[d]?.[h] ?? lo)]}`} />
+                <span key={hour} className={`h-6 ${SEQ[level(values[d]?.[h] ?? lo)]}`} />
               ))}
             </div>
           </div>
@@ -276,9 +276,9 @@ export function HeatGrid({ days, hours, values, unit }: { days: string[]; hours:
       </div>
       <p aria-hidden="true" className="type-caption mt-2 flex items-center gap-2 text-label">
         Lebih sepi
-        <span className="flex h-3 min-w-0 flex-1 overflow-hidden rounded-sm">
+        <span className="flex h-2.5 shrink-0 gap-px overflow-hidden rounded-sm">
           {SEQ.map((c) => (
-            <span key={c} className={`flex-1 ${c}`} />
+            <span key={c} className={`h-full w-4 ${c}`} />
           ))}
         </span>
         Lebih ramai

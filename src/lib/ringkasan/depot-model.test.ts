@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { cashHistory, cashMonth, depotLine, omzetTrend, onlineOf, ownershipLabel, profitOf } from './depot-model';
+import { cashHistory, cashMonth, depotLine, holdStopsOnline, omzetTrend, onlineOf, ownershipLabel, profitOf } from './depot-model';
 
 describe('the header line', () => {
   it('maps every depot type, and none for an unknown one', () => {
@@ -63,5 +63,19 @@ describe('P-08 and L-07 rows', () => {
     expect(profitOf(value, 'b')).toEqual({ kind: 'none', reason: 'gaji belum selesai' });
     expect(profitOf(value, 'c')).toBeNull();
     expect(profitOf(value, 'zzz')).toBeNull();
+  });
+});
+
+describe('holdStopsOnline', () => {
+  const none = { app: { orders: 0, revenue: 0 }, counter: { orders: 3, revenue: 1 } };
+  const some = { app: { orders: 2, revenue: 1 }, counter: { orders: 3, revenue: 1 } };
+  const held = (iso: string) => ({ startedAt: Date.parse(iso) });
+  it('needs a hold that began on or before yesterday AND no app order yesterday', () => {
+    expect(holdStopsOnline(held('2026-11-16T07:20:00Z'), none, '2026-11-17')).toBe(true);
+    expect(holdStopsOnline(held('2026-11-17T17:30:00Z'), none, '2026-11-17')).toBe(false); // 00.30 WIB on 18 Nov: began today
+    expect(holdStopsOnline(held('2026-11-18T01:00:00Z'), none, '2026-11-17')).toBe(false); // began today (18 Nov 08.00 WIB)
+    expect(holdStopsOnline(held('2026-11-16T07:20:00Z'), some, '2026-11-17')).toBe(false); // a quiet app day is not the hold's doing
+    expect(holdStopsOnline(null, none, '2026-11-17')).toBe(false);
+    expect(holdStopsOnline(held('2026-11-16T07:20:00Z'), null, '2026-11-17')).toBe(false);
   });
 });

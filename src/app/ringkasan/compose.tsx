@@ -20,6 +20,8 @@ export function RingkasanLayout(p: {
   chart: React.ReactNode;
   rank: React.ReactNode;
   trend: React.ReactNode;
+  heat: React.ReactNode;
+  stock: React.ReactNode;
   ask: React.ReactNode;
 }) {
   return (
@@ -38,6 +40,8 @@ export function RingkasanLayout(p: {
         {p.chart}
         {p.rank}
         {p.trend}
+        {p.heat}
+        {p.stock}
         {p.ask}
       </div>
     </>

@@ -63,7 +63,15 @@ export function median(values: readonly number[]): number | null {
 // ---- what waits for a decision ----
 
 export type AiDecision = { kind: 'ai'; id: string; title: string; meta: string; dueAt: number; overdue: boolean; href: string };
-export type HdDecision = { kind: 'hd'; key: string; count: number; oldestAt: number | null; href: string };
+export type HdDecision = {
+  kind: 'hd';
+  key: string;
+  count: number;
+  oldestAt: number | null;
+  href: string;
+  /** AK-6b: one item of the queue (HD-AK3a); absent = the whole queue as one row. */
+  item?: { id: string; title: string; amountRp: number | null; requesterRole: string | null; createdAt: string; depotId: string | null };
+};
 export type Decision = AiDecision | HdDecision;
 export const MAX_DECISIONS = 3;
 

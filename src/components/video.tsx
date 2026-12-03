@@ -40,10 +40,11 @@ function AiLabel() {
   );
 }
 
-function Logo({ className = 'h-[1.1em]' }: { className?: string }) {
+// The caller gives the whole size (height and width): a `w-auto` added here would fight a `w-[50cqw]` in the generated CSS and, where it won, left the logo at its natural 234 px, wider than a small thumbnail.
+function Logo({ className = 'h-[1.1em] w-auto' }: { className?: string }) {
   return (
     // eslint-disable-next-line @next/next/no-img-element -- a fixed local PNG pair, nothing for the image optimizer to do
-    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className={`${className} w-auto max-w-none shrink-0 self-center`} />
+    <img src="/brand/hydromart-horizontal.png" srcSet="/brand/hydromart-horizontal.png 1x, /brand/hydromart-horizontal@2x.png 2x" width={234} height={40} alt="HYDROMART" className={`${className} max-w-none shrink-0 self-center`} />
   );
 }
 
@@ -137,7 +138,7 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
       label="Frame penutup: Jadwalkan konsultasi di hydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
-        <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em]'} />
+        <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em] w-auto'} />
         <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>hydromart.id</p>
         <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`}>Jadwalkan konsultasi</p>
         <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>

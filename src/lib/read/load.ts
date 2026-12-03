@@ -17,6 +17,8 @@ import { isPending, type Answer, type PendingApprovals } from './types';
 
 const BASE = '/dashboard/api/v1';
 export const PATHS = { P: `${BASE}/ai/read/money`, G: `${BASE}/ai/read/gallons`, C: `${BASE}/ai/read/customers`, T: `${BASE}/ai/read/targets` } as const;
+/** The stock group: S-01, S-07 and the lab and hold answers (Q-01, Q-02), all about now. */
+export const STOCK_PATH = `${BASE}/ai/read/stock`;
 export const SCOPE_PATH = `${BASE}/ai/read/scope`;
 export const APPROVALS_PATH = `${BASE}/dashboard/pending-approvals`;
 
@@ -92,7 +94,7 @@ export class Run {
   }
 
   async pending(): Promise<View<PendingApprovals>> {
-    const o = this.check('persetujuan yang menunggu', await this.reader.get(APPROVALS_PATH, {}, isPending));
+    const o = this.check('persetujuan yang menunggu', await this.reader.get(APPROVALS_PATH, { items: '10' }, isPending));
     return plainView(o, { ...this.ctx, asking: 'persetujuan yang menunggu Anda' });
   }
 

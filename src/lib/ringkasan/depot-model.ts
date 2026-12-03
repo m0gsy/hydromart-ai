@@ -1,7 +1,7 @@
 // AI-AK6a2: view models of the depot page that the first depot page (AK-4a) did not have: type and head in the
 // header, the 14-day percent of target, and the 30-day cash difference. Pure: raw bucket values in, numbers out.
 import { usualText, type DepotDay } from '@/lib/read/depot-day';
-import { count, dayMonth, rupiahJt, wibClock } from '@/lib/read/format';
+import { count, dayMonth, rupiahJt, wibClock, wibDate } from '@/lib/read/format';
 
 import { cashOf, dailyTarget, type Cash } from './model';
 
@@ -118,3 +118,10 @@ export const usualLine = (d: DepotDay): string | null => (d.usualFirstOrderTime 
 
 /** "Belum tutup hari 17 Nov" for a day that is over and not closed. */
 export const unclosedLine = (d: DepotDay, day: string): string | null => (d.dailyClosed ? null : `Belum tutup hari ${dayMonth(day)}`);
+
+/**
+ * Whether a depot's quality hold is why its online orders stopped: the hold began on or before `yesterday` (a hold of today
+ * explains nothing about yesterday), and P-08 shows no app order yesterday.
+ */
+export const holdStopsOnline = (hold: { startedAt: number } | null | undefined, online: Online | null, yesterday: string): boolean =>
+  hold !== null && hold !== undefined && online !== null && online.app.orders === 0 && wibDate(hold.startedAt) <= yesterday;
