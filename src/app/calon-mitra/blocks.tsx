@@ -9,6 +9,7 @@ import type { DataStatus } from '@/components/data-state';
 import { prisma } from '@/lib/db';
 import { boardHref, buildCard, headSentence, readBoard, readHead, readLost, readOnTime, readPics, readQueue, readSources } from '@/lib/crm/board';
 import { readPeluang } from '@/lib/area/peluang';
+import { HQ_DEPOTS } from '@/lib/read/hd-link';
 import { readerFor, Run } from '@/lib/read/load';
 import type { Session } from '@/lib/auth/session';
 import { LABEL, SOURCE, STAGE } from '@/lib/crm/labels';
@@ -56,13 +57,16 @@ export async function SourcesBlock({ ids, now }: Props) {
   return s ? <SourcesView since={s.since} groups={s.groups} /> : <CardState title={CM.sources} status={unread('Sumber lead')} />;
 }
 
+export const writesInvites = (role: string) => HQ_DEPOTS.includes(role);
+
 /** "Kecamatan mana yang paling berpeluang?". Ranking also feeds rule 3 (syncInvite) once the reader's depots were read. */
 export async function PeluangBlock({ ids, now, session }: Props & { session: Session }) {
   const run = new Run(readerFor(session).reader, now.getTime(), session.role, '/calon-mitra');
   const p = await readPeluang(prisma, ids, run, now).catch(() => undefined);
   if (p === undefined) return <CardState title={CM.peluang} status={unread('Peluang kecamatan')} />;
   if (p === null) return <CardState title={CM.peluang} status={{ state: 'empty', reason: 'Belum ada data pasar. Unggah dulu di Data pasar.' }} />;
-  if (p.depots > 0) {
+  // Only a role that sees every depot writes: another scope would rank another kecamatan first and move the cards.
+  if (p.depots > 0 && writesInvites(session.role)) {
     const first = p.ranked[0];
     await syncInvite(prisma, ids, first ? { code: first.code, name: first.name } : null, now).catch(() => undefined);
   }

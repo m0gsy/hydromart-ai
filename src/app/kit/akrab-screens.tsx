@@ -382,7 +382,7 @@ export function CalonMitraScreen({ navLabel }: { navLabel: string }) {
                 { code: '3216090', name: 'Cibitung', galonPerDay: 1350, km: 4.2, leads: 1 },
               ],
               waiting: [{ code: '3215010', name: 'Klari', galonPerDay: null, km: 14, leads: 1 }],
-              source: 'Perkiraan model wilayah, data rumah tangga BPS 2026, versi 17 Nov; perkiraan, bukan penjualan',
+              source: 'Perkiraan model wilayah, data rumah tangga BPS, versi 17 Nov; perkiraan, bukan penjualan',
             }}
           />
         }

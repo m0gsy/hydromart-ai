@@ -17,7 +17,7 @@ export const TOP = 6;
 export const WAITING_MAX = 3;
 
 export const CENTROIDS = centroidTable as unknown as Record<string, [number, number]>;
-export const ATTRIBUTION = 'Jarak dari titik tengah kecamatan, © kontributor OpenStreetMap';
+export const ATTRIBUTION = 'Jarak dari titik koordinat kecamatan (Wikidata) ke depot terdekat.';
 
 export type Point = { lat: number; lng: number };
 
@@ -62,8 +62,8 @@ export function rankKecamatan(rows: readonly KecRow[]): { ranked: KecRow[]; wait
   return { ranked, waiting };
 }
 
-/** "Perkiraan model wilayah, data rumah tangga BPS 2026, versi 17 Nov; perkiraan, bukan penjualan". */
-export const sourceLine = (year: string, version: string): string => `Perkiraan model wilayah, data rumah tangga BPS ${year}, versi ${version}; perkiraan, bukan penjualan`;
+/** No year: the BPS data year is stored nowhere (MarketDataset.period is the month of the business data, not of BPS). */
+export const sourceLine = (version: string): string => `Perkiraan model wilayah, data rumah tangga BPS, versi ${version}; perkiraan, bukan penjualan`;
 
 export type Peluang = { ranked: KecRow[]; waiting: KecRow[]; source: string; /** Depots with a position in the reader's scope: with none, every distance is "belum ada". */ depots: number };
 
@@ -98,6 +98,6 @@ export async function readPeluang(db: PrismaClient, ids: readonly string[], run:
   return {
     ...rankKecamatan(model),
     depots: depots.length,
-    source: sourceLine(a.effectiveFrom ? a.effectiveFrom.slice(0, 4) : String(day.slice(0, 4)), version ? dayMonth(wibDate(version.createdAt)) : 'awal dari kode'),
+    source: sourceLine(version ? dayMonth(wibDate(version.createdAt)) : 'awal dari kode'),
   };
 }

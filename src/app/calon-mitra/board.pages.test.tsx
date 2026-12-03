@@ -298,7 +298,7 @@ describe('Kecamatan mana yang paling berpeluang?', () => {
   it('writes the rank, the potential, the nearest depot, the active leads, the unranked and the sources', async () => {
     const r = (code: string, name: string, galonPerDay: number | null, km: number | null, leads: number) => ({ code, name, galonPerDay, km, leads });
     document.body.innerHTML = renderToStaticMarkup(
-      <PeluangView p={{ ranked: [r('3201010', 'Cileungsi', 2400.4, 7.84, 1), r('3216010', 'Setu', 1900, null, 0)], waiting: [r('3215010', 'Klari', null, 14, 1)], source: 'Perkiraan model wilayah, data rumah tangga BPS 2026, versi 17 Nov; perkiraan, bukan penjualan' }} />,
+      <PeluangView p={{ ranked: [r('3201010', 'Cileungsi', 2400.4, 7.84, 1), r('3216010', 'Setu', 1900, null, 0)], waiting: [r('3215010', 'Klari', null, 14, 1)], source: 'Perkiraan model wilayah, data rumah tangga BPS, versi 17 Nov; perkiraan, bukan penjualan' }} />,
     );
     const text = document.body.textContent ?? '';
     expect(text).toContain('Kecamatan mana yang paling berpeluang?');
@@ -311,6 +311,14 @@ describe('Kecamatan mana yang paling berpeluang?', () => {
     expect(text).toContain('Klari, Kab. Karawang');
     expect(text).toContain('Depot terdekat 14,0 km. Lead aktif: 1');
     expect(text).toContain('perkiraan, bukan penjualan');
-    expect(text).toContain('Jarak dari titik tengah kecamatan, © kontributor OpenStreetMap');
+    expect(text).toContain('Jarak dari titik koordinat kecamatan (Wikidata) ke depot terdekat.');
+  });
+});
+
+describe('who writes rule 3 suggestions', () => {
+  it('only the roles that see every depot', async () => {
+    const { writesInvites } = await import('./blocks');
+    for (const r of ['HEAD_OFFICE', 'DIREKTUR', 'SUPER_ADMIN']) expect(writesInvites(r)).toBe(true);
+    for (const r of ['MARKETING', 'KEPALA_DEPOT', 'MANAGER', 'FINANCE', '']) expect(writesInvites(r)).toBe(false);
   });
 });

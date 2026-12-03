@@ -55,6 +55,6 @@ describe('the words', () => {
     expect(kabKotaOf('3201010')).toBe('Kab. Bogor');
     expect(kabKotaOf('3275010')).toBe('Kota Bekasi');
     expect(kabKotaOf('9999999')).toBeNull();
-    expect(sourceLine('2026', '17 Nov')).toBe('Perkiraan model wilayah, data rumah tangga BPS 2026, versi 17 Nov; perkiraan, bukan penjualan');
+    expect(sourceLine('17 Nov')).toBe('Perkiraan model wilayah, data rumah tangga BPS, versi 17 Nov; perkiraan, bukan penjualan');
   });
 });

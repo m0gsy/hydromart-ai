@@ -1,61 +1,43 @@
-// AI-AK8b: builds src/lib/area/kecamatan-centroids.json ONCE (code -> [lat, lng]) from OpenStreetMap admin_level 6
-// boundaries (ODbL, (c) OpenStreetMap contributors), for provinces 31, 32 and 36, matched by name to the BPS 7-digit
-// codes of the hydromart regions asset (services/customer-service/src/infrastructure/geo/regions.json).
+// AI-AK8b: builds src/lib/area/kecamatan-centroids.json ONCE (code -> [lat, lng]) from Wikidata (CC0): P1588 holds the
+// BPS 7-digit kecamatan code, P625 the coordinate. Only codes that are kecamatan in the hydromart regions asset are kept
+// (services/customer-service/src/infrastructure/geo/regions.json).
 //   node scripts/build-kecamatan-centroids.mjs --regions <path to regions.json> [--out <file>]
-// One polite Overpass query per province, a User-Agent with no personal data. A busy server is retried twice, 30 s apart;
-// then the run stops, keeping what it has. Unmatched kecamatan are listed, not guessed.
+// One query, two polite retries 30 s apart, a User-Agent with no personal data.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
-import { matchKecamatan } from './area/kecamatan-match.mjs';
+import { buildCentroids } from './area/kecamatan-wikidata.mjs';
 
-const ENDPOINT = 'https://overpass-api.de/api/interpreter';
-const USER_AGENT = 'hydromart-ai-centroids/1.0';
-const PROVINCES = [['31', 'ID-JK'], ['32', 'ID-JB'], ['36', 'ID-BT']];
-const query = (iso) => `[out:json][timeout:180];area["ISO3166-2"="${iso}"]->.p;rel["boundary"="administrative"]["admin_level"="6"](area.p);out tags center;`;
+const QUERY = 'SELECT ?code ?coord WHERE { ?item wdt:P1588 ?code; wdt:P625 ?coord. FILTER(STRLEN(?code) = 7 && (STRSTARTS(?code, "31") || STRSTARTS(?code, "32") || STRSTARTS(?code, "36"))) }';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function ask(iso) {
+async function ask() {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const res = await fetch(ENDPOINT, {
-        method: 'POST',
-        headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: `data=${encodeURIComponent(query(iso))}`,
-        signal: AbortSignal.timeout(200_000),
+      const res = await fetch(`https://query.wikidata.org/sparql?query=${encodeURIComponent(QUERY)}`, {
+        headers: { Accept: 'application/sparql-results+json', 'User-Agent': 'hydromart-ai-centroids/1.0' },
+        signal: AbortSignal.timeout(90_000),
       });
-      if (res.ok) return (await res.json()).elements ?? [];
-      if (![429, 406].includes(res.status) && res.status < 500) throw new Error(`Overpass answered ${res.status}`);
-      console.error(`${iso}: Overpass answered ${res.status}`);
+      if (res.ok) return (await res.json()).results.bindings.map((b) => ({ code: b.code.value, coord: b.coord.value }));
+      console.error(`Wikidata answered ${res.status}`);
     } catch (e) {
-      if (String(e.message).startsWith('Overpass answered')) throw e;
-      console.error(`${iso}: ${e.name === 'TimeoutError' ? 'timed out' : e.message}`);
+      console.error(e.name === 'TimeoutError' ? 'timed out' : e.message);
     }
-    if (attempt >= 2) throw new Error(`${iso}: Overpass did not answer after 2 retries`);
+    if (attempt >= 2) throw new Error('Wikidata did not answer after 2 retries');
     await sleep(30_000);
   }
 }
 
 const { values } = parseArgs({ options: { regions: { type: 'string' }, out: { type: 'string', default: 'src/lib/area/kecamatan-centroids.json' } } });
 if (!values.regions) throw new Error('--regions <path to regions.json> is required');
-const all = JSON.parse(readFileSync(values.regions, 'utf8')).adm3;
-const out = {};
-let stopped = null;
-for (const [prov, iso] of PROVINCES) {
-  const regions = all.filter((r) => r.c.startsWith(prov));
-  try {
-    const osm = (await ask(iso))
-      .map((e) => ({ name: e.tags?.name, lat: e.center?.lat, lng: e.center?.lon }))
-      .filter((o) => o.name && Number.isFinite(o.lat) && Number.isFinite(o.lng));
-    const { centroids, unmatched } = matchKecamatan(osm, regions);
-    Object.assign(out, centroids);
-    console.log(`${prov}: ${Object.keys(centroids).length} of ${regions.length} matched (${osm.length} OSM boundaries)`);
-    if (unmatched.length) console.log(`${prov} unmatched: ${unmatched.map((u) => `${u.code} ${u.name}`).join('; ')}`);
-  } catch (e) {
-    stopped = e.message;
-    console.error(`stopped: ${stopped}`);
-    break;
-  }
+const known = JSON.parse(readFileSync(values.regions, 'utf8')).adm3.map((r) => r.c);
+const { centroids, unmatched, outside } = buildCentroids(await ask(), known);
+for (const prov of ['31', '32', '36']) {
+  const total = known.filter((c) => c.startsWith(prov)).length;
+  console.log(`${prov}: ${Object.keys(centroids).filter((c) => c.startsWith(prov)).length} of ${total} matched`);
+  const miss = unmatched.filter((c) => c.startsWith(prov));
+  if (miss.length) console.log(`${prov} unmatched: ${miss.join(' ')}`);
 }
-writeFileSync(values.out, `${JSON.stringify(Object.fromEntries(Object.entries(out).sort(([a], [b]) => a.localeCompare(b))), null, 0).replace(/\],"/g, '],\n"')}\n`);
-console.log(`wrote ${Object.keys(out).length} centroids to ${values.out}${stopped ? ` (INCOMPLETE: ${stopped})` : ''}`);
+if (outside.length) console.log(`outside the box, dropped: ${outside.join(' ')}`);
+writeFileSync(values.out, `${JSON.stringify(centroids).replace(/\],"/g, '],\n"')}\n`);
+console.log(`wrote ${Object.keys(centroids).length} centroids to ${values.out}`);
