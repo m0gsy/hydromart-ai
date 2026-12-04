@@ -27,6 +27,7 @@ export async function checkHealth(
   {
     timeoutMs = 2000,
     now = () => new Date(),
+    uptime = () => process.uptime(),
     requireRowSecurity = !(process.env.ALLOW_RLS_BYPASS === '1' && process.env.NODE_ENV !== 'production'),
   } = {},
 ): Promise<Health> {
@@ -46,7 +47,9 @@ export async function checkHealth(
     };
   } catch (error) {
     // The reason goes to the server log; a public probe says only that it failed.
-    console.error('health: database ping failed', error);
+    // The first probe after a recreate meets a cold connection and times out; the compose start_period is 60 s, so that is not an error yet.
+    if (uptime() < 60) console.warn(`health: database not answering yet during startup (${error instanceof Error ? error.message : String(error)})`);
+    else console.error('health: database ping failed', error);
     return {
       status: 'degraded',
       database: 'unreachable',

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkHealth } from './health';
 
 const at = new Date('2026-11-21T02:30:00Z');
@@ -59,5 +59,29 @@ describe('checkHealth', () => {
     const health = await checkHealth(() => new Promise(() => {}), { now, timeoutMs: 50 });
     expect(health.status).toBe('degraded');
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it('logs one short warning, no "Error:", while the process is younger than 60 s; the answer is the same', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const health = await checkHealth(() => Promise.reject(new Error('timeout')), { now, uptime: () => 9 });
+    expect(health).toMatchObject({ status: 'degraded', database: 'unreachable', rowSecurity: 'unknown' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]).toEqual(['health: database not answering yet during startup (timeout)']);
+    expect(String(warn.mock.calls[0]![0])).not.toContain('Error:');
+    expect(error).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
+  });
+
+  it('keeps the console.error from 60 s on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const health = await checkHealth(() => Promise.reject(new Error('timeout')), { now, uptime: () => 60 });
+    expect(health).toMatchObject({ status: 'degraded', database: 'unreachable' });
+    expect(error).toHaveBeenCalledWith('health: database ping failed', expect.any(Error));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+    error.mockRestore();
   });
 });
