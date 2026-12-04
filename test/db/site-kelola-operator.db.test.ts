@@ -22,7 +22,7 @@ describeDb('Tentang Kelola: the operator text migration on real Postgres', () =>
   const setKelola = (set: string) => db.superuser.$executeRawUnsafe(`UPDATE site_page_versions SET ${set} WHERE page_id = (SELECT id FROM site_pages WHERE slug = 'kelola')`);
 
   it('replaced the untouched seed draft in place', async () => {
-    expect(await first()).toBe('PT Hydromart Kelola Profesional, disebut Kelola, mengelola depot HYDROMART.');
+    expect(await first()).toBe('PT Hydromart Kelola Profesional (Kelola) adalah perusahaan yang mengelola depot HYDROMART. Waralaba Hydromart ditawarkan oleh PT Indowater Air Minum. Hubungi kami untuk rekrutmen; untuk kemitraan waralaba, isi formulir Konsultasi.');
   });
 
   it('leaves an edited draft alone, and replaces a draft equal to the seed again', async () => {
