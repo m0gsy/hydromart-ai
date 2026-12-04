@@ -5,15 +5,15 @@ import { monthLabel } from '@/lib/read/format';
 
 export const metadata: Metadata = { title: 'Kebijakan Privasi Calon Mitra', robots: { index: false, follow: false } };
 
-const H2 = 'type-display mt-8 text-2xl';
+const H2 = 'type-h2 mt-8';
 const P = 'mt-3 text-text-2';
 const UL = 'mt-3 list-disc space-y-1 pl-5 text-text-2';
 
-/** A table wider than a phone scrolls inside its own box, which has a visible edge. */
+/** A table wider than a phone (the 4-column one) scrolls inside its own box, which has a visible edge; a 2-column table fits. */
 function Table({ caption, head, rows }: { caption: string; head: string[]; rows: string[][] }) {
   return (
     <div className="mt-4 overflow-x-auto rounded border border-rule">
-      <table className="type-table w-full min-w-[34rem] border-collapse text-left align-top">
+      <table className={`type-table w-full border-collapse text-left align-top ${head.length > 2 ? 'min-w-[34rem]' : ''}`}>
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr className="border-b border-rule">
