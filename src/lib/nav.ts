@@ -6,8 +6,18 @@ export type IconName =
   | 'house' | 'storefront' | 'handshake' | 'tray' | 'users-three' | 'monitor-play' | 'file-text' | 'chat-circle-text';
 
 /** What is switched on for this reader: the env flags, and whether the CRM lets them in. */
-export type NavFlags = { wa2: boolean; attribution: boolean; booking: boolean; upsell: boolean; crm: 'full' | 'aggregate' | 'none' };
-export const NO_FLAGS: NavFlags = { wa2: false, attribution: false, booking: false, upsell: false, crm: 'none' };
+// A sub-page whose page answers 404 while its switch is off (Video, Reputasi, Dokumen) is hidden with it, never shown as a dead link.
+export type NavFlags = {
+  wa2: boolean;
+  attribution: boolean;
+  booking: boolean;
+  upsell: boolean;
+  video: boolean;
+  gbp: boolean;
+  invoices: boolean;
+  crm: 'full' | 'aggregate' | 'none';
+};
+export const NO_FLAGS: NavFlags = { wa2: false, attribution: false, booking: false, upsell: false, video: false, gbp: false, invoices: false, crm: 'none' };
 
 export type NavSub = { label: string; href: string };
 export type NavTab = { id: TabId; label: string; icon: IconName; href: string; subs: NavSub[] };
@@ -39,7 +49,8 @@ const TABS: TabDef[] = [
       { label: 'Jadwal', href: '/calon-mitra/jadwal', show: (f) => crmFull(f) && f.booking },
       { label: 'Kode referral', href: '/calon-mitra/kode', show: (f) => crmFull(f) && f.attribution },
       { label: 'Mitra aktif', href: '/calon-mitra/mitra-aktif', show: (f) => f.upsell },
-      { label: 'Dokumen', href: '/dokumen/invoice', match: '/dokumen', show: crmFull },
+      // ponytail: shown with INVOICES_ENABLED only, because its landing page is the invoice list; point it at /dokumen/templat if quotes ever go on alone.
+      { label: 'Dokumen', href: '/dokumen/invoice', match: '/dokumen', show: (f) => crmFull(f) && f.invoices },
       { label: 'Setelan', href: '/calon-mitra/setelan', show: crmFull },
     ],
   },
@@ -60,10 +71,10 @@ const TABS: TabDef[] = [
     routes: ['/konten/**', '/video/**', '/klaim/**', '/iklan/**', '/reputasi', '/wilayah', '/data-pasar/**', '/pesaing'],
     subs: [
       { label: 'Konten', href: '/konten' },
-      { label: 'Video', href: '/video' },
+      { label: 'Video', href: '/video', show: (f) => f.video },
       { label: 'Klaim', href: '/klaim' },
       { label: 'Iklan', href: '/iklan', show: (f) => f.attribution },
-      { label: 'Reputasi', href: '/reputasi' },
+      { label: 'Reputasi', href: '/reputasi', show: (f) => f.gbp },
       { label: 'Wilayah', href: '/wilayah' },
       { label: 'Data pasar', href: '/data-pasar' },
       { label: 'Pesaing', href: '/pesaing' },

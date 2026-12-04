@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { canApprove } from '@/components/approval';
 
-import { escalateOverdue, loadInbox, loadSeen, recentRevisions } from './inbox';
+import { escalateOverdue, holdVerdict, loadInbox, loadSeen, recentRevisions } from './inbox';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 const DEPOT = ID(9);
@@ -101,6 +101,25 @@ describe('loadInbox', () => {
     const items = await loadInbox(fakeDb({ hold }).db, me('DIREKTUR', true), NOW);
     expect(items.find((i) => i.kind === 'FLAG')!.checks[0]!.result).toBe(result);
     expect(items.find((i) => i.kind === 'PLAYBOOK')!.checks.map((c) => c.result)).toEqual(['manual']);
+  });
+});
+
+describe('holdVerdict (Q-02 first)', () => {
+  const db = (hold: 'ACTIVE' | 'ENDED' | null) => fakeDb({ hold }).db as never;
+  it('a fresh Q-02 answer decides: on the map is HELD, off it NOT_HELD, whatever the own record says', async () => {
+    expect(await holdVerdict(db('ENDED'), DEPOT, { holds: new Map([[DEPOT.toUpperCase(), {}]]), remembered: false })).toBe('HELD');
+    expect(await holdVerdict(db('ACTIVE'), DEPOT, { holds: new Map(), remembered: false })).toBe('NOT_HELD');
+  });
+  it('a remembered answer is UNKNOWN, not the own record', async () => {
+    expect(await holdVerdict(db('ENDED'), DEPOT, { holds: null, remembered: true })).toBe('UNKNOWN');
+  });
+  it('an unreadable Q-02 (or none given) falls back to the own record', async () => {
+    expect(await holdVerdict(db('ACTIVE'), DEPOT, { holds: null, remembered: false })).toBe('HELD');
+    expect(await holdVerdict(db(null), DEPOT)).toBe('UNKNOWN');
+  });
+  it('loadInbox reads the flag check from the Q-02 it was given', async () => {
+    const items = await loadInbox(fakeDb({ hold: 'ENDED' }).db, me('DIREKTUR', true), NOW, [], { holds: new Map([[DEPOT, {}]]), remembered: false });
+    expect(items.find((i) => i.kind === 'FLAG')!.checks[0]!.result).toBe('fail');
   });
 });
 

@@ -75,13 +75,6 @@ export function tutupTable(depots: readonly { depotId: string; name: string }[],
 /** S-07's reason for "no use in the 14 days": nothing to run out of. */
 const NO_USE = 'belum ada pemakaian';
 
-/**
- * The title phrase of a lab-retest decision ("Setujui uji lab ulang lebih cepat untuk <depot>?", Desain Akrab page 7).
- * Neither the HYDROMART contract nor its staging mock has such an item yet (HD builds titles from fixed structured readers),
- * so this is the PDF's wording. Follow-up: HD adds a `kind` field to PendingItem and this match goes away.
- */
-export const LAB_RETEST_TITLE = /uji lab ulang/i;
-
 const ITEM_NAME: Record<string, string> = { TUTUP: 'Tutup galon', SEGEL: 'Segel', GALON: 'Galon deposit di gudang' };
 const ITEM_UNIT: Record<string, string> = { TUTUP: 'pcs', SEGEL: 'pcs', GALON: 'galon' };
 export type DepotStockRow = { item: string; stock: string; cover: string; low: boolean };
@@ -151,12 +144,11 @@ export type LabRow = { depotId: string; name: string; last: string; lastWarn: bo
 
 /**
  * One row per depot that failed, is on hold or falls due within 7 days; the rest are counted with their next due month.
- * `waiting` = depots with an open decision about a lab retest ("Uji ulang: jalur cepat menunggu persetujuan").
+ * HYDROMART has no lab-retest approval, so a failed test only ever says the retest is not asked yet.
  */
 export function labTable(
   summaries: readonly LabSummary[],
   holds: ReadonlySet<string>,
-  waiting: ReadonlySet<string>,
   today: string,
 ): { rows: LabRow[]; others: { count: number; next: string | null }; untested: number } {
   const soon = addDays(today, 7);
@@ -173,8 +165,7 @@ export function labTable(
     }
     const last = s.failed ? `Gagal ${dayMonth(s.failed.takenOn)} (${KIND_TEXT[s.failed.kind] ?? s.failed.kind})` : s.last ? `${s.last.result === 'PASS' ? 'Lolos' : 'Gagal'} ${dayMonth(s.last.takenOn)}` : 'Belum pernah diuji';
     let next: string;
-    if (s.failed && waiting.has(s.depotId)) next = 'Uji ulang: jalur cepat menunggu persetujuan';
-    else if (dueSoon && s.due) {
+    if (dueSoon && s.due) {
       const n = daysBetween(today, s.due);
       next = n < 0 ? `Jatuh tempo ${dayMonth(s.due)}, terlambat ${-n} hari` : n === 0 ? `Jatuh tempo ${dayMonth(s.due)}, hari ini` : `Jatuh tempo ${dayMonth(s.due)}, ${n} hari lagi`;
     } else next = s.failed ? 'Uji ulang belum diajukan' : s.due ? `Jatuh tempo ${dayMonth(s.due)}` : 'Belum terjadwal';

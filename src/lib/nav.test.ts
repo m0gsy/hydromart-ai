@@ -12,7 +12,7 @@ function pages(dir: string): string[] {
     return name === 'page.tsx' ? ['/' + relative(APP, dir).split(sep).join('/')] : [];
   });
 }
-const ALL: NavFlags = { wa2: true, attribution: true, booking: true, upsell: true, crm: 'full' };
+const ALL: NavFlags = { wa2: true, attribution: true, booking: true, upsell: true, video: true, gbp: true, invoices: true, crm: 'full' };
 const labels = (f: NavFlags) => navFor(f).map((t) => t.label);
 
 describe('nav map', () => {
@@ -98,6 +98,12 @@ describe('what a reader sees', () => {
     expect(subsOf({ ...ALL, attribution: false }, 'mitra')).not.toContain('Kode referral');
     expect(subsOf({ ...ALL, booking: false }, 'mitra')).not.toContain('Jadwal');
     expect(subsOf({ ...ALL, upsell: false }, 'mitra')).not.toContain('Mitra aktif');
+    // Their pages answer 404 while the switch is off, so the menu never offers them then.
+    expect(subsOf(ALL, 'pemasaran')).toEqual(expect.arrayContaining(['Video', 'Reputasi']));
+    expect(subsOf({ ...ALL, video: false }, 'pemasaran')).not.toContain('Video');
+    expect(subsOf({ ...ALL, gbp: false }, 'pemasaran')).not.toContain('Reputasi');
+    expect(subsOf(ALL, 'mitra')).toContain('Dokumen');
+    expect(subsOf({ ...ALL, invoices: false }, 'mitra')).not.toContain('Dokumen');
   });
 
   it('keeps the tab of a hidden page: a flag hides a link, not where a page belongs', () => {

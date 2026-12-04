@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { Shell } from './shell';
 
-const FLAGS = { wa2: false, attribution: false, booking: false, upsell: false };
+const FLAGS = { wa2: false, attribution: false, booking: false, upsell: false, video: false, gbp: false, invoices: false };
 function render(props: Partial<React.ComponentProps<typeof Shell>> = {}) {
   document.body.innerHTML = renderToStaticMarkup(
     <Shell title="Tim AI" flags={FLAGS} crm="full" role="DIREKTUR" inbox={4} embedded path="/briefing" now={Date.parse('2026-11-18T03:00:00Z')} {...props}>

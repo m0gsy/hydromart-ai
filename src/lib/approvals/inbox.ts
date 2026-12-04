@@ -17,7 +17,7 @@ import { mayViewFlags } from '@/lib/agents/finance/view';
 import { templateChecks } from '@/lib/docs/rules';
 import { siteChecks } from '@/lib/site/rules';
 import { parseBlocks } from '@/site/blocks';
-import { isDepotOnHold } from '@/lib/depot/hold';
+import { isDepotOnHold, type HoldVerdict } from '@/lib/depot/hold';
 import { monthLabel, rupiahKira, wibDate } from '@/lib/read/format';
 import { stpwText, videoRuleChecks, videoRuleInput } from '@/lib/video/rules';
 
@@ -253,8 +253,20 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
   return out.sort((a, b) => (when(a) === when(b) ? 0 : when(a) < when(b) ? -1 : 1)); // Infinity - Infinity would be NaN
 }
 
-/** Each item with its overdue mark, escalation mark and checks. */
-async function marked(db: PrismaClient, items: OpenItem[], now: Date): Promise<InboxItem[]> {
+/** HYDROMART's Q-02 as the page read it: `holds` = the depots on hold (null when not read or only remembered), `remembered` = the answer is an old one. */
+export type HoldRead = { holds: ReadonlyMap<string, unknown> | null; remembered: boolean };
+
+/** Q-02 first: a fresh answer says HELD / NOT_HELD, a remembered one UNKNOWN (a check must not pass on an old answer), an unread one falls back to this app's own record. */
+export async function holdVerdict(db: Pick<PrismaClient, 'depotHoldState'>, depotId: string, q02?: HoldRead): Promise<HoldVerdict> {
+  if (q02?.holds) {
+    const id = depotId.toLowerCase();
+    return [...q02.holds.keys()].some((k) => k.toLowerCase() === id) ? 'HELD' : 'NOT_HELD';
+  }
+  return q02?.remembered ? 'UNKNOWN' : isDepotOnHold(db, depotId);
+}
+
+/** Each item with its overdue mark, escalation mark and checks. `q02` is read once by the caller for the whole build. */
+async function marked(db: PrismaClient, items: OpenItem[], now: Date, q02?: HoldRead): Promise<InboxItem[]> {
   const marks = await db.approvalEscalation.findMany({ where: { itemId: { in: items.map((i) => i.id) } } });
   const escalated = new Map(marks.map((m) => [`${m.kind}:${m.itemId}`, m.escalatedTo]));
   return Promise.all(
@@ -262,7 +274,7 @@ async function marked(db: PrismaClient, items: OpenItem[], now: Date): Promise<I
       ...i,
       overdue: isOverdue(i.dueAt, now),
       escalatedTo: escalated.get(`${i.kind}:${i.id}`) ?? null,
-      checks: i.complete && i.auto ? i.auto : checksFor(i.kind, i.depotId ? await isDepotOnHold(db, i.depotId) : null, i.auto),
+      checks: i.complete && i.auto ? i.auto : checksFor(i.kind, i.depotId ? await holdVerdict(db, i.depotId, q02) : null, i.auto),
     })),
   );
 }
@@ -273,8 +285,8 @@ export const decidable = async (db: PrismaClient, access: TeamAccess) => {
 };
 
 /** The inbox of one person: only the kinds they may decide, each with its checks and escalation mark. */
-export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<InboxItem[]> {
-  return marked(db, await openItems(db, await decidable(db, access), entityIds), now);
+export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = [], q02?: HoldRead): Promise<InboxItem[]> {
+  return marked(db, await openItems(db, await decidable(db, access), entityIds), now, q02);
 }
 
 /**
@@ -283,13 +295,13 @@ export async function loadInbox(db: PrismaClient, access: TeamAccess, now: Date 
  * templat their feature switch (rekening also the CRM entity, via `entityIds`), a Google post the GBP switch, an ad ADS_ENABLED
  * (openItems). Claims, posts, site pages, playbooks and targets are open to every team reader.
  */
-export async function loadSeen(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = []): Promise<(InboxItem & { mine: boolean })[]> {
+export async function loadSeen(db: PrismaClient, access: TeamAccess, now: Date = new Date(), entityIds: readonly string[] = [], q02?: HoldRead): Promise<(InboxItem & { mine: boolean })[]> {
   const mine = new Set(await decidable(db, access));
   const seen = (i: OpenItem) =>
     mine.has(i.kind) ||
     (i.kind === 'FLAG' ? mayViewFlags(access.role) : i.kind === 'REKENING' ? invoicesEnabled() : i.kind === 'TEMPLAT' ? quotesEnabled() : !i.google || gbpConfig().enabled);
   const open = (await openItems(db, KINDS, entityIds)).filter(seen);
-  return (await marked(db, open, now)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
+  return (await marked(db, open, now, q02)).map((i) => ({ ...i, mine: mine.has(i.kind) }));
 }
 
 export type RevisedItem = { kind: 'CONTENT' | 'IKLAN'; id: string; title: string; version: number; decidedAt: Date; href: string };

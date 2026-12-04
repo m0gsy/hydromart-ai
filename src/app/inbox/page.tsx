@@ -3,7 +3,8 @@ import type { Metadata } from 'next';
 import { DataState, EmptyNote, Note, type DataStatus } from '@/components/data-state';
 import { WarningIcon } from '@/components/icons';
 import { Link } from '@/components/ui';
-import { loadSeen, recentRevisions } from '@/lib/approvals/inbox';
+import { loadSeen, recentRevisions, type HoldRead } from '@/lib/approvals/inbox';
+import { readHolds } from '@/lib/ringkasan/reads';
 import type { ApprovalKind } from '@/lib/approvals/rules';
 import { authConfig } from '@/lib/auth/config';
 import type { Session } from '@/lib/auth/session';
@@ -45,6 +46,19 @@ async function hdQueues(session: Session, now: number): Promise<{ status: DataSt
   }
 }
 
+/** HYDROMART's Q-02, read once for the whole list; undefined when it cannot be read, so each item falls back to this app's own hold record. */
+async function holdsFor(session: Session, now: number): Promise<HoldRead | undefined> {
+  if (!authConfig()) return undefined;
+  try {
+    const { reader } = readerFor(session);
+    const q02 = await readHolds(new Run(reader, now, session.role, '/inbox'));
+    return { holds: q02.holds, remembered: q02.view.remembered };
+  } catch (e) {
+    if ((e as { digest?: string }).digest?.startsWith('NEXT_REDIRECT')) throw e; // the sign-in round, not a failure
+    return undefined;
+  }
+}
+
 /** AK-4b: everything waiting for a decision, as the Desain Akrab lists it (a list and one item opened). */
 export default async function InboxPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
@@ -61,7 +75,11 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
   const at = wibClock(now);
   const crm = await crmAccess(session.token);
   const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
-  const [seen, hd] = await Promise.all([loadSeen(prisma, access, now, entityIds).catch(() => null), hdQueues(session, now.getTime())]);
+  // Q-02 runs beside the HYDROMART queues; only loadSeen waits for it. A sign-in redirect from holdsFor still propagates.
+  const [seen, hd] = await Promise.all([
+    holdsFor(session, now.getTime()).then((q02) => loadSeen(prisma, access, now, entityIds, q02).catch(() => null)),
+    hdQueues(session, now.getTime()),
+  ]);
   // Reminders, computed on read: claims ending soon that live posts still cite. Not an approval: no due time, no escalation.
   const reminders = mayWriteClaim(access) ? (await expiringClaims(prisma, wibDate(now))).filter((c) => c.cited > 0) : [];
 

@@ -15,7 +15,7 @@ vi.mock('@/lib/read/load', () => ({
 }));
 vi.mock('./actions', () => ({ addNoteAction: async () => undefined, deleteNoteAction: async () => undefined }));
 vi.mock('@/components/shell', () => ({ Shell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
-vi.mock('@/lib/nav-env', () => ({ navEnv: () => ({ wa2: false, attribution: false, booking: false, upsell: false }) }));
+vi.mock('@/lib/nav-env', () => ({ navEnv: () => ({ wa2: false, attribution: false, booking: false, upsell: false, video: false, gbp: false, invoices: false }) }));
 
 import CatatanPage from './page';
 

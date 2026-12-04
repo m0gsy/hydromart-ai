@@ -35,6 +35,8 @@ const config = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/config', () => ({ authConfig: config }));
 const pending = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/read/load', () => ({ readerFor: () => ({ reader: {}, webOrigin: 'https://hm.test' }), Run: class { pending = pending } }));
+const readHolds = vi.hoisted(() => vi.fn(async () => ({ holds: new Map([['d-1', {}]]), view: { remembered: false } })));
+vi.mock('@/lib/ringkasan/reads', () => ({ readHolds }));
 
 import InboxPage from './page';
 
@@ -188,6 +190,14 @@ describe('/inbox HYDROMART queues', () => {
     expect(text).not.toContain('permintaan pengajuan cuti');
     expect([...document.querySelectorAll('a')].find((a) => a.textContent === 'Setujui di HYDROMART')?.getAttribute('href')).toBe('https://hm.test/refunds');
     expect(button('Tolak')).toBeUndefined();
+  });
+
+  it('reads Q-02 once and hands its answer to the AI inbox build', async () => {
+    pending.mockResolvedValue({ status: { state: 'normal' }, data: { queues: [] }, asOf: 0, remembered: false });
+    readHolds.mockClear();
+    await show();
+    expect(readHolds).toHaveBeenCalledTimes(1);
+    expect(loadSeen.mock.calls.at(-1)?.[4]).toEqual({ holds: new Map([['d-1', {}]]), remembered: false });
   });
 
   it('lists each waiting item as its own row (source HYDROMART, amount, role, time), counted in the totals, linking to the item', async () => {
