@@ -305,4 +305,16 @@ describeDb('AI-25b: invoices on real Postgres', () => {
     // The database says no as well.
     await expect(db.superuser.prospect.delete({ where: { id: kept } })).rejects.toThrow();
   });
+
+  it('keeps an in-process prospect with an invoice out of the no-news purge, and deletes the one without', async () => {
+    await world();
+    const kept = await prospect(addDays(today, -1));
+    const gone = await prospect(addDays(today, -1));
+    await draft(kept, 'BOOKING_FEE');
+    await db.superuser.$executeRawUnsafe(`UPDATE prospects SET created_at = now() - interval '2 years' WHERE id IN ('${kept}', '${gone}')`);
+    const n = await app.$queryRawUnsafe<{ n: number }[]>('SELECT crm_purge_expired() AS n');
+    expect(n[0]!.n).toBe(1);
+    expect(await db.superuser.prospect.count({ where: { id: kept } })).toBe(1);
+    expect(await db.superuser.prospect.count({ where: { id: gone } })).toBe(0);
+  });
 });

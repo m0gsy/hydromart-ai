@@ -8,11 +8,12 @@ import { withLegalEntities } from '@/lib/legal-entity-scope';
 
 import { FORM_CONSENT_SOURCE, FORM_CONSENT_VERSION } from './consent-text';
 import { FORM_QUEUE_ACCOUNT } from './queue';
+import type { RepeatNote } from './repeat-notes';
 import type { LeadInput } from './schema';
 
 export const LEAD_SUBMITTED = 'ai.lead_submitted';
 const DAY_MS = 24 * 3_600_000;
-export const REPEAT_NOTE = 'formulir dikirim lagi';
+export const REPEAT_NOTE: RepeatNote = 'formulir dikirim lagi';
 
 /** The data n8n gets for a new lead: ids and the place only, never a name or a phone number. */
 export const submittedData = (prospectId: string, legalEntityId: string, city: string, province: string) => ({
@@ -70,7 +71,8 @@ export type IntakeVia = {
   /** When the person agreed; defaults to now (the form agrees as it sends). */
   formConsentAt?: Date;
   createNote: string;
-  repeatNote: string;
+  /** One of REPEAT_NOTES: crm_purge_expired counts exactly those as contact from the person. */
+  repeatNote: RepeatNote;
   /** AI-17: where the person came from, recorded first-touch in the creation transaction; ignored while ATTRIBUTION_ENABLED is blank. */
   attribution?: Attribution;
 };
