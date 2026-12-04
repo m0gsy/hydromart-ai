@@ -75,8 +75,11 @@ export default async function InboxPage({ searchParams }: { searchParams?: Promi
   const at = wibClock(now);
   const crm = await crmAccess(session.token);
   const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
-  const q02 = await holdsFor(session, now.getTime());
-  const [seen, hd] = await Promise.all([loadSeen(prisma, access, now, entityIds, q02).catch(() => null), hdQueues(session, now.getTime())]);
+  // Q-02 runs beside the HYDROMART queues; only loadSeen waits for it. A sign-in redirect from holdsFor still propagates.
+  const [seen, hd] = await Promise.all([
+    holdsFor(session, now.getTime()).then((q02) => loadSeen(prisma, access, now, entityIds, q02).catch(() => null)),
+    hdQueues(session, now.getTime()),
+  ]);
   // Reminders, computed on read: claims ending soon that live posts still cite. Not an approval: no due time, no escalation.
   const reminders = mayWriteClaim(access) ? (await expiringClaims(prisma, wibDate(now))).filter((c) => c.cited > 0) : [];
 

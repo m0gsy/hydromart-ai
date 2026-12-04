@@ -5,6 +5,7 @@ vi.mock('@/lib/auth/session', () => ({ requireSession: async () => ({ sub: 'akun
 vi.mock('@/lib/agents/access', () => ({ teamAccess: async () => m.access }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
 vi.mock('@/lib/read/load', () => ({ readerFor: () => ({ reader: {} }), Run: class {} }));
+vi.mock('@/lib/ringkasan/reads', () => ({ readHolds: vi.fn() }));
 vi.mock('./kt-gate', () => ({ ktGateNow: async () => m.gate }));
 vi.mock('./brief', async (orig) => ({
   ...(await orig<typeof import('./brief')>()),
