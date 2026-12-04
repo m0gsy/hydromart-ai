@@ -676,7 +676,7 @@ describe('AK-6b Ringkasan: heat grid, stock and lab, quality hold', () => {
     expect(document.querySelector('[role="img"]')).toBeNull();
   });
 
-  it('lists the tutup galon with the least cover (amber under 2 days), folds the rest, and the lab rows with the retest waiting', async () => {
+  it('lists the tutup galon with the least cover (amber under 2 days), folds the rest, and the lab rows', async () => {
     serve({ [STOCK]: stockRoute, [APPROVALS]: () => ({ body: PENDING_ITEMS }) });
     const out = await text(ring.StockLabBlock({ run: run().run, session: session as never }));
     expect(out).toContain('Apakah stok dan uji lab aman?');
@@ -684,7 +684,7 @@ describe('AK-6b Ringkasan: heat grid, stock and lab, quality hold', () => {
     expect(out).toContain('1,6 hari');
     expect(out).toContain('1 depot lainnya aman');
     expect(out).toContain('Gagal 16 Nov (coliform)');
-    expect(out).toContain('Uji ulang: jalur cepat menunggu persetujuan');
+    expect(out).toContain('Jatuh tempo 23 Nov, 5 hari lagi');
     expect(out).toContain('Jatuh tempo 24 Nov, 6 hari lagi');
     expect(out).toContain('2 depot lainnya');
     expect(out).toContain('Jatuh tempo berikutnya Des 2026');

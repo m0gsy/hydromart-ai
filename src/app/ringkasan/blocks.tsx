@@ -17,7 +17,7 @@ import { chartSummary, depotTrend, monthChart, readWindow, withoutSpike } from '
 import { visibleNotes } from '@/lib/ringkasan/notes';
 import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision } from '@/lib/ringkasan/model';
 import { readInbox, readTeam } from '@/lib/ringkasan/inbox';
-import { holdDay, LAB_RETEST_TITLE, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
+import { holdDay, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
 import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
 
 import { hdDecisions, hdRow } from './decide';
@@ -398,18 +398,12 @@ export async function HeatBlock({ run }: Props) {
 }
 
 /** "Apakah stok dan uji lab aman?": tutup galon with the least cover, and the lab tests that failed, are on hold or fall due within 7 days. */
-export async function StockLabBlock({ run, session }: Props & { session: Session }) {
+export async function StockLabBlock({ run }: Props & { session: Session }) {
   const day = yesterdayOf(run.now);
-  const [stock, lab, { holds }, scope, inbox, pending] = await Promise.all([readStock(run), readLab(run), readHolds(run), readScope(run, day), readInbox(run, session), readPending(run)]);
-  // An open decision about a lab retest of a depot (an AI item or a HYDROMART one) is what "menunggu persetujuan" says.
-  const retest = LAB_RETEST_TITLE;
-  const waiting = new Set<string>([
-    ...(inbox.ai === 'failed' ? [] : inbox.ai.filter((i) => i.depotId && retest.test(i.title)).map((i) => i.depotId as string)),
-    ...(pending.data?.queues ?? []).flatMap((q) => (q.items ?? []).filter((i) => i.depotId && retest.test(i.title)).map((i) => i.depotId as string)),
-  ]);
+  const [stock, lab, { holds }, scope] = await Promise.all([readStock(run), readLab(run), readHolds(run), readScope(run, day)]);
   const tutup = tutupTable(scope.depots, stock.stock);
   const stale = stock.view.status.state === 'stale' ? stock.view.status.label : undefined;
-  const lt = lab.lab ? labTable(scope.depots.filter((d) => lab.lab?.has(d.depotId)).map((d) => labSummary(d.depotId, d.name, lab.lab?.get(d.depotId) ?? [])), new Set(holds?.keys() ?? []), waiting, wibDate(run.now)) : null;
+  const lt = lab.lab ? labTable(scope.depots.filter((d) => lab.lab?.has(d.depotId)).map((d) => labSummary(d.depotId, d.name, lab.lab?.get(d.depotId) ?? [])), new Set(holds?.keys() ?? []), wibDate(run.now)) : null;
   return (
     <StockLabView
       tutup={{

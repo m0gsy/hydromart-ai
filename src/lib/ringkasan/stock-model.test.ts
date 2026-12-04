@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { envelope } from '@/lib/read/test-api';
 
-import { depotLab, depotStock, heatOf, holdsOf, LAB_RETEST_TITLE, labOf, labSummary, labTable, stockOf, stoppedOf, tutupTable } from './stock-model';
+import { depotLab, depotStock, heatOf, holdsOf, labOf, labSummary, labTable, stockOf, stoppedOf, tutupTable } from './stock-model';
 
 const ans = (metricId: string, value: unknown, over = {}) => envelope({ metricId, value, ...over });
 const item = (item: string, onHand: number) => ({ item, onHand, available: onHand });
@@ -59,17 +59,17 @@ describe('lab', () => {
   const sums = ['a', 'b', 'c', 'd'].map((id) => labSummary(id, `Depot ${id}`, lab.get(id) ?? []));
 
   it('lists a failure, a hold and a test due in 7 days, and counts the others with their next month', () => {
-    const t = labTable(sums, new Set(), new Set(['a']), '2026-11-18');
+    const t = labTable(sums, new Set(), '2026-11-18');
     expect(t.rows.map((r) => [r.name, r.last, r.next])).toEqual([
-      ['Depot a', 'Gagal 16 Nov (coliform)', 'Uji ulang: jalur cepat menunggu persetujuan'],
+      ['Depot a', 'Gagal 16 Nov (coliform)', 'Jatuh tempo 23 Nov, 5 hari lagi'],
       ['Depot b', 'Lolos 24 Okt', 'Jatuh tempo 24 Nov, 6 hari lagi'],
     ]);
     expect(t.others).toEqual({ count: 1, next: 'Des 2026' });
     expect(t.untested).toBe(1);
   });
 
-  it('a failure without an open decision says the retest is not asked yet; a hold alone is a row too', () => {
-    const t = labTable(sums, new Set(['c']), new Set(), '2026-11-18');
+  it('a failure says the retest is not asked yet; a hold alone is a row too', () => {
+    const t = labTable(sums, new Set(['c']), '2026-11-18');
     expect(t.rows.find((r) => r.name === 'Depot a')?.next).toBe('Jatuh tempo 23 Nov, 5 hari lagi');
     expect(t.rows.find((r) => r.name === 'Depot c')?.last).toBe('Lolos 10 Nov');
   });
@@ -126,13 +126,5 @@ describe('tutup cover that is unread', () => {
     const t = tutupTable(DEPOTS, stockOf(S01, S07), 1);
     expect(t).toMatchObject({ others: 2, unread: 0 });
     expect(t.rows.map((r) => r.depotId)).toEqual(['d', 'a']);
-  });
-});
-
-describe('the lab retest decision', () => {
-  it('matches the title of the PDF page 7 item and not an ordinary lab reminder', () => {
-    expect(LAB_RETEST_TITLE.test('Setujui uji lab ulang lebih cepat untuk Depot Mustika Jaya?')).toBe(true);
-    expect(LAB_RETEST_TITLE.test('Persetujuan selisih COD di D01')).toBe(false);
-    expect(LAB_RETEST_TITLE.test('Uji lab air jatuh tempo')).toBe(false);
   });
 });
