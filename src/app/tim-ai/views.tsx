@@ -332,7 +332,7 @@ export const ListCard = ({ bar, children, label = 'Agen' }: { bar: React.ReactNo
 export function AgentHead({ id, crumb, name, description, boss, chips, headline, control, caption }: { id: string; crumb: React.ReactNode; name: string; description: string; boss: string; chips: React.ReactNode; headline: string; control: React.ReactNode; caption: string }) {
   return (
     <>
-      <p className="mt-4 flex items-center gap-2">
+      <p className="mt-4 flex h-6 items-center gap-2">
         <ArrowLeftIcon className="size-5 shrink-0 text-accent" />
         <span>{crumb}</span>
       </p>
