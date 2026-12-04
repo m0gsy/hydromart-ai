@@ -33,9 +33,12 @@ describeDb('AI-19 PR-B: the assist drafts on real Postgres', () => {
   }, 180_000);
   afterAll(async () => db?.drop());
 
-  it('has the two assist agents built, and no cap row for them (no cap = no spend)', async () => {
+  it('has the two assist agents built, seeded with Rp300.000 each, and no cap row = no spend', async () => {
     const rows = await db.app.agent.findMany({ where: { id: { in: ['cs-faq', 'sales-asisten'] } }, orderBy: { id: 'asc' } });
     expect(rows.map((a) => [a.id, a.build])).toEqual([['cs-faq', 'BUILT'], ['sales-asisten', 'BUILT']]);
+    const caps = await db.app.agentSpendCap.findMany({ where: { agentId: { in: ['cs-faq', 'sales-asisten'] } }, orderBy: { agentId: 'asc' } });
+    expect(caps.map((c) => [c.agentId, c.monthlyCapMicroIdr])).toEqual([['cs-faq', 300_000_000_000n], ['sales-asisten', 300_000_000_000n]]);
+    await db.superuser.$executeRawUnsafe(`DELETE FROM agent_spend_caps WHERE agent_id IN ('cs-faq', 'sales-asisten')`);
     expect(await db.app.agentSpendCap.count({ where: { agentId: { in: ['cs-faq', 'sales-asisten'] } } })).toBe(0);
   });
 

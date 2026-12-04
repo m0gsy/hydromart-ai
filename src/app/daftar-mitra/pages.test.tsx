@@ -32,7 +32,7 @@ describe('/daftar-mitra', () => {
     const trap = document.querySelector('input[name="kantor_url"]')!;
     expect(trap.getAttribute('tabindex')).toBe('-1');
     expect(trap.closest('[aria-hidden="true"]')).not.toBeNull();
-    expect(document.querySelector('a[href="https://hydromart.example/kebijakan-privasi"]')).not.toBeNull();
+    expect(document.querySelector('a[href="/kebijakan-privasi"]')).not.toBeNull();
   });
 });
 

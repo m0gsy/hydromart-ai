@@ -84,7 +84,7 @@ const TABS: TabDef[] = [
 ];
 
 /** Pages that belong to no tab: public pages, sign-in and system routes. Listed so a test can tell them from a forgotten page. */
-export const UTILITY_ROUTES = ['/cari', '/health', '/minta-akses', '/keluar', '/masuk/**', '/daftar-mitra/**', '/situs/**', '/dok/**', '/jadwal/**'];
+export const UTILITY_ROUTES = ['/cari', '/health', '/minta-akses', '/keluar', '/masuk/**', '/daftar-mitra/**', '/kebijakan-privasi', '/situs/**', '/dok/**', '/jadwal/**'];
 
 /** Does `path` fall under `pattern`? */
 export function matches(pattern: string, path: string): boolean {
@@ -99,7 +99,7 @@ export function matches(pattern: string, path: string): boolean {
 }
 
 /** The search box is for the internal pages: the public site, the sign-in and the partner form have none. */
-export const hasSearch = (path: string): boolean => !['/situs/**', '/daftar-mitra/**', '/masuk/**'].some((r) => matches(r, path));
+export const hasSearch = (path: string): boolean => !['/situs/**', '/daftar-mitra/**', '/kebijakan-privasi', '/masuk/**'].some((r) => matches(r, path));
 
 export const isUtility = (path: string): boolean => UTILITY_ROUTES.some((r) => matches(r, path));
 
