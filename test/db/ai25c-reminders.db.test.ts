@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { runInvoiceReminders, purgeReminders } from '@/lib/docs/reminders';
-import { createIntake } from '@/lib/leads/intake';
+import { REPEAT_NOTE, createIntake } from '@/lib/leads/intake';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
@@ -196,7 +196,7 @@ describeDb('AI-25c: invoice reminders on real Postgres', () => {
       A,
       { fullName: 'Tanpa Chat', phone: '+6281200000711', city: 'Bogor', province: 'Jawa Barat', capitalRange: 'UNKNOWN', locationOwnership: 'UNKNOWN', startPlan: 'UNDECIDED', src: null },
       WED,
-      { source: 'FORM_WARALABA', consent: null, formConsentVersion: '2026-11-28', formConsentAt: WED, createNote: 'form', repeatNote: 'form' },
+      { source: 'FORM_WARALABA', consent: null, formConsentVersion: '2026-11-28', formConsentAt: WED, createNote: 'form', repeatNote: REPEAT_NOTE },
     );
     await issued(r.prospectId!);
     await caps();
