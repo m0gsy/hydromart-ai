@@ -8,6 +8,7 @@ import type { Session } from '@/lib/auth/session';
 import { crmAccess } from '@/lib/crm/access';
 import { prisma } from '@/lib/db';
 import type { Run } from '@/lib/read/load';
+import { readHolds } from './reads';
 
 export type FlagRow = { id: string; rule: string; period: string; severity: string; createdAt: Date; depotId: string | null };
 export type InboxRead = {
@@ -34,7 +35,8 @@ export function readInbox(run: Run, session: Pick<Session, 'token' | 'role'>): P
           if (access.kind !== 'ok') return 'failed';
           const crm = await readCrm(run, session);
           const entityIds = crm.kind === 'full' || crm.kind === 'aggregate' ? crm.legalEntities.map((e) => e.id) : [];
-          return await loadInbox(prisma, access, new Date(run.now), entityIds);
+          const q02 = await readHolds(run);
+          return await loadInbox(prisma, access, new Date(run.now), entityIds, { holds: q02.holds, remembered: q02.view.remembered });
         } catch {
           return 'failed';
         }
