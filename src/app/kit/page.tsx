@@ -20,7 +20,7 @@ import { AgentScreen, BriefingScreen, TimListScreen } from './tim-ai-screens';
 export const metadata: Metadata = { title: 'Kit desain' };
 
 // The page is prerendered at build time, so what the env switches on is not known here: the kit's shell shows the base tabs.
-const NO_FLAGS_ENV = { wa2: false, attribution: false, booking: false, upsell: false };
+const NO_FLAGS_ENV = { wa2: false, attribution: false, booking: false, upsell: false, video: true, gbp: true, invoices: true };
 
 const DEFINITIONS: [string, string][] = [
   ['Memuat', 'data sedang diambil, tampil kerangka statis tanpa animasi.'],

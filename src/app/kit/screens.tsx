@@ -12,7 +12,7 @@ import { HREF } from './samples';
 import { SAMPLE_CHECKS } from './storyboard-sample';
 
 export const KIT_NOW = Date.parse('2026-11-18T03:00:00Z');
-export const FLAGS = { wa2: false, attribution: true, booking: false, upsell: false };
+export const FLAGS = { wa2: false, attribution: true, booking: false, upsell: false, video: true, gbp: true, invoices: true };
 
 
 const LIST: ListRow[] = [
