@@ -76,6 +76,23 @@ describe('the AK-5a drafts', () => {
   });
 });
 
+// The 30 Nov entity correction of "Tentang Kelola": the new text must pass what submitVersion checks (wording, no stray number, meta length).
+const KE = readFileSync(join(process.cwd(), 'prisma/migrations/20261214100000_site_kelola_operator/migration.sql'), 'utf8');
+
+describe('the Tentang Kelola correction', () => {
+  it('is valid blocks with no digit, no placeholder and no forbidden wording', () => {
+    const blocks = JSON.parse(/"blocks" = '(\[.*\])'::jsonb/.exec(KE)![1]!) as unknown;
+    const meta = /"meta_description" = '([^']+)'/.exec(KE)![1]!;
+    const parsed = parseBlocks(blocks);
+    expect(parsed.ok).toBe(true);
+    const words = [...(parsed.ok ? typedTexts(parsed.blocks) : []), meta];
+    expect(words.filter((w) => /\p{N}/u.test(w) || hasPlaceholder(w))).toEqual([]);
+    expect(wordsProblem(words, [])).toBeNull();
+    expect(meta.length).toBeLessThanOrEqual(160);
+    expect(parsed.ok && blockRefs(parsed.blocks)).toMatchObject({ claimIds: [], figureKeys: [] });
+  });
+});
+
 // The site role has no session and no staff data: the site code imports only the database client, the pure
 // content and claim rules, and its own files (plus Next's own and Node's).
 describe('isolation of the site code', () => {
