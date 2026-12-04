@@ -112,4 +112,27 @@ describeDb('AI-24b: document links on real Postgres', () => {
     expect(await purgeQuotes(app)).toBe(1);
     expect(await db.superuser.quote.count()).toBe(0);
   });
+
+  it('the no-news purge counts an accepted quote as contact from the person, not an opened link', async () => {
+    const aged = async (id: string) => {
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET created_at = now() - interval '13 months' WHERE id = '${id}'`);
+      await db.superuser.$executeRawUnsafe(`UPDATE prospect_phones SET consent = true, consent_at = now() - interval '13 months', withdrawn_at = NULL WHERE prospect_id = '${id}'`);
+    };
+    const month = (n: number) => new Date(Date.now() - n * 31 * 86_400_000);
+    const accepted = await sent();
+    const acceptedPid = (await db.superuser.quote.findUniqueOrThrow({ where: { id: accepted } })).prospectId;
+    expect(await acceptQuote(app, signToken(accepted, 1, ENV)!, 'Budi Santoso', '0042', month(2), ENV)).toBe('OK');
+    await aged(acceptedPid);
+    expect((await app.$queryRawUnsafe<{ n: number }[]>('SELECT crm_purge_expired() AS n'))[0]!.n).toBe(0);
+    expect(await db.superuser.prospect.count({ where: { id: acceptedPid } })).toBe(1);
+    expect(await db.superuser.quote.count({ where: { id: accepted } })).toBe(1);
+    // the same, but the link was only opened, never accepted: the prospect goes and the quote with it
+    await db.superuser.$executeRawUnsafe('TRUNCATE prospects CASCADE');
+    const opened = await sent();
+    const openedPid = (await db.superuser.quote.findUniqueOrThrow({ where: { id: opened } })).prospectId;
+    expect((await openQuote(app, signToken(opened, 1, ENV)!, month(1), true, ENV)).kind).toBe('OK');
+    await aged(openedPid);
+    expect((await app.$queryRawUnsafe<{ n: number }[]>('SELECT crm_purge_expired() AS n'))[0]!.n).toBe(1);
+    expect(await db.superuser.prospect.count({ where: { id: openedPid } })).toBe(0);
+  });
 });

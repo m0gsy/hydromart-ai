@@ -613,6 +613,14 @@ describeDb('the AI-13a CRM on real Postgres', () => {
         expect(await alive(staffEdit)).toBe(false);
       });
 
+      it('keeps a prospect with two phones when only the second number was heard from', async () => {
+        const id = await make('081000000001', { phones: [{ number: '081000000001', consent: { source: 'FORM', version: 'v1' } }, { number: '081000000002' }] });
+        await old(id);
+        await heard('081000000002', 1);
+        expect(await purgeExpired(db.app)).toBe(0);
+        expect(await alive(id)).toBe(true);
+      });
+
       it('keeps a prospect created 11 months ago, and never touches WON or ONBOARDING however old', async () => {
         const young = await seed(A, '081000000001', true);
         const won = await seed(A, '081000000002', true);
