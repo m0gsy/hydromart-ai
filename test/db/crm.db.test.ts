@@ -477,6 +477,20 @@ describeDb('the AI-13a CRM on real Postgres', () => {
 
   describe('the retention sweep (D8)', () => {
     const age = (id: string, set: string) => db.superuser.$executeRawUnsafe(`UPDATE prospects SET ${set} WHERE id = '${id}'`);
+    // An inbound WhatsApp from this number `months` ago (wa_contacts keeps the digits without the plus): the contact row and one message.
+    const heard = async (local: string, months: number, direction: 'IN' | 'OUT' = 'IN', entity = A) => {
+      const phone = `62${local.slice(1)}`;
+      const at = month(months);
+      const contact = await db.superuser.waContact.upsert({
+        where: { legalEntityId_phone: { legalEntityId: entity, phone } },
+        create: { legalEntityId: entity, phone, ...(direction === 'IN' ? { lastInboundAt: at } : {}) },
+        update: direction === 'IN' ? { lastInboundAt: at } : {},
+      });
+      const conv = (await db.superuser.waConversation.findFirst({ where: { contactId: contact.id } })) ?? (await db.superuser.waConversation.create({ data: { legalEntityId: entity, contactId: contact.id, windowUntil: at } }));
+      await db.superuser.waMessage.create({
+        data: { legalEntityId: entity, conversationId: conv.id, direction, sender: direction === 'IN' ? 'CUSTOMER' : 'CS', kind: 'TEXT', status: direction === 'IN' ? 'RECEIVED' : 'SENT', monthKey: '2026-12', createdAt: at },
+      });
+    };
     const seed = async (entity: string, phone: string, consented: boolean) => {
       const id = await make(phone, { legalEntityId: entity, phones: [{ number: phone, consent: consented ? { source: 'FORM', version: 'v1' } : undefined }] }, ctx({ legalEntityIds: [entity] }));
       return id;
@@ -487,19 +501,22 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       const lostNew = await seed(A, '081000000002', true);
       const noConsentOld = await seed(B, '081000000003', false);
       const consentedOld = await seed(B, '081000000004', true);
+      const consentedHeard = await seed(B, '081000000007', true);
       const wonOld = await seed(B, '081000000005', false);
       const noConsentNew = await seed(A, '081000000006', false);
       await age(lostOld, `stage = 'LOST', lost_at = '${month(13).toISOString()}', created_at = '${month(14).toISOString()}'`);
       await age(lostNew, `stage = 'LOST', lost_at = '${month(11).toISOString()}', created_at = '${month(14).toISOString()}'`);
       await age(noConsentOld, `created_at = '${month(13).toISOString()}'`);
       await age(consentedOld, `created_at = '${month(13).toISOString()}'`);
+      await age(consentedHeard, `created_at = '${month(13).toISOString()}'`);
+      await heard('081000000007', 3, 'IN', B);
       await age(wonOld, `stage = 'WON', created_at = '${month(13).toISOString()}'`);
       await age(noConsentNew, `created_at = '${month(11).toISOString()}'`);
       await db.superuser.prospectNote.create({ data: { prospectId: lostOld, legalEntityId: A, body: 'x', byAccountId: ANNA } });
 
-      expect(await purgeExpired(db.app)).toBe(2);
+      expect(await purgeExpired(db.app)).toBe(3); // consentedOld goes too: consent alone no longer keeps a silent prospect
       const left = (await db.superuser.prospect.findMany({ select: { id: true } })).map((r) => r.id).sort();
-      expect(left).toEqual([lostNew, consentedOld, wonOld, noConsentNew].sort());
+      expect(left).toEqual([lostNew, consentedHeard, wonOld, noConsentNew].sort());
       expect(await count(db.superuser, 'prospect_notes')).toBe(0);
       expect(await count(db.superuser, 'prospect_phones')).toBe(4);
       expect(await purgeExpired(db.app)).toBe(0);
@@ -517,13 +534,14 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(await count(db.superuser, 'prospects')).toBe(0);
     });
 
-    it('uses updated_at for a LOST prospect with no lost_at, and keeps consented leads of any age', async () => {
+    it('uses updated_at for a LOST prospect with no lost_at, and keeps a consented lead that is heard from', async () => {
       const lost = await seed(A, '081000000001', true);
       const consented = await seed(A, '081000000002', true);
       await age(lost, `stage = 'LOST'`);
       // lost_at is filled by the database when a prospect becomes LOST: clear it without touching stage.
       await age(lost, `lost_at = NULL, updated_at = '${month(13).toISOString()}'`);
       await age(consented, `created_at = '${month(60).toISOString()}'`);
+      await heard('081000000002', 1);
       expect(await purgeExpired(db.app)).toBe(1);
       expect((await db.superuser.prospect.findMany()).map((r) => r.id)).toEqual([consented]);
     });
@@ -537,6 +555,95 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       const removed = await withLegalEntities(db.app, [A], (tx) => purgeExpired(tx as unknown as PrismaClient));
       expect(removed).toBe(2);
       expect((await db.superuser.prospect.findMany()).map((r) => r.id)).toEqual([bNew]);
+    });
+
+    describe('no news for 12 months (4 Dec 2026)', () => {
+      const old = (id: string, months = 24) => age(id, `created_at = '${month(months).toISOString()}'`);
+      beforeEach(() => db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts CASCADE'));
+      const alive = async (id: string) => (await db.superuser.prospect.count({ where: { id } })) === 1;
+
+      it('deletes a consented prospect whose last inbound WhatsApp is 13 months old, keeps one heard from 11 months ago', async () => {
+        const stale = await seed(A, '081000000001', true);
+        const fresh = await seed(A, '081000000002', true);
+        await old(stale);
+        await old(fresh);
+        await heard('081000000001', 13);
+        await heard('081000000002', 11);
+        expect(await purgeExpired(db.app)).toBe(1);
+        expect(await alive(stale)).toBe(false);
+        expect(await alive(fresh)).toBe(true);
+      });
+
+      it('reads the inbound message rows too, when the contact has no last_inbound_at', async () => {
+        const id = await seed(A, '081000000001', true);
+        await old(id);
+        await heard('081000000001', 2);
+        await db.superuser.$executeRawUnsafe(`UPDATE wa_contacts SET last_inbound_at = NULL`);
+        expect(await purgeExpired(db.app)).toBe(0);
+        expect(await alive(id)).toBe(true);
+      });
+
+      it('does not let outbound messages, notes, follow-ups, updated_at or a staff-recorded consent keep a silent prospect', async () => {
+        const id = await seed(A, '081000000001', true);
+        await old(id);
+        await heard('081000000001', 1, 'OUT');
+        await addNote(ctx(), id, 'sudah dihubungi');
+        await addFollowUp(ctx(), id, { dueAt: NOW });
+        await setPhoneConsent(ctx({ now: new Date() }), (await db.superuser.prospectPhone.findFirstOrThrow({ where: { prospectId: id } })).id, { source: 'FORM', version: 'v2' });
+        await db.superuser.$executeRawUnsafe(`UPDATE prospects SET updated_at = now() WHERE id = '${id}'`);
+        expect(await purgeExpired(db.app)).toBe(1);
+        expect(await alive(id)).toBe(false);
+      });
+
+      it('keeps a prospect with a Meta lead, a repeat form or a link booking in the last 12 months, not a staff-written history row', async () => {
+        const meta = await seed(A, '081000000001', true);
+        const form = await seed(A, '081000000002', true);
+        const booked = await seed(A, '081000000003', true);
+        const staffEdit = await seed(A, '081000000004', true);
+        for (const id of [meta, form, booked, staffEdit]) await old(id);
+        await db.superuser.metaLead.create({ data: { leadgenId: randomUUID(), legalEntityId: A, pageId: 'p', formId: 'f', state: 'DUPLICATE', prospectId: meta, createdAt: month(3) } });
+        await db.superuser.prospectHistory.create({ data: { prospectId: form, legalEntityId: A, kind: 'DETAILS', note: 'formulir dikirim lagi', byAccountId: null, at: month(3) } });
+        await db.superuser.prospectHistory.create({ data: { prospectId: staffEdit, legalEntityId: A, kind: 'DETAILS', note: 'formulir dikirim lagi', byAccountId: ANNA, at: month(3) } });
+        const slot = await db.superuser.salesSlot.create({ data: { legalEntityId: A, accountId: ANNA, startsAt: new Date(Date.now() + 86_400_000), endsAt: new Date(Date.now() + 88_000_000), createdBy: ANNA } });
+        await db.superuser.salesBooking.create({ data: { legalEntityId: A, slotId: slot.id, prospectId: booked, channel: 'LINK', createdAt: month(3) } });
+        expect(await purgeExpired(db.app)).toBe(1);
+        expect(await alive(meta)).toBe(true);
+        expect(await alive(form)).toBe(true);
+        expect(await alive(booked)).toBe(true);
+        expect(await alive(staffEdit)).toBe(false);
+      });
+
+      it('keeps a prospect created 11 months ago, and never touches WON or ONBOARDING however old', async () => {
+        const young = await seed(A, '081000000001', true);
+        const won = await seed(A, '081000000002', true);
+        const onboarding = await seed(A, '081000000003', true);
+        await old(young, 11);
+        await age(won, `stage = 'WON', created_at = '${month(40).toISOString()}'`);
+        await age(onboarding, `stage = 'ONBOARDING', created_at = '${month(40).toISOString()}'`);
+        expect(await purgeExpired(db.app)).toBe(0);
+      });
+
+      it("counts a WhatsApp contact only inside its own entity", async () => {
+        const inA = await seed(A, '081000000001', true);
+        const inB = await seed(B, '081000000002', true);
+        await old(inA);
+        await old(inB);
+        await heard('081000000002', 1, 'IN', A); // B's prospect's number, heard on A's side: not B's news
+        expect(await purgeExpired(db.app)).toBe(2);
+        expect(await alive(inA)).toBe(false);
+        expect(await alive(inB)).toBe(false);
+      });
+
+      it("one entity's fresh contact keeps its own prospect and deletes nothing of the other's besides what expired", async () => {
+        const inB = await seed(B, '081000000003', true);
+        const inA = await seed(A, '081000000004', true);
+        await old(inB);
+        await old(inA);
+        await heard('081000000003', 1, 'IN', B);
+        expect(await purgeExpired(db.app)).toBe(1);
+        expect(await alive(inB)).toBe(true);
+        expect(await alive(inA)).toBe(false);
+      });
     });
 
     it('takes no date from its caller, and is not open to PUBLIC', async () => {
@@ -1051,7 +1158,8 @@ describeDb('the AI-13a CRM on real Postgres', () => {
       expect(first.createdAt).toEqual(new Date(old));
       expect(first.proposedDepotName).toBe('Depot Sehat Bogor');
       expect(await db.superuser.prospect.count({ where: { legacyApplicationId: ID(3) } })).toBe(0);
-      // The no-consent one turns 12 months old: the next sweep takes it, and only it.
+      // The no-consent one turns 12 months old: the next sweep takes it, and only it (the consented one is brought to 11 months so the no-news rule leaves it).
+      await db.superuser.$executeRawUnsafe(`UPDATE prospects SET created_at = now() - interval '11 months' WHERE legacy_application_id = '${ID(1)}'`);
       await db.superuser.$executeRawUnsafe(`UPDATE prospects SET created_at = now() - interval '13 months' WHERE legacy_application_id = '${ID(2)}'`);
       expect(await purgeExpired(db.app)).toBe(1);
       expect((await db.superuser.prospect.findMany({ select: { legacyApplicationId: true } })).map((r) => r.legacyApplicationId)).toEqual([ID(1)]);
