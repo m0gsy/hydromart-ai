@@ -49,7 +49,7 @@ export default function KebijakanPrivasiPage() {
       <p className={P}>PT Indowater Air Minum (&quot;Indowater&quot;, &quot;kami&quot;), pemilik merek dan pemberi waralaba Hydromart, mengelola data pribadi calon mitra waralaba Hydromart. Indowater adalah pengendali data untuk semua data yang dijelaskan di sini.</p>
       <p className={P}>Kebijakan ini berlaku bagi Anda yang menghubungi kami tentang kemitraan waralaba: lewat formulir di situs, formulir iklan Meta, atau WhatsApp resmi Hydromart untuk calon mitra. Pelanggan aplikasi Hydromart diatur oleh kebijakan privasi pelanggan yang terpisah.</p>
       <ul className={UL}>
-        <li>Alamat: Jl. Nusa Indah Raya Blok U No. 57, Taman Galaksi, Bekasi</li>
+        <li>Alamat: Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145</li>
         <li>Kontak data pribadi: admin@hydromart.id atau cs@hydromart.id</li>
         <li>{`Berlaku sejak: ${since}, versi ${PRIVACY_POLICY_VERSION}`}</li>
       </ul>
@@ -108,7 +108,7 @@ export default function KebijakanPrivasiPage() {
         <li><strong>Keberatan:</strong> Anda dapat menolak pemrosesan untuk pemasaran dan pengukuran sumber kapan saja.</li>
       </ul>
       <p className={P}><strong>Keamanan.</strong> Koneksi dienkripsi, akses dibatasi menurut peran, dan setiap perubahan penting dicatat. Bila terjadi kebocoran data, kami memberi tahu Anda dan otoritas paling lambat 3 x 24 jam sesuai UU PDP.</p>
-      <p className={P}><strong>Kontak.</strong> Kirim permintaan atau pertanyaan tentang data pribadi ke admin@hydromart.id atau cs@hydromart.id, atau lewat surat ke PT Indowater Air Minum, Jl. Nusa Indah Raya Blok U No. 57, Taman Galaksi, Bekasi. Anda juga dapat mengadu ke otoritas pelindungan data pribadi.</p>
+      <p className={P}><strong>Kontak.</strong> Kirim permintaan atau pertanyaan tentang data pribadi ke admin@hydromart.id atau cs@hydromart.id, atau lewat surat ke PT Indowater Air Minum, Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145. Anda juga dapat mengadu ke otoritas pelindungan data pribadi.</p>
       <p className={P}><strong>Perubahan kebijakan.</strong> Kebijakan ini dapat diperbarui. Versi dan tanggal berlaku tercantum di bagian 1, dan setiap persetujuan Anda dicatat bersama versi teks yang Anda setujui.</p>
     </main>
   );
