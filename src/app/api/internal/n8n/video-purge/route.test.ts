@@ -29,7 +29,8 @@ describe('the video purge call', () => {
     expect((await post({ eventId: `ai-video-purge:${day()}`, day: day() }, null)).status).toBe(401);
     expect((await post({ eventId: `ai-video-purge:${day()}`, day: day() }, 'x'.repeat(40))).status).toBe(401);
     const yesterday = wibDate(Date.now() - 86_400_000);
-    for (const body of [{}, { day: day() }, { eventId: `ai-video-purge:${day()}` }, { eventId: `ai-video-purge:${yesterday}`, day: yesterday }, { eventId: `ai-video-tick:${day()}`, day: day() }, { eventId: `ai-video-purge:${day()}x`, day: day() }, { eventId: `ai-video-purge:${day()}`, day: 20261208 }])
+    const tomorrow = wibDate(Date.now() + 86_400_000);
+    for (const body of [{}, { day: day() }, { eventId: `ai-video-purge:${day()}` }, { eventId: `ai-video-purge:${yesterday}`, day: yesterday }, { eventId: `ai-video-purge:${tomorrow}`, day: tomorrow }, { eventId: `ai-video-tick:${day()}`, day: day() }, { eventId: `ai-video-purge:${day()}x`, day: day() }, { eventId: `ai-video-purge:${day()}`, day: 20261208 }, { eventId: 7, day: day() }])
       expect((await post(body)).status).toBe(400);
     expect(purgeVideo).not.toHaveBeenCalled();
   });
@@ -52,11 +53,29 @@ describe('the video purge call', () => {
     expect(purgeVideo).toHaveBeenCalledWith(db);
   });
 
+  it('a retry that comes while the first run still works waits for it instead of starting a second run beside it', async () => {
+    let finish: (c: typeof COUNTS) => void = () => undefined;
+    purgeVideo.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    const body = { eventId: `ai-video-purge:${day()}`, day: day() };
+    const first = post(body);
+    await vi.waitFor(() => expect(purgeVideo).toHaveBeenCalledTimes(1));
+    const retry = post(body);
+    // No answer of its own (a second run would answer at once with the default counts): it waits for the run in flight.
+    expect(await Promise.race([retry.then(() => 'answered'), new Promise((r) => setTimeout(r, 50, 'waiting'))])).toBe('waiting');
+    expect(purgeVideo).toHaveBeenCalledTimes(1);
+    finish({ ...COUNTS, files: 9 });
+    for (const res of await Promise.all([first, retry])) expect(await res.json()).toEqual({ day: day(), ...COUNTS, files: 9 });
+    expect(purgeVideo).toHaveBeenCalledTimes(1);
+    // Once it is over, the next call is a run of its own.
+    expect((await post(body)).status).toBe(200);
+    expect(purgeVideo).toHaveBeenCalledTimes(2);
+  });
+
   it('answers 503 when the purge failed, and logs only the message', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    purgeVideo.mockRejectedValueOnce(new Error('2 files or folders could not be removed'));
+    purgeVideo.mockRejectedValueOnce(new Error('2 files or folders could not be read or removed'));
     expect((await post({ eventId: `ai-video-purge:${day()}`, day: day() })).status).toBe(503);
-    expect(log).toHaveBeenCalledWith('video purge: 2 files or folders could not be removed');
+    expect(log).toHaveBeenCalledWith('video purge: 2 files or folders could not be read or removed');
     log.mockRestore();
   });
 });

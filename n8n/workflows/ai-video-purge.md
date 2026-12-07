@@ -40,11 +40,12 @@ Tidak ada pesan. Aturan simpan (rencana bagian 2.3):
 
 ## Jadwal
 
-Setiap hari pukul 02.30 WIB. Kalau gagal (database tidak terbaca, atau ada berkas yang tidak bisa
-dihapus), n8n mencoba lagi dua kali dengan jeda 5 detik; kalau masih gagal, alarm workflow gagal
-berbunyi. Mengulang aman: berkas yang sudah terhapus dilewati, dan baris yang sudah dibersihkan
-tidak disentuh lagi. Naskah yang sedang diubah tepat saat itu dilewati dan dibersihkan malam
-berikutnya.
+Setiap hari pukul 02.30 WIB. Kalau gagal (database tidak terbaca, atau ada berkas atau folder yang
+tidak bisa dibaca atau dihapus; sisanya tetap dibersihkan dulu), n8n mencoba lagi dua kali dengan
+jeda 5 detik; kalau masih gagal, alarm workflow gagal berbunyi. Mengulang aman: berkas yang sudah
+terhapus dilewati, baris yang sudah dibersihkan tidak disentuh lagi, dan percobaan ulang yang datang
+saat pembersihan pertama masih berjalan menunggu yang pertama, bukan mulai kedua kalinya. Naskah
+yang sedang diubah tepat saat itu dilewati dan dibersihkan malam berikutnya.
 
 ## Cek consent
 

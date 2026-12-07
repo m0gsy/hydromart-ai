@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, lutimes, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -28,7 +28,7 @@ describeDb('AI-18f: the video purge on real Postgres', () => {
   let dir = '';
   let NOW = new Date();
   const at = (days: number, ms = 0) => new Date(NOW.getTime() - days * DAY + ms);
-  const alarm = vi.fn(async (_text: string) => true);
+  const alarm = vi.fn<(text: string) => Promise<boolean>>(async () => true);
   const run = (now = NOW) => purgeVideo(app, { now, env: { VIDEO_DATA_DIR: dir }, alarm });
 
   beforeAll(async () => {
@@ -179,6 +179,7 @@ describeDb('AI-18f: the video purge on real Postgres', () => {
     // The live draft: superseded renders, a FAILED one, uploads, a narration purged before whose file stayed.
     const rOld = await render(live, { status: 'DONE', created: at(3) });
     const rMid = await render(live, { status: 'DONE', created: at(2) });
+    const rUnder = await render(live, { status: 'DONE', created: at(2, 1) });
     const rYoung = await render(live, { status: 'DONE', created: at(1, -3_600_000) });
     const rNewest = await render(live, { status: 'DONE', created: at(0, -3_600_000) });
     const rWide = await render(live, { status: 'DONE', created: at(10), aspect: 'WIDE' });
@@ -218,7 +219,7 @@ describeDb('AI-18f: the video purge on real Postgres', () => {
     // What stays, named: the rows' files, the young stray, the young work folder, and every name the app does not write.
     const kept = await files();
     for (const f of [`${draftActive}/clips/${c2}.mp4`, `${draftActive}/audio/${a2}.mp3`, `${rejectedReworked}/clips/${c3}.mp4`, `${approvedNew}/renders/${r3}.mp4`, `${tayang40}/renders/${r7}.mp4`,
-      `${pending}/clips/${c9}.mp4`, `${pending}/renders/${r9}.mp4`, `${live}/renders/${rYoung}.mp4`, `${live}/renders/${rNewest}.mp4`, `${live}/renders/${rWide}.mp4`,
+      `${pending}/clips/${c9}.mp4`, `${pending}/renders/${r9}.mp4`, `${live}/renders/${rUnder}.mp4`, `${live}/renders/${rYoung}.mp4`, `${live}/renders/${rNewest}.mp4`, `${live}/renders/${rWide}.mp4`,
       `${live}/clips/${upYoung}.mp4.tmp`, `${live}/clips/${cLive}.mp4`, strayYoung, `_work/${workYoung}/shot-1.png`, ...unknown])
       expect(kept).toContain(f);
     expect(await db.superuser.videoRender.findUniqueOrThrow({ where: { id: rQueued } })).toMatchObject({ status: 'QUEUED', purgedAt: null });
@@ -241,22 +242,84 @@ describeDb('AI-18f: the video purge on real Postgres', () => {
     expect((await run()).usedBytes).toBe(5000 + 1000);
   });
 
-  it('rings the quota alarm past 80% once a WIB day, and again the next day', async () => {
+  /** A finished render on a waiting post that holds `bytes` of the quota. */
+  const usage = async (bytes: number) => {
     const p = await post({ status: 'PENDING', created: at(1) });
     const big = await render(p, { status: 'DONE', created: at(1) });
-    await replica((tx) => tx.videoRender.update({ where: { id: big }, data: { bytes: BigInt(Math.ceil(QUOTA_BYTES * 0.8)) } }));
-    expect((await run()).quotaAlarm).toBe(true);
-    expect(alarm).toHaveBeenCalledTimes(1);
-    expect(alarm.mock.calls[0]![0]).toMatch(/^video: the video files hold 16\.0 GB of the 20 GB quota \(80%\)/);
+    await replica((tx) => tx.videoRender.update({ where: { id: big }, data: { bytes: BigInt(bytes) } }));
+    return big;
+  };
+
+  it('rings the quota alarm past 80% once a WIB day, again the next day, and again at the next run when it did not get through', async () => {
+    const big = await usage(Math.ceil(QUOTA_BYTES * 0.8));
+    // No webhook, or the webhook down: not counted as rung, so the next run that day tries again.
+    alarm.mockResolvedValueOnce(false);
     expect((await run()).quotaAlarm).toBe(false);
     expect(alarm).toHaveBeenCalledTimes(1);
-    expect((await run(new Date(NOW.getTime() + DAY))).quotaAlarm).toBe(true);
+    expect((await run()).quotaAlarm).toBe(true);
     expect(alarm).toHaveBeenCalledTimes(2);
+    expect(alarm.mock.calls[1]![0]).toMatch(/^video: the video files hold 16\.0 GB of the 20 GB quota \(80%\)/);
+    expect((await run()).quotaAlarm).toBe(false);
+    expect(alarm).toHaveBeenCalledTimes(2);
+    expect((await run(new Date(NOW.getTime() + DAY))).quotaAlarm).toBe(true);
+    expect(alarm).toHaveBeenCalledTimes(3);
     // Under 80%: no alarm, whatever the day.
     await replica((tx) => tx.videoRender.update({ where: { id: big }, data: { bytes: BigInt(Math.floor(QUOTA_BYTES * 0.8) - 1) } }));
     resetQuotaAlarm();
     expect((await run(new Date(NOW.getTime() + 2 * DAY))).quotaAlarm).toBe(false);
-    expect(alarm).toHaveBeenCalledTimes(2);
+    expect(alarm).toHaveBeenCalledTimes(3);
+  });
+
+  // Linux only, as on the box (CI runs as a user root is not: root reads a folder whatever its mode).
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('a folder it cannot read fails the run after doing all the rest, the quota alarm too', async () => {
+    const old = await post({ status: 'DRAFT', created: at(70) });
+    const c = await clip(old, { created: at(65) });
+    const live = await post({ status: 'DRAFT', created: at(1) });
+    const stray = await put(`${live}/audio/${randomUUID()}.mp3`, true);
+    await usage(Math.ceil(QUOTA_BYTES * 0.8));
+    const locked = path.join(dir, live, 'audio');
+    await chmod(locked, 0o000);
+    try {
+      await expect(run()).rejects.toThrow('1 files or folders could not be read or removed');
+    } finally {
+      await chmod(locked, 0o755);
+    }
+    expect(await purgedIds()).toEqual([c]);
+    expect(alarm).toHaveBeenCalledTimes(1);
+    expect(await files()).toContain(stray);
+    expect(await files()).not.toContain(`${old}/clips/${c}.mp4`);
+    // Readable again: the next run takes the stray.
+    expect(await run()).toMatchObject({ files: 1 });
+  });
+
+  // Linux only, as on the box (a link on Windows needs a right the test user may not have).
+  it.skipIf(process.platform === 'win32')('follows no link: a linked post, kind or _work folder is left alone, and a linked file goes as a link', async () => {
+    const outside = await mkdtemp(path.join(tmpdir(), 'ai18f-outside-'));
+    try {
+      // A file outside the volume with a name the app writes, old enough to go if the sweep ever reached it.
+      const victim = path.join(outside, `${randomUUID()}.mp4`);
+      await writeFile(victim, 'x');
+      await utimes(victim, at(5), at(5));
+      const p = await post({ status: 'DRAFT', created: at(1) });
+      await mkdir(path.join(dir, p, 'audio'), { recursive: true });
+      await symlink(outside, path.join(dir, p, 'clips'));
+      await symlink(outside, path.join(dir, randomUUID()));
+      await mkdir(path.join(dir, '_work'), { recursive: true });
+      const workLink = path.join(dir, '_work', randomUUID());
+      await symlink(outside, workLink);
+      await lutimes(workLink, at(5), at(5));
+      const fileLink = path.join(dir, p, 'audio', `${randomUUID()}.mp3`);
+      await symlink(victim, fileLink);
+      await lutimes(fileLink, at(5), at(5));
+
+      expect(await run()).toMatchObject({ files: 1, folders: 0, work: 0 });
+      expect(await readdir(outside)).toEqual([path.basename(victim)]);
+      await expect(lstat(fileLink)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect((await lstat(workLink)).isSymbolicLink()).toBe(true);
+      expect((await lstat(path.join(dir, p, 'clips'))).isSymbolicLink()).toBe(true);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   it('leaves a post being changed and an upload being written to the next run', async () => {
@@ -284,7 +347,7 @@ describeDb('AI-18f: the video purge on real Postgres', () => {
     const a = await audio(old, { created: at(65) });
     const gone = randomUUID();
     await put(`${gone}/audio/${randomUUID()}.mp3`);
-    await expect(run()).rejects.toThrow('1 files or folders could not be removed');
+    await expect(run()).rejects.toThrow('1 files or folders could not be read or removed');
     expect(await purgedIds()).toEqual(sorted([stuck, a]));
     expect(await files()).toEqual([]);
     // The row stays purged and is not taken again; a folder where a file belongs is no name the app writes, so the sweep

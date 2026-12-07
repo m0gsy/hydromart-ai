@@ -70,12 +70,16 @@ export type PurgeCounts = {
   usedBytes: number;
   quotaAlarm: boolean;
 };
-type Deps = { now?: Date; env?: Env; alarm?: (text: string) => Promise<unknown> };
+/** `alarm` answers whether the alarm got through (sendAlarm's answer). */
+type Deps = { now?: Date; env?: Env; alarm?: (text: string) => Promise<boolean> };
 type Gone = { id: string; contentId: string; ext: string };
 
 const codeOf = (e: unknown): string => String((e as { code?: unknown } | null)?.code ?? (e as { name?: unknown } | null)?.name ?? 'error');
 
-/** The day the quota alarm last rang. ponytail: per process (one web instance); a restart may ring once more that day. */
+/**
+ * The day the quota alarm last got through; one that did not (no webhook, webhook down) is tried again at the next run.
+ * ponytail: per process (one web instance); a restart may ring once more that day.
+ */
 let alarmedOn: string | null = null;
 
 /**
@@ -152,13 +156,12 @@ export async function purgeVideo(db: PrismaClient, deps: Deps = {}): Promise<Pur
   const day = wibDate(now);
   let quotaAlarm = false;
   if (used >= QUOTA_BYTES * QUOTA_ALARM_SHARE && alarmedOn !== day) {
-    alarmedOn = day;
-    quotaAlarm = true;
-    await (deps.alarm ?? sendAlarm)(`video: the video files hold ${(used / 1024 ** 3).toFixed(1)} GB of the 20 GB quota (${Math.floor((used / QUOTA_BYTES) * 100)}%); uploads and renders are refused once it is full`);
+    quotaAlarm = await (deps.alarm ?? sendAlarm)(`video: the video files hold ${(used / 1024 ** 3).toFixed(1)} GB of the 20 GB quota (${Math.floor((used / QUOTA_BYTES) * 100)}%); uploads and renders are refused once it is full`);
+    if (quotaAlarm) alarmedOn = day;
   }
   if (failures.length > 0) {
-    for (const f of failures) console.error(`video purge: could not remove ${f}`);
-    throw new Error(`${failures.length} files or folders could not be removed`);
+    for (const f of failures) console.error(`video purge: could not read or remove ${f}`);
+    throw new Error(`${failures.length} files or folders could not be read or removed`);
   }
   return { clips: marked.clips.length, audio: marked.audio.length, renders: marked.renders.length, uploads: uploads.length, ...swept, usedBytes: used, quotaAlarm };
 }
@@ -168,30 +171,30 @@ export const resetQuotaAlarm = (): void => {
   alarmedOn = null;
 };
 
-/** Entries of a folder; none when it is gone (or is not a folder). */
-async function entries(dir: string): Promise<Dirent[]> {
-  try {
-    return await readdir(dir, { withFileTypes: true });
-  } catch (e) {
-    if (['ENOENT', 'ENOTDIR'].includes(codeOf(e))) return [];
-    throw e;
-  }
-}
-
 /**
  * What is on the volume that no live row explains. Only names the app writes are touched (UUID post folders, clips/audio/
- * renders, `_work/<renderId>`); anything else is left alone. Links are removed as links, never followed.
+ * renders, `_work/<renderId>`); anything else is left alone. Links are removed as links, never followed. A folder or file
+ * it cannot read is a failure like one it cannot remove: noted, skipped, and the rest goes on.
  */
 async function sweep(db: PrismaClient, root: string, now: Date, failures: string[]): Promise<{ files: number; folders: number; work: number }> {
   const out = { files: 0, folders: 0, work: 0 };
   const dayAgo = now.getTime() - DAY_MS;
+  /** Entries of a folder; none when it is gone (or is not a folder). */
+  const entries = async (dir: string): Promise<Dirent[]> => {
+    try {
+      return await readdir(dir, { withFileTypes: true });
+    } catch (e) {
+      if (!['ENOENT', 'ENOTDIR'].includes(codeOf(e))) failures.push(`${dir} (${codeOf(e)})`);
+      return [];
+    }
+  };
   /** Last changed a day ago or more; false for a file already gone. */
   const stale = async (abs: string) => {
     try {
       return (await lstat(abs)).mtimeMs <= dayAgo;
     } catch (e) {
-      if (codeOf(e) === 'ENOENT') return false;
-      throw e;
+      if (codeOf(e) !== 'ENOENT') failures.push(`${abs} (${codeOf(e)})`);
+      return false;
     }
   };
   const remove = async (abs: string, count: 'files' | 'folders' | 'work') => {
@@ -204,7 +207,8 @@ async function sweep(db: PrismaClient, root: string, now: Date, failures: string
   };
 
   const top = await entries(root);
-  // The worker deletes its scratch at the end of every job; one left a day (a killed worker) goes.
+  // The worker deletes its scratch at the end of every job; one left a day (a killed worker) goes. The folder's own mtime
+  // is enough: the worker writes its shots and segments straight into it, and a job is killed after 12 minutes.
   if (top.some((e) => e.name === '_work' && e.isDirectory())) {
     for (const w of await entries(path.join(root, '_work'))) {
       const abs = path.join(root, '_work', w.name);
@@ -232,7 +236,9 @@ async function sweep(db: PrismaClient, root: string, now: Date, failures: string
     rows.set(r.rel, { purged: r.purged, failed: r.failed });
 
   for (const p of alive) {
-    for (const kind of KINDS) {
+    // Only real folders of the three kinds: a link named `clips` is not followed.
+    const kinds = (await entries(path.join(root, p))).filter((k) => k.isDirectory() && (KINDS as readonly string[]).includes(k.name));
+    for (const { name: kind } of kinds) {
       const dir = path.join(root, p, kind);
       for (const f of await entries(dir)) {
         const m = FILE.exec(f.name);
