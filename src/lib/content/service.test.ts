@@ -184,6 +184,22 @@ describe('marking a post tayang', () => {
     expect(byId.get(ID(5))).toMatchObject({ status: 'TAYANG', tayangOn: '2026-12-10', tayangUrl: 'https://instagram.com/p/x' });
   });
 
+  it('a VIDEO legal check exempts only the company-fact shape (a company key AND LAINNYA); NOT_CLEARED when the query finds a claim', async () => {
+    vi.stubEnv('VIDEO_ENABLED', 'true');
+    const video = item({ status: 'APPROVED', channel: 'TIKTOK', format: 'VIDEO' });
+    const base = fakeDb([video]).db as unknown as { $transaction: (fn: (t: unknown) => unknown) => unknown };
+    const sql: string[] = [];
+    const $queryRaw = vi.fn(async (s: TemplateStringsArray) => {
+      sql.push(s.join('?'));
+      return s.join('?').includes('claim_legal_state') ? [{ id: ID(7) }] : [];
+    });
+    const db = { ...base, $queryRaw, $transaction: (fn: (t: unknown) => unknown) => base.$transaction((t) => fn({ ...(t as object), $queryRaw })) } as never;
+    expect(await markTayang(db, marketing, ID(5), '2026-12-10', 'https://www.tiktok.com/@h/video/1')).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    const legal = sql.find((q) => q.includes('claim_legal_state')) ?? '';
+    expect(legal).toContain("NOT (c.figure_key IN ('perusahaan.stpw', 'perusahaan.alamat') AND c.category = 'LAINNYA')");
+    vi.unstubAllEnvs();
+  });
+
   it('rechecks every cited claim on the day it went live: withdrawn, expired or not yet valid blocks it', async () => {
     const at = (claim: Row) => markTayang(fakeDb([item({ status: 'APPROVED' }, claim as never)]).db, marketing, ID(5), '2026-12-10', '');
     expect(await at(claimRow({ status: 'WITHDRAWN' }))).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });

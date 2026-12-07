@@ -1,8 +1,10 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, STATUS_LABEL } from './labels';
-import { claimProblem, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { claimProblem, COMPANY_BANNED_SQL, COMPANY_BANNED_TERMS, COMPANY_FACT_KEYS, COMPANY_TEXT_CHARS, isCompanyFact, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
 import { approveClaim, createClaim, recordLegalReview, registerProspectusVersion, setEndDay, submitClaim, updateClaim, withdrawClaim, type ReviewInput } from './service';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -12,6 +14,10 @@ const marketing = { read: true, manage: false, stop: false, role: 'MARKETING' };
 const direksi = { read: true, manage: true, stop: true, role: 'DIREKTUR' };
 const finance = { read: true, manage: false, stop: false, role: 'FINANCE' };
 
+const REAL: Record<string, string> = {
+  'perusahaan.stpw': 'STPW PB-UMKU 912010986288800000009 (OSS, 22 Agustus 2023). Logo Waralaba Indonesia terdaftar WI-0016416-737.',
+  'perusahaan.alamat': 'Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145.',
+};
 const ok = (over: Partial<ClaimInput> = {}): ClaimInput => ({
   text: 'Depot Hydromart buka setiap hari.',
   category: 'PRODUK',
@@ -101,6 +107,55 @@ describe('claimProblem', () => {
     expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: balik modal dalam 30 bulan.' }))).toBeNull();
   });
 
+  it('holds the text of a company fact: no percent, no money or return word, STPW text starts with STPW; the two real texts pass', () => {
+    const at = (figureKey: string, text: string) => claimProblem(ok({ category: 'LAINNYA', sourceKind: 'DOKUMEN', figureKey, prospectusVersionId: null, text }));
+    expect(at('perusahaan.stpw', REAL['perusahaan.stpw']!)).toBeNull();
+    expect(at('perusahaan.alamat', REAL['perusahaan.alamat']!)).toBeNull();
+    for (const word of COMPANY_BANNED_TERMS) {
+      for (const sample of [`Jl. Contoh 1 ${word} Bogor.`, `Jl. Contoh 1 ${word.toUpperCase()} Bogor.`]) expect(['BAD_TEXT', 'BAD_COMPANY_TEXT'], sample).toContain(at('perusahaan.alamat', sample)); // BAD_TEXT: the general content rules refuse some words first
+    }
+    for (const text of ['Jl. Contoh 1, bagi  hasil 30 persen.', 'Jl. Contoh 1, 30% per bulan.', 'Jl. Contoh 1, Rp 10 juta.', 'Jl. Contoh 1, bagi hasil.', 'Jl. Contoh 1, balik modal.']) expect(at('perusahaan.alamat', text), text).toBe('BAD_COMPANY_TEXT');
+    // a longer word that only contains a banned one passes: "Rpa", "omsetan"
+    expect(at('perusahaan.alamat', 'Jl. Rpa Raya No. 3, Bogor.')).toBeNull();
+    expect(at('perusahaan.alamat', 'Jl. Omsetan No. 3, Bogor.')).toBeNull();
+    expect(at('perusahaan.stpw', 'PB-UMKU 912010986288800000009')).toBe('BAD_COMPANY_TEXT'); // no STPW prefix
+    expect(at('perusahaan.stpw', 'stpw PB-UMKU 912010986288800000009')).toBe('BAD_COMPANY_TEXT'); // case-sensitive
+    expect(at('perusahaan.stpw', 'STPW PB-UMKU 9120, laba 10%')).toBe('BAD_COMPANY_TEXT');
+    // a digit or a sign touching the word, a joined phrase, an amount with separators, a word not in plain ASCII
+    const zw = String.fromCharCode(0x200b);
+    const cyrO = String.fromCharCode(0x43e);
+    const wideRp = String.fromCharCode(0xff32, 0xff50);
+    for (const text of ['STPW 123 Mitra dapat 50jt/bulan.', 'STPW 123, Rp5.000.000.', 'STPW 123, 5juta.', 'STPW 123, 20rb.', 'STPW 123, bagi-hasil.', 'STPW 123, bagihasil.', 'STPW 123, profit tiap bulan.', 'STPW 123, cuan.', 'STPW 123, 50.000.000 sebulan.', 'STPW 123, 5 000 000 sebulan.', 'STPW 123, jutaan.', 'STPW 123, royalti.', 'STPW 123, 5 USD.', 'STPW 123, $500.', `STPW 123, mo${zw}dal.`, `STPW 123, m${cyrO}dal.`, `STPW 123, ${wideRp} 5.`, 'STPW 123; modal.'])
+      expect(at('perusahaan.stpw', text), text).toBe('BAD_COMPANY_TEXT');
+    expect(at('perusahaan.alamat', 'Jl. Contoh 1, 5000000 Bogor.')).toBe('BAD_COMPANY_TEXT'); // six digits or more
+    expect(at('perusahaan.alamat', 'Jl. Contoh 1, Bogor 16111.')).toBeNull(); // a postal code has five
+    expect(CLAIM_ERROR.BAD_COMPANY_TEXT).toMatch(/STPW/);
+  });
+
+  it('keeps the migration, the video SQL and the TS text rules in step', () => {
+    const sql = readFileSync('prisma/migrations/20261218100000_company_facts/migration.sql', 'utf8');
+    for (const key of COMPANY_FACT_KEYS) expect(sql, key).toContain(`'${key}'`);
+    expect(sql).toContain(`'${COMPANY_TEXT_CHARS}'`);
+    expect(sql).toContain(`'${COMPANY_BANNED_SQL}'`);
+    const tayang = readFileSync('src/lib/content/service.ts', 'utf8');
+    for (const key of COMPANY_FACT_KEYS) expect(tayang, key).toContain(`'${key}'`);
+  });
+
+  it('holds the shape of a company fact (STPW, registered address): LAINNYA, DOKUMEN, no prospectus version', () => {
+    for (const figureKey of COMPANY_FACT_KEYS) {
+      const fact = (over: Partial<ClaimInput>) => ok({ category: 'LAINNYA', sourceKind: 'DOKUMEN', figureKey, prospectusVersionId: null, text: REAL[figureKey], ...over });
+      expect(claimProblem(fact({}))).toBeNull();
+      expect(claimProblem(fact({ category: 'KEUANGAN' }))).toBe('FINANCE_SOURCE'); // refused earlier, as a finance claim without a prospectus
+      for (const category of ['KEMITRAAN', 'HARGA', 'PRODUK']) expect(claimProblem(fact({ category })), category).toBe('BAD_FIGURE');
+      expect(claimProblem(fact({ sourceKind: 'PENGUKURAN' }))).toBe('BAD_FIGURE');
+      expect(claimProblem(fact({ sourceKind: 'PROSPEKTUS', prospectusVersionId: ID(8) }))).toBe('BAD_FIGURE');
+      expect(claimProblem(fact({ prospectusVersionId: ID(8) }))).toBe('BAD_SOURCE'); // a version on a DOKUMEN claim
+    }
+    // every other key keeps the old rule: a LAINNYA / DOKUMEN figure is refused
+    expect(claimProblem(ok({ category: 'LAINNYA', sourceKind: 'DOKUMEN', figureKey: 'perusahaan.npwp' }))).toBe('BAD_FIGURE');
+    // an old-shape row with a company key is refused too (the database reserves the keys)
+    expect(claimProblem(ok({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', figureKey: 'perusahaan.stpw', text: 'Asumsi HQ: harga.' }))).toBe('BAD_FIGURE');
+  });
   it('holds the shape of an official figure', () => {
     const fig = (over: Partial<ClaimInput>) => ok({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', figureKey: 'paket.owner.modal', prospectusVersionId: ID(8), ...over });
     expect(claimProblem(fig({}))).toBeNull();
@@ -221,6 +276,15 @@ describe('legal state and expiry', () => {
     expect(LEGAL_REQUIRED({ category: 'KEMITRAAN' })).toBe(true);
     expect(LEGAL_REQUIRED({ category: 'HARGA', figureKey: 'harga.galon' })).toBe(true);
     for (const category of ['PRODUK', 'HARGA', 'DUKUNGAN', 'LAINNYA']) expect(LEGAL_REQUIRED({ category })).toBe(false);
+    for (const figureKey of COMPANY_FACT_KEYS) {
+      expect(LEGAL_REQUIRED({ category: 'LAINNYA', figureKey })).toBe(false);
+      expect(LEGAL_REQUIRED({ category: 'KEUANGAN', figureKey })).toBe(true);
+    }
+    expect(LEGAL_REQUIRED({ category: 'LAINNYA', figureKey: 'perusahaan.npwp' })).toBe(true);
+    // the shape decides: an old-shape row with a company key stays an ordinary, legal-required figure
+    expect(LEGAL_REQUIRED({ category: 'HARGA', figureKey: 'perusahaan.stpw' })).toBe(true);
+    expect(isCompanyFact({ category: 'HARGA', figureKey: 'perusahaan.stpw' })).toBe(false);
+    expect(isCompanyFact({ category: 'LAINNYA', figureKey: 'perusahaan.alamat' })).toBe(true);
   });
   it('warns 14 days ahead, 30 for a figure or a legal-required claim', () => {
     const plain = (validTo: string | null) => ({ category: 'PRODUK', validTo });

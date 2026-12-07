@@ -279,7 +279,7 @@ export async function markTayang(db: PrismaClient, access: TeamAccess, id: strin
       // (the database holds the same line in video_tayang_cleared).
       if (!videoUrlOk(url)) return fail('BAD_URL');
       const ids = item.claims.map(({ claim }) => claim.id);
-      const uncleared = await tx.$queryRaw<{ id: string }[]>`SELECT c.id FROM claims c WHERE c.id = ANY(${ids}::uuid[]) AND (c.category IN ('KEUANGAN', 'KEMITRAAN') OR c.figure_key IS NOT NULL) AND claim_legal_state(c.id, ${day}) <> 'CLEARED'`;
+      const uncleared = await tx.$queryRaw<{ id: string }[]>`SELECT c.id FROM claims c WHERE c.id = ANY(${ids}::uuid[]) AND (c.category IN ('KEUANGAN', 'KEMITRAAN') OR (c.figure_key IS NOT NULL AND NOT (c.figure_key IN ('perusahaan.stpw', 'perusahaan.alamat') AND c.category = 'LAINNYA'))) AND claim_legal_state(c.id, ${day}) <> 'CLEARED'`;
       if (uncleared.length > 0) return fail('NOT_CLEARED');
     }
     await tx.contentItem.update({ where: { id }, data: { status: 'TAYANG', tayangOn: day, tayangUrl: url || null } });

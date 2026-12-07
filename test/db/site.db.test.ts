@@ -216,6 +216,59 @@ describeDb('AI-15: the public site on real Postgres', () => {
     await setStatus(v.id, back);
   });
 
+  const FACT = { category: 'LAINNYA', sourceKind: 'DOKUMEN', sourceRef: 'Dokumen resmi' };
+  const draftClaim = (over: Record<string, unknown>) =>
+    app.claim.create({ data: { id: randomUUID(), text: 'STPW nomor 123/2026.', validFrom: '2026-01-01', createdBy: WRITER, ...FACT, figureKey: 'perusahaan.stpw', ...over } as never });
+  const viewIds = async (ids: string[]) => (await app.$queryRaw<{ id: string }[]>`SELECT id::text AS id FROM site_live_claims WHERE id = ANY(${ids}::uuid[])`).map((r) => r.id).sort();
+
+  it('company facts: the CHECK takes only the company shape; stpw and alamat go LIVE without a legal review; the view returns them uncited unless a review turns them down', async () => {
+    const SHAPE = /claims_figure_shape/;
+    await expect(draftClaim({ category: 'PRODUK' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ sourceKind: 'PENGUKURAN' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.npwp' })).rejects.toThrow(SHAPE); // any other key keeps the old shape
+    // the text: no percent sign, no money or return word, the STPW text starts with "STPW "
+    await expect(draftClaim({ text: 'STPW 123, bagi hasil 30% per bulan.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'STPW 123 Rp 10 juta.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'STPW 123, omzet besar.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'Nomor 123 tanpa awalan.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'stpw 123 huruf kecil.' })).rejects.toThrow(SHAPE);
+    // a digit or a sign touching the word, a joined phrase, an amount with separators, a character outside plain ASCII
+    for (const text of ['STPW 123 Mitra dapat 50jt/bulan.', 'STPW 123, Rp5.000.000.', 'STPW 123, bagi-hasil.', 'STPW 123, 50.000.000 sebulan.', 'STPW 123, $500.', `STPW 123, mo${String.fromCharCode(0x200b)}dal.`, `STPW 123, m${String.fromCharCode(0x43e)}dal.`])
+      await expect(draftClaim({ text }), text).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, 5000000 Bogor.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Rpa Raya No. 3, Bogor 16111.' })).resolves.toBeTruthy(); // "Rpa" is not "rp"; five digits are a postal code
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, laba 10 persen.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, 5% per bulan.' })).rejects.toThrow(SHAPE);
+    // the keys are reserved: an old-shape row cannot carry them
+    await expect(draftClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: modal.', figureKey: 'perusahaan.alamat' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: modal.', figureKey: 'paket.lama' })).resolves.toBeTruthy(); // the old shape still holds
+
+    // the two real texts are accepted, and an approved one reaches the site view
+    const stpw = await claim({ ...FACT, text: 'STPW PB-UMKU 912010986288800000009 (OSS, 22 Agustus 2023). Logo Waralaba Indonesia terdaftar WI-0016416-737.', figureKey: 'perusahaan.stpw' });
+    const alamat = await claim({ ...FACT, text: 'Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145.', figureKey: 'perusahaan.alamat' });
+    const ordinary = await claim({ text: 'Disetujui tetapi tidak dikutip.' });
+    // Not cited by any LIVE page: both are still on the site view (the footer reads them), with no legal review at all; an ordinary claim is not.
+    expect(await viewIds([stpw.id, alamat.id, ordinary.id])).toEqual([stpw.id, alamat.id].sort());
+    // A review that does not clear a company fact still takes it off the view, as for any claim.
+    const review = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: 'Opini 20/2026', reviewedOn: '2026-12-03', scopeNote: 'STPW', recordedBy: BOSS } });
+    await app.legalReviewItem.create({ data: { reviewId: review.id, claimId: stpw.id, outcome: 'NOT_CLEARED' } });
+    expect(await viewIds([stpw.id, alamat.id])).toEqual([alamat.id]);
+
+    // A LIVE version may show either one with no legal clearance.
+    const shows = await version({ blocks: [{ type: 'FIGURE', figureKey: 'perusahaan.alamat' }, { type: 'FIGURE', figureKey: 'perusahaan.stpw' }] });
+    await cite(shows.id, alamat.id);
+    await cite(shows.id, stpw.id);
+    await submit(shows.id);
+    await approve(shows.id);
+    await publish(shows.id);
+    await setStatus(shows.id, { status: 'RETIRED', retiredBy: BOSS, retiredAt: new Date(), retiredNote: 'Diganti.' });
+    // Negative control: another figure still needs a clearance.
+    const money = await claim({ text: 'Asumsi HQ: modal paket owner.', category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', figureKey: 'paket.owner.modal' });
+    const needs = await approved([money.id]);
+    await expect(publish(needs.id)).rejects.toThrow(/legal clearance/);
+  });
+
   it('shows the site only the LIVE version and the claims a LIVE version cites, today, not turned down by a review, with no person id', async () => {
     const ok = await claim();
     const reviewed = await claim({ text: 'Klaim yang ditinjau.' });
