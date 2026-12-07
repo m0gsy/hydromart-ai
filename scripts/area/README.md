@@ -56,7 +56,7 @@ about 10 minutes.
 ```
 .area-data/raw/       overture.ndjson osm.ndjson fsq.ndjson manifest.json
 .area-data/work/      businesses.ndjson            (names and phones, local only)
-.area-data/out/       candidates/{depotCode}-01.csv, opportunity-01.csv, agen-galon-01.csv
+.area-data/out/       candidates/{fileStem(depotCode)}-01.csv, opportunity-01.csv, agen-galon-01.csv
                       unmapped-categories.csv, run-report.json
                       market-aggregates.csv, market-aggregates.meta.json
                       prototipe-area-YYYY-MM-DD.xlsx (names and phones: local only)

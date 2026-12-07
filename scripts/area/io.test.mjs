@@ -105,7 +105,12 @@ describe('candidate files', () => {
     expect(planFiles(groups).map((f) => f.name)).toEqual(['BGR-Bojong_Kulur-01.csv', '_x-01.csv']);
     expect(groups.get('BGR-Bojong_Kulur')[0].ownerDepotCode).toBe('BGR-Bojong Kulur');
     expect(fileStem('A.B/C D')).toBe('A_B_C_D');
-    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'A B' }), biz(2, { ownerDepotCode: 'A_B' })])).toThrow(/share the file name A_B/);
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'A B' }), biz(2, { ownerDepotCode: 'A_B' })])).toThrow(/"A B" and "A_B" would share the file name A_B/);
+  });
+  it('refuses codes whose file names differ only by case, and a code that takes the tool\'s own file name', () => {
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'A-1' }), biz(2, { ownerDepotCode: 'a-1' })])).toThrow(/"A-1" and "a-1" would share the file name a-1/);
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'Opportunity' })])).toThrow(/"Opportunity" would take the tool's own file name Opportunity/);
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'agen galon' })])).not.toThrow();
   });
   it('sends a business with no serving depot to the opportunity file, a reseller to the agen file', () => {
     const groups = groupCandidates([

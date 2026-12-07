@@ -39,7 +39,9 @@ export function groupCandidates(businesses, { minCategoryConfidence = 0.6 } = {}
     if (!groups.has(stem)) groups.set(stem, []);
     groups.get(stem).push(row);
   };
-  const codeOfStem = new Map();
+  // Keyed by the lower-cased stem: Windows and macOS file names ignore case, so "A-1" and "a-1" are one file there.
+  // The tool's own stems are taken from the start (null = no depot owns it).
+  const codeOfStem = new Map(FIXED_STEMS.map((s) => [s, null]));
   for (const b of businesses) {
     if (!b.name || !b.source || !b.license || b.categoryConfidence < minCategoryConfidence) continue;
     if (b.kind === 'b2b') {
@@ -48,11 +50,12 @@ export function groupCandidates(businesses, { minCategoryConfidence = 0.6 } = {}
         continue;
       }
       const stem = fileStem(b.ownerDepotCode);
-      const other = codeOfStem.get(stem);
+      const other = codeOfStem.get(stem.toLowerCase());
+      if (other === null) throw new Error(`depot code "${b.ownerDepotCode}" would take the tool's own file name ${stem}`);
       if (other !== undefined && other !== b.ownerDepotCode) {
         throw new Error(`depot codes "${other}" and "${b.ownerDepotCode}" would share the file name ${stem}`);
       }
-      codeOfStem.set(stem, b.ownerDepotCode);
+      codeOfStem.set(stem.toLowerCase(), b.ownerDepotCode);
       put(stem, b);
     } else if (b.kind === 'reseller') put('agen-galon', b);
   }
