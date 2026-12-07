@@ -30,6 +30,8 @@ vi.mock('./files', async (orig) => {
   };
 });
 
+import { AlarmThrottle } from '@/lib/n8n-failure';
+
 import { framesFromBody } from './frames';
 import { keptNarration, listen, mp3Ms, narrate, textHash } from './narration';
 
@@ -151,7 +153,7 @@ describe('narrate', () => {
       [404, 'TTS_VOICE_GONE'],
       [500, 'TTS_FAILED'],
     ] as const) {
-      const r = await narrate(f.db, POST, BODY, { env, fetchImpl: vendor(new Response('{}', { status })).fetchImpl, alarmed: new Map() });
+      const r = await narrate(f.db, POST, BODY, { env, fetchImpl: vendor(new Response('{}', { status })).fetchImpl, alarms: new AlarmThrottle() });
       expect(r).toEqual({ ok: false, code });
       expect(cap.releaseTts).toHaveBeenLastCalledWith(f.db, { month: '2026-12', chars: BODY.length });
     }
@@ -170,7 +172,7 @@ describe('narrate', () => {
 
   it('without a key: TTS_AUTH and an alarm, nothing reserved; a kept narration still plays', async () => {
     const v = vendor(said(BODY));
-    expect(await narrate(fakeDb().db, POST, BODY, { env: { ...env, ELEVENLABS_API_KEY: ' ' }, fetchImpl: v.fetchImpl, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await narrate(fakeDb().db, POST, BODY, { env: { ...env, ELEVENLABS_API_KEY: ' ' }, fetchImpl: v.fetchImpl, alarms: new AlarmThrottle() })).toEqual({ ok: false, code: 'TTS_AUTH' });
     expect(sendAlarm).toHaveBeenCalledWith('ELEVENLABS_API_KEY is not set, so no narration is made');
     expect(cap.reserveTts).not.toHaveBeenCalled();
     await mkdir(path.dirname(fileOf(OLD)), { recursive: true });
@@ -181,10 +183,10 @@ describe('narrate', () => {
 
   it('without a voice: TTS_VOICE_GONE and an alarm; with a model id of another shape: TTS_FAILED and an alarm', async () => {
     const f = fakeDb();
-    const alarmed = new Map<string, number>();
-    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_VOICE_ID: '' }, alarmed })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    const alarms = new AlarmThrottle();
+    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_VOICE_ID: '' }, alarms })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
     expect(sendAlarm).toHaveBeenLastCalledWith('VIDEO_VOICE_ID is not set to a voice id, so no narration is made');
-    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_TTS_MODEL: 'Eleven V3' }, alarmed })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_TTS_MODEL: 'Eleven V3' }, alarms })).toEqual({ ok: false, code: 'TTS_FAILED' });
     expect(sendAlarm).toHaveBeenLastCalledWith('VIDEO_TTS_MODEL is not a model id, so no narration is made');
     expect(f.tx.videoAudio.findUnique).not.toHaveBeenCalled();
     expect(cap.reserveTts).not.toHaveBeenCalled();

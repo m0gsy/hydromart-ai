@@ -3,6 +3,7 @@
 // the same text sounds the same. A refused key or a voice that is gone tells on-call (once an hour); a 429 is tried once more after 5 s;
 // anything else is TTS_FAILED. Never throws: the caller gives its reserved characters back on any refusal.
 import { sendAlarm } from '@/lib/alarm';
+import { AlarmThrottle } from '@/lib/n8n-failure';
 
 import type { Alignment } from './timeline';
 
@@ -11,28 +12,26 @@ export const TTS_ORIGIN = 'https://api.elevenlabs.io';
 export const DEFAULT_TTS_MODEL = 'eleven_multilingual_v2';
 const TIMEOUT_MS = 60_000;
 const RETRY_AFTER_MS = 5_000;
-const ALARM_EVERY_MS = 3_600_000;
+/** One alarm of a kind an hour, so pressing "Dengar narasi" again with a refused key does not page again. */
+export const ALARM_EVERY_MS = 3_600_000;
 
 export type TtsSettings = { key: string; voiceId: string; model: string };
 export type TtsCode = 'TTS_AUTH' | 'TTS_VOICE_GONE' | 'TTS_FAILED';
 export type Speech = { ok: true; audio: Buffer; alignment: Alignment | null } | { ok: false; code: TtsCode };
-/** When each kind of narration alarm last went out; a test passes its own. */
-export type Alarmed = Map<string, number>;
-const alarmed: Alarmed = new Map();
+// ponytail: per process (one web instance); a restart may send one more.
+const alarms = new AlarmThrottle(ALARM_EVERY_MS);
 
 /**
- * Tells on-call about `kind` at most once an hour, so pressing "Dengar narasi" again with a refused key does not page again.
- * An alarm that did not get through (no webhook, webhook down) is tried again at the next press. Never throws: an alarm
- * that fails changes no answer. ponytail: per process (one web instance); a restart may send one more.
+ * Tells on-call about `kind` at most once an hour (a test passes its own throttle). One that did not get through (no
+ * webhook, webhook down) is tried again at the next press, with the presses held back counted. Never throws: an alarm that
+ * fails changes no answer.
  */
-export async function ttsAlarm(kind: string, text: string, deps: { alarmed?: Alarmed; now?: number } = {}): Promise<void> {
-  const seen = deps.alarmed ?? alarmed;
-  const now = deps.now ?? Date.now();
-  const last = seen.get(kind);
-  if (last !== undefined && now - last < ALARM_EVERY_MS) return;
-  seen.set(kind, now);
-  const sent = await sendAlarm(text).catch(() => false);
-  if (!sent && seen.get(kind) === now) seen.delete(kind);
+export async function ttsAlarm(kind: string, text: string, deps: { alarms?: AlarmThrottle } = {}): Promise<void> {
+  const throttle = deps.alarms ?? alarms;
+  const held = throttle.admit(kind);
+  if (held === null) return;
+  const sent = await sendAlarm(held > 0 ? `${text} (${held} more time(s) since the last alarm)` : text).catch(() => false);
+  if (!sent) throttle.undo(kind, held);
 }
 
 /** The key, voice and model of the environment. A voice or model id of another shape reads as not set (''). */
@@ -77,7 +76,7 @@ async function refusalCode(res: Response): Promise<string> {
 }
 
 /** Speaks `text` in the voice and model of `s`; the MP3 and the timings, or the code of the refusal. */
-export async function speak(text: string, s: TtsSettings, deps: { fetchImpl?: typeof fetch; wait?: (ms: number) => Promise<void>; alarmed?: Alarmed } = {}): Promise<Speech> {
+export async function speak(text: string, s: TtsSettings, deps: { fetchImpl?: typeof fetch; wait?: (ms: number) => Promise<void>; alarms?: AlarmThrottle } = {}): Promise<Speech> {
   // The caller tells on-call about a missing setting; nothing is sent without one.
   if (!s.key) return { ok: false, code: 'TTS_AUTH' };
   if (!s.voiceId) return { ok: false, code: 'TTS_VOICE_GONE' };

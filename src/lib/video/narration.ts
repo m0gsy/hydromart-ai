@@ -11,20 +11,21 @@ import path from 'node:path';
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { mayWriteClaim } from '@/lib/claims/rules';
+import type { AlarmThrottle } from '@/lib/n8n-failure';
 
 import { renderEnabled } from './config';
 import { absPath, DISK_RESERVE_BYTES, diskFree, relPath, removeFile, writeAtomic } from './files';
 import { parseFrames } from './frames';
 import { type Alignment, alignmentFor, firstTimeline, narrationText } from './timeline';
 import { releaseTts, reserveTts, type TtsHold } from './tts-cap';
-import { type Alarmed, alignmentOf, speak, ttsAlarm, type TtsCode, type TtsSettings, ttsSettings } from './tts';
+import { alignmentOf, speak, ttsAlarm, type TtsCode, type TtsSettings, ttsSettings } from './tts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type NarrationCode = TtsCode | 'TTS_CAP' | 'DISK';
 export type Narration = { ok: true; audioId: string; made: boolean } | { ok: false; code: NarrationCode };
 type Env = Record<string, string | undefined>;
-type Deps = { env?: Env; fetchImpl?: typeof fetch; wait?: (ms: number) => Promise<void>; alarmed?: Alarmed };
+type Deps = { env?: Env; fetchImpl?: typeof fetch; wait?: (ms: number) => Promise<void>; alarms?: AlarmThrottle };
 
 export const textHash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
