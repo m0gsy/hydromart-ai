@@ -112,7 +112,7 @@ describe('claimProblem', () => {
     expect(at('perusahaan.stpw', REAL['perusahaan.stpw']!)).toBeNull();
     expect(at('perusahaan.alamat', REAL['perusahaan.alamat']!)).toBeNull();
     for (const word of COMPANY_BANNED_TERMS) {
-      for (const sample of [`Jl. Contoh 1 ${word} Bogor.`, `Jl. Contoh 1 ${word.toUpperCase()} Bogor.`]) expect(at('perusahaan.alamat', sample), sample).toBe('BAD_COMPANY_TEXT');
+      for (const sample of [`Jl. Contoh 1 ${word} Bogor.`, `Jl. Contoh 1 ${word.toUpperCase()} Bogor.`]) expect(['BAD_TEXT', 'BAD_COMPANY_TEXT'], sample).toContain(at('perusahaan.alamat', sample)); // BAD_TEXT: the content rules refuse it first ("investasi")
     }
     for (const text of ['Jl. Contoh 1, bagi  hasil 30 persen.', 'Jl. Contoh 1, 30% per bulan.', 'Jl. Contoh 1, Rp 10 juta.', 'Jl. Contoh 1, bagi hasil.', 'Jl. Contoh 1, balik modal.']) expect(at('perusahaan.alamat', text), text).toBe('BAD_COMPANY_TEXT');
     // a longer word that only contains a banned one passes: "Rpa", "omsetan"
@@ -125,7 +125,7 @@ describe('claimProblem', () => {
     const zw = String.fromCharCode(0x200b);
     const cyrO = String.fromCharCode(0x43e);
     const wideRp = String.fromCharCode(0xff32, 0xff50);
-    for (const text of ['STPW 123 Mitra dapat 50jt/bulan.', 'STPW 123, Rp5.000.000.', 'STPW 123, 5juta.', 'STPW 123, 20rb.', 'STPW 123, bagi-hasil.', 'STPW 123, bagihasil.', 'STPW 123, profit tiap bulan.', 'STPW 123, cuan.', 'STPW 123, 50.000.000 sebulan.', 'STPW 123, 5 USD.', 'STPW 123, $500.', `STPW 123, mo${zw}dal.`, `STPW 123, m${cyrO}dal.`, `STPW 123, ${wideRp} 5.`, 'STPW 123; modal.'])
+    for (const text of ['STPW 123 Mitra dapat 50jt/bulan.', 'STPW 123, Rp5.000.000.', 'STPW 123, 5juta.', 'STPW 123, 20rb.', 'STPW 123, bagi-hasil.', 'STPW 123, bagihasil.', 'STPW 123, profit tiap bulan.', 'STPW 123, cuan.', 'STPW 123, 50.000.000 sebulan.', 'STPW 123, 5 000 000 sebulan.', 'STPW 123, jutaan.', 'STPW 123, royalti.', 'STPW 123, 5 USD.', 'STPW 123, $500.', `STPW 123, mo${zw}dal.`, `STPW 123, m${cyrO}dal.`, `STPW 123, ${wideRp} 5.`, 'STPW 123; modal.'])
       expect(at('perusahaan.stpw', text), text).toBe('BAD_COMPANY_TEXT');
     expect(at('perusahaan.alamat', 'Jl. Contoh 1, 5000000 Bogor.')).toBe('BAD_COMPANY_TEXT'); // six digits or more
     expect(at('perusahaan.alamat', 'Jl. Contoh 1, Bogor 16111.')).toBeNull(); // a postal code has five

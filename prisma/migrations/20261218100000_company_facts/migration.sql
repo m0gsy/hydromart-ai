@@ -12,7 +12,7 @@
 -- Its text is constrained, since it is public without a legal review (src/lib/claims/rules.ts holds the same rules:
 -- COMPANY_TEXT_CHARS, COMPANY_BANNED_SQL): only ASCII letters, digits, space and . , ( ) / - (no percent or currency sign, no
 -- invisible or look-alike character); none of the money and return words below, in any case, also when a digit or a sign
--- touches them ("Rp5.000", "50jt", "bagi-hasil"); no digits around a . or , ("50.000"); the STPW text starts with "STPW "; the
+-- touches them ("Rp5.000", "50jt", "bagi-hasil"); no digits around a . or , and no digit group split by a space ("50.000", "5 000"); the STPW text starts with "STPW "; the
 -- address holds no run of six digits or more (a postal code has five).
 -- A company fact needs no legal review, but a review that exists still counts: the view hides any claim whose newest review is
 -- neither NONE nor CLEARED, a company fact included (the same as for every other claim that is not legal-required).
@@ -29,8 +29,8 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_figure_shape" CHECK (
       OR ("figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND "category" = 'LAINNYA' AND "source_kind" = 'DOKUMEN'
           AND "prospectus_version_id" IS NULL
           AND "text" ~ '^[A-Za-z0-9 .,()/-]+$'
-          AND "text" !~* '(^|[^A-Za-z])(rp|rupiah|idr|usd|ribu|rb|juta|jt|miliar|triliun|untung|keuntungan|laba|rugi|profit|cuan|margin|return|income|gaji|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi[^A-Za-z]*hasil|balik[^A-Za-z]*modal)($|[^A-Za-z])'
-          AND "text" !~ '[0-9][.,][0-9]'
+          AND "text" !~* '(^|[^A-Za-z])(rp|rupiah|idr|usd|ribu|rb|juta|jt|miliar|triliun|jutaan|ribuan|untung|keuntungan|laba|rugi|profit|cuan|margin|return|income|gaji|pemasukan|royalti|fee|investasi|cashback|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi[^A-Za-z]*hasil|balik[^A-Za-z]*modal)($|[^A-Za-z])'
+          AND "text" !~ '[0-9]([.,][0-9]| [0-9]{3})'
           AND (("figure_key" = 'perusahaan.stpw' AND "text" LIKE 'STPW %') OR ("figure_key" = 'perusahaan.alamat' AND "text" !~ '[0-9]{6}'))))));
 
 CREATE OR REPLACE FUNCTION "site_cites_valid"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
