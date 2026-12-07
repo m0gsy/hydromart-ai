@@ -4,7 +4,7 @@ import { SAMPLE_CHECKS, SAMPLE_FRAMES, SAMPLE_INPUT } from '../../app/kit/storyb
 import { NO_AI_PEOPLE, contentVersion } from '../content/rules';
 import { decideContent } from '../content/service';
 import { videoTemplateDraft } from './copy';
-import { chunkSubtitle, framesText, lineCount, parseFrames, SUBTITLE_MAX, templateFrames, type Frame } from './frames';
+import { chunkSubtitle, clipIdsOf, framesFromBody, framesText, keepClips, lineCount, MOTION_BODY, MOTION_CLOSE, MOTION_OPEN, parseFrames, SUBTITLE_MAX, templateFrames, withoutClips, type Frame } from './frames';
 import { ruleLabel, ruleLegal, ruleNoAiPeople, ruleNumbers, rulePromise, ruleReadable, ruleSubtitle, ruleWording, videoRuleChecks, videoRuleInput, videoRulesPass, type VideoRuleInput } from './rules';
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ n: 1, name: 'Pembuka', startSec: 0, endSec: 5, subtitle: 'Halo.', motion: [], aspect: 'VERTICAL', ...over });
@@ -164,5 +164,105 @@ describe('approving a video with frames', () => {
   });
   it('fails closed on frames that cannot be read, even with the STPW present', async () => {
     expect((await run('STPW terdaftar.', [{ n: 5 }])).result).toEqual({ ok: false, error: 'VIDEO_RULES' });
+  });
+});
+
+describe('AI-18b: a clip on a frame', () => {
+  const CLIP = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
+  it('keeps a clip id written as the database writes it', () => {
+    expect(parseFrames([frame({ clipId: CLIP })], 10)).toEqual([frame({ clipId: CLIP })]);
+    expect(parseFrames([frame()], 10)?.[0]).not.toHaveProperty('clipId');
+  });
+  it.each([
+    ['not a string', 7],
+    ['not a uuid', 'klip-1'],
+    ['upper case (paths are built from it)', CLIP.toUpperCase()],
+    ['a path', `../${CLIP}`],
+    ['empty', ''],
+    ['null', null],
+  ])('refuses a clip id that is %s', (_name, clipId) => expect(parseFrames([frame({ clipId: clipId as never })], 10)).toBeNull());
+  it('drops every clip id from stored frames and leaves anything else as it is', () => {
+    expect(withoutClips([frame({ clipId: CLIP }), frame({ n: 2 })])).toEqual([frame(), frame({ n: 2 })]);
+    expect(withoutClips(null)).toBeNull();
+    expect(withoutClips([1, null, 'x'])).toEqual([1, null, 'x']);
+  });
+  it('clipIdsOf names the valid clip ids of any stored shape, nothing else', () => {
+    const OTHER = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+    expect(clipIdsOf([frame({ clipId: CLIP }), frame({ n: 2 }), { n: 3, clipId: OTHER }, { clipId: CLIP.toUpperCase() }, { clipId: 7 }, null, 'x', [CLIP]])).toEqual([CLIP, OTHER]);
+    expect(clipIdsOf(null)).toEqual([]);
+    expect(clipIdsOf({ clipId: CLIP })).toEqual([]);
+  });
+});
+
+describe('AI-18b: keepClips carries a clip onto the same frame of a rebuilt storyboard', () => {
+  const CLIP = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
+  const old = [frame({ clipId: CLIP }), frame({ n: 2, name: 'Penutup', startSec: 5, endSec: 10, subtitle: 'Sampai jumpa.', clipId: CLIP })];
+  const next = [frame(), frame({ n: 2, name: 'Penutup', startSec: 5, endSec: 10, subtitle: 'Sampai jumpa.' })];
+  it('keeps each clip whose frame did not change', () => expect(keepClips(next, old)).toEqual(old));
+  it.each([
+    ['the name', { name: 'Isi' }],
+    ['the start', { startSec: 0.5 }],
+    ['the end', { endSec: 4 }],
+    ['the aspect', { aspect: 'WIDE' as const }],
+    ['the subtitle', { subtitle: 'Halo semua.' }],
+  ])('drops the clip of a frame whose %s changed, and keeps the other', (_name, over) => {
+    const out = keepClips([frame(over), next[1]!], old);
+    expect(out[0]).not.toHaveProperty('clipId');
+    expect(out[1]!.clipId).toBe(CLIP);
+  });
+  it('carries nothing from a frame without a clip, from no old frames, or onto a frame number the old storyboard lacked', () => {
+    expect(keepClips(next, [frame(), old[1]!])[0]).not.toHaveProperty('clipId');
+    expect(keepClips(next, null)).toEqual(next);
+    expect(keepClips([...next, frame({ n: 3, startSec: 10, endSec: 15 })], old)[2]).not.toHaveProperty('clipId');
+  });
+});
+
+describe('AI-18b: framesFromBody rebuilds the storyboard of an edited script', () => {
+  const words = (fs: readonly Frame[]) => fs.map((f) => f.subtitle).join(' ');
+  it('one sentence is the closing frame alone, without the on-screen part of the opening', () => {
+    const fs = framesFromBody('Jadwalkan konsultasi di depothydromart.id.', 10, 'VERTICAL', { headline: 'Judul lama' })!;
+    expect(fs.map((f) => [f.name, f.closing ?? false])).toEqual([['Penutup', true]]);
+    expect(fs[0]!.motion).toEqual(MOTION_CLOSE);
+    expect(fs[0]!).not.toHaveProperty('screen');
+    expect(fs.at(-1)!.endSec).toBe(10);
+  });
+  it('two sentences are Pembuka and Penutup, and the opening keeps its old on-screen part', () => {
+    const fs = framesFromBody('Tahukah Anda? Jadwalkan konsultasi.', 10, 'VERTICAL', { headline: 'Depot air minum isi ulang HYDROMART' })!;
+    expect(fs.map((f) => f.name)).toEqual(['Pembuka', 'Penutup']);
+    expect(fs[0]!.screen).toEqual({ headline: 'Depot air minum isi ulang HYDROMART' });
+    expect(fs[0]!.motion).toEqual(MOTION_OPEN);
+    expect(fs[1]!.closing).toBe(true);
+  });
+  it('more sentences put one Isi per middle sentence, with the template motion notes, and say every word in order', () => {
+    const body = 'Tahukah Anda bagaimana depot bekerja? Air diperiksa setiap minggu. Galon dicuci sebelum diisi! Jadwalkan konsultasi.';
+    const fs = framesFromBody(body, 20, 'VERTICAL')!;
+    expect(fs.map((f) => f.name)).toEqual(['Pembuka', 'Isi', 'Isi', 'Penutup']);
+    expect(fs.filter((f) => f.name === 'Isi').map((f) => f.motion)).toEqual([MOTION_BODY, MOTION_BODY]);
+    expect(fs[0]!).not.toHaveProperty('screen');
+    expect(words(fs)).toBe(body);
+    expect(fs.every((f) => !('clipId' in f))).toBe(true);
+    expect(parseFrames(fs, 20)).toEqual(fs);
+  });
+  it('does not cut inside a number like 07.00 and ignores extra spaces and line breaks', () => {
+    const fs = framesFromBody('  Depot buka pukul 07.00 setiap hari.\n\nJadwalkan konsultasi.  ', 10, 'VERTICAL')!;
+    expect(fs.map((f) => f.name)).toEqual(['Pembuka', 'Penutup']);
+    expect(fs[0]!.subtitle).toBe('Depot buka pukul 07.00 setiap hari.');
+  });
+  it('builds the timeline of the aspect it is given', () => {
+    const fs = framesFromBody('Tahukah Anda? Jadwalkan konsultasi.', 12, 'WIDE')!;
+    expect(fs.every((f) => f.aspect === 'WIDE')).toBe(true);
+    expect(fs.at(-1)!.endSec).toBe(12);
+  });
+  it('is null for a script with more frames than tenths of its duration, and for no words', () => {
+    const long = 'kata '.repeat(1000).trim();
+    expect(framesFromBody(long, 5, 'VERTICAL')).toBeNull();
+    expect(framesFromBody(long, 60, 'VERTICAL')).not.toBeNull();
+    expect(framesFromBody('   ', 10, 'VERTICAL')).toBeNull();
+  });
+  it('never cuts a subtitle longer than parseFrames allows (two full lines of 4-letter words are 89 characters)', () => {
+    const pieces = chunkSubtitle('kata '.repeat(36).trim());
+    expect(pieces.every((p) => p.length <= SUBTITLE_MAX.VERTICAL)).toBe(true);
+    expect(pieces.join(' ')).toBe('kata '.repeat(36).trim());
+    expect(framesFromBody('kata '.repeat(400).trim(), 60, 'VERTICAL')).not.toBeNull();
   });
 });

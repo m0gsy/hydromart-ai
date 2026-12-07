@@ -2,6 +2,11 @@
 // the VIDEO format and YOUTUBE channel are refused, /video is 404.
 export const videoEnabled = (env: Record<string, string | undefined> = process.env): boolean => ['true', '1'].includes((env.VIDEO_ENABLED ?? '').trim().toLowerCase());
 
+// AI-18b: the switch of making real videos in the app (clips, narration, "Buat video"). Read like VIDEO_ENABLED, and only on
+// while VIDEO_ENABLED is on too: blank VIDEO_RENDER_ENABLED brings back the old flow of links only.
+export const renderEnabled = (env: Record<string, string | undefined> = process.env): boolean =>
+  videoEnabled(env) && ['true', '1'].includes((env.VIDEO_RENDER_ENABLED ?? '').trim().toLowerCase());
+
 /** The sites a video may be published on; the address pasted at "Tandai sudah diunggah" must be https on one of them. */
 const HOSTS = ['youtube.com', 'youtu.be', 'tiktok.com', 'instagram.com', 'facebook.com'];
 export function videoUrlOk(url: string): boolean {

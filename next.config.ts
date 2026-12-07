@@ -23,6 +23,12 @@ const nextConfig: NextConfig = {
           { key: 'Content-Security-Policy', value: "frame-ancestors 'none'" },
         ],
       },
+      {
+        // AI-18b: a video file opened on its own runs nothing, whatever its bytes (it is also typed and nosniff). A later
+        // rule replaces the same header of an earlier one, so this policy is the whole of it here.
+        source: '/api/video/:path*',
+        headers: [{ key: 'Content-Security-Policy', value: "sandbox; default-src 'none'; frame-ancestors 'none'" }],
+      },
     ];
   },
 };

@@ -68,6 +68,17 @@ describe('/video', () => {
     expect(text).toContain('Belum diunggah');
   });
 
+  it('says where the clips go while VIDEO_RENDER_ENABLED is on, and that no video file is here while it is off', async () => {
+    vi.stubEnv('VIDEO_ENABLED', 'true');
+    let text = await show(VideoPage({ searchParams: q() }));
+    expect(text).toContain('Tidak ada berkas video di sini');
+    expect(text).not.toContain('Klip depot dipasang per frame');
+    vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+    text = await show(VideoPage({ searchParams: q() }));
+    expect(text).toContain('Naskah, jadwal, klip, dan alamat publik tiap video. Klip depot dipasang per frame di halaman storyboard');
+    expect(text).not.toContain('Tidak ada berkas video di sini');
+  });
+
   it('shows the gate to a role that may not read', async () => {
     vi.stubEnv('VIDEO_ENABLED', 'true');
     access.mockResolvedValue({ kind: 'none' });

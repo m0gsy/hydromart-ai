@@ -274,6 +274,38 @@ jobs:
           echo "n8n runs kept: failed $kept_failed, successful $kept_ok"
           [ "$kept_failed" -ge 1 ] || { echo "a failed run should be kept"; exit 1; }
           [ "$kept_ok" = 0 ] || { echo "no successful run should be kept"; exit 1; }
+      # AI-18b: a 150 MB depot clip in 8 MiB chunks through the built standalone server, so a body cap or Node's 300 s request
+      # limit shows here and not on a phone. scripts/video-e2e/upload.mjs stands in for hydromart-digital (keys and access) and
+      # signs the person's session itself; the app runs in a container of its own with both video switches on, its files on a
+      # named volume as on the server. The mock listens on 127.0.0.1 only, so the app is pointed at that address, not localhost.
+      - name: Video clip upload end to end (150 MB in chunks)
+        run: |
+          # The container and its volume go however the step ends, so a failed run leaves nothing for the next steps.
+          trap 'docker rm -f ai-video >/dev/null 2>&1 || true; docker volume rm ai-video-ci >/dev/null 2>&1 || true' EXIT
+          content_id="$(cat /proc/sys/kernel/random/uuid)"
+          person_id=44444444-5555-4666-8777-888888888888
+          day="$(date -u -d '+5 days' +%F)"
+          docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 \
+            -c "INSERT INTO content_items (id, scheduled_on, channel, format, topic, title, body, author, created_by, last_edited_by) VALUES ('$content_id', '$day', 'TIKTOK', 'VIDEO', 'KABAR_HYDROMART', 'Video CI', 'Halo.', 'PERSON', '$person_id', '$person_id')" \
+            -c "INSERT INTO video_assets (content_id, duration_sec, aspect, shot_list) VALUES ('$content_id', 10, 'VERTICAL', 'Adegan 1: depot.')"
+          docker run -d --name ai-video --network host -v ai-video-ci:/data/video \
+            -e PORT=3200 -e AI_WEB_URL=http://localhost:3200 \
+            -e HYDROMART_WEB_URL=https://web.example.test -e HYDROMART_API_URL=http://127.0.0.1:9912 \
+            -e VIDEO_ENABLED=true -e VIDEO_RENDER_ENABLED=true \
+            -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"
+          ok=''
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://localhost:3200/api/health; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then docker logs ai-video; exit 1; fi
+          # The image makes /data/video for its user, so the new named volume mounted there starts node-owned.
+          test "$(docker exec ai-video stat -c %u /data/video)" = 1000
+          if ! APP_URL=http://localhost:3200 MOCK_PORT=9912 CONTENT_ID="$content_id" PERSON_ID="$person_id" node scripts/video-e2e/upload.mjs; then
+            docker logs --tail 80 ai-video; exit 1
+          fi
+          test "$(docker exec ai-video sh -c "stat -c %s /data/video/$content_id/clips/*.mp4")" = 157286400
+          test -z "$(docker exec ai-video sh -c "ls /data/video/$content_id/clips/ | grep -F .tmp || true")"
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

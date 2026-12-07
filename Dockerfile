@@ -49,6 +49,9 @@ COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
 COPY --from=builder /app/public ./public
 RUN mkdir -p .next/cache && chown node:node .next/cache
+# AI-18b: the video files (VIDEO_DATA_DIR). Made here and owned by node, so the named volume the server mounts on it is
+# created node-owned from the image the first time it is used (nobody makes it by hand).
+RUN mkdir -p /data/video && chown node:node /data/video
 USER node
 EXPOSE 3000
 CMD ["node", "server.js"]
