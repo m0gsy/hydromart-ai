@@ -76,8 +76,9 @@ that log. Every page also answers `X-Frame-Options: DENY` and `frame-ancestors '
 - `spend_caps`, `llm_spend` and `kill_switches` (`src/lib/llm-guard.ts`): every LLM call
   reserves its estimate against the month's cap (WIB) first, under a lock, so parallel calls
   cannot overrun it; no cap row means no spend at all, and an engaged `all` or purpose switch
-  refuses the call. Every flip of a switch is kept in `kill_switch_events`. The cap (Rencana
-  Induk: Rp1,0 juta a month) is entered by people, not seeded. A reservation whose call died
+  refuses the call. Every flip of a switch is kept in `kill_switch_events`. The cap is seeded at
+  Rp2,5 juta a month with the alarm at 80% (owner, 7 Dec 2026, migration `20261220100000_llm_global_cap`); no
+  screen edits it, so a new value comes by migration. A reservation whose call died
   keeps its estimate counted until `releaseStaleLlmSpend` expires it; a periodic sweep (with
   AI-5's scheduling) runs it. A late settle of an expired reservation still counts, so the
   month can pass its cap by what the sweep freed: the one overrun allowed, since that money

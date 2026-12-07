@@ -125,6 +125,11 @@ describeDb('the AI-4 data layer on real Postgres', () => {
     });
   });
 
+  it('seeds the global LLM cap at Rp2.500.000 a month, alarm at 80% (owner, 7 Dec 2026)', async () => {
+    const row = await app.spendCap.findUnique({ where: { scope: 'llm' } });
+    expect([row?.monthlyCapMicroIdr, row?.warnAtPercent]).toEqual([2_500_000n * RP, 80]);
+  });
+
   describe('LLM spend against the monthly cap', () => {
     beforeEach(async () => {
       await app.llmSpend.deleteMany();
