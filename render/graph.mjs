@@ -13,11 +13,12 @@ const FADE_IN_SEC = 0.3;
 const FADE_OUT_SEC = 0.5;
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
 /**
- * The clip's decoder and x264 run as many threads as the worker has CPUs (cpus 2.0). ffmpeg would otherwise start them by
- * the cores of the box, each holding pictures in memory: 904 MiB rather than 445 for a 1080 segment on 16 cores, so the
- * memory CI measures (scripts/video-e2e/graph-check.mjs) would not be the VPS's. Two CPUs are no faster with more.
+ * Every decoder, the filter graph and x264 run as many threads as the worker has CPUs (cpus 2.0). ffmpeg would otherwise
+ * start them by the cores of the box, each holding pictures in memory: 904 MiB rather than 445 for a 1080 segment on 16
+ * cores, so the memory CI measures (scripts/video-e2e/graph-check.mjs) would not be the VPS's. Two CPUs are no faster.
  */
 const THREADS = ['-threads', '2'];
+const GRAPH_THREADS = ['-filter_complex_threads', '2'];
 /** The same for every segment: what lets -c copy join them. */
 const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', `${FPS}`, '-bf', '0', '-g', `${FPS}`, '-keyint_min', `${FPS}`, '-sc_threshold', '0', '-video_track_timescale', '15360', ...THREADS];
 const HOLD = 'tpad=stop_mode=clone:stop=-1';
@@ -38,17 +39,18 @@ export const shotTimes = (animated) => (animated ? [...Array.from({ length: MOTI
  * One frame's segment: `count` pictures of `width` x `height`. The kit layer is `shot` (one PNG, or an image sequence pattern
  * for an animated frame, its last picture held). With `clip`, the clip fills the frame (scaled to cover, centred, cut), from
  * its first second, without its sound, its last picture held when it is shorter, and the kit layer (shot without a
- * background) on top. The first segment fades in from black, the last one fades out.
+ * background) on top: its first video stream that is not a cover picture (`0:V:0`, the stream checkClip measured). The first
+ * segment fades in from black, the last one fades out.
  */
 export function segmentArgs({ width, height, count, first, last, shot, animated, clip, out }) {
-  const kitInput = animated ? ['-framerate', `${FPS}`, '-i', shot] : ['-loop', '1', '-framerate', `${FPS}`, '-i', shot];
+  const kitInput = animated ? [...THREADS, '-framerate', `${FPS}`, '-i', shot] : [...THREADS, '-loop', '1', '-framerate', `${FPS}`, '-i', shot];
   const kitAt = clip ? 1 : 0;
   const kit = `[${kitAt}:v]${animated ? `${HOLD},` : ''}scale=${width}:${height},setsar=1`;
   const finish = ['format=yuv420p', ...(first ? [`fade=t=in:st=0:d=${FADE_IN_SEC}`] : []), ...(last ? [`fade=t=out:st=${sec(Math.max(0, count / FPS - FADE_OUT_SEC))}:d=${FADE_OUT_SEC}`] : [])].join(',');
   const graph = clip
-    ? `[0:v]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
+    ? `[0:V:0]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
     : `${kit},${finish}[v]`;
-  return [...QUIET, ...(clip ? [...MOV, ...THREADS, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+  return [...QUIET, ...GRAPH_THREADS, ...(clip ? [...MOV, ...THREADS, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
 
 /** The concat list of the segments, in order (the paths are built from UUIDs and fixed names: no quote can be in one). */
@@ -67,5 +69,9 @@ export function finalArgs({ list, audio, tempo, lengthSec, out }) {
   return [...QUIET, '-f', 'concat', '-safe', '0', ...LOCAL, '-i', list, '-f', 'mp3', ...LOCAL, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-af', sound, '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart', '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
 
-/** What ffprobe says about an MP4 or a MOV (a clip, or the video made), as JSON: its container and its streams. */
-export const probeArgs = (file) => ['-v', 'error', ...MOV, '-print_format', 'json', '-show_format', '-show_streams', file];
+/**
+ * What ffprobe says about an MP4 or a MOV (a clip, or the video made), as JSON: its container and its streams. A picture's
+ * size is the size its decoder allocates (+ignorecrop): a stream that codes 8K and crops itself to 720p says 8192x4320, not
+ * the 1280x720 ffprobe gives otherwise, whatever its container says (a coding's padding under 16 px stays hidden).
+ */
+export const probeArgs = (file) => ['-v', 'error', '-flags2', '+ignorecrop', ...MOV, '-print_format', 'json', '-show_format', '-show_streams', file];

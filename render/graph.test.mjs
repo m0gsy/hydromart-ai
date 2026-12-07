@@ -4,22 +4,25 @@ import { concatList, finalArgs, MAX_BYTES, probeArgs, segmentArgs, shotTimes } f
 
 // AI-18e: the ffmpeg argument lists, word for word: a clip frame (the clip covering the frame, the kit on top), a still kit
 // frame, an animated kit frame, and the join with the narration at tempo 1.05 and at 1. Every segment carries the same encoder
-// parameters, which is what lets the concat demuxer join them with -c copy.
+// parameters, which is what lets the concat demuxer join them with -c copy. Every decoder, the filter graph and x264 run two
+// threads, the worker's CPUs, whatever the cores of the box.
 const W = 1080;
 const H = 1920;
-const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '30', '-bf', '0', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0', '-video_track_timescale', '15360', '-threads', '2'];
+const T2 = ['-threads', '2'];
+const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '30', '-bf', '0', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0', '-video_track_timescale', '15360', ...T2];
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+const SEG = [...QUIET, '-filter_complex_threads', '2'];
 /** A file from outside is read as a file, by the demuxer its kind needs. */
 const LOCAL = ['-protocol_whitelist', 'file'];
 
 describe('segmentArgs', () => {
   it('lays an animated kit over a clip that covers the frame, held when short, fading in on the first frame', () => {
     expect(segmentArgs({ width: W, height: H, count: 45, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: '/v/c.mov', out: '/w/seg-000.mp4' })).toEqual([
-      ...QUIET,
-      '-f', 'mov', ...LOCAL, '-threads', '2', '-i', '/v/c.mov',
-      '-framerate', '30', '-i', '/w/f000-%03d.png',
+      ...SEG,
+      '-f', 'mov', ...LOCAL, ...T2, '-i', '/v/c.mov',
+      ...T2, '-framerate', '30', '-i', '/w/f000-%03d.png',
       '-filter_complex',
-      '[0:v]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
+      '[0:V:0]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
         '[1:v]tpad=stop_mode=clone:stop=-1,scale=1080:1920,setsar=1[kit];' +
         '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=in:st=0:d=0.3[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '45', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-000.mp4',
@@ -28,11 +31,11 @@ describe('segmentArgs', () => {
 
   it('loops one still shot over a clip as the second input, fading out when it is the last frame', () => {
     expect(segmentArgs({ width: W, height: H, count: 90, first: false, last: true, shot: '/w/f003-000.png', animated: false, clip: '/v/c.mp4', out: '/w/seg-003.mp4' })).toEqual([
-      ...QUIET,
-      '-f', 'mov', ...LOCAL, '-threads', '2', '-i', '/v/c.mp4',
-      '-loop', '1', '-framerate', '30', '-i', '/w/f003-000.png',
+      ...SEG,
+      '-f', 'mov', ...LOCAL, ...T2, '-i', '/v/c.mp4',
+      ...T2, '-loop', '1', '-framerate', '30', '-i', '/w/f003-000.png',
       '-filter_complex',
-      '[0:v]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
+      '[0:V:0]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
         '[1:v]scale=1080:1920,setsar=1[kit];' +
         '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=out:st=2.5:d=0.5[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '90', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-003.mp4',
@@ -41,8 +44,8 @@ describe('segmentArgs', () => {
 
   it('loops one shot for a still kit frame, with no fade between first and last', () => {
     expect(segmentArgs({ width: W, height: H, count: 51, first: false, last: false, shot: '/w/f001-000.png', animated: false, clip: null, out: '/w/seg-001.mp4' })).toEqual([
-      ...QUIET,
-      '-loop', '1', '-framerate', '30', '-i', '/w/f001-000.png',
+      ...SEG,
+      ...T2, '-loop', '1', '-framerate', '30', '-i', '/w/f001-000.png',
       '-filter_complex', '[0:v]scale=1080:1920,setsar=1,format=yuv420p[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '51', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-001.mp4',
     ]);
@@ -50,8 +53,8 @@ describe('segmentArgs', () => {
 
   it('plays the shots of an animated frame and holds the last, fading out over the last half second of the video', () => {
     expect(segmentArgs({ width: 1920, height: 1080, count: 54, first: false, last: true, shot: '/w/f002-%03d.png', animated: true, clip: null, out: '/w/seg-002.mp4' })).toEqual([
-      ...QUIET,
-      '-framerate', '30', '-i', '/w/f002-%03d.png',
+      ...SEG,
+      ...T2, '-framerate', '30', '-i', '/w/f002-%03d.png',
       '-filter_complex', '[0:v]tpad=stop_mode=clone:stop=-1,scale=1920:1080,setsar=1,format=yuv420p,fade=t=out:st=1.3:d=0.5[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '54', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-002.mp4',
     ]);
@@ -62,7 +65,7 @@ describe('segmentArgs', () => {
     // keeps its time on the narration.
     const args = segmentArgs({ width: W, height: H, count: 12, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: null, out: '/w/seg-000.mp4' });
     expect(args.slice(args.indexOf('-frames:v'), args.indexOf('-frames:v') + 2)).toEqual(['-frames:v', '12']);
-    expect(args.slice(0, args.indexOf('-filter_complex'))).toEqual([...QUIET, '-framerate', '30', '-i', '/w/f000-%03d.png']);
+    expect(args.slice(0, args.indexOf('-filter_complex'))).toEqual([...SEG, ...T2, '-framerate', '30', '-i', '/w/f000-%03d.png']);
     expect(args[args.indexOf('-filter_complex') + 1]).toBe('[0:v]tpad=stop_mode=clone:stop=-1,scale=1080:1920,setsar=1,format=yuv420p,fade=t=in:st=0:d=0.3[v]');
   });
 
@@ -117,7 +120,7 @@ describe('the rest', () => {
     expect(shotTimes(false)).toEqual([null]);
   });
 
-  it('asks ffprobe, reading an MP4 or a MOV as a file and nothing else, for the container and the streams as JSON', () => {
-    expect(probeArgs('/w/x.mp4.tmp')).toEqual(['-v', 'error', '-f', 'mov', ...LOCAL, '-print_format', 'json', '-show_format', '-show_streams', '/w/x.mp4.tmp']);
+  it('asks ffprobe, reading an MP4 or a MOV as a file and nothing else, for the container and the streams as JSON, sizes uncropped', () => {
+    expect(probeArgs('/w/x.mp4.tmp')).toEqual(['-v', 'error', '-flags2', '+ignorecrop', '-f', 'mov', ...LOCAL, '-print_format', 'json', '-show_format', '-show_streams', '/w/x.mp4.tmp']);
   });
 });

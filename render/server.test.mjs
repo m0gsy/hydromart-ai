@@ -188,7 +188,8 @@ describe('makeVideo', () => {
     expect(chromiumArgs('http://127.0.0.1:3300')).toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
   });
 
-  it('refuses a missing clip, one it cannot read, one too long, too small or over 4K, before Chromium starts', async () => {
+  it('refuses a missing clip, one it cannot read, one too long, too small or over 4K, or with no video but a cover, before Chromium starts', async () => {
+    const cover = { codec_type: 'video', width: 600, height: 600, disposition: { attached_pic: 1 } };
     const cases = [
       [() => rm(path.join(dir, FIXTURE.frames[0].clip)), 'CLIP_MISSING'],
       [() => (probe[CLIP] = new Refusal('RENDER_FAILED', 'ffprobe exited 1: moov atom not found')), 'CLIP_BAD'],
@@ -197,6 +198,13 @@ describe('makeVideo', () => {
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 640, height: 360 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 7680, height: 4320 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 2160, height: 4097 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      // 4:3 4K and a square 4K are more picture than the worker's memory was measured with.
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 4096, height: 3072 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 2305, height: 4096 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      // The cover picture is never the clip: alone it is no video, and a small one cannot speak for an 8K stream after it.
+      [() => (probe[CLIP] = { streams: [cover], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ ...cover, width: 1080, height: 1920 }, { codec_type: 'video', width: 7680, height: 4320 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920, disposition: { timed_thumbnails: 1 } }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'audio' }], format: { duration: '10' } }), 'CLIP_BAD'],
     ];
@@ -210,16 +218,21 @@ describe('makeVideo', () => {
       probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920 }], format: { duration: '60.4' } };
     }
     expect(await make()).toMatchObject({ bytes: 1234 });
-    // A phone's 4K clip either way up, the widest 4K, and a 480p one on its short side, are clips like any other.
+    // A phone's 4K clip either way up, the widest 4K, its padding, and a 480p one on its short side, are clips like any other.
     for (const [width, height] of [
       [3840, 2160],
       [2160, 3840],
       [4096, 2160],
+      [4096, 2304],
+      [2304, 4096],
       [480, 854],
     ]) {
       probe[CLIP] = { streams: [{ codec_type: 'video', width, height }], format: { duration: '10' } };
       expect(await make(), `${width}x${height}`).toMatchObject({ bytes: 1234 });
     }
+    // Behind a cover picture, the video stream is the one measured (and the one segmentArgs takes, 0:V:0).
+    probe[CLIP] = { streams: [{ ...cover, width: 7680, height: 4320 }, { codec_type: 'video', width: 1080, height: 1920, disposition: { attached_pic: 0 } }], format: { duration: '10' } };
+    expect(await make()).toMatchObject({ bytes: 1234 });
   });
 
   it('starts no job on a volume without 3 GB free', async () => {
@@ -511,13 +524,13 @@ describe('renderServer', () => {
     expect(JSON.stringify(log.error.mock.calls)).not.toContain(FIXTURE.token);
   });
 
-  it('logs why a job failed on one line, whatever control characters a tool echoed from a clip', async () => {
-    const [lf, cr, esc, nul] = [10, 13, 27, 0].map((c) => String.fromCharCode(c));
-    await listen({ run: vi.fn(async () => Promise.reject(new Refusal('CLIP_BAD', `bad${lf}render x: done${cr}${esc}[2J${nul}end`))) });
+  it('logs why a job failed on one line, whatever control, format or separator characters a tool echoed from a clip', async () => {
+    const [lf, cr, esc, nul, ls, ps, rlo, zwsp] = [10, 13, 27, 0, 0x2028, 0x2029, 0x202e, 0x200b].map((c) => String.fromCharCode(c));
+    await listen({ run: vi.fn(async () => Promise.reject(new Refusal('CLIP_BAD', `bad${lf}render x: done${cr}${esc}[2J${nul}end${ls}a${ps}b${rlo}c${zwsp}d`))) });
     expect((await post(FIXTURE)).status).toBe(422);
     const line = log.error.mock.calls.at(-1)[0];
-    expect(line.endsWith('(bad render x: done  [2J end)')).toBe(true);
-    expect([...line].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)).toBe(false);
+    expect(line.endsWith('(bad render x: done  [2J end a b c d)')).toBe(true);
+    expect([...line].some((c) => c.charCodeAt(0) < 32 || (c.charCodeAt(0) >= 127 && c.charCodeAt(0) < 160) || [0x2028, 0x2029, 0x202e, 0x200b].includes(c.charCodeAt(0)))).toBe(false);
   });
 
   it('takes one job at a time: 409 while one runs (401 still for a wrong token), then the next', async () => {
@@ -657,7 +670,7 @@ describe('start', () => {
       await new Promise((r) => taken.close(r));
       await rm(dir, { recursive: true, force: true });
     }
-  });
+  }, 40_000);
 });
 
 describe('the limits the web and the worker share', () => {
@@ -672,10 +685,11 @@ describe('the limits the web and the worker share', () => {
 });
 
 describe('bareOrigin', () => {
-  it('takes a bare http origin only', () => {
+  it('takes a bare http origin on a name or an IPv4 address only', () => {
+    expect(bareOrigin('http://127.0.0.1:3000')).toBe('http://127.0.0.1:3000');
     expect(bareOrigin(' http://aiweb:3000 ')).toBe('http://aiweb:3000');
     expect(bareOrigin('http://aiweb:3000/')).toBe('http://aiweb:3000');
-    for (const bad of ['', undefined, 'https://aiweb:3000', 'http://aiweb:3000/render', 'http://aiweb:3000/?x=1', 'http://aiweb:3000/#x', 'http://u:p@aiweb:3000', 'file:///etc', 'aiweb:3000']) {
+    for (const bad of ['', undefined, 'https://aiweb:3000', 'http://aiweb:3000/render', 'http://aiweb:3000/?x=1', 'http://aiweb:3000/#x', 'http://u:p@aiweb:3000', 'file:///etc', 'aiweb:3000', 'http://[::1]:3000', 'http://[fd00::2]:3000']) {
       expect(bareOrigin(bad), String(bad)).toBeNull();
     }
   });

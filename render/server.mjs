@@ -26,10 +26,12 @@ export const MAX_JOB_BYTES = 64 * 1024;
 const CLIP_MAX_SEC = 60.5;
 const CLIP_MIN_SIDE = 480;
 /**
- * 4K at most (4096 x 2160, a phone's 3840 x 2160 within it): the video is 1080 at most, and the worker's memory holds a 4K
+ * 4K at most: within 4096 x 2304 either way up (a phone's 3840 x 2160 and 4096 x 2160 with room for its coding's padding),
+ * measured as the decoder allocates the picture (probeArgs). The video is 1080 at most, and the worker's memory holds a 4K
  * 10-bit HEVC clip (CI measures it: scripts/video-e2e/graph-check.mjs) but not an 8K one (1.1 GiB measured, over 1024m).
  */
-const CLIP_MAX_SIDE = 4096;
+const CLIP_MAX_LONG = 4096;
+const CLIP_MAX_SHORT = 2304;
 const PAGE_MS = 60_000;
 /** How long Chromium has to close before it is killed. */
 const CLOSE_MS = 10_000;
@@ -64,11 +66,11 @@ const originOf = (url) => {
   }
 };
 
-/** A bare http origin (no path, query, fragment or user), or null. */
+/** A bare http origin (no path, query, fragment or user) on a name or an IPv4 address, or null: Chromium's resolver rules are proven for those (chromium-check.mjs). */
 export function bareOrigin(raw) {
   try {
     const u = new URL(`${raw ?? ''}`.trim());
-    return u.protocol === 'http:' && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password ? u.origin : null;
+    return u.protocol === 'http:' && !u.hostname.startsWith('[') && u.pathname === '/' && !u.search && !u.hash && !u.username && !u.password ? u.origin : null;
   } catch {
     return null;
   }
@@ -132,8 +134,8 @@ export async function guardPage(page, pageOrigin) {
 }
 
 /**
- * A clip ffmpeg can use: on the volume (else CLIP_MISSING), readable, at most 60 s, its short side at least 480 px and its long
- * side at most 4096 px (else CLIP_BAD).
+ * A clip ffmpeg can use: on the volume (else CLIP_MISSING), readable, at most 60 s, with a video stream that is not a cover
+ * picture (the one segmentArgs uses, `0:V:0`) from 480 px on its short side to 4096 x 2304 (else CLIP_BAD).
  */
 async function checkClip(file, signal, run) {
   if (!(await isFile(file))) throw new Refusal('CLIP_MISSING', 'a clip is not on the volume');
@@ -146,10 +148,11 @@ async function checkClip(file, signal, run) {
     if (signal.aborted || !(e instanceof Refusal || e instanceof SyntaxError)) throw e;
     throw new Refusal('CLIP_BAD', 'a clip cannot be read');
   }
-  const video = info?.streams?.find((s) => s.codec_type === 'video');
+  const video = info?.streams?.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic && !s.disposition?.timed_thumbnails);
   const seconds = Number(info?.format?.duration);
-  if (!video || !(Math.min(video.width, video.height) >= CLIP_MIN_SIDE && Math.max(video.width, video.height) <= CLIP_MAX_SIDE)) {
-    throw new Refusal('CLIP_BAD', `a clip has no picture from 480 to 4096 px (${video?.width}x${video?.height})`);
+  const [short, long] = [Math.min(video?.width, video?.height), Math.max(video?.width, video?.height)];
+  if (!(short >= CLIP_MIN_SIDE && short <= CLIP_MAX_SHORT && long <= CLIP_MAX_LONG)) {
+    throw new Refusal('CLIP_BAD', `a clip has no picture from 480 px to 4096 x 2304 (${video?.width}x${video?.height})`);
   }
   if (!(seconds > 0 && seconds <= CLIP_MAX_SEC)) throw new Refusal('CLIP_BAD', `a clip runs ${seconds} s`);
 }
@@ -279,8 +282,11 @@ async function readJson(req, max) {
 }
 
 const answer = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-/** A log line's free text on one line: a tool's error output may echo control characters from a clip. */
-const oneLine = (text) => `${text}`.replace(/\p{Cc}/gu, ' ');
+/**
+ * A log line's free text on one line: a tool's error output may echo what a clip holds. Control and format characters
+ * (bidirectional overrides, zero widths) and the line and paragraph separators go.
+ */
+const oneLine = (text) => `${text}`.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, ' ');
 
 /**
  * The worker's HTTP server. `run(job, signal)` makes the video (makeVideo); the signal goes at `jobMs`, when the answer is
