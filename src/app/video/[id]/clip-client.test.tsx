@@ -324,6 +324,19 @@ describe('ClipUploader: sending', () => {
     expect(p.attach.mock.calls[0]![0].get('klip')).toBe(K);
   });
 
+  it('puts a finished clip on the frame again when its file is picked again on this page, without sending it twice', async () => {
+    const p = await start(video(100));
+    await until(finished(p));
+    calls = [];
+    answer = (c) => (c.url.endsWith('/status') ? { status: 200, body: { status: 'READY', bytes: 100, declaredBytes: 100 } } : { status: 500 });
+    await p.pick(video(100));
+    await p.send();
+    await until(() => p.attach.mock.calls.length === 2);
+    expect(calls.map((c) => [c.method, c.url])).toEqual([['GET', `/api/video/${C}/clips/${K}/status`]]);
+    expect(p.attach.mock.calls[1]![0].get('klip')).toBe(K);
+    expect(p.alert()).toBeNull();
+  });
+
   it('starts a lost upload once more from the first byte, and stops on a second loss', async () => {
     const sim = server(0, [K, K2]);
     let lost = 1;

@@ -130,9 +130,13 @@ export async function reopenUpload(abs: string): Promise<void> {
   }
 }
 
-/** Removes the file and its .tmp; a file already gone is fine. */
+/**
+ * Removes the file and its .tmp; a file already gone is fine. The .tmp goes first: a rename of it running at the same time
+ * (a chunk that outlived its transaction) then has nothing to move, or has moved it already to the name removed second.
+ */
 export async function removeFile(abs: string): Promise<void> {
-  await Promise.all([rm(abs, { force: true }), rm(tmpOf(abs), { force: true })]);
+  await rm(tmpOf(abs), { force: true });
+  await rm(abs, { force: true });
 }
 
 export type Range = { start: number; end: number };

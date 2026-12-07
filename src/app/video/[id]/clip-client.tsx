@@ -58,7 +58,8 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
   const [file, setFile] = useState<File | null>(null);
   const [sent, setSent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Uploads started on this page since it loaded (newest first): `unfinished` only knows those of earlier visits.
+  // Uploads started on this page since it loaded (newest first): `unfinished` only knows those of earlier visits. One that
+  // finished goes on the frame again when its file is picked again, without being sent twice.
   const started = useRef<Unfinished[]>([]);
   const busy = sent !== null && error === null;
   const base = `/api/video/${contentId}/clips`;

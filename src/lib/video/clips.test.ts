@@ -8,7 +8,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // short file, a chunk that outlives its transaction, a commit lost after the rename, and cancelling an upload.
 // What happens inside the transaction runs against Postgres in test/db/ai18b-clips.db.test.ts.
 const free = vi.hoisted(() => vi.fn<(dir: string) => Promise<number | null>>());
-vi.mock('./files', async (orig) => ({ ...(await orig<typeof import('./files')>()), diskFree: (dir: string) => free(dir) }));
+// Hooks into the real file work: after a chunk is written, after the ftyp read (counted), and in place of a removal.
+const hooks = vi.hoisted(() => ({ afterWrite: null as null | (() => void), afterFtyp: null as null | (() => void), ftyp: 0, remove: null as null | ((abs: string) => Promise<void>) }));
+vi.mock('./files', async (orig) => {
+  const real = await orig<typeof import('./files')>();
+  return {
+    ...real,
+    diskFree: (dir: string) => free(dir),
+    writeChunk: async (...a: Parameters<typeof real.writeChunk>) => {
+      await real.writeChunk(...a);
+      hooks.afterWrite?.();
+    },
+    hasFtyp: async (abs: string) => {
+      hooks.ftyp += 1;
+      const r = await real.hasFtyp(abs);
+      hooks.afterFtyp?.();
+      return r;
+    },
+    removeFile: (abs: string) => (hooks.remove ? hooks.remove(abs) : real.removeFile(abs)),
+  };
+});
 
 import { CHUNK_BYTES, MAX_CLIP_BYTES } from './clip-rules';
 import { appendChunk, attachClip, beginClip, cancelClip, CHUNK_TX_MARGIN_MS, CHUNK_TX_MS, clipStatus, MAX_OPEN_UPLOADS } from './clips';
@@ -55,6 +74,7 @@ beforeEach(async () => {
   vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
   free.mockReset();
   free.mockResolvedValue(null);
+  Object.assign(hooks, { afterWrite: null, afterFtyp: null, ftyp: 0, remove: null });
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -209,6 +229,25 @@ describe('appendChunk', () => {
     }
   });
 
+  it.each([
+    ['the write', 'afterWrite', 0],
+    ['the ftyp read', 'afterFtyp', 1],
+  ] as const)('neither reads on nor renames a last chunk whose time ran out during %s', async (_n, hook, reads) => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    try {
+      await startUpload(abs());
+      hooks[hook] = () => vi.setSystemTime(Date.now() + CHUNK_TX_MS);
+      const tx = fakeTx([clipRow({ declared_bytes: 10n }), draft]);
+      await expect(appendChunk(fakeDb(tx) as never, ME, C, K, '0', ftyp())).rejects.toThrow('ran past its transaction');
+      expect(hooks.ftyp).toBe(reads);
+      expect((await stat(tmpOf(abs()))).size).toBe(10);
+      await expect(stat(abs())).rejects.toThrow();
+      expect(tx.videoClip.update).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('heals a last chunk whose commit was lost after the rename: the next try takes the file back and finishes it', async () => {
     await startUpload(abs());
     const all = ftyp();
@@ -256,6 +295,12 @@ describe('clipStatus and attachClip refuse before the database', () => {
     const db = fakeDb(fakeTx([]));
     expect(await attachClip(db as never, ME, access, content, n, clip)).toEqual({ ok: false, error });
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('attachClip: waits for the post as long as a chunk being written may hold it', async () => {
+    const db = fakeDb({ ...fakeTx([[]]), contentItem: { findUnique: vi.fn(async () => null) } });
+    expect(await attachClip(db as never, ME, marketing, C, 1, null)).toEqual({ ok: false, error: 'NO_ITEM' });
+    expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: CHUNK_TX_MS });
   });
 
   it('attachClip: nobody while the render switch is off, not even someone who manages the team', async () => {
@@ -312,5 +357,20 @@ describe('cancelClip', () => {
     await startUpload(abs());
     await expect(cancelClip(fakeDb(fakeTx([clipRow()]), false) as never, ME, marketing, C, K)).rejects.toThrow('commit failed');
     expect((await stat(tmpOf(abs()))).isFile()).toBe(true);
+  });
+
+  it('waits for the row as long as a chunk may hold it, and logs a file it could not remove', async () => {
+    const db = fakeDb(fakeTx([clipRow()]));
+    hooks.remove = async () => {
+      throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    };
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await cancelClip(db as never, ME, marketing, C, K)).toEqual({ ok: true, done: 'UPLOAD_CANCELLED', id: C });
+      expect(db.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: CHUNK_TX_MS });
+      expect(log).toHaveBeenCalledWith(`video: a clip file stays on the disk without its row (EACCES): ${abs()}`);
+    } finally {
+      log.mockRestore();
+    }
   });
 });

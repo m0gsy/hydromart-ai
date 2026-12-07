@@ -23,7 +23,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * frames uploaded side by side, and a cap on how much of the 20 GB one session can hold without sending anything.
  */
 export const MAX_OPEN_UPLOADS = 6;
-/** How long one chunk's transaction may run (Prisma's timeout), and how long before that the chunk stops touching the file. */
+/**
+ * How long one chunk's transaction may run (Prisma's timeout), and how long before that the chunk stops touching the file.
+ * The margin is the budget for what runs after the last check: the cut and the sync of one 8 MiB chunk, an 8-byte read, a
+ * rename. A disk slower than that is failing; even then a second try only writes the same bytes at the same place, and a
+ * late cut shows at the next chunk as a short file (ESHORT), which ends the upload instead of keeping a hole.
+ */
 export const CHUNK_TX_MS = 60_000;
 export const CHUNK_TX_MARGIN_MS = 5_000;
 
@@ -67,6 +72,11 @@ export type ClipFail = { ok: false; status: number; code: ClipCode; bytes?: numb
 const fail = (status: number, code: ClipCode, bytes?: number): ClipFail => ({ ok: false, status, code, ...(bytes === undefined ? {} : { bytes }) });
 
 type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+
+/** Removes a clip's file once its row is gone for good. A failure is logged: those bytes stay on the disk outside the quota. */
+async function dropFile(abs: string): Promise<void> {
+  await removeFile(abs).catch((e: unknown) => console.error(`video: a clip file stays on the disk without its row (${String((e as { code?: unknown } | null)?.code ?? 'error')}): ${abs}`));
+}
 
 /** The rest of every unfinished upload: bytes promised to the disk and not written yet. */
 async function unwritten(tx: Tx): Promise<number> {
@@ -121,7 +131,7 @@ export async function beginClip(db: PrismaClient, who: Who, contentId: string, i
       return { ok: true as const, id };
     });
   } catch (e) {
-    await removeFile(abs).catch(() => undefined);
+    await dropFile(abs);
     throw e;
   }
 }
@@ -204,7 +214,7 @@ export async function appendChunk(db: PrismaClient, who: Who, contentId: string,
     throw e;
   }
   // Only once the row is gone for good: a rolled-back delete keeps both.
-  if (drop) await removeFile(abs).catch(() => undefined);
+  if (drop) await dropFile(abs);
   return r;
 }
 
@@ -225,15 +235,19 @@ export type CancelResult = { ok: true; done: 'UPLOAD_CANCELLED'; id: string } | 
 export async function cancelClip(db: PrismaClient, who: Who, access: TeamAccess, contentId: string, clipId: string): Promise<CancelResult> {
   if (!mayWriteClaim(access) || !renderEnabled()) return { ok: false, error: 'NOT_ALLOWED' };
   if (!UUID.test(contentId) || !UUID.test(clipId)) return { ok: false, error: 'NO_ITEM' };
-  const ext = await db.$transaction(async (tx) => {
-    const clip = await lockClip(tx, contentId, clipId);
-    if (!clip || clip.attestedBy !== who.sub.toLowerCase() || clip.status !== 'UPLOADING') return null;
-    await tx.videoClip.delete({ where: { id: clipId } });
-    return clip.ext;
-  });
+  // The row's lock may be held by a chunk being written, whose transaction runs up to CHUNK_TX_MS: wait for it as long.
+  const ext = await db.$transaction(
+    async (tx) => {
+      const clip = await lockClip(tx, contentId, clipId);
+      if (!clip || clip.attestedBy !== who.sub.toLowerCase() || clip.status !== 'UPLOADING') return null;
+      await tx.videoClip.delete({ where: { id: clipId } });
+      return clip.ext;
+    },
+    { timeout: CHUNK_TX_MS },
+  );
   if (!ext) return { ok: false, error: 'NOT_CANCELLABLE' };
   // Only once the row is gone for good, as appendChunk does.
-  await removeFile(absPath(relPath(contentId.toLowerCase(), 'clips', clipId.toLowerCase(), ext))).catch(() => undefined);
+  await dropFile(absPath(relPath(contentId.toLowerCase(), 'clips', clipId.toLowerCase(), ext)));
   return { ok: true, done: 'UPLOAD_CANCELLED', id: contentId };
 }
 
@@ -261,6 +275,7 @@ export async function attachClip(db: PrismaClient, who: Who, access: TeamAccess,
   if (!mayWriteClaim(access) || !renderEnabled()) return { ok: false, error: 'NOT_ALLOWED' };
   if (!UUID.test(contentId) || (clipId !== null && !UUID.test(clipId))) return { ok: false, error: 'NO_ITEM' };
   if (!Number.isInteger(n) || n < 1) return { ok: false, error: 'NO_FRAME' };
+  // The post's lock may wait for chunks being written to it (each holds it FOR SHARE for up to CHUNK_TX_MS).
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${contentId}::uuid FOR UPDATE`;
     const item = await tx.contentItem.findUnique({ where: { id: contentId }, select: { format: true, status: true, videoAsset: { select: { frames: true, durationSec: true } } } });
@@ -277,5 +292,5 @@ export async function attachClip(db: PrismaClient, who: Who, access: TeamAccess,
     await tx.$executeRaw`UPDATE video_assets SET frames = ${JSON.stringify(frames)}::jsonb WHERE content_id = ${contentId}::uuid`;
     await tx.contentItem.update({ where: { id: contentId }, data: { lastEditedBy: who.sub } });
     return { ok: true, done: id ? 'CLIP_ATTACHED' : 'CLIP_REMOVED', id: contentId } as const;
-  });
+  }, { timeout: CHUNK_TX_MS });
 }
