@@ -363,6 +363,40 @@ Three role assistants, `/asisten/supervisor`, `/asisten/keuangan` and `/asisten/
 - **Eval.** `golden-set.json` has six cases per assistant (`sup-`, `fin-`, `sdm-`), asked under that assistant's system prompt and facts; run them with `npm run llm:eval` once keys exist.
 - **HD-19.** The Ops app's "Tanya AI" opens `/asisten/supervisor?depot=<uuid>`; a depot outside the reader's scope is ignored without a word.
 
+## Video render (AI-18b to AI-18f)
+
+"Buat video" in `/video/<id>` makes a real MP4 of a VIDEO post: ElevenLabs narration, the kit design, and depot clips
+uploaded per frame. Plan: "Video render plan" (owner decisions 5 to 8 Dec 2026).
+
+- Switches: `VIDEO_ENABLED` (the VIDEO format and `/video`) and `VIDEO_RENDER_ENABLED` (clips, "Dengar narasi",
+  "Buat video"; only with `VIDEO_ENABLED`). Blank `VIDEO_RENDER_ENABLED` brings back the old flow of links only.
+- Settings: `ELEVENLABS_API_KEY` (the owner types it into the server's env block, never into git), `VIDEO_VOICE_ID`
+  (the voice_id from ElevenLabs My Voices; blank = no narration), `VIDEO_TTS_MODEL` (blank = `eleven_multilingual_v2`),
+  `VIDEO_DATA_DIR` (blank = `/data/video`), `RENDER_URL` and `RENDER_TOKEN` (the render worker, see Deploy).
+- Volume: one named volume at `/data/video`, shared by the app and the worker, owned by uid 1000:
+  `<contentId>/clips/<id>.mp4|.mov`, `<contentId>/audio/<id>.mp3`, `<contentId>/renders/<id>.mp4`, and the worker's
+  scratch `_work/<renderId>/`. Paths are built from UUIDs only. It is not backed up: an MP4 is made again from its clips.
+- Quota: 20 GB, the sum of the rows not purged (an upload counts the size it declared), checked under one lock before an
+  upload and before a render (300 MB a render). Full = QUOTA ("Ruang video penuh (20 GB)..."). An upload also keeps 2 GB
+  free on the disk (DISK). Narration: 30,000 characters a month (`tts_caps`), refused past it (TTS_CAP).
+- Retention: n8n `ai-video-purge` calls `POST /api/internal/n8n/video-purge` at 02:30 WIB (`src/lib/video/purge.ts`),
+  whatever the switches say. Rows stay with `purged_at`; their files go. Published: clips and narration from the WIB day
+  30 days after `tayang_on`, MP4s from the day 90 days after. Approved, never published: everything 90 days after the
+  decision. Rejected: 14 days after the later of the decision and the newest clip, narration or render (it is still
+  edited). Revision asked: 14 days after the decision. Draft: 60 days after its last activity (the post or its newest
+  file). Waiting for approval: kept. A finished render that is not the newest of its aspect: 2 days after it was made;
+  a FAILED one at once, a late file of it too. An upload never finished: row and file a day after it started. Then the
+  sweep: folders of removed posts, `_work` folders and `.tmp` files left a day, files without a row left a day, and files
+  of purged rows. A post or an upload locked at that moment waits for the next night. Past 80% of the quota, one alarm a
+  day. 503 (n8n retries, then alarms) when the database fails or a file cannot be removed.
+- What a person can be told: NO_STPW (no approved `perusahaan.stpw` claim for the post's day), CLIP_MISSING, CLIP_BAD
+  (unreadable, over 60 s, or outside 480 px to 4096 x 2304), QUOTA, DISK, TTS_AUTH, TTS_VOICE_GONE, TTS_FAILED, TTS_CAP,
+  NARRATION_TOO_LONG (the narration would need more than 1.10x speed), RENDER_BUSY, RENDER_CURRENT, RENDER_FAILED,
+  STALLED (lost for 15 minutes), SWITCHED_OFF; and at "Ajukan", NO_RENDER and RENDER_PENDING.
+- Stopping it: "Hentikan pembuatan video" in `/video` (a manager, with a reason; it cancels what waits with
+  SWITCHED_OFF, no deploy), or blank `VIDEO_RENDER_ENABLED` (env-set) for the button and the routes to go. Either way the
+  purge keeps its dates.
+
 ## Rules CI enforces
 
 - `npm run check:rules`: no emoji and no long dash anywhere; under `src/`, no Tailwind
