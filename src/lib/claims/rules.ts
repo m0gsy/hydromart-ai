@@ -51,7 +51,7 @@ export const COMPANY_TEXT_CHARS = '^[A-Za-z0-9 .,()/-]+$';
  * a longer word that only contains one ("Rpa", "omsetan") passes. The words of a phrase may be joined by anything but a letter
  * ("bagi-hasil"). The database CHECK claims_figure_shape holds the same list.
  */
-export const COMPANY_BANNED_TERMS = ['rp', 'rupiah', 'idr', 'usd', 'ribu', 'rb', 'juta', 'jt', 'miliar', 'triliun', 'jutaan', 'ribuan', 'untung', 'keuntungan', 'laba', 'rugi', 'profit', 'cuan', 'margin', 'return', 'income', 'gaji', 'pemasukan', 'royalti', 'fee', 'investasi', 'cashback', 'omzet', 'omset', 'modal', 'penghasilan', 'pendapatan', 'dividen', 'bep', 'roi', 'persen', 'bonus', 'komisi', 'cicilan', 'bagi hasil', 'balik modal'] as const;
+export const COMPANY_BANNED_TERMS = ['rp', 'rupiah', 'idr', 'usd', 'ribu', 'rb', 'juta', 'jt', 'miliar', 'triliun', 'jutaan', 'ribuan', 'untung', 'keuntungan', 'laba', 'rugi', 'profit', 'cuan', 'margin', 'return', 'income', 'gaji', 'pemasukan', 'royalti', 'fee', 'cashback', 'omzet', 'omset', 'modal', 'penghasilan', 'pendapatan', 'dividen', 'bep', 'roi', 'persen', 'bonus', 'komisi', 'cicilan', 'bagi hasil', 'balik modal'] as const;
 export const COMPANY_BANNED_SQL = `(^|[^A-Za-z])(${COMPANY_BANNED_TERMS.map((t) => t.replace(' ', '[^A-Za-z]*')).join('|')})($|[^A-Za-z])`;
 const COMPANY_BANNED = new RegExp(COMPANY_BANNED_SQL, 'i');
 /**

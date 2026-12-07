@@ -112,7 +112,7 @@ describe('claimProblem', () => {
     expect(at('perusahaan.stpw', REAL['perusahaan.stpw']!)).toBeNull();
     expect(at('perusahaan.alamat', REAL['perusahaan.alamat']!)).toBeNull();
     for (const word of COMPANY_BANNED_TERMS) {
-      for (const sample of [`Jl. Contoh 1 ${word} Bogor.`, `Jl. Contoh 1 ${word.toUpperCase()} Bogor.`]) expect(['BAD_TEXT', 'BAD_COMPANY_TEXT'], sample).toContain(at('perusahaan.alamat', sample)); // BAD_TEXT: the content rules refuse it first ("investasi")
+      for (const sample of [`Jl. Contoh 1 ${word} Bogor.`, `Jl. Contoh 1 ${word.toUpperCase()} Bogor.`]) expect(['BAD_TEXT', 'BAD_COMPANY_TEXT'], sample).toContain(at('perusahaan.alamat', sample)); // BAD_TEXT: the general content rules refuse some words first
     }
     for (const text of ['Jl. Contoh 1, bagi  hasil 30 persen.', 'Jl. Contoh 1, 30% per bulan.', 'Jl. Contoh 1, Rp 10 juta.', 'Jl. Contoh 1, bagi hasil.', 'Jl. Contoh 1, balik modal.']) expect(at('perusahaan.alamat', text), text).toBe('BAD_COMPANY_TEXT');
     // a longer word that only contains a banned one passes: "Rpa", "omsetan"

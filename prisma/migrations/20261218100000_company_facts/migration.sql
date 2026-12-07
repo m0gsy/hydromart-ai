@@ -29,7 +29,7 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_figure_shape" CHECK (
       OR ("figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND "category" = 'LAINNYA' AND "source_kind" = 'DOKUMEN'
           AND "prospectus_version_id" IS NULL
           AND "text" ~ '^[A-Za-z0-9 .,()/-]+$'
-          AND "text" !~* '(^|[^A-Za-z])(rp|rupiah|idr|usd|ribu|rb|juta|jt|miliar|triliun|jutaan|ribuan|untung|keuntungan|laba|rugi|profit|cuan|margin|return|income|gaji|pemasukan|royalti|fee|investasi|cashback|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi[^A-Za-z]*hasil|balik[^A-Za-z]*modal)($|[^A-Za-z])'
+          AND "text" !~* '(^|[^A-Za-z])(rp|rupiah|idr|usd|ribu|rb|juta|jt|miliar|triliun|jutaan|ribuan|untung|keuntungan|laba|rugi|profit|cuan|margin|return|income|gaji|pemasukan|royalti|fee|cashback|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi[^A-Za-z]*hasil|balik[^A-Za-z]*modal)($|[^A-Za-z])'
           AND "text" !~ '[0-9]([.,][0-9]| [0-9]{3})'
           AND (("figure_key" = 'perusahaan.stpw' AND "text" LIKE 'STPW %') OR ("figure_key" = 'perusahaan.alamat' AND "text" !~ '[0-9]{6}'))))));
 
