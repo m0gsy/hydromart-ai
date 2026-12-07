@@ -103,7 +103,7 @@ describe('makeVideo', () => {
     run.mockClear();
     // The made video as ffmpeg leaves it: the picture exactly the job's 5 s, the sound a little longer (AAC's last frame).
     probe = {
-      [CLIP]: { streams: [{ codec_type: 'video', width: 1080, height: 1920 }, { codec_type: 'audio' }], format: { duration: '12.4' } },
+      [CLIP]: { streams: [{ index: 0, codec_type: 'video', width: 1080, height: 1920 }, { index: 1, codec_type: 'audio' }], format: { duration: '12.4' } },
       [OUT]: { streams: [{ codec_type: 'video', codec_name: 'h264', duration: '5.000000' }, { codec_type: 'audio', codec_name: 'aac', duration: '5.023220' }], format: { duration: '5.023220' } },
     };
     for (const rel of [FIXTURE.audio, FIXTURE.frames[0].clip]) {
@@ -138,9 +138,10 @@ describe('makeVideo', () => {
     const still = new URL(pages[25]);
     expect([still.pathname, still.searchParams.has('t'), still.searchParams.get('clip')]).toEqual([`/render/${FIXTURE.renderId}/2`, false, '0']);
     expect(shots.map((s) => s.omitBackground)).toEqual([...Array(25).fill(true), ...Array(26).fill(false)]);
-    // Each segment gets its frame's shots, its picture count and its clip.
+    // Each segment gets its frame's shots, its picture count and its clip, decoding the stream the clip was measured on.
     const seg = (n) => run.mock.calls.filter(([cmd]) => cmd === 'ffmpeg')[n][1];
     expect(seg(0)).toContain(path.join(dir, FIXTURE.frames[0].clip));
+    expect(seg(0)[seg(0).indexOf('-filter_complex') + 1]).toMatch(/^\[0:0\]setpts=/);
     expect(seg(0)).toContain(path.join(dir, '_work', FIXTURE.renderId, 'f000-%03d.png'));
     expect(seg(1)).toContain(path.join(dir, '_work', FIXTURE.renderId, 'f001-000.png'));
     expect(seg(0)[seg(0).indexOf('-frames:v') + 1]).toBe('45');
@@ -188,7 +189,7 @@ describe('makeVideo', () => {
     expect(chromiumArgs('http://127.0.0.1:3300')).toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
   });
 
-  it('refuses a missing clip, one it cannot read, one too long, too small or over 4K, or with no video but a cover, before Chromium starts', async () => {
+  it('refuses a missing clip, one it cannot read, one too long, too small or over 4K, or with no video but a cover, a thumbnail or a still image, before Chromium starts', async () => {
     const cover = { codec_type: 'video', width: 600, height: 600, disposition: { attached_pic: 1 } };
     const cases = [
       [() => rm(path.join(dir, FIXTURE.frames[0].clip)), 'CLIP_MISSING'],
@@ -205,6 +206,7 @@ describe('makeVideo', () => {
       [() => (probe[CLIP] = { streams: [cover], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ ...cover, width: 1080, height: 1920 }, { codec_type: 'video', width: 7680, height: 4320 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920, disposition: { timed_thumbnails: 1 } }], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920, disposition: { still_image: 1 } }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'audio' }], format: { duration: '10' } }), 'CLIP_BAD'],
     ];
@@ -215,7 +217,7 @@ describe('makeVideo', () => {
       expect(launch).not.toHaveBeenCalled();
       expect(await workLeft()).toBe(0);
       await writeFile(path.join(dir, FIXTURE.frames[0].clip), 'x');
-      probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920 }], format: { duration: '60.4' } };
+      probe[CLIP] = { streams: [{ index: 0, codec_type: 'video', width: 1080, height: 1920 }], format: { duration: '60.4' } };
     }
     expect(await make()).toMatchObject({ bytes: 1234 });
     // A phone's 4K clip either way up, the widest 4K, its padding, and a 480p one on its short side, are clips like any other.
@@ -227,12 +229,15 @@ describe('makeVideo', () => {
       [2304, 4096],
       [480, 854],
     ]) {
-      probe[CLIP] = { streams: [{ codec_type: 'video', width, height }], format: { duration: '10' } };
+      probe[CLIP] = { streams: [{ index: 0, codec_type: 'video', width, height }], format: { duration: '10' } };
       expect(await make(), `${width}x${height}`).toMatchObject({ bytes: 1234 });
     }
-    // Behind a cover picture, the video stream is the one measured (and the one segmentArgs takes, 0:V:0).
-    probe[CLIP] = { streams: [{ ...cover, width: 7680, height: 4320 }, { codec_type: 'video', width: 1080, height: 1920, disposition: { attached_pic: 0 } }], format: { duration: '10' } };
+    // Behind a cover picture, the video stream is the one measured, and the one its segment decodes, by its number.
+    probe[CLIP] = { streams: [{ ...cover, index: 0, width: 7680, height: 4320 }, { index: 1, codec_type: 'video', width: 1080, height: 1920, disposition: { attached_pic: 0 } }], format: { duration: '10' } };
+    run.mockClear();
     expect(await make()).toMatchObject({ bytes: 1234 });
+    const clipSegment = run.mock.calls.find(([cmd, args]) => cmd === 'ffmpeg' && args.includes(path.join(dir, FIXTURE.frames[0].clip)))[1];
+    expect(clipSegment[clipSegment.indexOf('-filter_complex') + 1]).toMatch(/^\[0:1\]setpts=/);
   });
 
   it('starts no job on a volume without 3 GB free', async () => {
@@ -660,6 +665,8 @@ describe('start', () => {
     const PORT = String(taken.address().port);
     try {
       await expect(start({ ...ENV, PORT, VIDEO_DATA_DIR: dir })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+      // A second Node starts and loads the worker: about a second alone, several under the whole suite's load, so the test
+      // has its own limit (40 s, over the child's 30 s) rather than the suite's 5 s.
       const child = spawnSync(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
         env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...ENV, PORT, VIDEO_DATA_DIR: dir },
         encoding: 'utf8',

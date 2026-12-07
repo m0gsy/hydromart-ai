@@ -416,17 +416,18 @@ never by a deploy started by hand on the box.
 
 The render worker (`render/`, image `:<commit>-render`) makes the MP4s of "Buat video". It holds no database
 credential and no vendor key. Its settings: `RENDER_TOKEN` (32 characters or more, the same value as the app's), `PAGE_ORIGIN`
-(the app on the private network as a bare http origin, such as `http://aiweb:3000`; Chromium loads nothing else and
-resolves no other host name), `VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT`
+(the app on the private network as a bare http origin on a name or an IPv4 address, such as `http://aiweb:3000`;
+Chromium loads nothing else and resolves no other host name), `VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT`
 (default 3100). It runs on the private network only, its port never published, read-only with `/tmp` a tmpfs
 (Chromium's profile; its scratch is on the volume under `_work/`, cleared at each start), without capabilities, in
 1 GB, with tini as process 1. One job at a time (409 while busy), each ended at 12 minutes; a clip may run 60 s, its
-picture from 480 px on its short side to within 4096 x 2304 either way up (4K), measured as the decoder allocates it (a
-stream that codes 8K and crops itself to 720p counts as 8K), else CLIP_BAD. The CI job `image` renders a 5 s video
-through it end to end, proves a script on the render page reaches nothing past the page, with the worker's guard and with
-its resolver rules alone (`chromium-check.mjs`), makes the three sizes from 4K 10-bit HEVC phone clips, one filmed
-upright, within 1 GB and no swap, and has an 8K clip, one past the 4K box and one cropped from 8K refused
-(`graph-check.mjs`).
+picture from 480 px on its short side to within 4096 x 2304 either way up (4K), measured as the decoder allocates it (an
+H.264 or HEVC stream that codes 8K and crops itself to 720p counts as 8K), else CLIP_BAD; the stream measured is the
+stream decoded. What the probe cannot see (a clip that grows past its start) meets the 1 GB limit, which kills ffmpeg and
+fails the job. The CI job `image` renders a 5 s video through it end to end, proves a script on the render page reaches
+nothing past the page, with the worker's guard and with its resolver rules alone (`chromium-check.mjs`), makes the three
+sizes from 10-bit HEVC phone clips (one 4K filmed upright, one 4096 x 2304) within 1 GB and no swap, and has an 8K clip,
+one past the 4K box and two cropped from 8K (H.264 and HEVC) refused (`graph-check.mjs`).
 
 What HD-9 has to give the database, as the CI job `image` does:
 

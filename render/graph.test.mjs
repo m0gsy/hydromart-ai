@@ -17,25 +17,25 @@ const LOCAL = ['-protocol_whitelist', 'file'];
 
 describe('segmentArgs', () => {
   it('lays an animated kit over a clip that covers the frame, held when short, fading in on the first frame', () => {
-    expect(segmentArgs({ width: W, height: H, count: 45, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: '/v/c.mov', out: '/w/seg-000.mp4' })).toEqual([
+    expect(segmentArgs({ width: W, height: H, count: 45, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: '/v/c.mov', stream: 0, out: '/w/seg-000.mp4' })).toEqual([
       ...SEG,
       '-f', 'mov', ...LOCAL, ...T2, '-i', '/v/c.mov',
       ...T2, '-framerate', '30', '-i', '/w/f000-%03d.png',
       '-filter_complex',
-      '[0:V:0]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
+      '[0:0]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
         '[1:v]tpad=stop_mode=clone:stop=-1,scale=1080:1920,setsar=1[kit];' +
         '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=in:st=0:d=0.3[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '45', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-000.mp4',
     ]);
   });
 
-  it('loops one still shot over a clip as the second input, fading out when it is the last frame', () => {
-    expect(segmentArgs({ width: W, height: H, count: 90, first: false, last: true, shot: '/w/f003-000.png', animated: false, clip: '/v/c.mp4', out: '/w/seg-003.mp4' })).toEqual([
+  it('loops one still shot over a clip as the second input, fading out when it is the last frame; the clip stream by its number', () => {
+    expect(segmentArgs({ width: W, height: H, count: 90, first: false, last: true, shot: '/w/f003-000.png', animated: false, clip: '/v/c.mp4', stream: 2, out: '/w/seg-003.mp4' })).toEqual([
       ...SEG,
       '-f', 'mov', ...LOCAL, ...T2, '-i', '/v/c.mp4',
       ...T2, '-loop', '1', '-framerate', '30', '-i', '/w/f003-000.png',
       '-filter_complex',
-      '[0:V:0]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
+      '[0:2]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
         '[1:v]scale=1080:1920,setsar=1[kit];' +
         '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=out:st=2.5:d=0.5[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '90', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-003.mp4',
@@ -78,6 +78,27 @@ describe('segmentArgs', () => {
     expect(graph(10)).toContain('fade=t=out:st=0:d=0.5');
     // One picture, shorter than either fade: both start at 0, and ffmpeg's fade simply does not finish.
     expect(graph(1)).toBe('[0:v]scale=1080:1920,setsar=1,format=yuv420p,fade=t=in:st=0:d=0.3,fade=t=out:st=0:d=0.5[v]');
+  });
+
+  it('lays an animated kit over a clip in a video of that one frame: both inputs at two threads, both fades', () => {
+    expect(segmentArgs({ width: 1080, height: 1080, count: 60, first: true, last: true, shot: '/w/f000-%03d.png', animated: true, clip: '/v/c.mp4', stream: 1, out: '/w/seg-000.mp4' })).toEqual([
+      ...SEG,
+      '-f', 'mov', ...LOCAL, ...T2, '-i', '/v/c.mp4',
+      ...T2, '-framerate', '30', '-i', '/w/f000-%03d.png',
+      '-filter_complex',
+      '[0:1]setpts=PTS-STARTPTS,fps=30,scale=1080:1080:force_original_aspect_ratio=increase,crop=1080:1080,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
+        '[1:v]tpad=stop_mode=clone:stop=-1,scale=1080:1080,setsar=1[kit];' +
+        '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=in:st=0:d=0.3,fade=t=out:st=1.5:d=0.5[v]',
+      '-map', '[v]', '-an', ...ENCODE, '-frames:v', '60', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-000.mp4',
+    ]);
+  });
+
+  it('refuses a clip without the number of the stream checkClip measured: it is never left to ffmpeg to pick', () => {
+    for (const stream of [undefined, null, -1, 1.5, '0', Number.NaN]) {
+      expect(() => segmentArgs({ width: W, height: H, count: 30, first: false, last: false, shot: '/w/f.png', animated: false, clip: '/v/c.mp4', stream, out: '/w/s.mp4' }), `${stream}`).toThrow(
+        'a clip without the number of its video stream',
+      );
+    }
   });
 });
 

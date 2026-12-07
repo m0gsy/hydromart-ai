@@ -39,16 +39,17 @@ export const shotTimes = (animated) => (animated ? [...Array.from({ length: MOTI
  * One frame's segment: `count` pictures of `width` x `height`. The kit layer is `shot` (one PNG, or an image sequence pattern
  * for an animated frame, its last picture held). With `clip`, the clip fills the frame (scaled to cover, centred, cut), from
  * its first second, without its sound, its last picture held when it is shorter, and the kit layer (shot without a
- * background) on top: its first video stream that is not a cover picture (`0:V:0`, the stream checkClip measured). The first
- * segment fades in from black, the last one fades out.
+ * background) on top: the clip's stream number `stream`, the one checkClip measured, so the picture decoded is the picture
+ * measured whatever stream ffmpeg would pick itself. The first segment fades in from black, the last one fades out.
  */
-export function segmentArgs({ width, height, count, first, last, shot, animated, clip, out }) {
+export function segmentArgs({ width, height, count, first, last, shot, animated, clip, stream, out }) {
+  if (clip && !(Number.isInteger(stream) && stream >= 0)) throw new Error('a clip without the number of its video stream');
   const kitInput = animated ? [...THREADS, '-framerate', `${FPS}`, '-i', shot] : [...THREADS, '-loop', '1', '-framerate', `${FPS}`, '-i', shot];
   const kitAt = clip ? 1 : 0;
   const kit = `[${kitAt}:v]${animated ? `${HOLD},` : ''}scale=${width}:${height},setsar=1`;
   const finish = ['format=yuv420p', ...(first ? [`fade=t=in:st=0:d=${FADE_IN_SEC}`] : []), ...(last ? [`fade=t=out:st=${sec(Math.max(0, count / FPS - FADE_OUT_SEC))}:d=${FADE_OUT_SEC}`] : [])].join(',');
   const graph = clip
-    ? `[0:V:0]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
+    ? `[0:${stream}]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
     : `${kit},${finish}[v]`;
   return [...QUIET, ...GRAPH_THREADS, ...(clip ? [...MOV, ...THREADS, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
@@ -71,7 +72,9 @@ export function finalArgs({ list, audio, tempo, lengthSec, out }) {
 
 /**
  * What ffprobe says about an MP4 or a MOV (a clip, or the video made), as JSON: its container and its streams. A picture's
- * size is the size its decoder allocates (+ignorecrop): a stream that codes 8K and crops itself to 720p says 8192x4320, not
- * the 1280x720 ffprobe gives otherwise, whatever its container says (a coding's padding under 16 px stays hidden).
+ * size is the size its decoder allocates (+ignorecrop): an H.264 or HEVC stream that codes 8K and crops itself to 720p says
+ * 8192x4320, not the 1280x720 ffprobe gives otherwise, whatever its container says (a coding's padding under 16 px stays
+ * hidden). ffprobe reads the start of a stream only: a clip that grows past it later, or a codec that crops itself without
+ * heeding +ignorecrop, meets the worker's memory limit instead, which kills ffmpeg (not the worker) and fails the job.
  */
 export const probeArgs = (file) => ['-v', 'error', '-flags2', '+ignorecrop', ...MOV, '-print_format', 'json', '-show_format', '-show_streams', file];

@@ -134,8 +134,9 @@ export async function guardPage(page, pageOrigin) {
 }
 
 /**
- * A clip ffmpeg can use: on the volume (else CLIP_MISSING), readable, at most 60 s, with a video stream that is not a cover
- * picture (the one segmentArgs uses, `0:V:0`) from 480 px on its short side to 4096 x 2304 (else CLIP_BAD).
+ * A clip ffmpeg can use: on the volume (else CLIP_MISSING), readable, at most 60 s, its first video stream that is not a
+ * cover picture, a thumbnail or a still image from 480 px on its short side to 4096 x 2304 (else CLIP_BAD). Returns that
+ * stream's number, the one its segments decode (segmentArgs `stream`): what is measured is what is decoded.
  */
 async function checkClip(file, signal, run) {
   if (!(await isFile(file))) throw new Refusal('CLIP_MISSING', 'a clip is not on the volume');
@@ -148,13 +149,14 @@ async function checkClip(file, signal, run) {
     if (signal.aborted || !(e instanceof Refusal || e instanceof SyntaxError)) throw e;
     throw new Refusal('CLIP_BAD', 'a clip cannot be read');
   }
-  const video = info?.streams?.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic && !s.disposition?.timed_thumbnails);
+  const video = info?.streams?.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic && !s.disposition?.timed_thumbnails && !s.disposition?.still_image);
   const seconds = Number(info?.format?.duration);
   const [short, long] = [Math.min(video?.width, video?.height), Math.max(video?.width, video?.height)];
   if (!(short >= CLIP_MIN_SIDE && short <= CLIP_MAX_SHORT && long <= CLIP_MAX_LONG)) {
     throw new Refusal('CLIP_BAD', `a clip has no picture from 480 px to 4096 x 2304 (${video?.width}x${video?.height})`);
   }
   if (!(seconds > 0 && seconds <= CLIP_MAX_SEC)) throw new Refusal('CLIP_BAD', `a clip runs ${seconds} s`);
+  return video.index;
 }
 
 /**
@@ -238,13 +240,14 @@ export async function makeVideo(job, { dataDir, pageOrigin, chromium, signal, la
     const room = await free(dataDir);
     if (!(room >= MIN_FREE_BYTES)) throw new Refusal('RENDER_FAILED', `the volume has ${room} bytes free, under ${MIN_FREE_BYTES}`);
     if (!(await isFile(abs(job.audio)))) throw new Refusal('RENDER_FAILED', 'the narration is not on the volume');
-    for (const clip of new Set(job.frames.flatMap((f) => (f.clip ? [f.clip] : [])))) await checkClip(abs(clip), signal, run);
+    const streams = new Map();
+    for (const clip of new Set(job.frames.flatMap((f) => (f.clip ? [f.clip] : [])))) streams.set(clip, await checkClip(abs(clip), signal, run));
     const shots = await shootFrames(job, work, { pageOrigin, chromium, signal, launch });
     const segments = [];
     for (const [k, f] of job.frames.entries()) {
       const out = path.join(work, `seg-${pad(k)}.mp4`);
       const count = frameCount(f.startSec, f.endSec);
-      await run('ffmpeg', segmentArgs({ width: job.width, height: job.height, count, first: k === 0, last: k === job.frames.length - 1, shot: shots[k], animated: f.animated, clip: f.clip ? abs(f.clip) : null, out }), signal);
+      await run('ffmpeg', segmentArgs({ width: job.width, height: job.height, count, first: k === 0, last: k === job.frames.length - 1, shot: shots[k], animated: f.animated, clip: f.clip ? abs(f.clip) : null, stream: f.clip ? streams.get(f.clip) : null, out }), signal);
       segments.push(out);
     }
     const list = path.join(work, 'list.txt');

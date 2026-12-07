@@ -7,7 +7,8 @@
 // it cannot reach is left out, and said so), and a control run, the page on the listener's own host with no guard, must be
 // heard. The page's own host on another port is not covered by the resolver rules (the web's container serves one port; H1
 // keeps the worker on the private network). Names every difference, then exits 1.
-// Usage: node chromium-check.mjs [server.mjs] (CHROMIUM_PATH as the render image sets it)
+// Usage: node chromium-check.mjs [server.mjs] (CHROMIUM_PATH as the render image sets it). Linux and Windows answer on all
+// of 127.0.0.0/8; macOS answers on 127.0.0.1 only, so there the check stops at its first want.
 import { createServer, get } from 'node:http';
 import { pathToFileURL } from 'node:url';
 

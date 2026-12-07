@@ -1,12 +1,14 @@
 // AI-18e (CI only): the worker's own makeVideo with the real ffmpeg and ffprobe, Chromium's shots stood in by plain PNGs, on
 // what the render end to end leaves out: the wide and the square size, a narration sped up (atempo), an animated opening
-// shorter than its motion (cut mid-way, under the fade-in), a .mov clip shorter than its frame (its last picture held), a
-// clip of one picture, and 4K 10-bit HEVC clips as phones film them, one stored on its side (the rotation in its metadata
-// must stand it up) and the widest 4K, the costliest to fit in a vertical video, all under the worker's memory limit (CI
-// runs it with the staging worker's 1024m and no swap). Three clips must be refused as CLIP_BAD, the refusal naming the size
-// measured, and make nothing: 8K, 4096 x 3072 (past the 4096 x 2304 box), and a .mov whose H.264 codes 8192 x 4320 and
-// crops itself to 1280 x 720 (the size plain ffprobe gives). Each video is checked as render-check.mjs checks the end to
-// end's, then the pictures that show the hold and the rotation are read. Names every difference, then exits 1.
+// shorter than its motion (12 of its 25 shots under the fade-in: its pictures are counted, while which shots they are is
+// graph.test.mjs's, the stand-in's shots being alike), a .mov clip shorter than its frame (its last picture held), a clip
+// of one picture, and 10-bit HEVC clips as phones film them, a 4K one stored on its side (the rotation in its metadata must
+// stand it up) and the largest the worker takes (4096 x 2304), the costliest to fit in a vertical video, all under the
+// worker's memory limit (CI runs it with the staging worker's 1024m and no swap). Four clips must be refused as CLIP_BAD,
+// the refusal naming the size measured, and make nothing: 8K, 4096 x 3072 (past the 4096 x 2304 box), and two that code
+// 8K and crop themselves to 1280 x 720, the size plain ffprobe gives: an H.264 in a .mov and an HEVC. Each video is checked
+// as render-check.mjs checks the end to end's, then the pictures that show the hold and the rotation are read. Names every
+// difference, then exits 1.
 // Usage: node graph-check.mjs make <dir>   (the inputs; with no memory limit, since x265 needs more than the worker)
 //        node graph-check.mjs run <dir> [server.mjs]
 import { execFileSync } from 'node:child_process';
@@ -26,6 +28,7 @@ const CLIP = {
   huge: `${POST}/clips/${uuid(5)}.mp4`,
   box: `${POST}/clips/${uuid(6)}.mp4`,
   cropped: `${POST}/clips/${uuid(7)}.mov`,
+  cropped265: `${POST}/clips/${uuid(8)}.mp4`,
 };
 const SIZES = ['1920x1080', '1080x1920', '1080x1080'];
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
@@ -68,6 +71,7 @@ const JOBS = [
   { name: '8K', size: '1080x1080', tempo: 1, frames: [[1, CLIP.huge, false]], looks: [], refused: 'CLIP_BAD', says: '7680x4320' },
   { name: 'past the box', size: '1080x1920', tempo: 1, frames: [[1, CLIP.box, false]], looks: [], refused: 'CLIP_BAD', says: '4096x3072' },
   { name: 'cropped 8K', size: '1920x1080', tempo: 1, frames: [[1, CLIP.cropped, false]], looks: [], refused: 'CLIP_BAD', says: '8192x4320' },
+  { name: 'cropped 8K HEVC', size: '1080x1920', tempo: 1, frames: [[1, CLIP.cropped265, false]], looks: [], refused: 'CLIP_BAD', says: '7680x4320' },
 ];
 
 const ff = (args) => execFileSync('ffmpeg', [...QUIET, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -100,20 +104,28 @@ async function make(dir) {
   ff(['-display_rotation:v:0', '90', '-i', lying, '-c', 'copy', path.join(dir, CLIP.side)]);
   const turn = probe(path.join(dir, CLIP.side)).streams[0]?.side_data_list?.find((d) => d.side_data_type === 'Display Matrix')?.rotation;
   if (Math.abs(turn) !== 90) throw new Error(`the phone clip carries no turn of 90 degrees (${turn})`);
-  ff(['-f', 'lavfi', '-i', 'testsrc2=s=4096x2160:r=30:d=2', ...phone, path.join(dir, CLIP.wide4k)]);
+  // The most picture the worker takes, landscape: in a vertical video it is cut to under a third of its width.
+  ff(['-f', 'lavfi', '-i', 'testsrc2=s=4096x2304:r=30:d=2', ...phone, path.join(dir, CLIP.wide4k)]);
   for (const c of [CLIP.side, CLIP.wide4k]) {
     const s = probe(path.join(dir, c)).streams[0];
     if (s?.codec_name !== 'hevc' || s?.pix_fmt !== 'yuv420p10le') throw new Error(`a phone clip that is not 10-bit HEVC: ${s?.codec_name} ${s?.pix_fmt}`);
   }
   ff(['-f', 'lavfi', '-i', 'testsrc2=s=7680x4320:r=30', '-frames:v', '1', ...phone, path.join(dir, CLIP.huge)]);
   ff(['-f', 'lavfi', '-i', 'testsrc2=s=4096x3072:r=30', '-frames:v', '1', ...phone, path.join(dir, CLIP.box)]);
-  // An H.264 that codes 8192 x 4320 and crops itself to 1280 x 720 in its own bitstream, put in a .mov that says 1280 x 720
-  // too: the size every plain probe gives, the decoder allocating 8K all the same.
+  // Clips that code 8K and crop themselves to 1280 x 720 in their own bitstream: the size every plain probe gives, the
+  // decoder allocating 8K all the same. An H.264 (its SPS cropping) put in a .mov that says 1280 x 720 too, and an HEVC
+  // (its conformance window).
   const coded = path.join(dir, 'coded8k.mp4');
   ff(['-f', 'lavfi', '-i', 'testsrc2=s=8192x4320:r=30', '-frames:v', '1', ...h264, '-x264-params', 'crop-rect=0,0,6912,3600', coded]);
   ff(['-i', coded, '-c', 'copy', '-f', 'mov', path.join(dir, CLIP.cropped)]);
-  const [shown, allocated] = [false, true].map((c) => sizeOf(probe(path.join(dir, CLIP.cropped), c).streams[0]));
-  if (shown !== '1280x720' || allocated !== '8192x4320') throw new Error(`the cropped clip shows ${shown} and codes ${allocated}, not 1280x720 and 8192x4320`);
+  ff(['-i', path.join(dir, CLIP.huge), '-c', 'copy', '-bsf:v', 'hevc_metadata=crop_right=6400:crop_bottom=3600', path.join(dir, CLIP.cropped265)]);
+  for (const [clip, codes] of [
+    [CLIP.cropped, '8192x4320'],
+    [CLIP.cropped265, '7680x4320'],
+  ]) {
+    const [shown, allocated] = [false, true].map((c) => sizeOf(probe(path.join(dir, clip), c).streams[0]));
+    if (shown !== '1280x720' || allocated !== codes) throw new Error(`${clip} shows ${shown} and codes ${allocated}, not 1280x720 and ${codes}`);
+  }
   for (const [k, j] of JOBS.entries()) {
     ff(['-f', 'lavfi', '-i', `sine=frequency=440:duration=${lengthOf(j) * j.tempo + 0.5}`, '-c:a', 'libmp3lame', '-b:a', '128k', path.join(dir, POST, 'audio', `${uuid(10 + k)}.mp3`)]);
   }
