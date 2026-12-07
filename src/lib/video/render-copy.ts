@@ -18,8 +18,8 @@ export const RENDER_ERROR: Record<string, string> = {
   SWITCHED_OFF: 'Pembuatan video sedang dihentikan pengelola.',
 };
 
-/** The status line of a render. */
-export const RENDER_STATUS: Record<string, string> = { QUEUED: 'Antre', RUNNING: 'Sedang dibuat', DONE: 'Selesai', FAILED: 'Gagal' };
+/** The status line of a render; PURGED: the newest finished video's file was removed and no older one is kept. */
+export const RENDER_STATUS: Record<string, string> = { QUEUED: 'Antre', RUNNING: 'Sedang dibuat', DONE: 'Selesai', FAILED: 'Gagal', PURGED: 'Sudah dihapus dari server' };
 
 /** "Buat video" on /video/<post>: its own codes beside the stored ones (the storyboard's notice also reads the clip and narration codes). */
 export const RENDER_DONE: Record<string, string> = { RENDER_QUEUED: 'Video masuk antrean. Halaman ini memuat ulang sendiri sampai videonya selesai.' };

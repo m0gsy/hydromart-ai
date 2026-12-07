@@ -382,6 +382,9 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
       return 'busy';
     }
     if (answer.kind === 'failed') {
+      // The worker ends its own job at 12 minutes, before the web stops waiting at 13, so nothing writes after this. A
+      // worker that kept going after a dropped connection leaves a late file of a FAILED render: the daily purge takes it
+      // (plan section 2.3).
       await dropOutput(job.contentId, job.id, env);
       return await fail(answer.code);
     }
@@ -403,9 +406,9 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
     return 'next';
   } catch (e) {
     console.error(`video: render ${job.id} failed (${(e as Error | null)?.name ?? 'error'})`);
-    // Failed here, it has no video: whatever the worker wrote goes. Not when it is no longer RUNNING, since a DONE written
-    // before the throw keeps its file.
-    if ((await settle(db, job.id, { status: 'FAILED', errorCode: 'RENDER_FAILED', finishedAt: now() })).count > 0) await dropOutput(job.contentId, job.id, env);
+    await settle(db, job.id, { status: 'FAILED', errorCode: 'RENDER_FAILED', finishedAt: now() });
+    // Whatever the worker wrote goes, unless a DONE was written before the throw: that one keeps its file.
+    if ((await db.videoRender.findUnique({ where: { id: job.id }, select: { status: true } }))?.status !== 'DONE') await dropOutput(job.contentId, job.id, env);
     return 'next';
   }
 }

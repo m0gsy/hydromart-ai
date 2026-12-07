@@ -65,12 +65,14 @@ export function RenderCard({ contentId, aspects, views, make, download, stopped 
         <ul className="flex flex-col gap-6">
           {aspects.map((a) => {
             const v = of(a);
-            // The newest render finished, but its file was purged since: the player has an older one, if any.
+            // The newest render finished, but its file was purged since: the line tells of the older video played instead, or
+            // that none is left.
             const purged = v?.latest.status === 'DONE' && v.done?.id !== v.latest.id;
+            const line = purged ? (v.done ? statusLine(v.done) : RENDER_STATUS.PURGED) : statusLine(v?.latest);
             return (
               <li key={a} className="flex flex-col gap-2">
                 <p className="type-label text-ink">Video {ASPECT_NAME[a]}</p>
-                <p aria-live="polite">{purged ? 'Sudah dihapus dari server' : statusLine(v?.latest)}</p>
+                <p aria-live="polite">{line}</p>
                 {v?.done ? (
                   <>
                     {v.done.current ? null : <p className="type-caption text-text-2">Video ini dibuat dari naskah atau klip sebelumnya.</p>}

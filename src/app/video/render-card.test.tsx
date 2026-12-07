@@ -138,16 +138,36 @@ describe('RenderCard', () => {
     }
   });
 
-  it('says the newest video was removed from the server once its file is purged, playing an older one if there is one', () => {
+  it('says the newest video was removed from the server once its file is purged, or tells of the older one played instead', () => {
     const newest = row();
     let b = card({ views: [{ aspect: 'VERTICAL', latest: newest, done: null }], make: true });
     expect(lines(b)).toEqual(['Sudah dihapus dari server']);
     expect(b.querySelector('video')).toBeNull();
     expect(buttons(b)).toEqual([['Buat video', false]]);
-    b = card({ views: [{ aspect: 'VERTICAL', latest: newest, done: row({ id: O, current: false }) }], download: true });
-    expect(lines(b)).toEqual(['Sudah dihapus dari server']);
+    // An older video kept: its own line over its player, its note when it is of older frames, "Unduh MP4" when it is not.
+    b = card({ views: [{ aspect: 'VERTICAL', latest: newest, done: row({ id: O, current: false }) }], download: true, make: true });
+    expect(lines(b)).toEqual(['Selesai (versi lama)']);
+    expect(b.textContent).toContain('Video ini dibuat dari naskah atau klip sebelumnya.');
     expect([...b.querySelectorAll('video')].map((v) => v.getAttribute('src'))).toEqual([`/api/video/${C}/renders/${O}`]);
     expect(b.querySelector('a[download]')).toBeNull();
+    expect(buttons(b)).toEqual([['Buat video', false]]);
+    b = card({ views: [{ aspect: 'VERTICAL', latest: newest, done: row({ id: O }) }], download: true, make: true });
+    expect(lines(b)).toEqual(['Selesai']);
+    expect(b.querySelector('a[download]')!.getAttribute('href')).toBe(`/api/video/${C}/renders/${O}?download=1`);
+    expect(buttons(b)).toEqual([]);
+  });
+
+  it('never says removed while the newest render waits, runs or failed, or is the video played', () => {
+    const older = row({ id: O, current: false });
+    for (const [latest, said] of [
+      [row({ status: 'QUEUED' }), 'Antre'],
+      [row({ status: 'RUNNING' }), 'Sedang dibuat'],
+      [row({ status: 'FAILED', errorCode: 'CLIP_BAD' }), `Gagal: ${RENDER_ERROR.CLIP_BAD}`],
+    ] as const) {
+      expect(lines(card({ views: [{ aspect: 'VERTICAL', latest, done: older }] }))).toEqual([said]);
+    }
+    expect(lines(card({ views: [view(row())] }))).toEqual(['Selesai']);
+    expect(lines(card({ views: [view(row({ current: false }))] }))).toEqual(['Selesai (versi lama)']);
   });
 
   it('gives the switch as the reason first, as the server reads it first: over made videos and over frames that cannot be read', () => {

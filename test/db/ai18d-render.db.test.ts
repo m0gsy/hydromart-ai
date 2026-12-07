@@ -273,11 +273,14 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
         ended += 1;
       }),
     );
-    await new Promise((r) => setTimeout(r, 300));
-    expect(ended).toBe(0);
-    expect(await db.superuser.videoRender.count({ where: { contentId: post } })).toBe(0);
-    release();
-    await lock;
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      expect(ended).toBe(0);
+      expect(await db.superuser.videoRender.count({ where: { contentId: post } })).toBe(0);
+    } finally {
+      release();
+      await lock;
+    }
     const both = await Promise.all(presses);
     expect(both.map((r) => (r.ok ? r.done : r.error)).sort()).toEqual(['RENDER_BUSY', 'RENDER_QUEUED']);
     expect(await db.superuser.videoRender.count({ where: { contentId: post } })).toBe(1);
@@ -607,6 +610,32 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     answer = (job) => ({ body: { ok: true, bytes: MADE, durationMs: Math.round(job.lengthSec * 1000) } });
     await make(other);
     expect((await rows(other)).map((r) => [r.status, r.errorCode, r.pageTokenHash])).toEqual([['FAILED', 'RENDER_FAILED', null]]);
+    // An MP4 that is not the size the worker reported fails the render and is removed.
+    const short = await video();
+    answer = (job) => ({ write: 10, body: { ok: true, bytes: MADE, durationMs: Math.round(job.lengthSec * 1000) } });
+    await make(short);
+    const [s] = await rows(short);
+    expect([s!.status, s!.errorCode, s!.bytes]).toEqual(['FAILED', 'RENDER_FAILED', null]);
+    await expect(stat(path.join(dir, short, 'renders', `${s!.id}.mp4`))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('fails a render whose run throws after the worker answered, removing the MP4 the worker wrote', async () => {
+    const post = await video();
+    // The database refuses the DONE write (a stand-in for a connection lost at that moment).
+    await db.superuser.$executeRawUnsafe(
+      `CREATE FUNCTION test_refuse_done() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'DONE' THEN RAISE EXCEPTION 'refused for the test'; END IF; RETURN NEW; END $$`,
+    );
+    await db.superuser.$executeRawUnsafe('CREATE TRIGGER test_refuse_done BEFORE UPDATE ON video_renders FOR EACH ROW EXECUTE FUNCTION test_refuse_done()');
+    try {
+      await make(post);
+    } finally {
+      await db.superuser.$executeRawUnsafe('DROP TRIGGER test_refuse_done ON video_renders');
+      await db.superuser.$executeRawUnsafe('DROP FUNCTION test_refuse_done()');
+    }
+    const [r] = await rows(post);
+    expect([r!.status, r!.errorCode, r!.bytes, r!.pageTokenHash]).toEqual(['FAILED', 'RENDER_FAILED', null, null]);
+    expect(seen).toHaveLength(1);
+    await expect(stat(path.join(dir, post, 'renders', `${r!.id}.mp4`))).rejects.toThrow(/ENOENT/);
   });
 
   it('fails a render whose MP4 runs more than a second off the job either way, removing it, and keeps one a second off', async () => {
