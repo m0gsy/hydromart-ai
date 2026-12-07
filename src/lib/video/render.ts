@@ -22,6 +22,7 @@ import { type Frame, parseFrames } from './frames';
 import { keptNarration, narrate } from './narration';
 import { stpwText } from './rules';
 import { FPS, narrationText, timeline } from './timeline';
+import { workerFetch } from './worker-http';
 
 type Env = Record<string, string | undefined>;
 type Aspect = (typeof ASPECTS)[number];
@@ -294,11 +295,14 @@ async function clipFiles(db: PrismaClient, contentId: string, frames: readonly F
   return out;
 }
 
-/** The worker's /render on RENDER_URL, which must be a bare origin: a path, a query or a user in it would be dropped or sent along. */
+/**
+ * The worker's /render on RENDER_URL, which must be a bare http origin on the private network (workerFetch speaks no TLS): a
+ * path, a query or a user in it would be dropped or sent along.
+ */
 function workerUrl(raw: string | undefined): URL | null {
   try {
     const base = new URL((raw ?? '').trim());
-    if (!['http:', 'https:'].includes(base.protocol) || base.pathname !== '/' || base.search || base.hash || base.username || base.password) return null;
+    if (base.protocol !== 'http:' || base.pathname !== '/' || base.search || base.hash || base.username || base.password) return null;
     return new URL('/render', base);
   } catch {
     return null;
@@ -376,7 +380,7 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
     // The reaper's clock starts again with the job, so the worker has its whole time whatever the narration took. A render
     // reaped meanwhile is not sent: its page token is gone.
     if ((await db.videoRender.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { startedAt: now() } })).count === 0) return 'next';
-    const answer = await postJob(body, env, deps.worker ?? fetch, deps.alarms ?? alarms);
+    const answer = await postJob(body, env, deps.worker ?? workerFetch, deps.alarms ?? alarms);
     if (answer.kind === 'busy') {
       await db.videoRender.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { status: 'QUEUED', startedAt: null, pageTokenHash: null } });
       return 'busy';

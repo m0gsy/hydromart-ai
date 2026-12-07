@@ -15,6 +15,7 @@ import { appendChunk, attachClip, beginClip } from '@/lib/video/clips';
 import { QUOTA_BYTES } from '@/lib/video/files';
 import { type Frame, framesFromBody } from '@/lib/video/frames';
 import { advanceRenders, type RenderJob, renderPageFrame, rendersCurrent, rendersOf, requestRender, setRenderSwitch, STALL_MS } from '@/lib/video/render';
+import { workerFetch } from '@/lib/video/worker-http';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18d on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR, a stand-in for ElevenLabs and a
@@ -661,6 +662,33 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     expect([r!.status, r!.errorCode, r!.bytes, r!.pageTokenHash]).toEqual(['FAILED', 'STALLED', null, null]);
     expect(seen).toHaveLength(1);
     await expect(stat(path.join(dir, post, 'renders', `${r!.id}.mp4`))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('posts to the worker over node:http (every render above does): the request as sent, the answer as read, no redirect followed, a signal that runs out', async () => {
+    const url = new URL('/render', env.RENDER_URL);
+    const post = (signal?: AbortSignal) =>
+      workerFetch(url, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: JSON.stringify(FIXTURE), ...(signal ? { signal } : {}) });
+    answer = () => ({ status: 422, body: { ok: false, code: 'CLIP_BAD' } });
+    const res = await post();
+    expect([res.status, res.headers.get('content-type'), await res.json()]).toEqual([422, 'application/json', { ok: false, code: 'CLIP_BAD' }]);
+    expect(seen.at(-1)).toMatchObject({ method: 'POST', url: '/render', auth: `Bearer ${TOKEN}`, job: FIXTURE });
+    // A redirect is an answer like any other, never followed; an answer with no body reads as none.
+    answer = () => ({ status: 307 });
+    expect((await post()).status).toBe(307);
+    answer = () => ({ status: 204 });
+    const empty = await post();
+    expect([empty.status, empty.body]).toEqual([204, null]);
+    // A worker slower than the signal: the post ends with the signal's own reason, as fetch does (postJob logs a TimeoutError
+    // and rings no alarm).
+    const h = hold();
+    answer = h.answer;
+    const late = await post(AbortSignal.timeout(200)).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    h.release();
+    expect(late?.name).toBe('TimeoutError');
+    await expect(workerFetch('https://127.0.0.1:1/render')).rejects.toThrow(/plain http only/);
   });
 
   it('fails a render whose MP4 runs more than a second off the job either way, removing it, and keeps one a second off', async () => {

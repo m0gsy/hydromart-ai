@@ -147,6 +147,8 @@ describe('postJob', () => {
       { RENDER_URL: '' },
       { RENDER_URL: 'file:///etc/passwd' },
       { RENDER_URL: 'not a url' },
+      // The worker is plain http on the private network; workerFetch speaks no TLS.
+      { RENDER_URL: 'https://render:3100' },
       // A path would be dropped by /render, a query or a fragment too, and a user would ride along to the worker.
       { RENDER_URL: 'http://render:3100/api' },
       { RENDER_URL: 'http://render:3100/?x=1' },
