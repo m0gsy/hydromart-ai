@@ -11,7 +11,7 @@ export const RENDER_ERROR: Record<string, string> = {
   DISK: 'Penyimpanan server bermasalah, jadi narasi belum bisa disimpan. Kabari admin.',
   NO_STPW: 'Nomor STPW yang disetujui belum ada untuk tanggal tayang ini, jadi frame penutup belum bisa dibuat.',
   CLIP_MISSING: 'Ada klip di frame yang sudah tidak ada. Pasang klip lain atau lepas klipnya.',
-  CLIP_BAD: 'Ada klip yang tidak bisa dibaca, lebih dari 60 detik, atau sisi pendeknya di bawah 480 piksel. Ganti klipnya.',
+  CLIP_BAD: 'Ada klip yang tidak bisa dibaca, lebih dari 60 detik, sisi pendeknya di bawah 480 piksel, atau resolusinya di atas 4K. Ganti klipnya.',
   QUOTA: 'Ruang video penuh (20 GB). Hapus klip lama atau tunggu pembersihan.',
   STALLED: 'Pembuatan video terhenti di tengah jalan. Buat lagi.',
   RENDER_FAILED: 'Video gagal dibuat. Coba lagi beberapa saat lagi.',

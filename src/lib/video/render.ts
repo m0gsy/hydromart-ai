@@ -31,10 +31,10 @@ type Tx = Prisma.TransactionClient;
 export const RENDER_SWITCH = 'video:render';
 /** A render still RUNNING this long after it started was lost (the web restarted under it); the worker gives up at 12 minutes. */
 export const STALL_MS = 15 * 60_000;
-/** How long the web waits for the worker's answer: past the worker's own limit, short of the reaper. */
-const JOB_TIMEOUT_MS = 13 * 60_000;
-/** Room a render may take on the volume, checked against the quota when it is queued (plan section 2.3); nothing is held. */
-const RENDER_HEADROOM_BYTES = 300 * 1024 ** 2;
+/** How long the web waits for the worker's answer: past the worker's own limit, short of the reaper (render/server.test.mjs holds the order). */
+export const JOB_TIMEOUT_MS = 13 * 60_000;
+/** Room a render may take on the volume, checked against the quota when it is queued (plan section 2.3); nothing is held. The worker caps each file it writes at the same (render/graph.mjs MAX_BYTES). */
+export const RENDER_HEADROOM_BYTES = 300 * 1024 ** 2;
 /** How far the MP4's length may be from the job's (a frame, the audio encoder's padding). */
 const DURATION_SLACK_MS = 1000;
 /** The longest video (video_assets' CHECK and the edit form): a snapshot is read against it. */

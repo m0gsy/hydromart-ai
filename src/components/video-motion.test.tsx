@@ -101,7 +101,10 @@ describe('a frame on the render page', () => {
     let root = draw(<StoryFrame frame={CLOSE} t={100} stpw="STPW 1" />);
     expect(styleOf(button(root))).toBe('opacity:0;transform:translateY(12.000%)');
     expect(styleOf(waves(root))).toBeNull();
-    expect(root.textContent).toContain('PT Indowater Air Minum. STPW: STPW 1');
+    // The approved claim's text as it is (it starts with "STPW "), never "STPW: STPW".
+    expect(root.textContent).toContain('PT Indowater Air Minum. STPW 1');
+    expect(root.textContent).not.toContain('STPW: STPW');
+    expect(draw(<StoryFrame frame={CLOSE} t={100} />).textContent).toContain('PT Indowater Air Minum. STPW: [NOMOR STPW BELUM DIISI]');
     expect(root.querySelectorAll('[style*="opacity"]')).toHaveLength(1);
     root = draw(<StoryFrame frame={CLOSE} t={MOTION_END} stpw="STPW 1" />);
     expect(root.querySelector('[style*="opacity"]')).toBeNull();

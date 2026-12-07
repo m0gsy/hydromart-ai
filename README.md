@@ -402,8 +402,9 @@ desktop preset, best of three runs; the page's own length dominates its timing).
 
 ## Deploy
 
-Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>` (the app)
-and `:<commit>-migrate` (the migration job); the run's summary prints both digests. The server never builds and never follows a tag: it runs
+Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>` (the app),
+`:<commit>-migrate` (the migration job), `:<commit>-n8n` (n8n) and `:<commit>-render` (the render worker, AI-18e); the
+run's summary prints the four digests. The server never builds and never follows a tag: it runs
 the digest pinned in hydromart-digital's `infra/aiweb/` (HD-9), which is where a release is
 chosen. This repository holds no server credential, by design, and neither does the server.
 The package is private and gives the hydromart-digital repository's Actions read access, so
@@ -413,6 +414,21 @@ in a throwaway docker config, only when a pinned image is missing, pulls by dige
 and deletes that config. The token expires when the workflow job ends, so no long-lived
 registry token is kept anywhere. A release can therefore only be pulled by that workflow,
 never by a deploy started by hand on the box.
+
+The render worker (`render/`, image `:<commit>-render`) makes the MP4s of "Buat video". It holds no database
+credential and no vendor key. Its settings: `RENDER_TOKEN` (32 characters or more, the same value as the app's), `PAGE_ORIGIN`
+(the app on the private network as a bare http origin on a name or an IPv4 address, such as `http://aiweb:3000`;
+Chromium loads nothing else and resolves no other host name), `VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT`
+(default 3100). It runs on the private network only, its port never published, read-only with `/tmp` a tmpfs
+(Chromium's profile; its scratch is on the volume under `_work/`, cleared at each start), without capabilities, in
+1 GB, with tini as process 1. One job at a time (409 while busy), each ended at 12 minutes; a clip may run 60 s, its
+picture from 480 px on its short side to within 4096 x 2304 either way up (4K), measured as the decoder allocates it (an
+H.264 or HEVC stream that codes 8K and crops itself to 720p counts as 8K), else CLIP_BAD; the stream measured is the
+stream decoded. What the probe cannot see (a clip that grows past its start) meets the 1 GB limit, which kills ffmpeg and
+fails the job. The CI job `image` renders a 5 s video through it end to end, proves a script on the render page reaches
+nothing past the page, with the worker's guard and with its resolver rules alone (`chromium-check.mjs`), makes the three
+sizes from 10-bit HEVC phone clips (one 4K filmed upright, one 4096 x 2304) within 1 GB and no swap, and has an 8K clip,
+one past the 4K box and two cropped from 8K (H.264 and HEVC) refused (`graph-check.mjs`).
 
 What HD-9 has to give the database, as the CI job `image` does:
 

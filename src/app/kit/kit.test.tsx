@@ -55,7 +55,8 @@ it('draws the Tim AI list with the registry agents as the migrations seed them, 
     expect(document.querySelector('#wilayah')?.textContent).toContain('Data belum cukup');
     expect(document.querySelector('#subtitle')?.textContent).toContain('86%');
     expect(document.querySelector('#penutup')?.textContent).toContain('Contoh ini belum lolos: nomor STPW kosong');
-    expect(document.querySelector('#penutup')?.textContent).toContain('PT Indowater Air Minum. STPW:');
+    expect(document.querySelector('#penutup')?.textContent).toContain('PT Indowater Air Minum. STPW [NOMOR STPW]');
+    expect(document.querySelector('#penutup')?.textContent).toContain('PT Indowater Air Minum. STPW: [NOMOR STPW BELUM DIISI]');
     expect(document.querySelector('#frame-169')).not.toBeNull();
     // "Dibuat dengan AI" is on every frame: closing x3 (spec, passing, failing), subtitle preview, 16:9, plus the screens' frames.
     for (const frame of document.querySelectorAll('[role="img"][aria-label^="Frame"]')) {

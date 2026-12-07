@@ -251,7 +251,7 @@ export default function KitPage() {
           <article id="subtitle" className="min-w-0 rounded-hm bg-paper p-4 @min-[48rem]:p-6">
             <h3 className="type-h2">Gaya subtitle video</h3>
             <figure className="mt-4 flex w-full max-w-[17rem] flex-col gap-2">
-              <ClosingFrame orientation="portrait" zones stpw="[NOMOR STPW]" />
+              <ClosingFrame orientation="portrait" zones stpw="STPW [NOMOR STPW]" />
               <figcaption className="type-caption text-label">Pratinjau 270 px: garis biru = zona aman, arsir oranye = zona tombol aplikasi</figcaption>
             </figure>
             <div className="mt-4 rounded-control bg-surface p-4 text-[17px]">
@@ -268,7 +268,7 @@ export default function KitPage() {
           <h3 className="type-h2">Frame penutup video</h3>
           <div className="mt-4 grid min-w-0 grid-cols-1 gap-6 @min-[48rem]:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
             <figure className="flex min-w-0 flex-col gap-2">
-              <ClosingFrame orientation="portrait" stpw="[NOMOR STPW]" />
+              <ClosingFrame orientation="portrait" stpw="STPW [NOMOR STPW]" />
               <figcaption className="type-caption text-label">1080×1920 dengan nomor STPW</figcaption>
             </figure>
             <div className="flex min-w-0 flex-col gap-3">

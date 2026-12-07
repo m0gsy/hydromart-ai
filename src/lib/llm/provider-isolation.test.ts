@@ -76,7 +76,10 @@ describe('the guard is the only way to a vendor', () => {
     // test/db/ai18d-render.db.test.ts (AI-18d, CI only) serves a stand-in render worker on 127.0.0.1: no vendor, no client.
     // src/lib/video/worker-http.ts (AI-18d) posts a render job to the worker on the private network over plain http, refusing
     // any other scheme: the global fetch gives up after 300 s waiting for an answer's headers, and a render takes up to 12 minutes.
-    // Its test serves a stand-in worker on 127.0.0.1.
+    // Its test serves a stand-in worker on 127.0.0.1. render/server.mjs (AI-18e) is that worker: it serves POST /render on the
+    // private network and makes no request of its own (Chromium may load only the web's page, ffmpeg reads the volume).
+    // scripts/video-e2e/chromium-check.mjs (AI-18e, CI only) serves a page and a listener on the loopback of a container with
+    // no network, to prove the worker's Chromium reaches nothing past the page: no vendor, no client.
     const allowed = new Set([
       'src/lib/llm/providers.ts',
       'scripts/n8n-e2e/mock.mjs',
@@ -85,10 +88,17 @@ describe('the guard is the only way to a vendor', () => {
       'src/lib/llm/provider-isolation.test.ts',
       'src/lib/video/worker-http.ts',
       'src/lib/video/worker-http.test.ts',
+      'render/server.mjs',
+      'scripts/video-e2e/chromium-check.mjs',
     ]);
     expect(sources.filter((s) => !allowed.has(s.path) && named(s.text).some(clients)).map((s) => s.path)).toEqual([]);
     // The worker's transport may never grow another way out (TLS, undici): node:http and the stream adapter only.
     expect(named(sources.find((s) => s.path === 'src/lib/video/worker-http.ts')?.text ?? '').sort()).toEqual(['node:http', 'node:stream']);
+    // The worker serves and never calls out: every module it loads, word for word, node:http (its server) the one client
+    // among them and puppeteer-core the browser it drives (its other files are not on the list).
+    expect(named(sources.find((s) => s.path === 'render/server.mjs')?.text ?? '').sort()).toEqual(['./contract.mjs', './graph.mjs', 'node:child_process', 'node:crypto', 'node:fs/promises', 'node:http', 'node:path', 'node:url', 'puppeteer-core']);
+    // The check serves and never calls out: node:http for its two servers, node:url to load the worker it checks.
+    expect(named(sources.find((s) => s.path === 'scripts/video-e2e/chromium-check.mjs')?.text ?? '').sort()).toEqual(['node:http', 'node:url']);
   });
 
   it('lets only call.ts, the live evaluation and tests use runLlm, budgetLedger and guardLedger', () => {
