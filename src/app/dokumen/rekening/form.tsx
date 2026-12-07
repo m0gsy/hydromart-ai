@@ -7,7 +7,7 @@ type Values = { bankName: string; accountNumber: string; accountHolder: string; 
 /** The fields of one version, for a new draft (no id) or the edit of an existing one. Simpan and Ajukan post the same form. */
 export function AccountForm({ entity, id, v, holderHint }: { entity: string; id?: string; v?: Values; holderHint: string }) {
   return (
-    <Act action={editAccountAction} hidden={{ entity, ...(id ? { id } : {}) }}>
+    <Act action={editAccountAction} hidden={{ entity, ...(id ? { accountId: id } : {}) }}>
       <Field label="Nama bank" name="bank" required maxLength={60} defaultValue={v?.bankName} />
       <Field label="Nomor rekening (hanya angka, 5 sampai 30)" name="nomor" required maxLength={40} defaultValue={v?.accountNumber} />
       <Field label="Nama pemilik rekening" name="pemilik" required maxLength={120} defaultValue={v?.accountHolder} hint={`Harus sama dengan nama badan hukum: ${holderHint}`} />

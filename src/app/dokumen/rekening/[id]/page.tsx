@@ -48,7 +48,7 @@ export default async function RekeningVersionPage({ params, searchParams }: { pa
   // The whole number goes to Finance (who may write) and to deciders (who must compare it with the bank letter); everyone else sees the last 4 digits.
   const number = enter || decide ? v.accountNumber : maskAccount(v.accountNumber);
   const own = [v.createdBy, v.submittedBy, v.lastEditedBy].includes(session.sub);
-  const hidden = { id: v.id, entity: entity.id };
+  const hidden = { accountId: v.id, entity: entity.id };
   const who = (s: string | null) => (s === null ? '' : s === session.sub ? 'Anda' : shortId(s));
   return (
     <TimFrame section="Dokumen">

@@ -64,7 +64,7 @@ export default async function TemplatPage({ params, searchParams }: { params: Pr
   });
   const items = buildSnapshot(draft, claims);
   const own = [v.createdBy, v.submittedBy, v.lastEditedBy].includes(session.sub);
-  const hidden = { id: v.id };
+  const hidden = { templateId: v.id };
   return (
     <TimFrame section="Dokumen">
       <h1 className="type-display mt-4">{`${KIND_TEXT[v.kind]}, templat ${v.number}`}</h1>

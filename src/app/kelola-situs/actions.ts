@@ -14,7 +14,7 @@ const pathOf = (form: FormData) => {
   return pageBySlug(slug) ? `/kelola-situs/${slug}` : '/kelola-situs';
 };
 const idOf = (form: FormData) => {
-  const id = text(form, 'id');
+  const id = text(form, 'versionId');
   return ID.test(id) ? id : '';
 };
 
