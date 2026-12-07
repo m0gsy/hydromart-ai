@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: 'Kelola situs' };
 
 const OPEN = ['DRAFT', 'REJECTED', 'PENDING', 'APPROVED'];
 
-/** AI-15 S2: the six pages of hydromart.id with the state of their versions. The words are written here, approved by a second person, then made live. */
+/** AI-15 S2: the six pages of depothydromart.id with the state of their versions. The words are written here, approved by a second person, then made live. */
 export default async function KelolaSitusPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
   const { access } = await openTeam('/kelola-situs');
@@ -36,7 +36,7 @@ export default async function KelolaSitusPage({ searchParams }: { searchParams?:
     <TimFrame section="Kelola situs">
       <h1 className="type-display mt-4">Kelola situs</h1>
       <p className="mt-2 max-w-3xl text-text-2">
-        Enam halaman hydromart.id. Angka hanya lewat blok Klaim atau Angka resmi dari klaim yang disetujui. Satu orang menulis dan mengajukan, orang lain menyetujui, lalu pemegang hak aiTeamManage menayangkan.
+        Enam halaman depothydromart.id. Angka hanya lewat blok Klaim atau Angka resmi dari klaim yang disetujui. Satu orang menulis dan mengajukan, orang lain menyetujui, lalu pemegang hak aiTeamManage menayangkan.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={SITE_ERROR} done={SITE_DONE} />
       <ul className="mt-4 divide-y divide-rule border-y border-rule">

@@ -125,21 +125,21 @@ export function VideoFrame({
 }
 
 /**
- * The closing frame: the logo, hydromart.id, one button, "atau Lanjut di WhatsApp", and the legal
+ * The closing frame: the logo, depothydromart.id, one button, "atau Lanjut di WhatsApp", and the legal
  * line with the STPW number from the first frame on. Without a number the line says so, and the
  * frame does not pass.
  */
-export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di hydromart.id' }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string }) {
+export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id' }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string }) {
   const portrait = orientation === 'portrait';
   return (
     <VideoFrame
       orientation={orientation}
       zones={zones}
-      label="Frame penutup: Jadwalkan konsultasi di hydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
+      label="Frame penutup: Jadwalkan konsultasi di depothydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
         <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em] w-auto'} />
-        <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>hydromart.id</p>
+        <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>depothydromart.id</p>
         <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`}>Jadwalkan konsultasi</p>
         <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
         <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
@@ -210,7 +210,7 @@ export function WideFrame() {
         <Steps className="text-[0.6em]" />
       </div>
       <div className="mb-[2%] px-[1.5em]">
-        <Subtitle>Lima tahap dari konsultasi sampai depot buka. Jadwalkan konsultasi di hydromart.id</Subtitle>
+        <Subtitle>Lima tahap dari konsultasi sampai depot buka. Jadwalkan konsultasi di depothydromart.id</Subtitle>
       </div>
     </VideoFrame>
   );
