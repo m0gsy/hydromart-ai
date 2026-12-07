@@ -61,6 +61,18 @@ describe('GET /api/video/<post>/audio/<narration>', () => {
     expect(db.videoAudio.findFirst).not.toHaveBeenCalled();
   });
 
+  it('answers 503 when the session cannot be checked or the access cannot be read, reading nothing', async () => {
+    session.mockRejectedValueOnce(thrown(() => redirect('/masuk/gagal?alasan=setelan')));
+    const r = await get();
+    expect(r.status).toBe(503);
+    expect(await r.json()).toEqual({ code: 'SESSION_CHECK', message: 'Sesi tidak bisa diperiksa sekarang. Coba lagi.' });
+    access.mockResolvedValue({ kind: 'unavailable' });
+    const a = await get();
+    expect(a.status).toBe(503);
+    expect((await a.json()).code).toBe('ACCESS');
+    expect(db.videoAudio.findFirst).not.toHaveBeenCalled();
+  });
+
   it('plays a kept narration of this post to anyone who may read it, with ranges', async () => {
     db.videoAudio.findFirst.mockResolvedValue({ id: A });
     await mkdir(path.join(dir, C, 'audio'), { recursive: true });
@@ -89,5 +101,8 @@ describe('GET /api/video/<post>/audio/<narration>', () => {
     const r = await get();
     expect(r.status).toBe(404);
     expect(await r.json()).toEqual({ code: 'NOT_FOUND', message: 'Narasi tidak ditemukan.' });
+    // A folder where the file should be is no file either.
+    await mkdir(path.join(dir, C, 'audio', `${A}.mp3`), { recursive: true });
+    expect((await get()).status).toBe(404);
   });
 });

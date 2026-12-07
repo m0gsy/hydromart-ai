@@ -1,35 +1,59 @@
 // AI-18c: the voice-over of a video post (plan section 2.1). One text in one model and voice is spoken once and kept
 // (video_audio, <contentId>/audio/<id>.mp3): "Dengar narasi" and every render after it replay that file without spending a
 // character. A new one reserves its characters against the monthly cap first, and gives them back when ElevenLabs makes
-// nothing; once it answered, the characters are spent whatever happens to the file.
+// nothing; once it answered, the characters are spent whatever happens to the file, so the folder and the disk are checked
+// before anything is paid, and a second press of the same narration waits for the first instead of paying again.
 import { createHash, randomUUID } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, mkdir, stat } from 'node:fs/promises';
+import path from 'node:path';
 
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { TeamAccess } from '@/lib/agents/rules';
-import { sendAlarm } from '@/lib/alarm';
 import { mayWriteClaim } from '@/lib/claims/rules';
 
 import { renderEnabled } from './config';
-import { absPath, isNoSpace, relPath, removeFile, writeAtomic } from './files';
+import { absPath, DISK_RESERVE_BYTES, diskFree, relPath, removeFile, writeAtomic } from './files';
 import { parseFrames } from './frames';
 import { type Alignment, alignmentFor, firstTimeline, narrationText } from './timeline';
-import { releaseTts, reserveTts } from './tts-cap';
-import { speak, type TtsCode, ttsSettings } from './tts';
+import { releaseTts, reserveTts, type TtsHold } from './tts-cap';
+import { type Alarmed, alignmentOf, speak, ttsAlarm, type TtsCode, type TtsSettings, ttsSettings } from './tts';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type NarrationCode = TtsCode | 'TTS_CAP' | 'DISK';
 export type Narration = { ok: true; audioId: string; made: boolean } | { ok: false; code: NarrationCode };
-type Deps = { env?: Record<string, string | undefined>; fetchImpl?: typeof fetch; wait?: (ms: number) => Promise<void> };
+type Env = Record<string, string | undefined>;
+type Deps = { env?: Env; fetchImpl?: typeof fetch; wait?: (ms: number) => Promise<void>; alarmed?: Alarmed };
 
 export const textHash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
 
 /** The length of an MP3 of ElevenLabs' mp3_44100_128. ponytail: 128 kb/s constant bit rate; another output format needs a frame count. */
 export const mp3Ms = (bytes: number): number => Math.max(1, Math.round((bytes * 8) / 128));
 
-const audioPath = (contentId: string, id: string, env?: Record<string, string | undefined>) => absPath(relPath(contentId.toLowerCase(), 'audio', id.toLowerCase(), 'mp3'), env);
+const audioPath = (contentId: string, id: string, env?: Env) => absPath(relPath(contentId.toLowerCase(), 'audio', id.toLowerCase(), 'mp3'), env);
 const isFile = (abs: string) => stat(abs).then((s) => s.isFile(), () => false);
+const codeOf = (e: unknown): string => String((e as { code?: unknown } | null)?.code ?? (e as { name?: unknown } | null)?.name ?? 'error');
+
+/** Whether the post's audio folder takes a file and the disk keeps its reserve: asked before a character is paid for. */
+async function canWrite(folder: string): Promise<boolean> {
+  try {
+    await mkdir(folder, { recursive: true });
+    await access(folder, constants.W_OK);
+  } catch (e) {
+    console.error(`video: the narration folder cannot be written (${codeOf(e)}): ${folder}`);
+    return false;
+  }
+  const free = await diskFree(folder);
+  if (free !== null && free < DISK_RESERVE_BYTES) {
+    console.error(`video: ${free} bytes free under ${folder}, below the reserve, so no narration is made`);
+    return false;
+  }
+  return true;
+}
+
+/** The narrations being made in this process, by post, text, model and voice. ponytail: per process (one web instance); two instances still meet at the unique key, and both pay. */
+const making = new Map<string, Promise<Narration>>();
 
 /** The kept narration of `text` in the voice and model of the moment, while its file is on the disk; else null. */
 export async function keptNarration(db: PrismaClient, contentId: string, text: string, env: Record<string, string | undefined> = process.env): Promise<{ id: string; alignment: Alignment | null; durationMs: number } | null> {
@@ -40,49 +64,69 @@ export async function keptNarration(db: PrismaClient, contentId: string, text: s
     select: { id: true, alignment: true, durationMs: true, purgedAt: true },
   });
   if (!row || row.purgedAt || !(await isFile(audioPath(contentId, row.id, env)))) return null;
-  return { id: row.id, alignment: row.alignment as Alignment | null, durationMs: row.durationMs };
+  return { id: row.id, alignment: alignmentOf(row.alignment), durationMs: row.durationMs };
 }
 
 /**
  * The narration of `text` for post `contentId`: the kept one when there is one, else a new one made by ElevenLabs. A row
- * whose file was purged or lost gives way to the new one (the key is unique, purged rows included). Two makers at once both
- * pay; the second keeps the first one's file and drops its own.
+ * whose file was purged or lost gives way to the new one (the key is unique, purged rows included). A second call for the
+ * same narration while one is being made waits for it. Two web instances at once both pay; the second keeps the first
+ * one's file and drops its own.
  */
 export async function narrate(db: PrismaClient, contentId: string, text: string, deps: Deps = {}): Promise<Narration> {
   const env = deps.env ?? process.env;
   const s = ttsSettings(env);
   if (!s.voiceId) {
-    await sendAlarm('VIDEO_VOICE_ID is not set to a voice id, so no narration is made');
+    await ttsAlarm('NO_VOICE', 'VIDEO_VOICE_ID is not set to a voice id, so no narration is made', deps);
     return { ok: false, code: 'TTS_VOICE_GONE' };
   }
   if (!s.model) {
-    await sendAlarm('VIDEO_TTS_MODEL is not a model id, so no narration is made');
+    await ttsAlarm('BAD_MODEL', 'VIDEO_TTS_MODEL is not a model id, so no narration is made', deps);
     return { ok: false, code: 'TTS_FAILED' };
   }
   const post = contentId.toLowerCase();
+  const flight = `${post}/${textHash(text)}/${s.model}/${s.voiceId}`;
+  const running = making.get(flight);
+  if (running) return running.then((r) => (r.ok ? { ...r, made: false } : r));
+  const made = narrateOnce(db, post, text, s, env, deps).finally(() => making.delete(flight));
+  making.set(flight, made);
+  return made;
+}
+
+async function narrateOnce(db: PrismaClient, post: string, text: string, s: TtsSettings, env: Env, deps: Deps): Promise<Narration> {
   const kept = await keptNarration(db, post, text, env);
   if (kept) return { ok: true, audioId: kept.id, made: false };
   if (!s.key) {
-    await sendAlarm('ELEVENLABS_API_KEY is not set, so no narration is made');
+    await ttsAlarm('NO_KEY', 'ELEVENLABS_API_KEY is not set, so no narration is made', deps);
     return { ok: false, code: 'TTS_AUTH' };
   }
-  const hold = await reserveTts(db, text.length);
+  const id = randomUUID();
+  const abs = audioPath(post, id, env);
+  if (!(await canWrite(path.dirname(abs)))) return { ok: false, code: 'DISK' };
+  let hold: TtsHold | null;
+  try {
+    hold = await reserveTts(db, text.length);
+  } catch (e) {
+    // A queue behind the cap's lock (lock_timeout) or a database that is away: nothing was reserved.
+    console.error(`tts: the narration cap could not be read (${codeOf(e)})`);
+    return { ok: false, code: 'TTS_FAILED' };
+  }
   if (!hold) return { ok: false, code: 'TTS_CAP' };
   const said = await speak(text, s, deps);
   if (!said.ok) {
-    await releaseTts(db, hold);
+    const given = hold;
+    await releaseTts(db, given).catch((e: unknown) => console.error(`tts: ${given.chars} characters of ${given.month} could not be given back (${codeOf(e)})`));
     return { ok: false, code: said.code };
   }
   const alignment = alignmentFor(text, said.alignment);
   if (said.alignment && !alignment) console.error('tts: the timings ElevenLabs sent do not match the text; frames will follow the share of the audio');
-  const id = randomUUID();
-  const abs = audioPath(post, id, env);
   try {
     await writeAtomic(abs, said.audio);
   } catch (e) {
+    // Checked writable a moment ago: a disk that filled up or a volume that went away. The characters stay spent.
     await removeFile(abs).catch(() => undefined);
-    if (isNoSpace(e)) return { ok: false, code: 'DISK' };
-    throw e;
+    console.error(`video: the narration file could not be written (${codeOf(e)}): ${abs}`);
+    return { ok: false, code: 'DISK' };
   }
   const key = { contentId: post, textHash: textHash(text), model: s.model, voiceId: s.voiceId };
   try {
@@ -93,12 +137,12 @@ export async function narrate(db: PrismaClient, contentId: string, text: string,
       await tx.videoAudio.create({ data: { id, ...key, chars: text.length, bytes: said.audio.length, durationMs: mp3Ms(said.audio.length), ...(alignment ? { alignment } : {}) } });
       return id;
     });
-    if (winner !== id) await removeFile(abs).catch((e: unknown) => console.error(`video: a narration file stays on the disk without its row (${String((e as { code?: unknown } | null)?.code ?? 'error')}): ${abs}`));
+    if (winner !== id) await removeFile(abs).catch((e: unknown) => console.error(`video: a narration file stays on the disk without its row (${codeOf(e)}): ${abs}`));
     return { ok: true, audioId: winner, made: winner === id };
   } catch (e) {
     await removeFile(abs).catch(() => undefined);
     if ((e as { code?: unknown } | null)?.code !== 'P2002') throw e;
-    // Another maker of the same narration committed first: theirs is the one kept.
+    // Another instance making the same narration committed first: theirs is the one kept.
     const other = await db.videoAudio.findUnique({ where: { contentId_textHash_model_voiceId: key }, select: { id: true } });
     if (!other) throw e;
     return { ok: true, audioId: other.id, made: false };

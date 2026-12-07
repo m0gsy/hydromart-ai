@@ -6,21 +6,24 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 // AI-18c: the narration of a post on a fake database, real files in a temporary folder, and a stand-in for ElevenLabs:
 // the kept one replays without a call, a new one reserves, speaks, writes the file and keeps the row; a failed call gives
-// the characters back; a purged or lost one is made again; two makers at once keep one file. And listen ("Dengar narasi").
+// the characters back; a purged or lost one is made again; two makers at once keep one file; a second press waits for the
+// first; nothing is paid while the folder or the disk cannot take the file. And listen ("Dengar narasi").
 const sendAlarm = vi.hoisted(() => vi.fn<(text: string) => Promise<boolean>>(async () => true));
 vi.mock('@/lib/alarm', () => ({ sendAlarm }));
 const cap = vi.hoisted(() => ({ reserveTts: vi.fn(), releaseTts: vi.fn(async () => undefined) }));
 vi.mock('./tts-cap', () => cap);
-const writeAtomic = vi.hoisted(() => ({ fail: null as Error | null }));
+/** The disk as the narration sees it: a write that fails, and the free bytes (null: the real disk's). */
+const io = vi.hoisted(() => ({ fail: null as Error | null, free: null as number | null }));
 vi.mock('./files', async (orig) => {
   const real = await orig<typeof import('./files')>();
   return {
     ...real,
+    diskFree: async (d: string) => io.free ?? real.diskFree(d),
     writeAtomic: async (abs: string, data: Uint8Array) => {
-      if (writeAtomic.fail) {
+      if (io.fail) {
         await mkdir(path.dirname(abs), { recursive: true });
         await writeFile(real.tmpOf(abs), data.subarray(0, 4)); // half a file left behind, as a full disk does
-        throw writeAtomic.fail;
+        throw io.fail;
       }
       return real.writeAtomic(abs, data);
     },
@@ -93,7 +96,8 @@ beforeEach(async () => {
   await rm(path.join(dir, POST), { recursive: true, force: true });
   env = { VIDEO_DATA_DIR: dir, VIDEO_ENABLED: 'true', VIDEO_RENDER_ENABLED: 'true', ELEVENLABS_API_KEY: 'sk_test', VIDEO_VOICE_ID: 'Zan123', VIDEO_TTS_MODEL: '', ALERT_WEBHOOK_URL: '' };
   cap.reserveTts.mockImplementation(async (_db: unknown, chars: number) => ({ month: '2026-12', chars }));
-  writeAtomic.fail = null;
+  io.fail = null;
+  io.free = null;
 });
 afterEach(() => {
   vi.clearAllMocks();
@@ -165,7 +169,7 @@ describe('narrate', () => {
 
   it('without a key: TTS_AUTH and an alarm, nothing reserved; a kept narration still plays', async () => {
     const v = vendor(said(BODY));
-    expect(await narrate(fakeDb().db, POST, BODY, { env: { ...env, ELEVENLABS_API_KEY: ' ' }, fetchImpl: v.fetchImpl })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await narrate(fakeDb().db, POST, BODY, { env: { ...env, ELEVENLABS_API_KEY: ' ' }, fetchImpl: v.fetchImpl, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
     expect(sendAlarm).toHaveBeenCalledWith('ELEVENLABS_API_KEY is not set, so no narration is made');
     expect(cap.reserveTts).not.toHaveBeenCalled();
     await mkdir(path.dirname(fileOf(OLD)), { recursive: true });
@@ -176,9 +180,10 @@ describe('narrate', () => {
 
   it('without a voice: TTS_VOICE_GONE and an alarm; with a model id of another shape: TTS_FAILED and an alarm', async () => {
     const f = fakeDb();
-    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_VOICE_ID: '' } })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    const alarmed = new Map<string, number>();
+    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_VOICE_ID: '' }, alarmed })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
     expect(sendAlarm).toHaveBeenLastCalledWith('VIDEO_VOICE_ID is not set to a voice id, so no narration is made');
-    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_TTS_MODEL: 'Eleven V3' } })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await narrate(f.db, POST, BODY, { env: { ...env, VIDEO_TTS_MODEL: 'Eleven V3' }, alarmed })).toEqual({ ok: false, code: 'TTS_FAILED' });
     expect(sendAlarm).toHaveBeenLastCalledWith('VIDEO_TTS_MODEL is not a model id, so no narration is made');
     expect(f.tx.videoAudio.findUnique).not.toHaveBeenCalled();
     expect(cap.reserveTts).not.toHaveBeenCalled();
@@ -235,16 +240,68 @@ describe('narrate', () => {
     expect(await audioFiles()).toEqual([]);
   });
 
-  it('answers DISK on a full disk and keeps the characters (ElevenLabs already made it), leaving no half file', async () => {
-    writeAtomic.fail = Object.assign(new Error('no space'), { code: 'ENOSPC' });
+  it('answers DISK when the file cannot be written after the call, keeps the characters (ElevenLabs made it), and leaves no half file', async () => {
+    const log = quiet();
     const f = fakeDb();
-    expect(await narrate(f.db, POST, BODY, { env, fetchImpl: vendor(said(BODY)).fetchImpl })).toEqual({ ok: false, code: 'DISK' });
+    for (const code of ['ENOSPC', 'EACCES']) {
+      io.fail = Object.assign(new Error(code), { code });
+      expect(await narrate(f.db, POST, BODY, { env, fetchImpl: vendor(said(BODY)).fetchImpl })).toEqual({ ok: false, code: 'DISK' });
+      expect(log).toHaveBeenLastCalledWith(expect.stringContaining(`the narration file could not be written (${code})`));
+    }
     expect(cap.releaseTts).not.toHaveBeenCalled();
     expect(f.audio).toEqual([]);
     expect(await audioFiles()).toEqual([]);
-    writeAtomic.fail = Object.assign(new Error('denied'), { code: 'EACCES' });
-    await expect(narrate(f.db, POST, BODY, { env, fetchImpl: vendor(said(BODY)).fetchImpl })).rejects.toThrow('denied');
-    expect(await audioFiles()).toEqual([]);
+  });
+
+  it('pays nothing while the folder cannot take a file or the disk is under its reserve', async () => {
+    const log = quiet();
+    const v = vendor(said(BODY), said(BODY));
+    // A file where the post's folder should be: the folder cannot be made.
+    await writeFile(path.join(dir, POST), 'x');
+    expect(await narrate(fakeDb().db, POST, BODY, { env, fetchImpl: v.fetchImpl })).toEqual({ ok: false, code: 'DISK' });
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('the narration folder cannot be written'));
+    await rm(path.join(dir, POST), { force: true });
+    io.free = 1024 ** 3;
+    expect(await narrate(fakeDb().db, POST, BODY, { env, fetchImpl: v.fetchImpl })).toEqual({ ok: false, code: 'DISK' });
+    expect(log).toHaveBeenLastCalledWith(expect.stringContaining('below the reserve'));
+    expect(cap.reserveTts).not.toHaveBeenCalled();
+    expect(v.fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('lets a second press of the same narration wait for the first: one call, one payment, one file', async () => {
+    const f = fakeDb();
+    const v = vendor(said(BODY), said('Teks lain.'));
+    const [a, b, other] = await Promise.all([
+      narrate(f.db, POST, BODY, { env, fetchImpl: v.fetchImpl }),
+      narrate(f.db, POST.toUpperCase(), BODY, { env, fetchImpl: v.fetchImpl }),
+      narrate(f.db, POST, 'Teks lain.', { env, fetchImpl: v.fetchImpl }),
+    ]);
+    if (!a.ok) throw new Error(a.code);
+    expect(a.made).toBe(true);
+    expect(b).toEqual({ ok: true, audioId: a.audioId, made: false });
+    // Another text is another narration: it does not wait.
+    expect(other).toMatchObject({ ok: true, made: true });
+    expect(v.fetchImpl).toHaveBeenCalledTimes(2);
+    expect(cap.reserveTts).toHaveBeenCalledTimes(2);
+    expect(f.audio).toHaveLength(2);
+    // Once it is made, the next press replays it.
+    expect(await narrate(f.db, POST, BODY, { env, fetchImpl: vendor().fetchImpl })).toEqual({ ok: true, audioId: a.audioId, made: false });
+  });
+
+  it('answers TTS_FAILED without a call when the cap cannot be read (a queue at its lock, a database away)', async () => {
+    const log = quiet();
+    cap.reserveTts.mockRejectedValueOnce(Object.assign(new Error('lock timeout'), { code: 'P2010' }));
+    const v = vendor(said(BODY));
+    expect(await narrate(fakeDb().db, POST, BODY, { env, fetchImpl: v.fetchImpl })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(v.fetchImpl).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('tts: the narration cap could not be read (P2010)');
+  });
+
+  it("answers with ElevenLabs' refusal even when the characters cannot be given back, and says so", async () => {
+    const log = quiet();
+    cap.releaseTts.mockRejectedValueOnce(Object.assign(new Error('database away'), { code: 'P1001' }));
+    expect(await narrate(fakeDb().db, POST, BODY, { env, fetchImpl: vendor(new Response('{}', { status: 500 })).fetchImpl })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(log).toHaveBeenCalledWith(`tts: ${BODY.length} characters of 2026-12 could not be given back (P1001)`);
   });
 });
 
@@ -258,6 +315,8 @@ describe('keptNarration, textHash, mp3Ms', () => {
     expect(await keptNarration(fakeDb([row()]).db, POST, BODY, env)).toEqual({ id: OLD, alignment: null, durationMs: 4000 });
     // Another voice or model is another narration.
     expect(await keptNarration(fakeDb([row()]).db, POST, BODY, { ...env, VIDEO_TTS_MODEL: 'eleven_v3' })).toBeNull();
+    // Timings stored in another shape are read as none.
+    expect(await keptNarration(fakeDb([row({ alignment: { characters: 'Hai' } })]).db, POST, BODY, env)).toEqual({ id: OLD, alignment: null, durationMs: 4000 });
   });
   it('hashes the text as sha256 hex, and reads the length of a 128 kb/s MP3', () => {
     expect(textHash('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');

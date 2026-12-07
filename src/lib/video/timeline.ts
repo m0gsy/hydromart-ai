@@ -11,6 +11,8 @@ const MIN_FRAMES = 12;
 const SLACK_SEC = 0.5;
 /** The most the speech is sped up (ffmpeg atempo); past it the script is too long for its duration. */
 export const MAX_TEMPO = 1.1;
+/** Room for float noise in the tempo: a speech of exactly 1.10 is not refused because a division came out a hair above it. */
+const TEMPO_EPSILON = 1e-9;
 /** The closing frame stays this long after the last word. */
 const HOLD_SEC = 2;
 
@@ -38,7 +40,7 @@ export const firstTimeline = <F extends Pick<Frame, 'aspect'>>(frames: readonly 
 /** The timings when they belong to exactly this text (one entry per character), else null. */
 export function alignmentFor(text: string, a: Alignment | null): Alignment | null {
   const n = Array.from(text).length;
-  return a && a.characters.length === n && a.character_start_times_seconds.length === n && a.character_end_times_seconds.length === n && a.characters.join('') === text ? a : null;
+  return a && n > 0 && a.characters.length === n && a.character_start_times_seconds.length === n && a.character_end_times_seconds.length === n && a.characters.join('') === text ? a : null;
 }
 
 /**
@@ -49,13 +51,15 @@ export function alignmentFor(text: string, a: Alignment | null): Alignment | nul
  */
 export function timeline(frames: readonly Pick<Frame, 'subtitle'>[], alignment: Alignment | null, audioSec: number, durationSec: number): Timeline {
   if (frames.length === 0) throw new Error('a timeline needs at least one frame');
+  if (!Number.isFinite(audioSec) || audioSec < 0 || !Number.isFinite(durationSec) || durationSec <= 0) throw new Error('a timeline needs the length of its audio and of its video');
   const text = narrationText(frames);
   const total = Array.from(text).length;
   const a = alignmentFor(text, alignment);
-  const startOf = (i: number) => (a ? a.character_start_times_seconds[i]! : (i / total) * audioSec);
+  // An empty subtitle (parseFrames refuses one) starts where the text ends, never past it.
+  const startOf = (i: number) => (a ? a.character_start_times_seconds[Math.min(i, total - 1)]! : (Math.min(i, total) / Math.max(total, 1)) * audioSec);
   const end = a ? a.character_end_times_seconds[total - 1]! : audioSec;
   const tempo = end <= durationSec + SLACK_SEC ? 1 : end / (durationSec + SLACK_SEC);
-  if (tempo > MAX_TEMPO) return { ok: false, code: 'NARRATION_TOO_LONG' };
+  if (tempo > MAX_TEMPO + TEMPO_EPSILON) return { ok: false, code: 'NARRATION_TOO_LONG' };
   // In whole frames, so every boundary lands on a frame of the video.
   const at: number[] = [];
   let char = 0;

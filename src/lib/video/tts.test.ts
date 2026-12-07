@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const sendAlarm = vi.hoisted(() => vi.fn<(text: string) => Promise<boolean>>(async () => true));
 vi.mock('@/lib/alarm', () => ({ sendAlarm }));
 
-import { alignmentOf, DEFAULT_TTS_MODEL, looksLikeMp3, speak, ttsBody, ttsSettings } from './tts';
+import { alignmentOf, DEFAULT_TTS_MODEL, looksLikeMp3, speak, ttsAlarm, ttsBody, ttsSettings } from './tts';
 
 const MP3 = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 9, 1, 2, 3]);
 const TIMES = { characters: ['H', 'a', 'i'], character_start_times_seconds: [0, 0.1, 0.2], character_end_times_seconds: [0.1, 0.2, 0.3] };
@@ -37,7 +37,7 @@ afterEach(() => {
 describe('speak', () => {
   it('posts the text once to with-timestamps for the voice, with the key, and returns the MP3 and the timings', async () => {
     const v = vendor(spoken());
-    const r = await speak('Hai', S, { fetchImpl: v.fetchImpl, wait });
+    const r = await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() });
     expect(r).toEqual({ ok: true, audio: MP3, alignment: TIMES });
     expect(v.calls).toHaveLength(1);
     const { url, init } = v.calls[0]!;
@@ -45,6 +45,8 @@ describe('speak', () => {
     expect(init.method).toBe('POST');
     expect(init.headers).toEqual({ 'xi-api-key': 'sk_test', 'content-type': 'application/json', accept: 'application/json' });
     expect(init.signal).toBeInstanceOf(AbortSignal);
+    // A redirect is refused, so the key never goes along to another address.
+    expect(init.redirect).toBe('error');
     expect(JSON.parse(String(init.body))).toEqual({
       text: 'Hai',
       model_id: 'eleven_multilingual_v2',
@@ -63,7 +65,8 @@ describe('speak', () => {
 
   it.each([401, 403])('answers TTS_AUTH to %i and tells on-call with ElevenLabs short code, never its message', async (status) => {
     const v = vendor(json(status, { detail: { status: 'quota_exceeded', message: 'You have 12 credits left, account budi@example.com' } }));
-    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(v.calls).toHaveLength(1);
     expect(sendAlarm).toHaveBeenCalledTimes(1);
     const text = sendAlarm.mock.calls[0]![0];
     expect(text).toContain(`(${status}, quota_exceeded)`);
@@ -72,33 +75,36 @@ describe('speak', () => {
 
   it('drops an ElevenLabs code of another shape from the alarm', async () => {
     const v = vendor(json(401, { detail: { status: 'Bad Key <script>' } }));
-    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
     expect(sendAlarm.mock.calls[0]![0]).toContain('(401)');
     const plain = vendor(new Response('nope', { status: 403 }));
-    expect(await speak('Hai', S, { fetchImpl: plain.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await speak('Hai', S, { fetchImpl: plain.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
     expect(sendAlarm.mock.calls[1]![0]).toContain('(403)');
   });
 
   it('answers TTS_VOICE_GONE to 404 and tells on-call which voice', async () => {
     const v = vendor(json(404, { detail: { status: 'voice_not_found' } }));
-    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    expect(v.calls).toHaveLength(1);
     expect(sendAlarm).toHaveBeenCalledTimes(1);
     expect(sendAlarm.mock.calls[0]![0]).toContain('Zan123abc');
   });
 
   it('tries a 429 once more after 5 s', async () => {
     const v = vendor(json(429, { detail: { status: 'too_many_concurrent_requests' } }), spoken());
-    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toMatchObject({ ok: true });
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toMatchObject({ ok: true });
     expect(v.calls).toHaveLength(2);
     expect(wait).toHaveBeenCalledTimes(1);
     expect(wait).toHaveBeenCalledWith(5000);
     expect(v.calls[1]!.init.body).toBe(v.calls[0]!.init.body);
+    // The second try has 60 s of its own.
+    expect(v.calls[1]!.init.signal).not.toBe(v.calls[0]!.init.signal);
   });
 
   it('gives up with TTS_FAILED on a second 429, without an alarm', async () => {
     const log = quiet();
     const v = vendor(json(429, {}), json(429, {}));
-    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_FAILED' });
     expect(v.calls).toHaveLength(2);
     expect(wait).toHaveBeenCalledTimes(1);
     expect(sendAlarm).not.toHaveBeenCalled();
@@ -108,7 +114,7 @@ describe('speak', () => {
   it.each([400, 422, 500, 502, 503])('answers TTS_FAILED to %i without trying again', async (status) => {
     quiet();
     const v = vendor(json(status, { detail: { status: 'x' } }), spoken());
-    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_FAILED' });
     expect(v.calls).toHaveLength(1);
     expect(sendAlarm).not.toHaveBeenCalled();
   });
@@ -116,7 +122,7 @@ describe('speak', () => {
   it('answers TTS_FAILED to a body that is not JSON, without audio, with empty audio, or with audio that is not an MP3', async () => {
     quiet();
     for (const answer of [json(200, 'not json'), json(200, { alignment: TIMES }), spoken({ audio_base64: '' }), spoken({ audio_base64: Buffer.from('<html>').toString('base64') }), json(200, 'null')]) {
-      expect(await speak('Hai', S, { fetchImpl: vendor(answer).fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+      expect(await speak('Hai', S, { fetchImpl: vendor(answer).fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_FAILED' });
     }
     expect(sendAlarm).not.toHaveBeenCalled();
   });
@@ -124,15 +130,52 @@ describe('speak', () => {
   it('answers TTS_FAILED when the call times out or the connection drops', async () => {
     const log = quiet();
     const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
-    expect(await speak('Hai', S, { fetchImpl: vendor(timeout).fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
-    expect(await speak('Hai', S, { fetchImpl: vendor(new TypeError('fetch failed')).fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await speak('Hai', S, { fetchImpl: vendor(timeout).fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await speak('Hai', S, { fetchImpl: vendor(new TypeError('fetch failed')).fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_FAILED' });
     expect(log).toHaveBeenCalledWith('tts: the ElevenLabs call failed (TimeoutError)');
     expect(log).toHaveBeenCalledWith('tts: the ElevenLabs call failed (TypeError)');
   });
 
+  it('sends nothing without a key, a voice or a model (the caller tells on-call)', async () => {
+    const v = vendor(spoken(), spoken(), spoken());
+    expect(await speak('Hai', { ...S, key: '' }, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await speak('Hai', { ...S, voiceId: '' }, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    expect(await speak('Hai', { ...S, model: '' }, { fetchImpl: v.fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(v.calls).toHaveLength(0);
+    expect(sendAlarm).not.toHaveBeenCalled();
+  });
+
+  it('answers with the refusal even when the alarm itself fails', async () => {
+    sendAlarm.mockRejectedValueOnce(new Error('webhook down')).mockRejectedValueOnce(new Error('webhook down'));
+    expect(await speak('Hai', S, { fetchImpl: vendor(json(401, {})).fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(await speak('Hai', S, { fetchImpl: vendor(json(404, {})).fetchImpl, wait, alarmed: new Map() })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    expect(sendAlarm).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells on-call about a refused key once an hour, however often it is pressed', async () => {
+    const alarmed = new Map<string, number>();
+    for (let i = 0; i < 3; i += 1) expect(await speak('Hai', S, { fetchImpl: vendor(json(401, {})).fetchImpl, wait, alarmed })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(sendAlarm).toHaveBeenCalledTimes(1);
+    // A voice that is gone is another kind of alarm.
+    await speak('Hai', S, { fetchImpl: vendor(json(404, {})).fetchImpl, wait, alarmed });
+    expect(sendAlarm).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps the MP3 but drops timings of the wrong shape', async () => {
-    const r = await speak('Hai', S, { fetchImpl: vendor(spoken({ alignment: { ...TIMES, character_end_times_seconds: [0.1] } })).fetchImpl, wait });
+    const r = await speak('Hai', S, { fetchImpl: vendor(spoken({ alignment: { ...TIMES, character_end_times_seconds: [0.1] } })).fetchImpl, wait, alarmed: new Map() });
     expect(r).toEqual({ ok: true, audio: MP3, alignment: null });
+  });
+});
+
+describe('ttsAlarm', () => {
+  it('sends one alarm of a kind per hour, each kind on its own', async () => {
+    const alarmed = new Map<string, number>();
+    const at = (kind: string, minutes: number) => ttsAlarm(kind, `${kind} at ${minutes}`, { alarmed, now: minutes * 60_000 });
+    await at('TTS_AUTH', 0);
+    await at('TTS_AUTH', 59);
+    await at('NO_KEY', 59);
+    await at('TTS_AUTH', 60);
+    expect(sendAlarm.mock.calls.map((c) => c[0])).toEqual(['TTS_AUTH at 0', 'NO_KEY at 59', 'TTS_AUTH at 60']);
   });
 });
 

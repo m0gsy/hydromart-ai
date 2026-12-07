@@ -13,9 +13,10 @@ import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18c on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR and a stand-in for ElevenLabs:
 // the monthly narration cap under its advisory lock (parallel reservations never pass it, a release gives back to its own
-// month, no cap row refuses, the month turns in WIB, the warning and the stop are marked once), the cap editor, and the kept
-// narration (one row per text, model and voice, replayed without a call; a failed call gives the characters back; a purged
-// one is made again in place; two makers at once keep one row and one file). CI is the proof.
+// month, reservations and releases at once lose nothing, no cap row refuses, the month turns in WIB, the warning and the
+// stop are marked once), the cap editor, and the kept narration (one row per text, model and voice, replayed without a
+// call; a failed call gives the characters back; a purged one is made again in place; a second press in one instance waits
+// for the first and pays once; two instances at once both pay and keep one row and one file). CI is the proof.
 const WRITER = randomUUID();
 const BOSS = randomUUID();
 const marketing = { read: true, manage: false, stop: false, role: 'MARKETING' };
@@ -102,13 +103,23 @@ describeDb('AI-18c: narration on real Postgres', () => {
     expect((await usage('2026-12'))!.chars).toBe(0);
   });
 
-  it('refuses every reservation without the cap row (fail closed), and with a cap of 0', async () => {
+  it('never loses a reservation or a release that land at the same time', async () => {
+    await setCap(10_000);
+    const held = [];
+    for (let i = 0; i < 10; i += 1) held.push((await reserveTts(app, 100, DEC))!);
+    expect((await usage())!.chars).toBe(1000);
+    const more = await Promise.all([...Array.from({ length: 10 }, () => reserveTts(app, 100, DEC)), ...held.map((h) => releaseTts(app, h))]);
+    expect(more.slice(0, 10).every(Boolean)).toBe(true);
+    expect((await usage())!.chars).toBe(1000);
+  });
+
+  it('refuses every reservation without the cap row (fail closed), and with a cap of 0 (switched off, so no stop alarm)', async () => {
     await db.superuser.$executeRawUnsafe('DELETE FROM tts_caps');
     expect(await reserveTts(app, 1, DEC)).toBeNull();
     expect(await ttsMonth(app, DEC)).toEqual({ used: 0, cap: null });
     await db.superuser.$executeRawUnsafe(`INSERT INTO tts_caps (id, monthly_chars, changed_by) VALUES (1, 0, '00000000-0000-4000-8000-000000000000')`);
     expect(await reserveTts(app, 1, DEC)).toBeNull();
-    expect((await usage())!.stoppedAt).not.toBeNull();
+    expect(await usage()).toMatchObject({ chars: 0, stoppedAt: null });
   });
 
   it('saves the cap as the app role, with who changed it, and reads it back', async () => {
@@ -160,9 +171,25 @@ describeDb('AI-18c: narration on real Postgres', () => {
     expect(await files(post)).toEqual([`${remade.audioId}.mp3`]);
   });
 
-  it('keeps one row and one file when two people make the same narration at once (both calls are paid)', async () => {
+  it('lets a second press in the same instance wait for the first: one call, one payment, one row, one file', async () => {
     const post = await video();
-    const [a, b] = await Promise.all([narrate(app, post, BODY, { env, fetchImpl: vendor() }), narrate(app, post, BODY, { env, fetchImpl: vendor() })]);
+    const fetchImpl = vendor();
+    const [a, b] = await Promise.all([narrate(app, post, BODY, { env, fetchImpl }), narrate(app, post, BODY, { env, fetchImpl })]);
+    if (!a.ok || !b.ok) throw new Error('refused');
+    expect(b).toEqual({ ok: true, audioId: a.audioId, made: false });
+    expect(a.made).toBe(true);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(await db.superuser.videoAudio.count({ where: { contentId: post } })).toBe(1);
+    expect(await files(post)).toEqual([`${a.audioId}.mp3`]);
+    expect((await ttsMonth(app)).used).toBe(BODY.length);
+  });
+
+  it('keeps one row and one file when two web instances make the same narration at once (both calls are paid)', async () => {
+    const post = await video();
+    vi.resetModules();
+    const other = await import('@/lib/video/narration');
+    expect(other.narrate).not.toBe(narrate);
+    const [a, b] = await Promise.all([narrate(app, post, BODY, { env, fetchImpl: vendor() }), other.narrate(app, post, BODY, { env, fetchImpl: vendor() })]);
     if (!a.ok || !b.ok) throw new Error('refused');
     expect(a.audioId).toBe(b.audioId);
     expect([a.made, b.made].sort()).toEqual([false, true]);

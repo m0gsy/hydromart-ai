@@ -35,6 +35,11 @@ export async function reserveTts(db: PrismaClient, chars: number, now: Date = ne
           console.error('tts: the narration cap row (tts_caps) is missing, so no narration is made');
           return { hold: null, alarm: null };
         }
+        // One text larger than the whole cap does not stop the month: smaller ones still fit, and the stop alarm is kept for the real one.
+        if (chars > cap.monthlyChars) {
+          console.error(`tts: a narration of ${chars} characters is larger than the whole monthly cap (${cap.monthlyChars})`);
+          return { hold: null, alarm: null };
+        }
         const first = usage.stoppedAt === null;
         if (first) await tx.ttsUsage.update({ where: { monthKey: month }, data: { stoppedAt: now } });
         return { hold: null, alarm: first ? `the narration cap for ${month} is reached: ${usage.chars} of ${cap.monthlyChars} characters used, no more narration this month` : null };
@@ -45,7 +50,8 @@ export async function reserveTts(db: PrismaClient, chars: number, now: Date = ne
     },
     { maxWait: 5_000, timeout: 10_000 },
   );
-  if (r.alarm) await sendAlarm(r.alarm);
+  // The reservation is committed: an alarm that fails must not turn it into an error the caller never gives back.
+  if (r.alarm) await sendAlarm(r.alarm).catch(() => false);
   return r.hold;
 }
 
@@ -65,8 +71,11 @@ export type CapResult = { ok: true; done: 'TTS_CAP_SAVED'; id: string } | { ok: 
 /** Sets the monthly cap in characters (0 to 1,000,000; "30.000" reads as 30000). Manage users only; the row says who and when. */
 export async function setTtsCap(db: PrismaClient, who: Who, access: TeamAccess, raw: string): Promise<CapResult> {
   if (!access.manage || !renderEnabled()) return { ok: false, error: 'NOT_ALLOWED' };
-  const v = raw.trim().replace(/\.(?=\d{3}(\.|$))/g, '');
-  if (!/^\d{1,7}$/.test(v) || Number(v) > 1_000_000) return { ok: false, error: 'BAD_CAP' };
+  // Digits alone, or groups of three after a dot from the first one ("30.000", "1.000.000"); ".000" and "1000.000" are typos.
+  const t = raw.trim();
+  if (!/^(\d{1,7}|\d{1,3}(\.\d{3})+)$/.test(t)) return { ok: false, error: 'BAD_CAP' };
+  const v = t.replaceAll('.', '');
+  if (Number(v) > 1_000_000) return { ok: false, error: 'BAD_CAP' };
   const data = { monthlyChars: Number(v), changedBy: who.sub, changedAt: new Date() };
   await db.ttsCap.upsert({ where: { id: 1 }, create: { id: 1, ...data }, update: data });
   return { ok: true, done: 'TTS_CAP_SAVED', id: '' };

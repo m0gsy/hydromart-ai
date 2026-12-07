@@ -17,7 +17,7 @@ export async function narrationCap(): Promise<React.ReactNode> {
       <p>{cap === null ? `${int.format(used)} karakter bulan ini. Plafon belum diatur, jadi narasi tidak dibuat.` : `${int.format(used)} dari ${int.format(cap)} karakter bulan ini`}</p>
       <Act action={setTtsCapAction} className="flex flex-wrap items-end gap-3">
         <div className="grow basis-64">
-          <Field label="Plafon karakter per bulan" name="plafon" required maxLength={9} defaultValue={cap ?? undefined} />
+          <Field label="Plafon karakter per bulan" name="plafon" required maxLength={9} inputMode="numeric" hint="Contoh: 30000 atau 30.000" defaultValue={cap ?? undefined} />
         </div>
         <Submit tone="secondary">Simpan</Submit>
       </Act>

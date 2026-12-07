@@ -96,6 +96,28 @@ describe('reserveTts', () => {
     expect(await reserveTts(f.db, 100, NOW)).toEqual({ month: '2026-12', chars: 100 });
   });
 
+  it('refuses one text larger than the whole cap without stopping the month or using up its stop alarm', async () => {
+    const log = quiet();
+    const f = fakeDb({ monthlyChars: 1000, warnAtPercent: 80 });
+    expect(await reserveTts(f.db, 1001, NOW)).toBeNull();
+    expect(f.rows.get('2026-12')).toMatchObject({ chars: 0, stoppedAt: null });
+    expect(sendAlarm).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('tts: a narration of 1001 characters is larger than the whole monthly cap (1000)');
+    // The month still takes what fits, and its real stop still tells on-call.
+    expect(await reserveTts(f.db, 1000, NOW)).toEqual({ month: '2026-12', chars: 1000 });
+    expect(await reserveTts(f.db, 1, NOW)).toBeNull();
+    expect(f.rows.get('2026-12')!.stoppedAt).toEqual(NOW);
+    expect(sendAlarm.mock.calls.at(-1)![0]).toContain('1000 of 1000 characters used');
+  });
+
+  it('keeps a reservation that was made when its alarm fails', async () => {
+    sendAlarm.mockRejectedValueOnce(new Error('webhook down'));
+    const f = fakeDb({ monthlyChars: 1000, warnAtPercent: 80 });
+    expect(await reserveTts(f.db, 900, NOW)).toEqual({ month: '2026-12', chars: 900 });
+    expect(f.rows.get('2026-12')!.chars).toBe(900);
+    expect(sendAlarm).toHaveBeenCalledTimes(1);
+  });
+
   it('fails closed without the cap row: nothing reserved, logged, no alarm flood', async () => {
     const log = quiet();
     const f = fakeDb(null);
@@ -155,7 +177,9 @@ describe('setTtsCap', () => {
 
   it('refuses anything but 0 to 1,000,000 whole characters', async () => {
     const f = fakeDb(null);
-    for (const raw of ['', 'abc', '-5', '1000001', '30,000', '30.00', '3.0000', '12345678', '1e5']) expect(await setTtsCap(f.db, who, manage, raw)).toEqual({ ok: false, error: 'BAD_CAP' });
+    for (const raw of ['', 'abc', '-5', '1000001', '1.000.001', '30,000', '30.00', '3.0000', '12345678', '1e5', '.000', '1000.000', '30.000.', '1..000']) {
+      expect(await setTtsCap(f.db, who, manage, raw), raw).toEqual({ ok: false, error: 'BAD_CAP' });
+    }
     expect(f.tx.ttsCap.upsert).not.toHaveBeenCalled();
   });
 

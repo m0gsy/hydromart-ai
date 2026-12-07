@@ -7,7 +7,8 @@ import { CHANNEL_TEXT, STATUS_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
-import { CAP_DONE, CAP_ERROR } from '@/lib/video/render-copy';
+import { ATTACH_ERROR } from '@/lib/video/clips';
+import { CAP_DONE, CAP_ERROR, NARRATION_ERROR } from '@/lib/video/render-copy';
 
 import { one } from '../calon-mitra/ui';
 import { Notice, StatusChip } from '../klaim/ui';
@@ -76,7 +77,8 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
           ? 'Naskah, jadwal, klip, dan alamat publik tiap video. Klip depot dipasang per frame di halaman storyboard; tim mengunggah videonya sendiri ke kanal, lalu menandainya di halaman naskah.'
           : 'Naskah, jadwal, dan alamat publik tiap video. Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri, lalu menandainya di halaman naskah.'}
       </p>
-      <Notice e={one(q.e)} ok={one(q.ok)} errors={CAP_ERROR} done={CAP_DONE} />
+      {/* A storyboard form whose post id is not an id comes back here with its own code. */}
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...ATTACH_ERROR, ...NARRATION_ERROR, ...CAP_ERROR }} done={CAP_DONE} />
       <nav className="mt-4 flex gap-6" aria-label="Tampilan">
         <Link variant="action" href="/video">
           Pustaka

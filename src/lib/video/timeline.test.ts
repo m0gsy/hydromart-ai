@@ -114,8 +114,56 @@ describe('timeline', () => {
     expect(w).toEqual({ ok: true, tempo: 1, starts: [0, 6], lengthSec: 11 });
   });
 
-  it('refuses no frames at all', () => {
+  it('takes a speech of exactly 1.10, also when the division comes out a hair above it', () => {
+    const exact = timeline(THREE, null, 11.55, 10);
+    expect(exact.ok && exact.tempo).toBeCloseTo(1.1, 12);
+    // 1.1 x 60.1 / 60.1 is 1.1000000000000003 in floating point.
+    expect((1.1 * 60.1) / 60.1).toBeGreaterThan(MAX_TEMPO);
+    expect(timeline(THREE, null, 1.1 * 60.1, 59.6).ok).toBe(true);
+  });
+
+  it('counts an emoji in an earlier frame as one character when it finds where the next frame starts', () => {
+    const fs = frames(`Air ${String.fromCodePoint(0x1f4a7)} segar.`, CLOSE);
+    const t = timeline(fs, speech(fs, [0.2, 3.15], 6), 6.2, 10);
+    // Counted in UTF-16 units the emoji is two, and frame 2 would start on its second character (at 95).
+    expect(t.ok && at30(t.starts)).toEqual([0, 90]);
+  });
+
+  it('times a single frame: it starts at 0 and the video ends 2 s after the last word', () => {
+    const one = frames(OPEN);
+    expect(timeline(one, speech(one, [0.2], 2.5), 2.6, 10)).toEqual({ ok: true, tempo: 1, starts: [0], lengthSec: 4.5 });
+  });
+
+  it('keeps the 0.4 s steps and the 2 s hold for an audio of no length', () => {
+    expect(timeline(THREE, null, 0, 10)).toEqual({ ok: true, tempo: 1, starts: [0, 0.4, 0.8], lengthSec: 2 });
+  });
+
+  it('starts frames in order even when the timings go back in time', () => {
+    const a = speech(THREE, [0.2, 3.15, 6.15], 9);
+    const third = Array.from(`${OPEN} ${MIDDLE} `).length;
+    a.character_start_times_seconds[third] = 1;
+    const t = timeline(THREE, a, 9.4, 10);
+    expect(t.ok && at30(t.starts)).toEqual([0, 90, 102]);
+  });
+
+  it('gives an empty subtitle (parseFrames refuses one) a real time, never NaN', () => {
+    const fs = frames('Hai', '');
+    const t = timeline(fs, speech(frames('Hai '), [0], 1), 1.1, 10);
+    expect(t.ok && t.starts.every(Number.isFinite) && Number.isFinite(t.lengthSec)).toBe(true);
+    const blank = timeline(frames('', ''), null, 1, 10);
+    expect(blank.ok && [...blank.starts, blank.lengthSec].every(Number.isFinite)).toBe(true);
+  });
+
+  it('refuses no frames at all, and a length of audio or video that is not a length', () => {
     expect(() => timeline([], null, 1, 10)).toThrow('at least one frame');
+    for (const [audio, video] of [
+      [Number.NaN, 10],
+      [-1, 10],
+      [8, 0],
+      [8, Number.POSITIVE_INFINITY],
+    ]) {
+      expect(() => timeline(THREE, null, audio!, video!), `${audio} ${video}`).toThrow('length of its audio and of its video');
+    }
   });
 });
 
@@ -132,5 +180,6 @@ describe('alignmentFor', () => {
     expect(alignmentFor(OPEN, { ...a, character_end_times_seconds: a.character_end_times_seconds.slice(1) })).toBeNull();
     expect(alignmentFor(OPEN, { ...a, characters: [...a.characters.slice(0, -1), 'x'] })).toBeNull();
     expect(alignmentFor(OPEN, null)).toBeNull();
+    expect(alignmentFor('', { characters: [], character_start_times_seconds: [], character_end_times_seconds: [] })).toBeNull();
   });
 });

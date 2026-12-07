@@ -291,7 +291,8 @@ describe('/video/[id]', () => {
       expect(await said({ e: 'TTS_CAP' })).toContain('Kuota narasi bulan ini habis.');
       expect(await said({ e: 'NOT_WRITER' })).toContain('Peran Anda tidak boleh membuat narasi.');
       expect(await said({ e: 'NOT_DRAFT' })).toContain('Narasi hanya dibuat selama naskah masih draf atau ditolak.');
-      expect(await said({ e: 'NOT_ALLOWED' })).toContain('Peran Anda tidak boleh memasang klip.');
+      // NOT_ALLOWED may come from a clip action, "Dengar narasi" or a lapsed sign-in: words that fit all three.
+      expect(await said({ e: 'NOT_ALLOWED' })).toContain('Peran Anda tidak boleh mengubah video ini.');
       expect(await said({ e: 'WRONG_STATE' })).toContain('Klip hanya bisa dipasang selama naskah masih draf atau ditolak.');
     });
   });

@@ -133,10 +133,12 @@ const FIELD =
 const BUTTON =
   'inline-flex min-h-12 cursor-pointer items-center justify-center rounded-hm px-5 font-semibold focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-data';
 
-export function Field({ label, name, type = 'text', required = false, defaultValue, hint, maxLength, min, max }: {
+export function Field({ label, name, type = 'text', required = false, defaultValue, hint, maxLength, min, max, inputMode }: {
   label: string;
   name: string;
   type?: string;
+  /** The phone keyboard to open, for a number typed with dots as text. */
+  inputMode?: 'numeric' | 'decimal';
   required?: boolean;
   defaultValue?: string | number;
   hint?: string;
@@ -147,7 +149,7 @@ export function Field({ label, name, type = 'text', required = false, defaultVal
   return (
     <label className="flex flex-col gap-1">
       <span className="type-label text-ink">{label}</span>
-      <input name={name} type={type} required={required} defaultValue={defaultValue} maxLength={maxLength} min={min} max={max} className={FIELD} />
+      <input name={name} type={type} required={required} defaultValue={defaultValue} maxLength={maxLength} min={min} max={max} inputMode={inputMode} className={FIELD} />
       {hint ? <span className="type-caption text-label">{hint}</span> : null}
     </label>
   );

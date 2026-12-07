@@ -95,7 +95,10 @@ describe('/video', () => {
       const text = await show(VideoPage({ searchParams: q() }));
       expect(text).toContain('Narasi suara');
       expect(text).toContain('1.234 dari 30.000 karakter bulan ini');
-      expect(form()!.querySelector('input[name="plafon"]')!.getAttribute('value')).toBe('30000');
+      const input = form()!.querySelector('input[name="plafon"]')!;
+      expect(input.getAttribute('value')).toBe('30000');
+      expect(input.getAttribute('inputmode')).toBe('numeric');
+      expect(form()!.textContent).toContain('Contoh: 30000 atau 30.000');
       expect(form()!.textContent).toContain('Simpan');
     });
 
@@ -119,6 +122,11 @@ describe('/video', () => {
       expect(await show(VideoPage({ searchParams: q({ ok: 'TTS_CAP_SAVED' }) }))).toContain('Plafon narasi disimpan.');
       expect(await show(VideoPage({ searchParams: q({ e: 'BAD_CAP' }) }))).toContain('Plafon harus angka 0 sampai 1.000.000 karakter.');
       expect(await show(VideoPage({ searchParams: q({ e: 'NOT_ALLOWED' }) }))).toContain('Hanya pengelola yang boleh mengubah plafon narasi.');
+    });
+
+    it('tells what went wrong when a storyboard form with a bad post id lands here', async () => {
+      expect(await show(VideoPage({ searchParams: q({ e: 'NO_ITEM' }) }))).toContain('Naskah video tidak ditemukan.');
+      expect(await show(VideoPage({ searchParams: q({ e: 'NO_FRAME' }) }))).toContain('Frame itu tidak ada lagi. Muat ulang halaman.');
     });
   });
 
