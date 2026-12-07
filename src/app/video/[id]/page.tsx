@@ -6,14 +6,17 @@ import { Storyboard } from '@/components/storyboard';
 import { Link } from '@/components/ui';
 import { CHANNEL_TEXT, MADE_BY, STATUS_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
-import { ASPECT_TEXT, videoEnabled } from '@/lib/video/config';
-import { parseFrames } from '@/lib/video/frames';
+import { mayWriteClaim } from '@/lib/claims/rules';
+import { ATTACH_DONE, ATTACH_ERROR } from '@/lib/video/clips';
+import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
+import { framesFromBody, parseFrames } from '@/lib/video/frames';
 import { stpwText } from '@/lib/video/rules';
 
-import { shortId } from '../../calon-mitra/ui';
+import { one, shortId } from '../../calon-mitra/ui';
 import { Card } from '../../ringkasan/views';
-import { StatusChip } from '../../klaim/ui';
+import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
+import { FrameClip, type PostClip } from './clips';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Storyboard video' };
@@ -22,17 +25,21 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The five rules of PDF page 18, in words a person can check against the frames below. */
 const RULES = [
-  'Hanya grafik dan tipografi: tanpa orang, depot, atau testimoni buatan AI.',
+  'Gambar depot dan orang hanya rekaman asli dari depot: tanpa wajah pelanggan, staf yang tampil sudah setuju; tanpa orang, depot, atau testimoni buatan AI.',
   'Label "Dibuat dengan AI" di setiap frame, kiri atas.',
   'Subtitle besar, maksimal 2 baris, di dalam zona aman (garis hijau putus-putus), di luar zona tombol aplikasi (arsir oranye).',
   'Angka paket hanya dari klaim prospektus yang disetujui; tanpa istilah kemitraan yang dilarang, passive income, atau janji pasti balik modal.',
   'Gerak hanya untuk memandu urutan baca; setiap teks diam cukup lama untuk dibaca.',
 ];
 
-/** AK-7b: the storyboard of one video post. Same access as the inbox item; no video file is made or linked. */
-export default async function StoryboardPage({ params }: { params: Promise<{ id: string }> }) {
+/**
+ * AK-7b: the storyboard of one video post. Same access as the inbox item.
+ * AI-18b: with VIDEO_RENDER_ENABLED on, each frame also shows its depot clip, and a writer of a draft puts clips on frames.
+ */
+export default async function StoryboardPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   if (!videoEnabled()) notFound();
   const { id } = await params;
+  const q = (await searchParams) ?? {};
   const { session, access } = await openTeam(`/video/${UUID.test(id) ? id : ''}`);
   const stop = gate(access);
   if (stop || access.kind !== 'ok') {
@@ -48,6 +55,11 @@ export default async function StoryboardPage({ params }: { params: Promise<{ id:
   if (!item || item.format !== 'VIDEO' || !asset) notFound();
   const frames = parseFrames(asset.frames, asset.durationSec);
   const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
+  const render = renderEnabled();
+  const editable = render && mayWriteClaim(access) && (item.status === 'DRAFT' || item.status === 'REJECTED');
+  const clips: PostClip[] = render
+    ? (await prisma.videoClip.findMany({ where: { contentId: id, purgedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, originalName: true, status: true, bytes: true, declaredBytes: true } })).map((c) => ({ id: c.id, name: c.originalName, status: c.status, bytes: Number(c.bytes), declared: Number(c.declaredBytes) }))
+    : [];
   const made = item.author === 'PERSON' ? `Dibuat oleh ${item.createdBy === session.sub ? 'Anda' : item.createdBy ? shortId(item.createdBy) : 'seseorang'}` : (MADE_BY[item.author] ?? '');
   return (
     <TimFrame section="Konten">
@@ -55,6 +67,7 @@ export default async function StoryboardPage({ params }: { params: Promise<{ id:
       <p className="mt-2 max-w-3xl text-text-2">
         Versi {item.version} untuk {CHANNEL_TEXT[item.channel]}, {asset.durationSec} detik, {ASPECT_TEXT[asset.aspect]}. {made}.
       </p>
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={ATTACH_ERROR} done={ATTACH_DONE} />
       <div className="mt-2 flex flex-wrap items-center gap-4">
         {item.status === 'PENDING' ? <Chip kind="waiting">{STATUS_TEXT.PENDING}</Chip> : <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />}
         {item.status === 'PENDING' || item.status === 'REVISI' ? (
@@ -77,15 +90,17 @@ export default async function StoryboardPage({ params }: { params: Promise<{ id:
       </div>
       <div className="mt-6">
         {frames ? (
-          <Storyboard frames={frames} durationSec={asset.durationSec} zones stpw={stpw} />
+          <Storyboard frames={frames} durationSec={asset.durationSec} zones stpw={stpw} below={render ? (f) => <FrameClip contentId={id} frame={f} clips={clips} editable={editable} /> : undefined} />
         ) : (
-          <Note title="Video ini dibuat sebelum ada storyboard">
+          <Note title={framesFromBody(item.body, asset.durationSec, asset.aspect) ? 'Video ini dibuat sebelum ada storyboard' : 'Frame tidak bisa disusun: naskah terlalu panjang untuk durasinya.'}>
             <p className="whitespace-pre-line">{asset.shotList}</p>
             {asset.onScreenText ? <p className="mt-2 whitespace-pre-line">{asset.onScreenText}</p> : null}
           </Note>
         )}
       </div>
-      <p className="mt-6 type-caption text-label">Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri.</p>
+      <p className="mt-6 type-caption text-label">
+        {render ? 'Klip depot dipasang per frame di sini. Tim mengunggah videonya sendiri ke kanal, lalu menandainya di halaman naskah.' : 'Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri.'}
+      </p>
       <div className="mt-4">
         <Link variant="action" href="/video">
           Kembali ke pustaka video

@@ -71,8 +71,9 @@ describe('the guard is the only way to a vendor', () => {
     const clients = (lit: string) =>
       ['undici', 'node:https', 'node:http', 'https', 'http', 'openai', '@google/genai'].includes(lit) ||
       lit.startsWith('@anthropic-ai/');
-    // scripts/n8n-e2e/mock.mjs serves a local mock n8n for the e2e run: no vendor, no client.
-    const allowed = new Set(['src/lib/llm/providers.ts', 'scripts/n8n-e2e/mock.mjs', 'src/lib/llm/provider-isolation.test.ts']);
+    // scripts/n8n-e2e/mock.mjs serves a local mock n8n for the e2e run: no vendor, no client. scripts/video-e2e/upload.mjs
+    // (AI-18b, CI only) serves mock signing keys and team access, and calls the app it runs next to on localhost.
+    const allowed = new Set(['src/lib/llm/providers.ts', 'scripts/n8n-e2e/mock.mjs', 'scripts/video-e2e/upload.mjs', 'src/lib/llm/provider-isolation.test.ts']);
     expect(sources.filter((s) => !allowed.has(s.path) && named(s.text).some(clients)).map((s) => s.path)).toEqual([]);
   });
 

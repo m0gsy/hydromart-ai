@@ -2,7 +2,7 @@
 import { CHANNEL_TEXT, FORMAT_TEXT, TOPIC_TEXT } from '@/lib/content/labels';
 import type { ContentInput } from '@/lib/content/service';
 import { gbpConfig } from '@/lib/gbp/config';
-import { ASPECT_TEXT, videoEnabled } from '@/lib/video/config';
+import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
 
 import { Area, Field, Pick } from '../calon-mitra/ui';
 
@@ -12,6 +12,7 @@ const without = (o: Record<string, string>, ...keys: string[]) => Object.fromEnt
 
 export function ContentFields({ v, claims, cited = [] }: { v?: Partial<ContentInput>; claims: PickableClaim[]; cited?: string[] }) {
   const video = videoEnabled();
+  const render = renderEnabled();
   return (
     <>
       <Field label="Hari tayang" name="tanggal" type="date" required defaultValue={v?.scheduledOn} />
@@ -20,11 +21,16 @@ export function ContentFields({ v, claims, cited = [] }: { v?: Partial<ContentIn
       <Pick label="Topik" name="topik" options={TOPIC_TEXT} defaultValue={v?.topic} />
       <Field label="Judul (paling banyak 100 karakter)" name="judul" required maxLength={100} defaultValue={v?.title} />
       <Area label="Isi naskah (paling banyak 2000 karakter)" name="isi" required maxLength={2000} defaultValue={v?.body} />
+      {render && v?.format === 'VIDEO' ? (
+        <p className="type-caption text-label">Mengubah isi, durasi, rasio, daftar adegan, atau teks di layar menyusun ulang frame storyboard: klip yang sudah dipasang di frame terlepas dan perlu dipasang lagi.</p>
+      ) : null}
       <Area label="Brief visual (foto asli dari tim, tanpa orang atau depot buatan AI)" name="brief" maxLength={300} defaultValue={v?.visualBrief} />
       {video ? (
         <fieldset className="flex flex-col gap-2">
           <legend className="type-label text-ink">Detail video (diisi bila format Video)</legend>
-          <p className="type-caption text-label">Naskah di atas adalah narasinya. Video direkam dan diunggah sendiri oleh tim; tidak ada berkas video di sini.</p>
+          <p className="type-caption text-label">
+            {render ? 'Naskah di atas adalah narasinya. Klip depot dipasang per frame di halaman storyboard.' : 'Naskah di atas adalah narasinya. Video direkam dan diunggah sendiri oleh tim; tidak ada berkas video di sini.'}
+          </p>
           <Field label="Durasi (detik, 5 sampai 600)" name="durasi" type="number" min={5} max={600} defaultValue={v?.video?.durationSec} />
           <Pick label="Rasio layar" name="rasio" options={ASPECT_TEXT} defaultValue={v?.video?.aspect} />
           <Area label="Daftar adegan (satu baris per adegan: Adegan N: gambar)" name="adegan" maxLength={1200} defaultValue={v?.video?.shotList} />

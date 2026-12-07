@@ -4,7 +4,28 @@ import { ASPECTS } from './config';
 
 /** What the frame shows besides its subtitle (PDF page 18): a headline, numbered steps, a line under them. Optional: stored rows without it stay valid. */
 export type Screen = { headline?: string; steps?: string[]; note?: string };
-export type Frame = { n: number; name: string; startSec: number; endSec: number; subtitle: string; motion: string[]; aspect: (typeof ASPECTS)[number]; screen?: Screen; /** The closing frame: logo, address, button, WhatsApp and the legal line, drawn by the kit's closing frame. */ closing?: true };
+export type Frame = {
+  n: number;
+  name: string;
+  startSec: number;
+  endSec: number;
+  subtitle: string;
+  motion: string[];
+  aspect: (typeof ASPECTS)[number];
+  screen?: Screen;
+  /** The closing frame: logo, address, button, WhatsApp and the legal line, drawn by the kit's closing frame. */
+  closing?: true;
+  /** AI-18b: the id of the depot clip (video_clips) shown behind this frame; without it the kit design fills the frame. */
+  clipId?: string;
+};
+
+/** A clip id as the database writes it (lower case): the render worker builds file paths from it. */
+const CLIP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// AI-AK7b: the motion notes of the template's frames. They only guide the reading order (PDF page 18) and hold no figure.
+export const MOTION_OPEN = ['Garis gelombang biru dan hijau masuk dari kiri, ease-out', 'Subtitle muncul utuh, tanpa efek ketik'];
+export const MOTION_BODY = ['Subtitle tetap di tempat selama frame'];
+export const MOTION_CLOSE = ['Tombol Jadwalkan konsultasi naik dan muncul, lalu diam sampai akhir', 'Nama badan usaha dan nomor STPW tampil sejak awal frame'];
 
 /**
  * A subtitle is at most 2 lines (PDF page 18). `LINE` is how many characters one line holds at the kit's size; the PDF's
@@ -63,19 +84,35 @@ export function parseFrames(value: unknown, durationSec: number): Frame[] | null
     if (!Array.isArray(f.motion) || f.motion.length > 6 || !f.motion.every((m) => isStr(m, 200))) return null;
     const screen = parseScreen(f.screen);
     if (screen === null || (f.closing !== undefined && f.closing !== true)) return null;
+    if (f.clipId !== undefined && !(typeof f.clipId === 'string' && CLIP_ID.test(f.clipId))) return null;
     next[f.aspect] = f.endSec;
-    out.push({ n: f.n, name: f.name, startSec: f.startSec, endSec: f.endSec, subtitle: f.subtitle, motion: f.motion, aspect: f.aspect, ...(screen ? { screen } : {}), ...(f.closing ? { closing: true as const } : {}) });
+    out.push({
+      n: f.n,
+      name: f.name,
+      startSec: f.startSec,
+      endSec: f.endSec,
+      subtitle: f.subtitle,
+      motion: f.motion,
+      aspect: f.aspect,
+      ...(screen ? { screen } : {}),
+      ...(f.closing ? { closing: true as const } : {}),
+      ...(f.clipId ? { clipId: f.clipId } : {}),
+    });
   }
   return out;
 }
 
-/** The words cut into pieces of at most 2 lines of the aspect, in order. */
+/**
+ * The words cut into pieces of at most 2 lines of the aspect, in order. AI-18b: and at most SUBTITLE_MAX characters, the
+ * limit parseFrames holds: two full lines plus the space between them are one character more, and such a piece made the
+ * whole storyboard invalid.
+ */
 export function chunkSubtitle(text: string, aspect: Frame['aspect'] = 'VERTICAL'): string[] {
   const out: string[] = [];
   let cur = '';
   for (const w of text.split(/\s+/).filter(Boolean)) {
     const tryit = cur ? `${cur} ${w}` : w;
-    if (cur && lineCount(tryit, LINE[aspect]) > 2) {
+    if (cur && (lineCount(tryit, LINE[aspect]) > 2 || tryit.length > SUBTITLE_MAX[aspect])) {
       out.push(cur);
       cur = w;
     } else cur = tryit;
@@ -107,6 +144,31 @@ export function templateFrames(segments: readonly Segment[], durationSec: number
     return f;
   });
   return parseFrames(frames, durationSec);
+}
+
+/** AI-18b: stored frames without their clips (a next version is filmed again). Anything else is returned as it is. */
+export const withoutClips = (value: unknown): unknown =>
+  Array.isArray(value) ? value.map((f: unknown) => (f && typeof f === 'object' && !Array.isArray(f) ? Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'clipId')) : f)) : value;
+
+/**
+ * AI-18b: the frames of an edited script, so an edit rebuilds the storyboard instead of dropping it. The body is cut into
+ * sentences after . ! or ?; one sentence is the closing frame alone; two are Pembuka and Penutup; more are Pembuka, one Isi
+ * per middle sentence and Penutup (closing), with the template's motion notes. The opening keeps `screen`, the on-screen
+ * part of the old first frame. No clip is carried. Null when the words do not fit the duration.
+ */
+export function framesFromBody(body: string, durationSec: number, aspect: Frame['aspect'], screen?: Screen): Frame[] | null {
+  const sentences = body.trim().split(/(?<=[.!?])\s+/).filter(Boolean);
+  if (sentences.length === 0) return null;
+  const close = (text: string): Segment => ({ name: 'Penutup', text, motion: MOTION_CLOSE, closing: true });
+  const segments: Segment[] =
+    sentences.length === 1
+      ? [close(sentences[0]!)]
+      : [
+          { name: 'Pembuka', text: sentences[0]!, motion: MOTION_OPEN, ...(screen ? { screen } : {}) },
+          ...sentences.slice(1, -1).map((text): Segment => ({ name: 'Isi', text, motion: MOTION_BODY })),
+          close(sentences[sentences.length - 1]!),
+        ];
+  return templateFrames(segments, durationSec, aspect);
 }
 
 /** The text of the frames that the wording and number checks read: the subtitles and what is on screen (names and motion notes are labels, not claims). */

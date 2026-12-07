@@ -88,19 +88,23 @@ function Notes({ frame, only }: { frame: Frame; only: boolean }) {
 const WHITE = 'min-w-0 rounded-hm bg-paper p-4';
 
 /** One frame and its notes in one white card; a 9:16 frame is three quarters of the card, to the left. */
-export function FrameCard({ frame, zones, stpw }: { frame: Frame; zones?: boolean; stpw?: string | null }) {
+export function FrameCard({ frame, zones, stpw, below }: { frame: Frame; zones?: boolean; stpw?: string | null; below?: React.ReactNode }) {
   return (
     <li className={`${WHITE} flex flex-col gap-3`}>
       <div className="w-3/4">
         <StoryFrame frame={frame} zones={zones} stpw={stpw} />
       </div>
       <Notes frame={frame} only={false} />
+      {below}
     </li>
   );
 }
 
-/** The whole storyboard: a block per aspect (9:16, 16:9, 1:1), each with its timing bar; 9:16 cards side by side, 16:9 as one card. */
-export function Storyboard({ frames, durationSec, zones = false, stpw = null }: { frames: readonly Frame[]; durationSec: number; zones?: boolean; stpw?: string | null }) {
+/**
+ * The whole storyboard: a block per aspect (9:16, 16:9, 1:1), each with its timing bar; 9:16 cards side by side, 16:9 as one card.
+ * AI-18b: `below` adds a part under a frame's notes (the clip row of /video/<id>); without it the storyboard is as before.
+ */
+export function Storyboard({ frames, durationSec, zones = false, stpw = null, below }: { frames: readonly Frame[]; durationSec: number; zones?: boolean; stpw?: string | null; below?: (frame: Frame) => React.ReactNode }) {
   const aspects = [...new Set(frames.map((f) => f.aspect))];
   return (
     <div className="flex flex-col gap-6">
@@ -113,7 +117,7 @@ export function Storyboard({ frames, durationSec, zones = false, stpw = null }: 
             {a === 'VERTICAL' ? (
               <ul className="grid grid-cols-1 gap-4 @min-[48rem]:grid-cols-3">
                 {own.map((f) => (
-                  <FrameCard key={f.n} frame={f} zones={zones} stpw={stpw} />
+                  <FrameCard key={f.n} frame={f} zones={zones} stpw={stpw} below={below?.(f)} />
                 ))}
               </ul>
             ) : (
@@ -121,7 +125,14 @@ export function Storyboard({ frames, durationSec, zones = false, stpw = null }: 
                 {own.map((f) => (
                   <li key={f.n} className="grid gap-4 @min-[48rem]:grid-cols-[3fr_2fr]">
                     <StoryFrame frame={f} zones={zones} stpw={stpw} />
-                    <Notes frame={f} only={own.length === 1} />
+                    {below ? (
+                      <div className="flex min-w-0 flex-col gap-3">
+                        <Notes frame={f} only={own.length === 1} />
+                        {below(f)}
+                      </div>
+                    ) : (
+                      <Notes frame={f} only={own.length === 1} />
+                    )}
                   </li>
                 ))}
               </ul>

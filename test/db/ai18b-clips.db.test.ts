@@ -1,0 +1,293 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+
+import type { PrismaClient } from '@/generated/prisma/client';
+import { createNextContentVersion, decideContent, requestContentRevision, updateContent } from '@/lib/content/service';
+import { addDays, wibDate } from '@/lib/read/format';
+import { appendChunk, attachClip, beginClip, clipStatus } from '@/lib/video/clips';
+import { QUOTA_BYTES } from '@/lib/video/files';
+import { framesFromBody, parseFrames } from '@/lib/video/frames';
+import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
+
+// AI-18b on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR: the new tables' shapes, the
+// chunked upload (offset, resume, overrun, the MP4 check on the last chunk, the 20 GB quota under its lock), attaching a clip
+// to a frame (READY clips of the same post only, the attacher becomes the last editor), the frames rebuilt by an edit, and the
+// clips left behind by a next version. Every PENDING row is reached through the real path (a DRAFT, then an update). CI is the proof.
+const WRITER = randomUUID();
+const EDITOR = randomUUID();
+const OTHER = randomUUID();
+const BOSS = randomUUID();
+const marketing = { kind: 'ok' as const, read: true, manage: false, stop: false, role: 'MARKETING' };
+const finance = { kind: 'ok' as const, read: true, manage: false, stop: false, role: 'FINANCE' };
+const direksi = { kind: 'ok' as const, read: true, manage: true, stop: true, role: 'DIREKTUR' };
+const who = (sub: string, role = 'MARKETING') => ({ sub, role });
+const DAY = addDays(wibDate(Date.now()), 5);
+const BODY = 'Selamat datang di depot Hydromart. Air diisi di depan Anda. Datang hari ini.';
+const SCREEN = { headline: 'Depot Hydromart' };
+const ENV = ['VIDEO_ENABLED', 'VIDEO_RENDER_ENABLED', 'VIDEO_DATA_DIR'] as const;
+
+/** Bytes that start like an MP4 file ('ftyp' at byte 4). */
+const mp4 = (n: number, fill = 7) => {
+  const b = Buffer.alloc(n, fill);
+  Buffer.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70]).copy(b);
+  return b;
+};
+
+describeDb('AI-18b: depot clips on real Postgres', () => {
+  let db: FreshDatabase;
+  let app: PrismaClient;
+  let dir = '';
+  const on = () => {
+    process.env.VIDEO_ENABLED = 'true';
+    process.env.VIDEO_RENDER_ENABLED = 'true';
+    process.env.VIDEO_DATA_DIR = dir;
+  };
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'ai18b-db-'));
+    on();
+    db = await freshDatabase();
+    app = db.app;
+  }, 180_000);
+  afterAll(async () => {
+    for (const key of ENV) delete process.env[key];
+    await db?.drop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  beforeEach(async () => {
+    on();
+    await db.superuser.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+      for (const table of ['video_clips', 'video_audio', 'video_renders', 'tts_usage', 'video_assets', 'content_claims', 'content_items']) await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
+    });
+  });
+
+  /** A VIDEO draft written by WRITER, with a storyboard of three frames (the opening has its on-screen headline). */
+  const video = async (over: Record<string, unknown> = {}, frames: unknown = framesFromBody(BODY, 30, 'VERTICAL', SCREEN)) => {
+    const id = randomUUID();
+    await app.contentItem.create({
+      data: {
+        id, scheduledOn: DAY, channel: 'TIKTOK', format: 'VIDEO', topic: 'LAYANAN_DEPOT', title: 'Video depot', body: BODY, author: 'PERSON', createdBy: WRITER, lastEditedBy: WRITER, ...over,
+        videoAsset: { create: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan 1: depot dari luar.', onScreenText: '', ...(frames ? { frames } : {}) } },
+      } as never,
+    });
+    return id;
+  };
+  const submit = (id: string) => app.contentItem.update({ where: { id }, data: { status: 'PENDING', submittedAt: new Date(), submittedBy: EDITOR } });
+  const framesOf = async (id: string) => (await app.videoAsset.findUniqueOrThrow({ where: { contentId: id }, select: { frames: true } })).frames as { n: number; name: string; clipId?: string; screen?: unknown }[] | null;
+  const clipFile = (content: string, clip: string, ext = 'mp4') => path.join(dir, content, 'clips', `${clip}.${ext}`);
+  const begin = (content: string, size: number, over: Record<string, unknown> = {}) => beginClip(app, who(WRITER), content, { name: 'VID_0001.mp4', size, type: 'video/mp4', attest: true, ...over });
+  /** A READY clip of `content`, sent as one chunk. */
+  const readyClip = async (content: string, size = 32) => {
+    const b = (await begin(content, size)) as { ok: true; id: string };
+    expect(await appendChunk(app, content, b.id, '0', mp4(size))).toEqual({ ok: true, status: 'READY', bytes: size });
+    return b.id;
+  };
+
+  it('holds the shape of a clip row', async () => {
+    const content = await video();
+    const add = (over: Record<string, unknown>) => app.videoClip.create({ data: { contentId: content, ext: 'mp4', declaredBytes: 10n, originalName: 'a.mp4', attestedBy: WRITER, attestedAt: new Date(), ...over } as never });
+    await expect(add({ ext: 'avi' })).rejects.toThrow();
+    await expect(add({ declaredBytes: 0n })).rejects.toThrow();
+    await expect(add({ declaredBytes: 209_715_201n })).rejects.toThrow();
+    await expect(add({ bytes: 11n })).rejects.toThrow();
+    await expect(add({ originalName: '' })).rejects.toThrow();
+    await expect(add({ originalName: 'x'.repeat(121) })).rejects.toThrow();
+    await expect(add({ status: 'READY', bytes: 5n })).rejects.toThrow(); // READY means the whole declared file is there
+    await add({ ext: 'mov', declaredBytes: 209_715_200n });
+    await add({ status: 'READY', bytes: 10n });
+    expect(await app.videoClip.count()).toBe(2);
+  });
+
+  it('holds the shape of narration and render rows: one MP3 per text, voice and model; one render running on the box, one waiting per aspect', async () => {
+    const a = await video();
+    const b = await video();
+    const audio = (over: Record<string, unknown> = {}) => app.videoAudio.create({ data: { contentId: a, textHash: 'a'.repeat(64), model: 'eleven_multilingual_v2', voiceId: 'v1', chars: 10, bytes: 100n, durationMs: 900, ...over } as never });
+    await expect(audio({ textHash: 'A'.repeat(64) })).rejects.toThrow();
+    await expect(audio({ chars: 0 })).rejects.toThrow();
+    await audio();
+    await expect(audio()).rejects.toThrow();
+    await audio({ voiceId: 'v2' });
+
+    const render = (content: string, over: Record<string, unknown> = {}) => app.videoRender.create({ data: { contentId: content, aspect: 'VERTICAL', frames: [], framesMd5: '0'.repeat(32), requestedBy: WRITER, ...over } as never });
+    await expect(render(a, { frames: {} })).rejects.toThrow();
+    await expect(render(a, { framesMd5: 'x'.repeat(32) })).rejects.toThrow();
+    await expect(render(a, { status: 'FAILED' })).rejects.toThrow(); // FAILED needs its code
+    await expect(render(a, { errorCode: 'TTS_DOWN' })).rejects.toThrow(); // and only FAILED has one
+    await expect(render(a, { errorCode: 'lower', status: 'FAILED' })).rejects.toThrow();
+    await expect(render(a, { status: 'DONE' })).rejects.toThrow(); // DONE needs its size, length and end
+    await expect(render(a, { pageTokenHash: Buffer.alloc(31) })).rejects.toThrow();
+    await render(a, { status: 'FAILED', errorCode: 'TTS_DOWN' });
+    await render(a, { status: 'DONE', bytes: 10n, durationMs: 1000, finishedAt: new Date(), pageTokenHash: Buffer.alloc(32) });
+    await render(a);
+    await expect(render(a)).rejects.toThrow(); // one waiting per post and aspect
+    await render(a, { aspect: 'WIDE', status: 'RUNNING' });
+    await expect(render(b, { status: 'RUNNING' })).rejects.toThrow(); // one running on the box
+    await render(b);
+  });
+
+  it('seeds the narration cap at 30,000 characters a month, one row, and holds the month key', async () => {
+    expect(await app.ttsCap.findMany()).toEqual([expect.objectContaining({ id: 1, monthlyChars: 30000, warnAtPercent: 80 })]);
+    await expect(app.ttsCap.create({ data: { id: 2, monthlyChars: 1, changedBy: BOSS } })).rejects.toThrow();
+    await expect(app.ttsCap.update({ where: { id: 1 }, data: { monthlyChars: 1_000_001 } })).rejects.toThrow();
+    await expect(app.ttsCap.update({ where: { id: 1 }, data: { warnAtPercent: 0 } })).rejects.toThrow();
+    await expect(app.ttsUsage.create({ data: { monthKey: '2026-13' } })).rejects.toThrow();
+    await expect(app.ttsUsage.create({ data: { monthKey: '2026-12', chars: -1 } })).rejects.toThrow();
+    await app.ttsUsage.create({ data: { monthKey: '2026-12' } });
+  });
+
+  it('starts an upload: the tick, the type, the size and the name come first, then an UPLOADING row and an empty .tmp', async () => {
+    const content = await video();
+    expect(await begin(content, 10, { attest: 'true' })).toMatchObject({ status: 400, code: 'NO_ATTEST' });
+    expect(await begin(content, 10, { type: 'video/x-msvideo' })).toMatchObject({ status: 415, code: 'BAD_TYPE' });
+    expect(await begin(content, 209_715_201)).toMatchObject({ status: 413, code: 'BAD_SIZE' });
+    expect(await begin(content, 1.5)).toMatchObject({ status: 413, code: 'BAD_SIZE' });
+    expect(await begin(content, 10, { name: '   ' })).toMatchObject({ status: 400, code: 'BAD_NAME' });
+    expect(await app.videoClip.count()).toBe(0);
+    const r = (await beginClip(app, who(WRITER), content, { name: 'C:\\DCIM\\klip depot.mov', size: 10, type: 'video/quicktime', attest: true }, new Date('2026-12-07T03:00:00Z'))) as { ok: true; id: string };
+    expect(r.ok).toBe(true);
+    expect(await app.videoClip.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ contentId: content, ext: 'mov', status: 'UPLOADING', declaredBytes: 10n, bytes: 0n, originalName: 'klip depot.mov', attestedBy: WRITER, attestedAt: new Date('2026-12-07T03:00:00Z') });
+    expect((await stat(`${clipFile(content, r.id, 'mov')}.tmp`)).size).toBe(0);
+  });
+
+  it('takes chunks only where the upload stands, resumes from there, and makes the clip READY on the last one', async () => {
+    const content = await video();
+    const { id } = (await begin(content, 20)) as { ok: true; id: string };
+    const file = mp4(20, 9);
+    expect(await appendChunk(app, content, id, '4', file.subarray(0, 12))).toEqual({ ok: false, status: 409, code: 'OFFSET', bytes: 0 });
+    expect(await appendChunk(app, content, id, '0', file.subarray(0, 12))).toEqual({ ok: true, status: 'UPLOADING', bytes: 12 });
+    // The phone lost the answer and sends the same chunk again: refused with where to go on from.
+    expect(await appendChunk(app, content, id, '0', file.subarray(0, 12))).toEqual({ ok: false, status: 409, code: 'OFFSET', bytes: 12 });
+    expect(await clipStatus(app, content, id)).toEqual({ ok: true, status: 'UPLOADING', bytes: 12, declaredBytes: 20 });
+    expect(await appendChunk(app, content, id, '12', file.subarray(12))).toEqual({ ok: true, status: 'READY', bytes: 20 });
+    expect(await readFile(clipFile(content, id))).toEqual(file);
+    await expect(stat(`${clipFile(content, id)}.tmp`)).rejects.toThrow();
+    expect(await appendChunk(app, content, id, '20', Buffer.from('x'))).toEqual({ ok: false, status: 409, code: 'DONE', bytes: 20 });
+    expect(await appendChunk(app, content, id, 'abc', Buffer.from('x'))).toMatchObject({ status: 400, code: 'BAD_OFFSET' });
+    expect(await appendChunk(app, content, id, null, Buffer.from('x'))).toMatchObject({ status: 400, code: 'BAD_OFFSET' });
+    expect(await appendChunk(app, await video(), id, '0', Buffer.from('x'))).toMatchObject({ status: 404, code: 'NOT_FOUND' }); // another post's address
+  });
+
+  it('lets one of two chunks sent at once for the same place through', async () => {
+    const content = await video();
+    const { id } = (await begin(content, 40)) as { ok: true; id: string };
+    const both = await Promise.all([appendChunk(app, content, id, '0', mp4(20)), appendChunk(app, content, id, '0', mp4(20))]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(both.filter((r) => !r.ok)).toEqual([{ ok: false, status: 409, code: 'OFFSET', bytes: 20 }]);
+    expect((await stat(`${clipFile(content, id)}.tmp`)).size).toBe(20);
+  });
+
+  it('ends an upload that sends more than it declared, or whose file is not an MP4 or QuickTime video: row and file go', async () => {
+    const content = await video();
+    const over = (await begin(content, 10)) as { ok: true; id: string };
+    expect(await appendChunk(app, content, over.id, '0', mp4(11))).toEqual({ ok: false, status: 400, code: 'OVERRUN' });
+    const html = (await begin(content, 14)) as { ok: true; id: string };
+    expect(await appendChunk(app, content, html.id, '0', Buffer.from('<html><script>'))).toEqual({ ok: false, status: 415, code: 'NOT_VIDEO' });
+    expect(await app.videoClip.count()).toBe(0);
+    for (const id of [over.id, html.id]) {
+      await expect(stat(clipFile(content, id))).rejects.toThrow();
+      await expect(stat(`${clipFile(content, id)}.tmp`)).rejects.toThrow();
+    }
+  });
+
+  it('takes clips only for a VIDEO post in DRAFT or REJECTED', async () => {
+    const post = randomUUID();
+    await app.contentItem.create({ data: { id: post, scheduledOn: DAY, channel: 'INSTAGRAM', topic: 'LAYANAN_DEPOT', title: 'Postingan', body: BODY, author: 'PERSON', createdBy: WRITER, lastEditedBy: WRITER } });
+    expect(await begin(post, 10)).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+    const content = await video();
+    const { id } = (await begin(content, 20)) as { ok: true; id: string };
+    await submit(content);
+    expect(await begin(content, 10)).toMatchObject({ status: 409, code: 'WRONG_STATE' });
+    expect(await appendChunk(app, content, id, '0', mp4(20))).toMatchObject({ status: 409, code: 'WRONG_STATE' });
+    expect(await begin(randomUUID(), 10)).toMatchObject({ status: 404, code: 'NOT_FOUND' });
+  });
+
+  it('holds 20 GB in all, counting an unfinished upload at its declared size, and two uploads at once cannot both take the last room', async () => {
+    const content = await video();
+    await app.videoRender.create({ data: { contentId: content, aspect: 'VERTICAL', frames: [], framesMd5: '0'.repeat(32), requestedBy: WRITER, status: 'DONE', bytes: BigInt(QUOTA_BYTES - 100), durationMs: 1000, finishedAt: new Date() } });
+    expect(await begin(content, 101)).toMatchObject({ status: 507, code: 'QUOTA' });
+    const both = await Promise.all([begin(content, 60), begin(content, 60)]);
+    expect(both.filter((r) => r.ok)).toHaveLength(1);
+    expect(both.filter((r) => !r.ok)).toEqual([expect.objectContaining({ status: 507, code: 'QUOTA' })]);
+    expect(await begin(content, 40)).toMatchObject({ ok: true }); // 60 declared and waiting + 40 = exactly 20 GB
+    expect(await begin(content, 1)).toMatchObject({ code: 'QUOTA' });
+    // A purged file no longer counts.
+    await db.superuser.$executeRaw`UPDATE video_renders SET purged_at = now()`;
+    expect(await begin(content, 1)).toMatchObject({ ok: true });
+  });
+
+  it('puts a READY clip of the same post on a frame, and the person who did it becomes the last editor', async () => {
+    const content = await video();
+    const ready = await readyClip(content);
+    const uploading = ((await begin(content, 50)) as { id: string }).id;
+    const elsewhere = await readyClip(await video());
+    const attach = (n: number, clip: string | null, sub = OTHER, access: typeof marketing = marketing) => attachClip(app, who(sub), access, content, n, clip);
+    expect(await attach(2, uploading)).toEqual({ ok: false, error: 'CLIP_NOT_READY' });
+    expect(await attach(2, elsewhere)).toEqual({ ok: false, error: 'CLIP_NOT_READY' });
+    expect(await attach(9, ready)).toEqual({ ok: false, error: 'NO_FRAME' });
+    expect(await attach(2, ready, OTHER, finance)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect((await app.contentItem.findUniqueOrThrow({ where: { id: content } })).lastEditedBy).toBe(WRITER);
+    expect(await attach(2, ready.toUpperCase())).toEqual({ ok: true, done: 'CLIP_ATTACHED', id: content });
+    const frames = (await framesOf(content))!;
+    expect(frames.map((f) => f.clipId ?? null)).toEqual([null, ready, null]);
+    expect(parseFrames(frames, 30)).not.toBeNull();
+    expect((await app.contentItem.findUniqueOrThrow({ where: { id: content } })).lastEditedBy).toBe(OTHER);
+    expect(await attach(2, null)).toEqual({ ok: true, done: 'CLIP_REMOVED', id: content });
+    expect((await framesOf(content))!.some((f) => f.clipId)).toBe(false);
+    // The one who put the clip on cannot approve the post afterwards.
+    await attach(1, ready);
+    await submit(content);
+    expect(await attach(1, null)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(await decideContent(app, who(OTHER, 'DIREKTUR'), direksi, content, 'APPROVED', '', '')).toEqual({ ok: false, error: 'SAME_PERSON' });
+  });
+
+  it('refuses to attach while the render switch is off, and on a post without a storyboard', async () => {
+    const content = await video();
+    const ready = await readyClip(content);
+    process.env.VIDEO_RENDER_ENABLED = '';
+    expect(await attachClip(app, who(OTHER), marketing, content, 1, ready)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    on();
+    const bare = await video({}, null);
+    expect(await attachClip(app, who(OTHER), marketing, bare, 1, null)).toEqual({ ok: false, error: 'NO_FRAME' });
+  });
+
+  it('rebuilds the frames when the words change (no clip stays, the opening keeps its headline), and keeps them when they do not', async () => {
+    const content = await video();
+    const ready = await readyClip(content);
+    await attachClip(app, who(WRITER), marketing, content, 1, ready);
+    const input = (body: string, video: Record<string, unknown> = {}) => ({ scheduledOn: DAY, channel: 'TIKTOK', format: 'VIDEO', topic: 'LAYANAN_DEPOT', title: 'Judul baru', body, visualBrief: '', claimIds: [], video: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan 1: depot dari luar.', onScreenText: '', ...video } });
+    // A new title only: the storyboard and its clip stay.
+    expect(await updateContent(app, who(WRITER), marketing, content, input(BODY))).toEqual({ ok: true, done: 'SAVED', id: content });
+    expect((await framesOf(content))![0]!.clipId).toBe(ready);
+    const words = 'Halo semua. Depot buka pukul 07.00 setiap hari. Air isi ulang diuji. Sampai jumpa di depot.';
+    await updateContent(app, who(WRITER), marketing, content, input(words));
+    const rebuilt = (await framesOf(content))!;
+    expect(rebuilt.map((f) => f.name)).toEqual(['Pembuka', 'Isi', 'Isi', 'Penutup']);
+    expect(rebuilt[0]!.screen).toEqual(SCREEN);
+    expect(rebuilt.some((f) => f.clipId)).toBe(false);
+    expect(parseFrames(rebuilt, 30)).not.toBeNull();
+    // A changed length alone rebuilds too.
+    await updateContent(app, who(WRITER), marketing, content, input(words, { durationSec: 20 }));
+    expect(parseFrames(await framesOf(content), 20)).not.toBeNull();
+    // More sentences than a storyboard holds (60 frames): no frames, as before AI-18b.
+    await updateContent(app, who(WRITER), marketing, content, input('Ya. '.repeat(61).trim(), { durationSec: 20 }));
+    expect(await framesOf(content)).toBeNull();
+  });
+
+  it('leaves the clips with their version: the next version of a REVISI video has the frames without them', async () => {
+    const content = await video();
+    const ready = await readyClip(content);
+    await attachClip(app, who(OTHER), marketing, content, 3, ready);
+    await submit(content);
+    expect(await requestContentRevision(app, who(BOSS, 'DIREKTUR'), direksi, content, 'Ganti klip penutup.', '')).toMatchObject({ ok: true, done: 'REVISION' });
+    const next = (await createNextContentVersion(app, who(WRITER), marketing, content)) as { ok: true; id: string };
+    expect(next.ok).toBe(true);
+    const copied = (await framesOf(next.id))!;
+    expect(copied.map((f) => f.name)).toEqual(['Pembuka', 'Isi', 'Penutup']);
+    expect(copied.some((f) => f.clipId)).toBe(false);
+    expect((await framesOf(content))![2]!.clipId).toBe(ready); // the old version keeps its record
+    expect(await app.videoClip.findMany({ select: { contentId: true } })).toEqual([{ contentId: content }]);
+  });
+});

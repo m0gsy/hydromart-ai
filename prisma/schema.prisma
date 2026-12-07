@@ -1089,6 +1089,20 @@ enum VideoAspect {
   SQUARE
 }
 
+/// AI-18b: a render of one aspect timeline: waiting, on the box (one at a time), finished, or failed with a code.
+enum VideoRenderStatus {
+  QUEUED
+  RUNNING
+  DONE
+  FAILED
+}
+
+/// AI-18b: a clip arrives in 8 MiB chunks; READY once every declared byte is on disk.
+enum VideoClipStatus {
+  UPLOADING
+  READY
+}
+
 enum ContentTopic {
   EDUKASI_AIR
   LAYANAN_DEPOT
@@ -1267,6 +1281,9 @@ model ContentItem {
   videoAsset VideoAsset?
   adVariants AdVariant[]
   gbpPublications GbpPublication[]
+  videoClips   VideoClip[]
+  videoAudio   VideoAudio[]
+  videoRenders VideoRender[]
 
   @@index([scheduledOn])
   @@index([status])
@@ -1289,6 +1306,95 @@ model VideoAsset {
   content ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
 
   @@map("video_assets")
+}
+
+/// AI-18b: a phone clip of a video post, on the volume at <contentId>/clips/<id>.<ext> (src/lib/video/files.ts). The uploader
+/// ticked that it was filmed at a Hydromart depot, without customer faces, with the staff's consent (kept by the depot head).
+model VideoClip {
+  id            String          @id @default(uuid()) @db.Uuid
+  contentId     String          @map("content_id") @db.Uuid
+  ext           String
+  status        VideoClipStatus @default(UPLOADING)
+  declaredBytes BigInt          @map("declared_bytes")
+  /// What is on disk so far.
+  bytes         BigInt          @default(0)
+  originalName  String          @map("original_name")
+  attestedBy    String          @map("attested_by") @db.Uuid
+  attestedAt    DateTime        @map("attested_at") @db.Timestamptz(3)
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  purgedAt      DateTime?       @map("purged_at") @db.Timestamptz(3)
+
+  content ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@index([contentId])
+  @@map("video_clips")
+}
+
+/// AI-18b (filled from AI-18c): the narration of one text, model and voice, at <contentId>/audio/<id>.mp3.
+model VideoAudio {
+  id         String    @id @default(uuid()) @db.Uuid
+  contentId  String    @map("content_id") @db.Uuid
+  textHash   String    @map("text_hash") @db.Char(64)
+  model      String
+  voiceId    String    @map("voice_id")
+  chars      Int
+  bytes      BigInt
+  durationMs Int       @map("duration_ms")
+  alignment  Json?
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  purgedAt   DateTime? @map("purged_at") @db.Timestamptz(3)
+
+  content ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@unique([contentId, textHash, model, voiceId])
+  @@map("video_audio")
+}
+
+/// AI-18b (filled from AI-18d): one MP4 of one aspect timeline, at <contentId>/renders/<id>.mp4. `frames` is a snapshot of
+/// video_assets.frames taken in SQL with its md5; at most one RUNNING row on the box and one QUEUED or RUNNING row per
+/// post and aspect (partial unique indexes in the migration).
+model VideoRender {
+  id            String            @id @default(uuid()) @db.Uuid
+  contentId     String            @map("content_id") @db.Uuid
+  aspect        VideoAspect
+  frames        Json
+  framesMd5     String            @map("frames_md5") @db.Char(32)
+  status        VideoRenderStatus @default(QUEUED)
+  errorCode     String?           @map("error_code")
+  requestedBy   String            @map("requested_by") @db.Uuid
+  pageTokenHash Bytes?            @map("page_token_hash")
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  startedAt     DateTime?         @map("started_at") @db.Timestamptz(3)
+  finishedAt    DateTime?         @map("finished_at") @db.Timestamptz(3)
+  bytes         BigInt?
+  durationMs    Int?              @map("duration_ms")
+  purgedAt      DateTime?         @map("purged_at") @db.Timestamptz(3)
+
+  content ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
+
+  @@index([contentId, aspect])
+  @@map("video_renders")
+}
+
+/// AI-18b: the narration cap, one row (id 1), characters a month. Without it nothing is narrated (fail closed).
+model TtsCap {
+  id            Int      @id @db.SmallInt
+  monthlyChars  Int      @map("monthly_chars")
+  warnAtPercent Int      @default(80) @map("warn_at_percent")
+  changedBy     String   @map("changed_by") @db.Uuid
+  changedAt     DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  @@map("tts_caps")
+}
+
+/// AI-18b: the narration characters a WIB month used ('YYYY-MM').
+model TtsUsage {
+  monthKey  String    @id @map("month_key") @db.Char(7)
+  chars     Int       @default(0)
+  warnedAt  DateTime? @map("warned_at") @db.Timestamptz(3)
+  stoppedAt DateTime? @map("stopped_at") @db.Timestamptz(3)
+
+  @@map("tts_usage")
 }
 
 model ContentClaim {

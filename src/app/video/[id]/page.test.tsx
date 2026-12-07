@@ -13,7 +13,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: '11111111-1111-4111-8111-111111111111', role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
 const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
-const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() }, claim: { findFirst: vi.fn(async () => null) } }));
+const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() }, claim: { findFirst: vi.fn(async () => null) }, videoClip: { findMany: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 
 import { SAMPLE_FRAMES } from '../../kit/storyboard-sample';
@@ -30,6 +30,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   version: 2,
   author: 'AGENT_TEMPLATE',
   createdBy: null,
+  body: 'Ingin punya depot air minum isi ulang di lingkungan Anda? Lima tahap.',
   videoAsset: { durationSec: 20, aspect: 'VERTICAL', shotList: 'Adegan 1: pembuka', onScreenText: 'Hydromart', frames: SAMPLE_FRAMES },
   ...over,
 });
@@ -82,6 +83,77 @@ describe('/video/[id]', () => {
     expect(text).toContain('Video ini dibuat sebelum ada storyboard');
     expect(text).toContain('Adegan 1: pembuka');
     expect(document.querySelectorAll('[role="img"]')).toHaveLength(0);
+  });
+
+  it('says so when the words do not fit a storyboard (AI-18b: an edit rebuilds the frames, unless they do not fit)', async () => {
+    db.contentItem.findUnique.mockResolvedValue(row({ body: 'Ya. '.repeat(61).trim(), videoAsset: { durationSec: 20, aspect: 'VERTICAL', shotList: 'Adegan 1: pembuka', onScreenText: '', frames: null } }));
+    const text = await show(StoryboardPage({ params: params() }));
+    expect(text).toContain('Frame tidak bisa disusun: naskah terlalu panjang untuk durasinya.');
+    expect(text).not.toContain('sebelum ada storyboard');
+  });
+
+  it('shows no clip row and reads no clip while VIDEO_RENDER_ENABLED is off', async () => {
+    db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT' }));
+    const text = await show(StoryboardPage({ params: params() }));
+    expect(text).not.toContain('desain kit mengisi frame');
+    expect(text).not.toContain('Pasang klip');
+    expect(db.videoClip.findMany).not.toHaveBeenCalled();
+    expect(text).toContain('Gambar depot dan orang hanya rekaman asli dari depot: tanpa wajah pelanggan, staf yang tampil sudah setuju');
+  });
+
+  describe('AI-18b: clips on frames, with VIDEO_RENDER_ENABLED', () => {
+    const CLIP = '44444444-4444-4444-8444-444444444444';
+    const HALF = '55555555-5555-4555-8555-555555555555';
+    const withClip = (clipId: string) => ({ durationSec: 20, aspect: 'VERTICAL', shotList: 'Adegan 1: pembuka', onScreenText: 'Hydromart', frames: SAMPLE_FRAMES.map((f) => (f.n === 1 ? { ...f, clipId } : f)) });
+    beforeEach(() => {
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: withClip(CLIP) }));
+      db.videoClip.findMany.mockResolvedValue([
+        { id: CLIP, originalName: 'depot pagi.mp4', status: 'READY', bytes: 5n * 1024n * 1024n, declaredBytes: 5n * 1024n * 1024n },
+        { id: HALF, originalName: 'separuh.mov', status: 'UPLOADING', bytes: 1024n, declaredBytes: 9000n },
+      ]);
+    });
+
+    it('lets a writer of a draft choose among the finished clips of this post, and shows the clip on its frame', async () => {
+      const text = await show(StoryboardPage({ params: params() }));
+      expect(db.videoClip.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { contentId: ID, purgedAt: null } }));
+      const players = [...document.querySelectorAll('video')].map((v) => v.getAttribute('src'));
+      expect(players).toEqual([`/api/video/${ID}/clips/${CLIP}`]);
+      expect(text).toContain('depot pagi.mp4');
+      expect(text.match(/Ganti klip/g)).toHaveLength(1);
+      expect(text.match(/Pasang klip/g)).toHaveLength(3);
+      expect(text.match(/Tanpa klip: desain kit mengisi frame\./g)).toHaveLength(3);
+      // Only READY clips can be chosen; the unfinished one is offered to the uploader to resume.
+      const options = [...document.querySelectorAll('select[name="klip"]')][0]!.querySelectorAll('option');
+      expect([...options].map((o) => o.textContent)).toEqual(['Tanpa klip (desain kit)', 'depot pagi.mp4 (5,0 MB)']);
+      expect(text).not.toContain('separuh.mov (');
+      expect(text).toContain('Klip ini direkam di depot Hydromart, tanpa wajah pelanggan');
+    });
+
+    it('shows the clips but no choice on a submitted post, or to a role that may not write', async () => {
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'PENDING', videoAsset: withClip(CLIP) }));
+      let text = await show(StoryboardPage({ params: params() }));
+      expect(document.querySelectorAll('video')).toHaveLength(1);
+      expect(text).not.toContain('Pasang klip');
+      expect(text).not.toContain('Ganti klip');
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: withClip(CLIP) }));
+      access.mockResolvedValue({ kind: 'ok', read: true, manage: false, stop: false, role: 'FINANCE' });
+      text = await show(StoryboardPage({ params: params() }));
+      expect(document.querySelectorAll('video')).toHaveLength(1);
+      expect(text).not.toContain('Pasang klip');
+    });
+
+    it('says when the clip of a frame is gone (purged, or never finished)', async () => {
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: withClip(HALF) }));
+      const text = await show(StoryboardPage({ params: params() }));
+      expect(text).toContain('Klip frame ini sudah tidak ada');
+      expect(document.querySelectorAll('video')).toHaveLength(0);
+    });
+
+    it('tells the person what the last choice did', async () => {
+      expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ ok: 'CLIP_ATTACHED' }) }))).toContain('Klip dipasang di frame.');
+      expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ e: 'CLIP_NOT_READY' }) }))).toContain('Klip itu belum selesai diunggah');
+    });
   });
 
   it('shows the gate, and no frames, to a role without access', async () => {

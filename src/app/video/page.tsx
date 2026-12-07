@@ -6,7 +6,7 @@ import { Link } from '@/components/ui';
 import { CHANNEL_TEXT, STATUS_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
-import { ASPECT_TEXT, videoEnabled } from '@/lib/video/config';
+import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
 
 import { one } from '../calon-mitra/ui';
 import { StatusChip } from '../klaim/ui';
@@ -69,7 +69,11 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
   return (
     <TimFrame section="Konten">
       <h1 className="type-display mt-4">Pustaka video</h1>
-      <p className="mt-2 text-text-2">Naskah, jadwal, dan alamat publik tiap video. Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri, lalu menandainya di halaman naskah.</p>
+      <p className="mt-2 text-text-2">
+        {renderEnabled()
+          ? 'Naskah, jadwal, klip, dan alamat publik tiap video. Klip depot dipasang per frame di halaman storyboard; tim mengunggah videonya sendiri ke kanal, lalu menandainya di halaman naskah.'
+          : 'Naskah, jadwal, dan alamat publik tiap video. Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri, lalu menandainya di halaman naskah.'}
+      </p>
       <nav className="mt-4 flex gap-6" aria-label="Tampilan">
         <Link variant="action" href="/video">
           Pustaka
