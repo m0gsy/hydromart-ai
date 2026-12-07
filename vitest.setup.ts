@@ -8,7 +8,8 @@ vi.mock('@/components/pathname', () => ({ usePathname: () => null }));
 // swallowed the error (as the providers' callers do); tests hand the providers a stand-in fetch
 // (src/lib/llm/test-vendors.ts) instead. The run against real vendors (vitest.eval.config.ts) is
 // the one config that does not load this file.
-const VENDOR_HOSTS = ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com'];
+// AI-18c: and no test reaches ElevenLabs (narration): src/lib/video/tts.ts takes a stand-in fetch the same way.
+const VENDOR_HOSTS = ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com', 'api.elevenlabs.io'];
 const realFetch = globalThis.fetch;
 // Shared with vendor-block.test.ts, which makes attempts on purpose and clears them.
 const attempts: string[] = [];

@@ -15,6 +15,8 @@ const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
 const db = vi.hoisted(() => ({ contentItem: { findMany: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
+const tts = vi.hoisted(() => ({ ttsMonth: vi.fn(), setTtsCap: vi.fn() }));
+vi.mock('@/lib/video/tts-cap', () => tts);
 
 import VideoPage from './page';
 
@@ -77,6 +79,55 @@ describe('/video', () => {
     text = await show(VideoPage({ searchParams: q() }));
     expect(text).toContain('Naskah, jadwal, klip, dan alamat publik tiap video. Klip depot dipasang per frame di halaman storyboard');
     expect(text).not.toContain('Tidak ada berkas video di sini');
+  });
+
+  describe('AI-18c: the narration cap', () => {
+    const MANAGE = { kind: 'ok', read: true, manage: true, stop: true, role: 'DIREKTUR' };
+    beforeEach(() => {
+      vi.stubEnv('VIDEO_ENABLED', 'true');
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+      access.mockResolvedValue(MANAGE);
+      tts.ttsMonth.mockResolvedValue({ used: 1234, cap: 30_000 });
+    });
+    const form = () => document.querySelector('section[aria-labelledby="narasi-bulan-ini"] form');
+
+    it("shows a manage user this month's narration use and the cap editor, the cap filled in", async () => {
+      const text = await show(VideoPage({ searchParams: q() }));
+      expect(text).toContain('Narasi suara');
+      expect(text).toContain('1.234 dari 30.000 karakter bulan ini');
+      const input = form()!.querySelector('input[name="plafon"]')!;
+      expect(input.getAttribute('value')).toBe('30000');
+      expect(input.getAttribute('inputmode')).toBe('numeric');
+      expect(form()!.textContent).toContain('Contoh: 30000 atau 30.000');
+      expect(form()!.textContent).toContain('Simpan');
+    });
+
+    it('says that nothing is spoken while there is no cap', async () => {
+      tts.ttsMonth.mockResolvedValue({ used: 0, cap: null });
+      const text = await show(VideoPage({ searchParams: q() }));
+      expect(text).toContain('0 karakter bulan ini. Plafon belum diatur, jadi narasi tidak dibuat.');
+      expect(form()!.querySelector('input[name="plafon"]')!.hasAttribute('value')).toBe(false);
+    });
+
+    it('is not there for a role that does not manage, nor while VIDEO_RENDER_ENABLED is off', async () => {
+      access.mockResolvedValue(MARKETING);
+      expect(await show(VideoPage({ searchParams: q() }))).not.toContain('Narasi suara');
+      access.mockResolvedValue(MANAGE);
+      vi.stubEnv('VIDEO_RENDER_ENABLED', '');
+      expect(await show(VideoPage({ searchParams: q() }))).not.toContain('Narasi suara');
+      expect(tts.ttsMonth).not.toHaveBeenCalled();
+    });
+
+    it('tells what the last save did', async () => {
+      expect(await show(VideoPage({ searchParams: q({ ok: 'TTS_CAP_SAVED' }) }))).toContain('Plafon narasi disimpan.');
+      expect(await show(VideoPage({ searchParams: q({ e: 'BAD_CAP' }) }))).toContain('Plafon harus angka 0 sampai 1.000.000 karakter.');
+      expect(await show(VideoPage({ searchParams: q({ e: 'NOT_ALLOWED' }) }))).toContain('Peran Anda tidak boleh melakukan ini.');
+    });
+
+    it('tells what went wrong when a storyboard form with a bad post id lands here', async () => {
+      expect(await show(VideoPage({ searchParams: q({ e: 'NO_ITEM' }) }))).toContain('Naskah video tidak ditemukan.');
+      expect(await show(VideoPage({ searchParams: q({ e: 'NO_FRAME' }) }))).toContain('Frame itu tidak ada lagi. Muat ulang halaman.');
+    });
   });
 
   it('shows the gate to a role that may not read', async () => {

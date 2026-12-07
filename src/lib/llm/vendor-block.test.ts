@@ -12,6 +12,8 @@ describe('the vendor block in the test setup', () => {
     'https://EU.API.OPENAI.COM/v1/x',
     'https://api.openai.com./v1/x',
     'https://api.anthropic.com.:443/v1/messages',
+    // AI-18c: the narration vendor too.
+    'https://api.elevenlabs.io/v1/text-to-speech/Zan123/with-timestamps?output_format=mp3_44100_128',
   ])('refuses %s, loudly, in every shape a URL takes', async (url) => {
     await expect(fetch(url, { method: 'POST' })).rejects.toThrow(/LLM vendor/);
     await expect(fetch(new URL(url))).rejects.toThrow(/LLM vendor/);

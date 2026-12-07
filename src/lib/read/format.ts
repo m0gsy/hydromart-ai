@@ -11,7 +11,7 @@ const MINUS = String.fromCharCode(0x2212); // the typographic minus the design u
 const SHORT_DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
-const int = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
+export const int = new Intl.NumberFormat('id-ID', { maximumFractionDigits: 0 });
 const one = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const two = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 

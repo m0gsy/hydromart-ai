@@ -2,15 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // AI-18b: the form of "Simpan pilihan" and of the uploader's last step, read into attachClip, and of "Batalkan", read into
 // cancelClip; act (src/app/klaim/act.ts) does the session, the access and the redirect back to the storyboard.
+// AI-18c: "Dengar narasi", read into listen, and the narration cap on /video, read into setTtsCap.
 const act = vi.hoisted(() => vi.fn<(...a: unknown[]) => Promise<undefined>>(async () => undefined));
 vi.mock('../klaim/act', async (orig) => ({ ...(await orig<typeof import('../klaim/act')>()), act }));
 const attachClip = vi.hoisted(() => vi.fn(async () => ({ ok: true, done: 'CLIP_ATTACHED', id: 'x' })));
 const cancelClip = vi.hoisted(() => vi.fn(async () => ({ ok: true, done: 'UPLOAD_CANCELLED', id: 'x' })));
 vi.mock('@/lib/video/clips', () => ({ attachClip, cancelClip }));
+const listen = vi.hoisted(() => vi.fn(async () => ({ ok: true, done: 'NARRATION_READY', id: 'x' })));
+vi.mock('@/lib/video/narration', () => ({ listen }));
+const setTtsCap = vi.hoisted(() => vi.fn(async () => ({ ok: true, done: 'TTS_CAP_SAVED', id: '' })));
+vi.mock('@/lib/video/tts-cap', () => ({ setTtsCap }));
 const db = vi.hoisted(() => ({}));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 
-import { attachClipAction, cancelUploadAction } from './actions';
+import { attachClipAction, cancelUploadAction, listenAction, setTtsCapAction } from './actions';
 
 const C = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
 const K = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -63,5 +68,38 @@ describe('cancelUploadAction', () => {
     const r = await cancel({ id: '../x' });
     expect(r.path).toBe('/video');
     expect(r.call).toEqual([db, who, access, '../x', '']);
+  });
+});
+
+describe('listenAction', () => {
+  async function press(fields: Record<string, string>) {
+    const f = new FormData();
+    for (const [k, v] of Object.entries(fields)) f.set(k, v);
+    await listenAction(f);
+    const [path, base, toItem, run] = act.mock.calls.at(-1)! as [string, string, boolean, (w: unknown, a: unknown) => Promise<unknown>];
+    await run(who, access);
+    return { path, base, toItem, call: listen.mock.calls.at(-1) as unknown[] };
+  }
+  it('makes the narration of the post, trimmed, and comes back to the storyboard', async () => {
+    const r = await press({ id: ` ${C} ` });
+    expect([r.path, r.base, r.toItem]).toEqual([`/video/${C}`, '/video', false]);
+    expect(r.call).toEqual([db, access, C]);
+  });
+  it('goes back to /video for an id that is not a uuid, and leaves it to listen (NO_ITEM)', async () => {
+    const r = await press({ id: '../x' });
+    expect(r.path).toBe('/video');
+    expect(r.call).toEqual([db, access, '../x']);
+  });
+});
+
+describe('setTtsCapAction', () => {
+  it('saves the cap as typed, trimmed, and comes back to /video', async () => {
+    const f = new FormData();
+    f.set('plafon', ' 30.000 ');
+    await setTtsCapAction(f);
+    const [path, base, toItem, run] = act.mock.calls.at(-1)! as [string, string, boolean, (w: unknown, a: unknown) => Promise<unknown>];
+    expect([path, base, toItem]).toEqual(['/video', '/video', false]);
+    await run(who, access);
+    expect(setTtsCap.mock.calls.at(-1)).toEqual([db, who, access, '30.000']);
   });
 });
