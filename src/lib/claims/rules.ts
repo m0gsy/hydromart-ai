@@ -30,7 +30,7 @@ export type ClaimInput = {
   prospectusVersionId?: string | null;
   replacesId?: string | null;
 };
-export type ClaimProblem = 'BAD_TEXT' | 'BAD_CATEGORY' | 'BAD_SOURCE' | 'FINANCE_SOURCE' | 'ASSUMPTION_LABEL' | 'BAD_DAYS' | 'BAD_FIGURE' | 'NO_VERSION';
+export type ClaimProblem = 'BAD_TEXT' | 'BAD_CATEGORY' | 'BAD_SOURCE' | 'FINANCE_SOURCE' | 'ASSUMPTION_LABEL' | 'BAD_DAYS' | 'BAD_FIGURE' | 'BAD_COMPANY_TEXT' | 'NO_VERSION';
 
 const FIGURE_KEY = /^[a-z][a-z0-9_.]{2,60}$/;
 const FIGURE_CATEGORIES = ['KEUANGAN', 'KEMITRAAN', 'HARGA'];
@@ -41,6 +41,12 @@ const isCompanyKey = (key: string | null | undefined): boolean => (COMPANY_FACT_
 /** A company fact is identified by its shape: a company key AND category LAINNYA (the database CHECK then forces DOKUMEN and no version). An older KEUANGAN/KEMITRAAN/HARGA row with such a key is an ordinary figure. */
 export const isCompanyFact = (c: { category: string; figureKey?: string | null }): boolean => isCompanyKey(c.figureKey) && c.category === 'LAINNYA';
 
+/** Money and return words a company fact never carries (whole words, any case); the database CHECK claims_figure_shape holds the same list. */
+export const COMPANY_BANNED_TERMS = ['rp', 'rupiah', 'ribu', 'juta', 'miliar', 'triliun', 'untung', 'keuntungan', 'laba', 'rugi', 'omzet', 'omset', 'modal', 'penghasilan', 'pendapatan', 'dividen', 'bep', 'roi', 'persen', 'bonus', 'komisi', 'cicilan', 'bagi hasil', 'balik modal'] as const;
+const COMPANY_BANNED = new RegExp(`\\b(${COMPANY_BANNED_TERMS.map((t) => t.replace(' ', '\\s+')).join('|')})\\b`, 'i');
+/** The text of a company fact: no percent sign, no money or return word, and the STPW text starts with "STPW ". */
+const companyTextOk = (key: string, text: string): boolean => !text.includes('%') && !COMPANY_BANNED.test(text) && (key !== 'perusahaan.stpw' || text.startsWith('STPW '));
+
 /** The first thing wrong with a claim as typed, or null. */
 export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (c.text.length < 4 || c.text.length > 280 || breaksContentRules(c.text)) return 'BAD_TEXT';
@@ -50,7 +56,10 @@ export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (c.sourceKind === 'ASUMSI_HQ' && !c.text.startsWith(ASSUMPTION_LABEL)) return 'ASSUMPTION_LABEL';
   if (!isDay(c.validFrom) || (c.validTo !== null && (!isDay(c.validTo) || c.validTo < c.validFrom))) return 'BAD_DAYS';
   if (c.prospectusVersionId && c.sourceKind !== 'PROSPEKTUS') return 'BAD_SOURCE';
-  if (isCompanyKey(c.figureKey)) return c.category === 'LAINNYA' && c.sourceKind === 'DOKUMEN' && !c.prospectusVersionId ? null : 'BAD_FIGURE';
+  if (isCompanyKey(c.figureKey)) {
+    if (c.category !== 'LAINNYA' || c.sourceKind !== 'DOKUMEN' || c.prospectusVersionId) return 'BAD_FIGURE';
+    return companyTextOk(c.figureKey as string, c.text) ? null : 'BAD_COMPANY_TEXT';
+  }
   if (c.figureKey != null && (!FIGURE_KEY.test(c.figureKey) || !FIGURE_CATEGORIES.includes(c.category) || (c.sourceKind !== 'PROSPEKTUS' && c.sourceKind !== 'ASUMSI_HQ'))) return 'BAD_FIGURE';
   // A new official money claim (and any figure from a prospectus) names its registered version.
   if (!c.prospectusVersionId && ((c.category === 'KEUANGAN' && c.sourceKind === 'PROSPEKTUS') || (c.figureKey != null && c.sourceKind === 'PROSPEKTUS'))) return 'NO_VERSION';

@@ -134,29 +134,24 @@ describeDb('AI-18: video on real Postgres', () => {
     return id;
   };
 
-  it('company facts: a video citing the STPW or the address goes TAYANG without a clearance; another figure, and a company key on an old-shape row, still need one', async () => {
-    const stpw = await fact('perusahaan.stpw', 'STPW nomor 123/2026.');
-    const alamat = await fact('perusahaan.alamat', 'Alamat terdaftar: Jl. Contoh 1, Bogor.');
+  it('company facts: a video citing the STPW or the address goes TAYANG without a clearance; another figure, and still need one', async () => {
+    const stpw = await fact('perusahaan.stpw', 'STPW PB-UMKU 912010986288800000009 (OSS, 22 Agustus 2023). Logo Waralaba Indonesia terdaftar WI-0016416-737.');
+    const alamat = await fact('perusahaan.alamat', 'Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145.');
     expect((await tayang(await approvedVideo([stpw.id, alamat.id]))).status).toBe('TAYANG');
     const money = await approvedClaim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
     await expect(tayang(await approvedVideo([money.id]))).rejects.toThrow(/legal clearance/);
-  });
-
-  it('company facts are identified by shape in the video hold too', async () => {
-    const old = await approvedClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.', figureKey: 'perusahaan.stpw' });
-    await expect(tayang(await approvedVideo([old.id]))).rejects.toThrow(/legal clearance/);
   });
 
   it('the service (markTayang) applies the same line as the trigger', async () => {
     process.env.VIDEO_ENABLED = 'true';
     const access = { read: true, manage: false, stop: false, role: 'MARKETING' };
     const url = 'https://www.tiktok.com/@hydromart/video/1';
-    const stpw = await fact('perusahaan.stpw', 'STPW nomor 123/2026.');
+    const stpw = await fact('perusahaan.stpw', 'STPW PB-UMKU 912010986288800000009 (OSS, 22 Agustus 2023). Logo Waralaba Indonesia terdaftar WI-0016416-737.');
     expect(await markTayang(app, access, await approvedVideo([stpw.id]), DAY, url)).toMatchObject({ ok: true, done: 'TAYANG' });
     const money = await approvedClaim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
     expect(await markTayang(app, access, await approvedVideo([money.id]), DAY, url)).toEqual({ ok: false, error: 'NOT_CLEARED' });
-    const old = await approvedClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.', figureKey: 'perusahaan.npwp.lama' });
-    expect(await markTayang(app, access, await approvedVideo([old.id]), DAY, url)).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    const other = await approvedClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga contoh.', figureKey: 'perusahaan.npwp.lama' }); // another key
+    expect(await markTayang(app, access, await approvedVideo([other.id]), DAY, url)).toEqual({ ok: false, error: 'NOT_CLEARED' });
     delete process.env.VIDEO_ENABLED;
   });
 

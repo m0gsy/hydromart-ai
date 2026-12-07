@@ -12,6 +12,7 @@ export const CLAIM_ERROR: Record<ClaimError, string> = {
   ASSUMPTION_LABEL: 'Klaim bersumber asumsi HQ harus diawali "Asumsi HQ: ".',
   BAD_DAYS: 'Hari berlaku harus tanggal yang nyata (YYYY-MM-DD) dan hari akhir tidak boleh sebelum hari awal.',
   BAD_FIGURE: 'Angka resmi butuh kunci (huruf kecil, titik, angka), kategori Keuangan, Kemitraan atau Harga, dan versi prospektus terdaftar atau awalan "Asumsi HQ: ". Kunci perusahaan.stpw dan perusahaan.alamat: kategori Lainnya, sumber Dokumen, tanpa versi prospektus.',
+  BAD_COMPANY_TEXT: 'Data perusahaan hanya berisi nomor STPW atau alamat, tanpa angka uang, persen, atau kata seperti untung, modal, omzet. Teks STPW diawali STPW.',
   NO_VERSION: 'Pilih versi prospektus yang terdaftar.',
   BAD_VERSION: 'Versi prospektus: nama 1 sampai 40 karakter, hash SHA-256 64 karakter heksadesimal, hari terbit nyata (YYYY-MM-DD), catatan paling banyak 300 karakter.',
   LABEL_TAKEN: 'Nama versi prospektus itu sudah terdaftar.',

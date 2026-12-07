@@ -6,9 +6,11 @@
 --   2. the three legal checks exempt a company-fact key: site_cites_valid (from 20261205160000_ak5a_site),
 --      quote_cites_valid (from 20261201110000_ai24_quotes), video_tayang_cleared (from 20261202120100_ai18_video);
 --   3. site_live_claims also returns an approved company fact that no LIVE version cites (grants are kept by CREATE OR REPLACE).
--- A company fact is identified by shape: a company key AND category LAINNYA (the CHECK then forces DOKUMEN and no version). An
--- older KEUANGAN / KEMITRAAN / HARGA row that carries such a key stays an ordinary figure: legal-required, and not returned by
--- the view unless a LIVE version cites it.
+-- The two keys are reserved for the company shape: an old-shape (KEUANGAN / KEMITRAAN / HARGA) row can no longer carry them.
+-- A company fact is identified by shape: a company key AND category LAINNYA (the CHECK then forces DOKUMEN and no version); the
+-- triggers and the view still test the category too (defence in depth).
+-- Its text is constrained, since it is public without a legal review: no percent sign, none of the money and return words below
+-- (whole words, any case), and the STPW text starts with "STPW " (the same list is COMPANY_BANNED_TERMS in src/lib/claims/rules.ts).
 -- A company fact needs no legal review, but a review that exists still counts: the view hides any claim whose newest review is
 -- neither NONE nor CLEARED, a company fact included (the same as for every other claim that is not legal-required).
 -- No data changes. Rollback: ALTER TABLE claims DROP CONSTRAINT claims_figure_shape, then re-add it as in 20261128170000_ai15a_claims_full
@@ -19,9 +21,13 @@ ALTER TABLE "claims" DROP CONSTRAINT "claims_figure_shape";
 ALTER TABLE "claims" ADD CONSTRAINT "claims_figure_shape" CHECK (
   "figure_key" IS NULL OR ("figure_key" ~ '^[a-z][a-z0-9_.]{2,60}$'
     AND (("source_kind" IN ('PROSPEKTUS', 'ASUMSI_HQ') AND "category" IN ('KEUANGAN', 'KEMITRAAN', 'HARGA')
-          AND ("source_kind" = 'ASUMSI_HQ' OR "prospectus_version_id" IS NOT NULL))
+          AND ("source_kind" = 'ASUMSI_HQ' OR "prospectus_version_id" IS NOT NULL)
+          AND "figure_key" NOT IN ('perusahaan.stpw', 'perusahaan.alamat'))
       OR ("figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND "category" = 'LAINNYA' AND "source_kind" = 'DOKUMEN'
-          AND "prospectus_version_id" IS NULL))));
+          AND "prospectus_version_id" IS NULL
+          AND position('%' IN "text") = 0
+          AND "text" !~* '\m(rp|rupiah|ribu|juta|miliar|triliun|untung|keuntungan|laba|rugi|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi\s+hasil|balik\s+modal)\M'
+          AND ("figure_key" <> 'perusahaan.stpw' OR "text" LIKE 'STPW %'))));
 
 CREATE OR REPLACE FUNCTION "site_cites_valid"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); bad integer;

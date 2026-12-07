@@ -222,13 +222,26 @@ describeDb('AI-15: the public site on real Postgres', () => {
   const viewIds = async (ids: string[]) => (await app.$queryRaw<{ id: string }[]>`SELECT id::text AS id FROM site_live_claims WHERE id = ANY(${ids}::uuid[])`).map((r) => r.id).sort();
 
   it('company facts: the CHECK takes only the company shape; stpw and alamat go LIVE without a legal review; the view returns them uncited unless a review turns them down', async () => {
-    await expect(draftClaim({ category: 'PRODUK' })).rejects.toThrow();
-    await expect(draftClaim({ sourceKind: 'PENGUKURAN' })).rejects.toThrow();
-    await expect(draftClaim({ figureKey: 'perusahaan.npwp' })).rejects.toThrow(); // any other key keeps the old shape
+    const SHAPE = /claims_figure_shape/;
+    await expect(draftClaim({ category: 'PRODUK' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ sourceKind: 'PENGUKURAN' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.npwp' })).rejects.toThrow(SHAPE); // any other key keeps the old shape
+    // the text: no percent sign, no money or return word, the STPW text starts with "STPW "
+    await expect(draftClaim({ text: 'STPW 123, bagi hasil 30% per bulan.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'STPW 123 Rp 10 juta.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'STPW 123, omzet besar.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'Nomor 123 tanpa awalan.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ text: 'stpw 123 huruf kecil.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, laba 10 persen.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, 5% per bulan.' })).rejects.toThrow(SHAPE);
+    // the keys are reserved: an old-shape row cannot carry them
+    await expect(draftClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: modal.', figureKey: 'perusahaan.alamat' })).rejects.toThrow(SHAPE);
     await expect(draftClaim({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: modal.', figureKey: 'paket.lama' })).resolves.toBeTruthy(); // the old shape still holds
 
-    const stpw = await claim({ ...FACT, text: 'STPW nomor 123/2026.', figureKey: 'perusahaan.stpw' });
-    const alamat = await claim({ ...FACT, text: 'Alamat terdaftar: Jl. Contoh 1, Bogor.', figureKey: 'perusahaan.alamat' });
+    // the two real texts are accepted, and an approved one reaches the site view
+    const stpw = await claim({ ...FACT, text: 'STPW PB-UMKU 912010986288800000009 (OSS, 22 Agustus 2023). Logo Waralaba Indonesia terdaftar WI-0016416-737.', figureKey: 'perusahaan.stpw' });
+    const alamat = await claim({ ...FACT, text: 'Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145.', figureKey: 'perusahaan.alamat' });
     const ordinary = await claim({ text: 'Disetujui tetapi tidak dikutip.' });
     // Not cited by any LIVE page: both are still on the site view (the footer reads them), with no legal review at all; an ordinary claim is not.
     expect(await viewIds([stpw.id, alamat.id, ordinary.id])).toEqual([stpw.id, alamat.id].sort());
@@ -249,13 +262,6 @@ describeDb('AI-15: the public site on real Postgres', () => {
     const money = await claim({ text: 'Asumsi HQ: modal paket owner.', category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', figureKey: 'paket.owner.modal' });
     const needs = await approved([money.id]);
     await expect(publish(needs.id)).rejects.toThrow(/legal clearance/);
-  });
-
-  it('company facts are identified by shape: an old-shape claim with a company key stays legal-required and is not on the view uncited', async () => {
-    const old = await claim({ text: 'Asumsi HQ: harga STPW.', category: 'HARGA', sourceKind: 'ASUMSI_HQ', sourceRef: 'Asumsi', figureKey: 'perusahaan.stpw' });
-    expect(await viewIds([old.id])).toEqual([]);
-    const v = await approved([old.id]);
-    await expect(publish(v.id)).rejects.toThrow(/legal clearance/);
   });
 
   it('shows the site only the LIVE version and the claims a LIVE version cites, today, not turned down by a review, with no person id', async () => {
