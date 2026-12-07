@@ -1,6 +1,6 @@
 // CSV, depots, candidate files, extract SQL and Overpass: no network, no DuckDB.
 import { describe, expect, it } from 'vitest';
-import { CANDIDATE_COLUMNS, candidateCsv, groupCandidates, planFiles } from './candidates.mjs';
+import { CANDIDATE_COLUMNS, candidateCsv, fileStem, groupCandidates, planFiles } from './candidates.mjs';
 import { parseCsv, toCsv } from './csv.mjs';
 import { assignDepot, bboxFromDepots, missingDepotColumns, parseArea, parseDepots } from './depots.mjs';
 import {
@@ -32,9 +32,11 @@ describe('depots', () => {
     'A-1,Satu,HKP,-6.25,106.82,3,0000000000,',
     'B-2,Dua,WARALABA,-6.25,106.88,5,0000000000,"-6.28,106.86|-6.28,106.90|-6.22,106.90|-6.22,106.86"',
     'C-3,Rusak,HKP,abc,106.9,5,,',
+    'DEMO-01,Depot Demo,HKP,-8.438,112.686,3,,',
+    'demo-02,Demo kecil,HKP,-8.438,112.686,3,,',
   ].join('\r\n');
   const depots = parseDepots(csv);
-  it('reads only what it needs and never carries bank data', () => {
+  it('reads only what it needs, never carries bank data, and skips the Play reviewer depot', () => {
     expect(depots.map((d) => d.code)).toEqual(['A-1', 'B-2', 'C-3']);
     expect(JSON.stringify(depots)).not.toMatch(/0000000000|payment/i);
     expect(depots[1].serviceArea[0]).toHaveLength(4);
@@ -98,6 +100,18 @@ describe('candidate files', () => {
     expect(planFiles(groups, { parts: 2 }).map((f) => [f.name, f.rows.length])).toEqual([['D-1-01.csv', 500], ['D-1-02.csv', 200]]);
     expect(planFiles(groups, { maxRows: 100, parts: 2 }).map((f) => f.rows.length)).toEqual([100, 100]);
   });
+  it('names the file after a safe form of a code with spaces, and the rows keep the exact code', () => {
+    const groups = groupCandidates([biz(1, { ownerDepotCode: 'BGR-Bojong Kulur' }), biz(2, { ownerDepotCode: '../x' })]);
+    expect(planFiles(groups).map((f) => f.name)).toEqual(['BGR-Bojong_Kulur-01.csv', '_x-01.csv']);
+    expect(groups.get('BGR-Bojong_Kulur')[0].ownerDepotCode).toBe('BGR-Bojong Kulur');
+    expect(fileStem('A.B/C D')).toBe('A_B_C_D');
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'A B' }), biz(2, { ownerDepotCode: 'A_B' })])).toThrow(/"A B" and "A_B" would share the file name A_B/);
+  });
+  it('refuses codes whose file names differ only by case, and a code that takes the tool\'s own file name', () => {
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'A-1' }), biz(2, { ownerDepotCode: 'a-1' })])).toThrow(/"A-1" and "a-1" would share the file name a-1/);
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'Opportunity' })])).toThrow(/"Opportunity" would take the tool's own file name Opportunity/);
+    expect(() => groupCandidates([biz(1, { ownerDepotCode: 'agen galon' })])).not.toThrow();
+  });
   it('sends a business with no serving depot to the opportunity file, a reseller to the agen file', () => {
     const groups = groupCandidates([
       biz(1, { ownerDepotCode: '' }),
@@ -109,8 +123,8 @@ describe('candidate files', () => {
     expect([...groups.keys()].sort()).toEqual(['agen-galon', 'opportunity']);
     expect(planFiles(groups).map((f) => f.name)).toEqual(['agen-galon-01.csv', 'opportunity-01.csv']);
   });
-  it('refuses a depot code that is not safe in a file name', () => {
-    expect(() => groupCandidates([biz(1, { ownerDepotCode: '..\\x' })])).toThrow(/not safe/);
+  it('keeps a code with path characters out of the path: the file name is a safe stem', () => {
+    expect(planFiles(groupCandidates([biz(1, { ownerDepotCode: '..\\x' })])).map((f) => f.name)).toEqual(['_x-01.csv']);
   });
   it('throws on a row without a source or a licence', () => {
     expect(() => candidateCsv([biz(1, { source: '' })], '2026-11-27')).toThrow(/source/);
@@ -134,6 +148,12 @@ describe('extract SQL', () => {
     osmPbfSql({ pbf: 'cache/x.pbf', bbox: BBOX, outFile: 'out/m.ndjson' }),
     fsqSql({ dir: 'in/fsq', bbox: BBOX, outFile: 'out/f.ndjson' }),
   ];
+  it('reads the PBF with the shipped osmconf.ini and keeps the area categories', () => {
+    const sql = all[1];
+    expect(sql.match(/open_options=\['CONFIG_FILE=[^']*\/data\/osmconf\.ini'\]/g)).toHaveLength(2);
+    expect(sql).toMatch(/NULL::VARCHAR AS amenity, NULL::VARCHAR AS shop/);
+    expect(sql).toMatch(/AS lng,\s+amenity, shop, leisure, tourism, building, office, craft\s+FROM ST_Read\('cache\/x\.pbf', layer='multipolygons'/);
+  });
   it('lists columns and never selects everything, a review or a rating', () => {
     for (const sql of all) {
       expect(sql).not.toMatch(/select\s+\*/i);

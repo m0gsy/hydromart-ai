@@ -22,7 +22,11 @@ export and carries bank accounts: delete it after each run.
 - The regions asset: copy `services/customer-service/src/infrastructure/geo/regions.json` from
   hydromart-digital to `.area-data/cache/regions.json`.
 - The HQ "Ekspor depot" file as `.area-data/in/depots.csv` (CSV; an XLSX must be saved as CSV first).
-  Only `code, name, ownershipType, lat, lng, serviceRadiusKm, areaLayanan` are read.
+  Only `code, name, ownershipType, lat, lng, serviceRadiusKm, areaLayanan` are read. Rows whose code starts
+  with `DEMO-` (the Play reviewer depot) are skipped: kept, it stretched the bbox from Jakarta to Malang.
+- `data/osmconf.ini` is GDAL's default OSM configuration. The DuckDB spatial build does not embed it, so the
+  PBF extract passes it to `ST_Read` as `CONFIG_FILE`. Without it, every PBF read fails with "Could not parse
+  configuration file for OSM import".
 
 ## Commands
 
@@ -42,16 +46,17 @@ npm run area -- all                    (extract, build, aggregate, excel: the mo
 `--osm overpass` is for dev runs only; the Geofabrik PBF is the compliant default.
 Foursquare OS Places is off by default (it is gated, and Overture already carries Foursquare records).
 
-First run: `doctor`, then `extract`, then `build`. Check the extract output once by hand: the DuckDB
-SQL (Overture schema, `ST_Read` on the PBF) could not be run during the build of part 1, so the first
-real run is the proof. `run-report.json` records the measured bytes and seconds per source.
+First run: `doctor`, then `extract`, then `build`. `run-report.json` records the measured bytes and
+seconds per source. The first real run was 8 Dec 2026 (DuckDB 2.0.1, Overture 2026-11-18.0 or newer,
+Geofabrik java-latest). It needed the osmconf.ini, DEMO- and file-name fixes, and the PBF read took
+about 10 minutes.
 
 ## Outputs
 
 ```
 .area-data/raw/       overture.ndjson osm.ndjson fsq.ndjson manifest.json
 .area-data/work/      businesses.ndjson            (names and phones, local only)
-.area-data/out/       candidates/{depotCode}-01.csv, opportunity-01.csv, agen-galon-01.csv
+.area-data/out/       candidates/{fileStem(depotCode)}-01.csv, opportunity-01.csv, agen-galon-01.csv
                       unmapped-categories.csv, run-report.json
                       market-aggregates.csv, market-aggregates.meta.json
                       prototipe-area-YYYY-MM-DD.xlsx (names and phones: local only)
@@ -63,7 +68,9 @@ The AI web receives only `market-aggregates.csv`, its `.meta.json` (attributions
 holds starting assumptions (all 0, marked "ASUMSI AWAL, ganti dengan hasil survei Tahap 1"); the owner types
 the B2B price and the per-category numbers into the shaded cells and every formula recalculates.
 
-Each depot file holds at most 500 rows, sorted by category priority, then distance, then name. A
+Each depot file holds at most 500 rows, sorted by category priority, then distance, then name. HD depot
+codes may hold spaces: the file name turns every character other than a letter, digit, `-` or `_` into `_`
+(`BGR-Bojong Kulur` writes `BGR-Bojong_Kulur-01.csv`), and each row keeps the exact code in `ownerDepotCode`. A
 business goes to the one depot that serves it; with none, it goes to `opportunity`; shops that resell
 gallons go to `agen-galon` for the agen program. Competitors (depot air) and unmapped businesses count
 in the report but are never candidates. The columns are exactly `CANDIDATE_COLUMNS` in `candidates.mjs`

@@ -38,7 +38,9 @@ export function parseDepots(text) {
   const missing = missingDepotColumns(headers);
   if (missing.length) throw new Error(`depots file lacks columns: ${missing.join(', ')}`);
   return rows
-    .filter((r) => r.code)
+    // The Play reviewer depot (HD deploy mode seed-demo, DEMO-01 in Malang) is active in the export but serves no
+    // real customer; kept, it stretched the bbox across Java on the first real run (1.2 million Overture rows).
+    .filter((r) => r.code && !/^demo-/i.test(r.code))
     .map((r) => {
       if (FIXED_STEMS.includes(r.code.toLowerCase())) {
         throw new Error(`depot code "${r.code}" collides with a fixed candidate file name`);

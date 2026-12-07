@@ -1,6 +1,7 @@
 // DuckDB SQL strings for the extract (spec 2). Every value that reaches SQL is validated here.
 // Columns are listed by name: never `SELECT *`, never a review or rating column.
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { OSM_FAMILIES } from './normalize.mjs';
 
 const RELEASE = /^\d{4}-\d{2}-\d{2}\.\d+$/;
@@ -70,16 +71,21 @@ const POLY_FAMILIES = ['amenity', 'shop', 'leisure', 'tourism', 'building', 'off
 export function osmPbfSql({ pbf, bbox, outFile }) {
   const b = validateBbox(bbox);
   const file = sqlPath(pbf);
+  // GDAL's default osmconf.ini, shipped in data/: the DuckDB spatial build does not embed it ("Could not parse
+  // configuration file for OSM import" on the first real run, 8 Dec 2026).
+  const conf = sqlPath(fileURLToPath(new URL('./data/osmconf.ini', import.meta.url)));
   const inside = (x, y) => `${x} BETWEEN ${b.west} AND ${b.east} AND ${y} BETWEEN ${b.south} AND ${b.north}`;
   return `INSTALL spatial; LOAD spatial;
 COPY (
-  SELECT 'node/' || osm_id AS id, name, other_tags, ST_Y(geom) AS lat, ST_X(geom) AS lng
-  FROM ST_Read('${file}', layer='points')
+  SELECT 'node/' || osm_id AS id, name, other_tags, ST_Y(geom) AS lat, ST_X(geom) AS lng,
+         ${POLY_FAMILIES.map((f) => `NULL::VARCHAR AS ${f}`).join(', ')}
+  FROM ST_Read('${file}', layer='points', open_options=['CONFIG_FILE=${conf}'])
   WHERE name IS NOT NULL AND (${FAMILY_LIKE}) AND ${inside('ST_X(geom)', 'ST_Y(geom)')}
   UNION ALL
   SELECT CASE WHEN osm_way_id IS NOT NULL THEN 'way/' || osm_way_id ELSE 'relation/' || osm_id END AS id,
-         name, other_tags, ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng
-  FROM ST_Read('${file}', layer='multipolygons')
+         name, other_tags, ST_Y(ST_Centroid(geom)) AS lat, ST_X(ST_Centroid(geom)) AS lng,
+         ${POLY_FAMILIES.join(', ')}
+  FROM ST_Read('${file}', layer='multipolygons', open_options=['CONFIG_FILE=${conf}'])
   WHERE name IS NOT NULL AND (${POLY_FAMILIES.map((f) => `${f} IS NOT NULL`).join(' OR ')})
     AND ${inside('ST_X(ST_Centroid(geom))', 'ST_Y(ST_Centroid(geom))')}
 ) TO '${sqlPath(outFile)}' (FORMAT JSON);`;
@@ -99,7 +105,12 @@ COPY (
 
 /** Run a SQL script through the DuckDB CLI on stdin (no shell, no native module). */
 export function runDuckdb(sql) {
-  const r = spawnSync('duckdb', [], { input: sql, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  // DuckDB 2.x switches to a compact "agent mode" output when it sees AI_AGENT or CLAUDECODE; the schema probe
+  // parses plain `.mode list` lines, so those two never reach the child.
+  const env = { ...process.env };
+  delete env.AI_AGENT;
+  delete env.CLAUDECODE;
+  const r = spawnSync('duckdb', [], { input: sql, encoding: 'utf8', env, maxBuffer: 64 * 1024 * 1024 });
   if (r.error) throw new Error(`duckdb could not start: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`duckdb failed: ${(r.stderr || r.stdout || '').slice(0, 500)}`);
   return r.stdout;

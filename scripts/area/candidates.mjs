@@ -14,7 +14,11 @@ export const HARD_MAX_ROWS = 500;
 const SOURCES = new Set(['overture', 'osm', 'foursquare_os']);
 /** File stems the tool writes itself: a depot code may not take one. */
 export const FIXED_STEMS = ['opportunity', 'agen-galon'];
-const CODE = /^[A-Za-z0-9_-]+$/;
+/**
+ * The file stem of a depot code. HD codes may hold spaces ("BGR-Bojong Kulur", first real run 8 Dec 2026);
+ * anything but letters, digits, - and _ becomes _ in the file name, while every row keeps the exact code.
+ */
+export const fileStem = (code) => String(code).replace(/[^A-Za-z0-9_-]+/g, '_');
 
 const priorityOf = (r) => categoryById(r.category)?.priority ?? 99;
 const byPriority = (a, b) =>
@@ -35,11 +39,24 @@ export function groupCandidates(businesses, { minCategoryConfidence = 0.6 } = {}
     if (!groups.has(stem)) groups.set(stem, []);
     groups.get(stem).push(row);
   };
+  // Keyed by the lower-cased stem: Windows and macOS file names ignore case, so "A-1" and "a-1" are one file there.
+  // The tool's own stems are taken from the start (null = no depot owns it).
+  const codeOfStem = new Map(FIXED_STEMS.map((s) => [s, null]));
   for (const b of businesses) {
     if (!b.name || !b.source || !b.license || b.categoryConfidence < minCategoryConfidence) continue;
     if (b.kind === 'b2b') {
-      if (b.ownerDepotCode && !CODE.test(b.ownerDepotCode)) throw new Error('depot code is not safe for a file name');
-      put(b.ownerDepotCode || 'opportunity', b);
+      if (!b.ownerDepotCode) {
+        put('opportunity', b);
+        continue;
+      }
+      const stem = fileStem(b.ownerDepotCode);
+      const other = codeOfStem.get(stem.toLowerCase());
+      if (other === null) throw new Error(`depot code "${b.ownerDepotCode}" would take the tool's own file name ${stem}`);
+      if (other !== undefined && other !== b.ownerDepotCode) {
+        throw new Error(`depot codes "${other}" and "${b.ownerDepotCode}" would share the file name ${stem}`);
+      }
+      codeOfStem.set(stem.toLowerCase(), b.ownerDepotCode);
+      put(stem, b);
     } else if (b.kind === 'reseller') put('agen-galon', b);
   }
   for (const [stem, rows] of groups) rows.sort(stem === 'agen-galon' ? byDistance : byPriority);
