@@ -1,0 +1,173 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+// AI-18c: the ElevenLabs adapter against a stand-in fetch: the request (address, key, body), every answer the plan names
+// (401/403 TTS_AUTH and an alarm, 404 TTS_VOICE_GONE and an alarm, 429 tried once more after 5 s, anything else
+// TTS_FAILED), and the shapes it refuses.
+const sendAlarm = vi.hoisted(() => vi.fn<(text: string) => Promise<boolean>>(async () => true));
+vi.mock('@/lib/alarm', () => ({ sendAlarm }));
+
+import { alignmentOf, DEFAULT_TTS_MODEL, looksLikeMp3, speak, ttsBody, ttsSettings } from './tts';
+
+const MP3 = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 9, 1, 2, 3]);
+const TIMES = { characters: ['H', 'a', 'i'], character_start_times_seconds: [0, 0.1, 0.2], character_end_times_seconds: [0.1, 0.2, 0.3] };
+const S = { key: 'sk_test', voiceId: 'Zan123abc', model: DEFAULT_TTS_MODEL };
+const json = (status: number, body: unknown) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+const spoken = (over: Record<string, unknown> = {}) => json(200, { audio_base64: MP3.toString('base64'), alignment: TIMES, normalized_alignment: TIMES, ...over });
+
+/** A fetch that answers in turn, and remembers every request. */
+function vendor(...answers: (Response | Error)[]) {
+  const calls: { url: string; init: RequestInit }[] = [];
+  const fetchImpl = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    const a = answers.shift();
+    if (!a) throw new Error('no more answers');
+    if (a instanceof Error) throw a;
+    return a;
+  }) as unknown as typeof fetch;
+  return { fetchImpl, calls };
+}
+const wait = vi.fn<(ms: number) => Promise<void>>(async () => undefined);
+const quiet = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
+
+describe('speak', () => {
+  it('posts the text once to with-timestamps for the voice, with the key, and returns the MP3 and the timings', async () => {
+    const v = vendor(spoken());
+    const r = await speak('Hai', S, { fetchImpl: v.fetchImpl, wait });
+    expect(r).toEqual({ ok: true, audio: MP3, alignment: TIMES });
+    expect(v.calls).toHaveLength(1);
+    const { url, init } = v.calls[0]!;
+    expect(url).toBe('https://api.elevenlabs.io/v1/text-to-speech/Zan123abc/with-timestamps?output_format=mp3_44100_128');
+    expect(init.method).toBe('POST');
+    expect(init.headers).toEqual({ 'xi-api-key': 'sk_test', 'content-type': 'application/json', accept: 'application/json' });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(String(init.body))).toEqual({
+      text: 'Hai',
+      model_id: 'eleven_multilingual_v2',
+      voice_settings: { stability: 0.45, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: 1 },
+      seed: 4242,
+      apply_text_normalization: 'on',
+    });
+    expect(wait).not.toHaveBeenCalled();
+    expect(sendAlarm).not.toHaveBeenCalled();
+  });
+
+  it('leaves language_code out for eleven_multilingual_v2 only, and sends id for every other model', () => {
+    expect(JSON.parse(ttsBody('Hai', 'eleven_multilingual_v2'))).not.toHaveProperty('language_code');
+    for (const model of ['eleven_v3', 'eleven_v4', 'eleven_flash_v2_5']) expect(JSON.parse(ttsBody('Hai', model))).toMatchObject({ model_id: model, language_code: 'id' });
+  });
+
+  it.each([401, 403])('answers TTS_AUTH to %i and tells on-call with ElevenLabs short code, never its message', async (status) => {
+    const v = vendor(json(status, { detail: { status: 'quota_exceeded', message: 'You have 12 credits left, account budi@example.com' } }));
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(sendAlarm).toHaveBeenCalledTimes(1);
+    const text = sendAlarm.mock.calls[0]![0];
+    expect(text).toContain(`(${status}, quota_exceeded)`);
+    expect(text).not.toMatch(/credits|budi|example/);
+  });
+
+  it('drops an ElevenLabs code of another shape from the alarm', async () => {
+    const v = vendor(json(401, { detail: { status: 'Bad Key <script>' } }));
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(sendAlarm.mock.calls[0]![0]).toContain('(401)');
+    const plain = vendor(new Response('nope', { status: 403 }));
+    expect(await speak('Hai', S, { fetchImpl: plain.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_AUTH' });
+    expect(sendAlarm.mock.calls[1]![0]).toContain('(403)');
+  });
+
+  it('answers TTS_VOICE_GONE to 404 and tells on-call which voice', async () => {
+    const v = vendor(json(404, { detail: { status: 'voice_not_found' } }));
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_VOICE_GONE' });
+    expect(sendAlarm).toHaveBeenCalledTimes(1);
+    expect(sendAlarm.mock.calls[0]![0]).toContain('Zan123abc');
+  });
+
+  it('tries a 429 once more after 5 s', async () => {
+    const v = vendor(json(429, { detail: { status: 'too_many_concurrent_requests' } }), spoken());
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toMatchObject({ ok: true });
+    expect(v.calls).toHaveLength(2);
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(wait).toHaveBeenCalledWith(5000);
+    expect(v.calls[1]!.init.body).toBe(v.calls[0]!.init.body);
+  });
+
+  it('gives up with TTS_FAILED on a second 429, without an alarm', async () => {
+    const log = quiet();
+    const v = vendor(json(429, {}), json(429, {}));
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(v.calls).toHaveLength(2);
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(sendAlarm).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('tts: ElevenLabs answered 429');
+  });
+
+  it.each([400, 422, 500, 502, 503])('answers TTS_FAILED to %i without trying again', async (status) => {
+    quiet();
+    const v = vendor(json(status, { detail: { status: 'x' } }), spoken());
+    expect(await speak('Hai', S, { fetchImpl: v.fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(v.calls).toHaveLength(1);
+    expect(sendAlarm).not.toHaveBeenCalled();
+  });
+
+  it('answers TTS_FAILED to a body that is not JSON, without audio, with empty audio, or with audio that is not an MP3', async () => {
+    quiet();
+    for (const answer of [json(200, 'not json'), json(200, { alignment: TIMES }), spoken({ audio_base64: '' }), spoken({ audio_base64: Buffer.from('<html>').toString('base64') }), json(200, 'null')]) {
+      expect(await speak('Hai', S, { fetchImpl: vendor(answer).fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    }
+    expect(sendAlarm).not.toHaveBeenCalled();
+  });
+
+  it('answers TTS_FAILED when the call times out or the connection drops', async () => {
+    const log = quiet();
+    const timeout = Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    expect(await speak('Hai', S, { fetchImpl: vendor(timeout).fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(await speak('Hai', S, { fetchImpl: vendor(new TypeError('fetch failed')).fetchImpl, wait })).toEqual({ ok: false, code: 'TTS_FAILED' });
+    expect(log).toHaveBeenCalledWith('tts: the ElevenLabs call failed (TimeoutError)');
+    expect(log).toHaveBeenCalledWith('tts: the ElevenLabs call failed (TypeError)');
+  });
+
+  it('keeps the MP3 but drops timings of the wrong shape', async () => {
+    const r = await speak('Hai', S, { fetchImpl: vendor(spoken({ alignment: { ...TIMES, character_end_times_seconds: [0.1] } })).fetchImpl, wait });
+    expect(r).toEqual({ ok: true, audio: MP3, alignment: null });
+  });
+});
+
+describe('alignmentOf', () => {
+  it('takes the three lists of one length each', () => {
+    expect(alignmentOf(TIMES)).toEqual(TIMES);
+  });
+  it.each([
+    ['none', undefined],
+    ['null', null],
+    ['no characters', { ...TIMES, characters: [] }],
+    ['a character that is not text', { ...TIMES, characters: ['H', 1, 'i'] }],
+    ['a list of another length', { ...TIMES, character_start_times_seconds: [0, 0.1] }],
+    ['a time that is not a number', { ...TIMES, character_end_times_seconds: [0.1, '0.2', 0.3] }],
+    ['a negative time', { ...TIMES, character_start_times_seconds: [0, -0.1, 0.2] }],
+    ['a time that is not finite', { ...TIMES, character_end_times_seconds: [0.1, Number.NaN, 0.3] }],
+  ])('refuses %s', (_name, value) => {
+    expect(alignmentOf(value)).toBeNull();
+  });
+});
+
+describe('ttsSettings and looksLikeMp3', () => {
+  it('reads the key, the voice and the model, trimmed; the model defaults to eleven_multilingual_v2', () => {
+    expect(ttsSettings({ ELEVENLABS_API_KEY: ' sk_1 ', VIDEO_VOICE_ID: ' Zan123 ', VIDEO_TTS_MODEL: ' eleven_v3 ' })).toEqual({ key: 'sk_1', voiceId: 'Zan123', model: 'eleven_v3' });
+    expect(ttsSettings({})).toEqual({ key: '', voiceId: '', model: 'eleven_multilingual_v2' });
+  });
+  it('reads a voice or model id of another shape as not set (nothing of it reaches the address)', () => {
+    expect(ttsSettings({ VIDEO_VOICE_ID: '../x', VIDEO_TTS_MODEL: 'Eleven V3' })).toMatchObject({ voiceId: '', model: '' });
+    expect(ttsSettings({ VIDEO_VOICE_ID: 'a'.repeat(65) }).voiceId).toBe('');
+  });
+  it('knows an MP3 by its ID3 tag or a frame sync, and nothing else', () => {
+    expect(looksLikeMp3(Buffer.from('ID3...'))).toBe(true);
+    expect(looksLikeMp3(Buffer.from([0xff, 0xfb, 0x90]))).toBe(true);
+    expect(looksLikeMp3(Buffer.from([0xff, 0x1b]))).toBe(false);
+    expect(looksLikeMp3(Buffer.from('{"ok"'))).toBe(false);
+    expect(looksLikeMp3(new Uint8Array())).toBe(false);
+  });
+});

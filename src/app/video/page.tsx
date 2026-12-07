@@ -7,10 +7,12 @@ import { CHANNEL_TEXT, STATUS_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
+import { CAP_DONE, CAP_ERROR } from '@/lib/video/render-copy';
 
 import { one } from '../calon-mitra/ui';
-import { StatusChip } from '../klaim/ui';
+import { Notice, StatusChip } from '../klaim/ui';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
+import { narrationCap } from './narration-cap';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Pustaka video' };
@@ -74,6 +76,7 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
           ? 'Naskah, jadwal, klip, dan alamat publik tiap video. Klip depot dipasang per frame di halaman storyboard; tim mengunggah videonya sendiri ke kanal, lalu menandainya di halaman naskah.'
           : 'Naskah, jadwal, dan alamat publik tiap video. Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri, lalu menandainya di halaman naskah.'}
       </p>
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={CAP_ERROR} done={CAP_DONE} />
       <nav className="mt-4 flex gap-6" aria-label="Tampilan">
         <Link variant="action" href="/video">
           Pustaka
@@ -85,6 +88,7 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
           Tambah naskah video
         </Link>
       </nav>
+      {renderEnabled() && access.manage ? await narrationCap() : null}
       {rows.length === 0 ? (
         <div className="mt-4">
           <Note title={jadwal ? 'Tidak ada video yang dijadwalkan di empat minggu ini' : 'Belum ada naskah video'}>Naskah video dibuat dari halaman Konten.</Note>

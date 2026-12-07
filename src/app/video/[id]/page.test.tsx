@@ -16,6 +16,8 @@ const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
 const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() }, claim: { findFirst: vi.fn(async () => null) }, videoClip: { findMany: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
+const narration = vi.hoisted(() => ({ keptNarration: vi.fn(), listen: vi.fn() }));
+vi.mock('@/lib/video/narration', () => narration);
 // The uploader renders as it is; its props are kept to read what the page hands it.
 const uploads = vi.hoisted(() => [] as { n: number; unfinished: unknown[] }[]);
 vi.mock('./clip-client', async (orig) => {
@@ -30,6 +32,7 @@ vi.mock('./clip-client', async (orig) => {
 });
 
 import { requireSession } from '@/lib/auth/session';
+import { firstTimeline, narrationText } from '@/lib/video/timeline';
 
 import { SAMPLE_FRAMES } from '../../kit/storyboard-sample';
 import StoryboardPage from './page';
@@ -220,6 +223,76 @@ describe('/video/[id]', () => {
       expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ e: 'CLIP_NOT_READY' }) }))).toContain('Klip itu belum selesai diunggah');
       expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ ok: 'UPLOAD_CANCELLED' }) }))).toContain('Unggahan dibatalkan.');
       expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ e: 'NOT_CANCELLABLE' }) }))).toContain('Unggahan itu sudah selesai, sudah dibatalkan, atau bukan milik Anda.');
+    });
+  });
+
+  describe('AI-18c: the Narasi card, with VIDEO_RENDER_ENABLED', () => {
+    const AUD = '77777777-7777-4777-8777-777777777777';
+    const FINANCE = { kind: 'ok', read: true, manage: false, stop: false, role: 'FINANCE' };
+    beforeEach(() => {
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT' }));
+      db.videoClip.findMany.mockResolvedValue([]);
+      narration.keptNarration.mockResolvedValue(null);
+    });
+    const card = () => [...document.querySelectorAll('section')].find((s) => s.querySelector('h2')?.textContent === 'Narasi');
+
+    it('offers a writer of a draft "Dengar narasi" while the words have no narration yet', async () => {
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.textContent).toContain('Belum ada suara untuk naskah ini.');
+      const form = card()!.querySelector('form')!;
+      expect(form.textContent).toContain('Dengar narasi');
+      expect(Object.fromEntries([...form.querySelectorAll('input[type="hidden"]')].map((i) => [i.getAttribute('name'), i.getAttribute('value')]))).toEqual({ id: ID });
+      // The words of the first aspect timeline: a 16:9 cut says the same.
+      expect(narration.keptNarration).toHaveBeenCalledWith(db, ID, narrationText(firstTimeline(SAMPLE_FRAMES)));
+    });
+
+    it('plays the kept narration without the button, and warns when it runs longer than the video allows', async () => {
+      narration.keptNarration.mockResolvedValue({ id: AUD, alignment: null, durationMs: 15_000 });
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('audio')!.getAttribute('src')).toBe(`/api/video/${ID}/audio/${AUD}`);
+      expect(card()!.querySelector('form')).toBeNull();
+      expect(card()!.textContent).not.toContain('Narasi lebih lama');
+      // 30 s of speech for a 20 s video would need a tempo of 1.46.
+      narration.keptNarration.mockResolvedValue({ id: AUD, alignment: null, durationMs: 30_000 });
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.textContent).toContain('Narasi lebih lama dari durasi video. Pendekkan naskah atau tambah durasi.');
+    });
+
+    it('shows a reader, and a writer of a submitted post, the narration but never the button', async () => {
+      access.mockResolvedValue(FINANCE);
+      narration.keptNarration.mockResolvedValue({ id: AUD, alignment: null, durationMs: 15_000 });
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('audio')).not.toBeNull();
+      narration.keptNarration.mockResolvedValue(null);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.textContent).toContain('Belum ada suara untuk naskah ini.');
+      expect(card()!.querySelector('form')).toBeNull();
+      access.mockResolvedValue({ kind: 'ok', read: true, manage: false, stop: false, role: 'MARKETING' });
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'PENDING' }));
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('form')).toBeNull();
+    });
+
+    it('is not there while VIDEO_RENDER_ENABLED is off, nor for a post without a storyboard', async () => {
+      vi.stubEnv('VIDEO_RENDER_ENABLED', '');
+      await show(StoryboardPage({ params: params() }));
+      expect(card()).toBeUndefined();
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: { durationSec: 20, aspect: 'VERTICAL', shotList: 'Adegan 1: pembuka', onScreenText: '', frames: null } }));
+      await show(StoryboardPage({ params: params() }));
+      expect(card()).toBeUndefined();
+      expect(narration.keptNarration).not.toHaveBeenCalled();
+    });
+
+    it('tells what "Dengar narasi" did, beside the words of the clip actions', async () => {
+      const said = (query: Record<string, string>) => show(StoryboardPage({ params: params(), searchParams: Promise.resolve(query) }));
+      expect(await said({ ok: 'NARRATION_READY' })).toContain('Narasi siap. Putar di bagian Narasi.');
+      expect(await said({ e: 'TTS_CAP' })).toContain('Kuota narasi bulan ini habis.');
+      expect(await said({ e: 'NOT_WRITER' })).toContain('Peran Anda tidak boleh membuat narasi.');
+      expect(await said({ e: 'NOT_DRAFT' })).toContain('Narasi hanya dibuat selama naskah masih draf atau ditolak.');
+      expect(await said({ e: 'NOT_ALLOWED' })).toContain('Peran Anda tidak boleh memasang klip.');
+      expect(await said({ e: 'WRONG_STATE' })).toContain('Klip hanya bisa dipasang selama naskah masih draf atau ditolak.');
     });
   });
 
