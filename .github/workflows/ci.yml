@@ -78,6 +78,7 @@ jobs:
       E2E_N8N_TOKEN: ci-n8n-shared-token-0000000000000000000
       E2E_MACHINE_ID: 11111111-2222-4333-8444-555555555555
       E2E_MACHINE_SECRET: ci-machine-secret-000000000000000000000000
+      E2E_RENDER_TOKEN: ci-render-token-000000000000000000000000000
     services:
       postgres:
         image: postgres:16-alpine
@@ -110,6 +111,8 @@ jobs:
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
+          # Named, not left to the stage order: the Dockerfile's `render` stage sits before this one (AI-18e).
+          target: runtime
           # Loaded, not pushed: the image started below is the very one published.
           load: true
           provenance: false
@@ -133,6 +136,20 @@ jobs:
           load: true
           provenance: false
           tags: ${{ env.IMAGE }}:${{ github.sha }}-n8n
+          labels: |
+            com.docker.compose.project=hydromart-ai
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      # AI-18e: the render worker (render/, the Dockerfile's `render` stage), published as :<commit>-render and pinned in
+      # infra/aiweb/ like the app. No layer cache on purpose: Chromium and ffmpeg come fresh from Alpine on every build.
+      - name: Build the render worker
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          target: render
+          load: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ github.sha }}-render
           labels: |
             com.docker.compose.project=hydromart-ai
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
@@ -306,6 +323,76 @@ jobs:
           fi
           test "$(docker exec ai-video sh -c "stat -c %s /data/video/$content_id/clips/*.mp4")" = 157286400
           test -z "$(docker exec ai-video sh -c "ls /data/video/$content_id/clips/ | grep -F .tmp || true")"
+      # AI-18e: a real video end to end, with no vendor: the app and the render worker from the images just built, on this
+      # job's Postgres and one named volume, the worker held as on the server (read-only, /tmp a 256 MB tmpfs, no
+      # capability, 1 GB, 2 CPUs). scripts/video-e2e/render-seed.mjs writes a VIDEO draft of three frames (the opening over
+      # a depot clip), the approved STPW claim, the READY clip, the kept narration with its timings (so the web calls no
+      # vendor) and the waiting render; the clip and the narration are made here with the worker's own ffmpeg (a test
+      # pattern, a 3 s tone). The tick n8n sends starts the queue; the MP4 is then checked as a phone gets it
+      # (scripts/video-e2e/render-check.mjs): 3 s of speech and the 2 s hold, 150 pictures across 2 joins.
+      - name: Video render end to end (3 frames, a clip, 5 s)
+        run: |
+          trap 'docker rm -f ai-render ai-render-web >/dev/null 2>&1 || true; docker volume rm ai-render-ci >/dev/null 2>&1 || true' EXIT
+          render_image="$IMAGE:$GITHUB_SHA-render"
+          # The image: Chromium where CHROMIUM_PATH says, ffmpeg and ffprobe, run as node; without its settings it will not start.
+          docker run --rm --entrypoint sh "$render_image" -c 'command -v chromium chromium-browser; test -x "$CHROMIUM_PATH" && "$CHROMIUM_PATH" --version && ffmpeg -hide_banner -version | head -1 && ffprobe -hide_banner -version | head -1 && test "$(id -u)" != 0'
+          rc=0; docker run --rm "$render_image" > /tmp/render-start.log 2>&1 || rc=$?
+          cat /tmp/render-start.log
+          test "$rc" = 1
+          grep -q 'RENDER_TOKEN' /tmp/render-start.log
+          post="$(cat /proc/sys/kernel/random/uuid)"; clip="$(cat /proc/sys/kernel/random/uuid)"
+          audio="$(cat /proc/sys/kernel/random/uuid)"; claim="$(cat /proc/sys/kernel/random/uuid)"
+          writer=55555555-6666-4777-8888-999999999999; approver=66666666-7777-4888-8999-aaaaaaaaaaaa
+          # The clip (4 s of a test pattern at 1080x1920, with sound) and the narration (a 3 s tone), where the web keeps them.
+          sizes="$(docker run --rm -v ai-render-ci:/data/video --entrypoint sh "$render_image" -c "
+            mkdir -p /data/video/$post/clips /data/video/$post/audio &&
+            ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i testsrc=size=1080x1920:rate=30 -f lavfi -i sine=frequency=880 -t 4 -c:v libx264 -pix_fmt yuv420p -c:a aac /data/video/$post/clips/$clip.mp4 &&
+            ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i sine=frequency=440:duration=3 -c:a libmp3lame -b:a 128k /data/video/$post/audio/$audio.mp3 &&
+            stat -c %s /data/video/$post/clips/$clip.mp4 /data/video/$post/audio/$audio.mp3")"
+          clip_bytes="$(echo "$sizes" | sed -n 1p)"; audio_bytes="$(echo "$sizes" | sed -n 2p)"
+          node scripts/video-e2e/render-seed.mjs "$post" "$clip" "$audio" "$claim" "$writer" "$approver" \
+            "$(date -u -d '+5 days' +%F)" "$(date -u +%F)" "$clip_bytes" "$audio_bytes" civoice eleven_multilingual_v2 > /tmp/render-seed.sql
+          docker run --rm --network host -e PGPASSWORD=ai_owner -v /tmp/render-seed.sql:/seed.sql:ro postgres:16-alpine \
+            psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 -q -f /seed.sql
+          docker run -d --name ai-render --network host -v ai-render-ci:/data/video \
+            --read-only --tmpfs /tmp:size=256m --cap-drop ALL --security-opt no-new-privileges --memory 1024m --cpus 2 \
+            -e PORT=3400 -e RENDER_TOKEN="$E2E_RENDER_TOKEN" -e PAGE_ORIGIN=http://127.0.0.1:3300 "$render_image"
+          docker run -d --name ai-render-web --network host -v ai-render-ci:/data/video \
+            -e PORT=3300 -e AI_WEB_URL=http://127.0.0.1:3300 \
+            -e HYDROMART_WEB_URL=https://web.example.test -e HYDROMART_API_URL=https://api.example.test \
+            -e N8N_URL=http://localhost:5678 -e N8N_TOKEN="$E2E_N8N_TOKEN" \
+            -e VIDEO_ENABLED=true -e VIDEO_RENDER_ENABLED=true -e VIDEO_VOICE_ID=civoice \
+            -e RENDER_URL=http://127.0.0.1:3400 -e RENDER_TOKEN="$E2E_RENDER_TOKEN" \
+            -e DATABASE_URL=postgresql://ai_app:ai_app@localhost:5432/ai "$IMAGE:$GITHUB_SHA"
+          ok=''
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://localhost:3300/api/health && curl -fsS -o /dev/null http://127.0.0.1:3400/health; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then docker logs ai-render-web; docker logs ai-render; exit 1; fi
+          test "$(docker exec ai-render id -u)" != 0
+          # The worker answers only its token.
+          test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'authorization: Bearer wrong' -d '{}' http://127.0.0.1:3400/render)" = 401
+          code="$(curl -sS -o /tmp/tick.json -w '%{http_code}' -X POST http://localhost:3300/api/internal/n8n/video-render-tick \
+            -H "authorization: Bearer $E2E_N8N_TOKEN" -H 'content-type: application/json' \
+            -d "{\"eventId\":\"ai-video-tick:$(date -u +%F)T00:00\"}")"
+          cat /tmp/tick.json; echo
+          test "$code" = 202
+          sql() { docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -tA -c "$1"; }
+          state=''
+          for _ in $(seq 1 100); do
+            state="$(sql "SELECT status || ' ' || coalesce(error_code, '-') FROM video_renders WHERE content_id = '$post'")"
+            case "$state" in DONE*|FAILED*) break ;; esac
+            sleep 3
+          done
+          echo "render: $state"
+          if [ "${state%% *}" != DONE ]; then docker logs --tail 80 ai-render-web; docker logs --tail 80 ai-render; exit 1; fi
+          docker logs ai-render
+          read -r render bytes <<< "$(sql "SELECT id || ' ' || bytes FROM video_renders WHERE content_id = '$post'")"
+          docker run --rm -v ai-render-ci:/data/video:ro -v "$PWD/scripts/video-e2e:/e2e:ro" --entrypoint node "$render_image" \
+            /e2e/render-check.mjs "/data/video/$post/renders/$render.mp4" 1080 1920 150 5 "$bytes"
+          # The scratch went with the job, and nothing half written is left.
+          test -z "$(docker run --rm -v ai-render-ci:/data/video:ro --entrypoint sh "$render_image" -c 'ls -A /data/video/_work; find /data/video -name "*.tmp"')"
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
@@ -322,7 +409,7 @@ jobs:
             echo "Pin these in hydromart-digital's infra/aiweb/ (commit $GITHUB_SHA):"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
-          for tag in "$GITHUB_SHA" "$GITHUB_SHA-migrate" "$GITHUB_SHA-n8n"; do
+          for tag in "$GITHUB_SHA" "$GITHUB_SHA-migrate" "$GITHUB_SHA-n8n" "$GITHUB_SHA-render"; do
             docker push "$IMAGE:$tag"
             digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:$tag" | grep -m1 -F "$IMAGE@")"
             test -n "$digest"

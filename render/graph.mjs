@@ -1,0 +1,59 @@
+// AI-18e: the ffmpeg argument lists of a render (plan sections 2.2 and 4, V4). Pure: paths in, argument arrays out.
+// One H.264 segment per frame, every one with the same parameters (30 fps, no B-frames, a closed GOP of 30, one track
+// timescale), so the concat demuxer joins them with -c copy; then the narration is muxed in. Every file ffmpeg writes is
+// capped at the room the web keeps for one MP4 under the quota, since the web takes the size the worker reports.
+import { FPS } from './contract.mjs';
+
+/** The most one file may hold (src/lib/video/render.ts RENDER_HEADROOM_BYTES): over it the video comes out short and fails. */
+export const MAX_BYTES = 300 * 1024 ** 2;
+/** An animated frame moves for 0.8 s (plan section 2.2): 24 shots at 30 fps, then the shot at 800 ms, where every motion has ended, is held. */
+export const MOTION_SHOTS = 24;
+export const MOTION_END_MS = 800;
+const FADE_IN_SEC = 0.3;
+const FADE_OUT_SEC = 0.5;
+const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+/** The same for every segment: what lets -c copy join them. */
+const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', `${FPS}`, '-bf', '0', '-g', `${FPS}`, '-keyint_min', `${FPS}`, '-sc_threshold', '0', '-video_track_timescale', '15360'];
+const HOLD = 'tpad=stop_mode=clone:stop=-1';
+
+/** A time for a filter, without float noise (5 rather than 5.000000000000001). */
+const sec = (v) => `${Math.round(v * 1e6) / 1e6}`;
+
+/** The `t` (ms) of each shot of a frame; a still frame has one shot without `t` (the page draws it as its motion ends). */
+export const shotTimes = (animated) => (animated ? [...Array.from({ length: MOTION_SHOTS }, (_, i) => Math.round((i * 1000) / FPS)), MOTION_END_MS] : [null]);
+
+/**
+ * One frame's segment: `count` pictures of `width` x `height`. The kit layer is `shot` (one PNG, or an image sequence pattern
+ * for an animated frame, its last picture held). With `clip`, the clip fills the frame (scaled to cover, centred, cut), from
+ * its first second, without its sound, its last picture held when it is shorter, and the kit layer (shot without a
+ * background) on top. The first segment fades in from black, the last one fades out.
+ */
+export function segmentArgs({ width, height, count, first, last, shot, animated, clip, out }) {
+  const kitInput = animated ? ['-framerate', `${FPS}`, '-i', shot] : ['-loop', '1', '-framerate', `${FPS}`, '-i', shot];
+  const kitAt = clip ? 1 : 0;
+  const kit = `[${kitAt}:v]${animated ? `${HOLD},` : ''}scale=${width}:${height},setsar=1`;
+  const finish = ['format=yuv420p', ...(first ? [`fade=t=in:st=0:d=${FADE_IN_SEC}`] : []), ...(last ? [`fade=t=out:st=${sec(Math.max(0, count / FPS - FADE_OUT_SEC))}:d=${FADE_OUT_SEC}`] : [])].join(',');
+  const graph = clip
+    ? `[0:v]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
+    : `${kit},${finish}[v]`;
+  return [...QUIET, ...(clip ? ['-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+}
+
+/** The concat list of the segments, in order (the paths are built from UUIDs and fixed names: no quote can be in one). */
+export function concatList(files) {
+  if (files.some((f) => f.includes("'") || f.includes('\n'))) throw new Error('a segment path that cannot be listed');
+  return `ffconcat version 1.0\n${files.map((f) => `file '${f}'\n`).join('')}`;
+}
+
+/**
+ * The video: the segments joined without encoding again, and the narration sped up by `tempo` when it is over 1, padded with
+ * silence and cut at `lengthSec`, fading out with the picture. AAC 128 kb/s at 44.1 kHz, the index before the data
+ * (+faststart) so a phone plays it while it loads.
+ */
+export function finalArgs({ list, audio, tempo, lengthSec, out }) {
+  const sound = [...(tempo > 1 ? [`atempo=${sec(tempo)}`] : []), 'apad', `atrim=end=${sec(lengthSec)}`, `afade=t=out:st=${sec(lengthSec - FADE_OUT_SEC)}:d=${FADE_OUT_SEC}`].join(',');
+  return [...QUIET, '-f', 'concat', '-safe', '0', '-i', list, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-af', sound, '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart', '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+}
+
+/** What ffprobe says about a file, as JSON: its container and its streams. */
+export const probeArgs = (file) => ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file];

@@ -1,0 +1,12 @@
+{
+  "name": "hydromart-ai-render",
+  "private": true,
+  "description": "AI-18e: the render worker (plan section 4, V4). Its own image target `render`; puppeteer-core only.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "puppeteer-core": "25.19.0"
+  }
+}

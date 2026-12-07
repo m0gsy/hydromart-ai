@@ -1,0 +1,92 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+import { frameCount, parseJob } from './contract.mjs';
+
+// AI-18e: the job the worker takes. render/fixtures/job.json is the web's own (src/lib/video/render.test.ts builds the same
+// job), so the two sides agree on it; everything else a job may not be is refused here, one way at a time.
+const FIXTURE = JSON.parse(readFileSync('render/fixtures/job.json', 'utf8'));
+const POST = '22222222-2222-4222-8222-222222222222';
+const OTHER = '99999999-9999-4999-8999-999999999999';
+const LETTERS = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+const job = (over = {}) => ({ ...structuredClone(FIXTURE), ...over });
+const frames = (...edit) => FIXTURE.frames.map((f, i) => ({ ...f, ...(edit[i] ?? {}) }));
+
+describe('parseJob', () => {
+  it('takes the fixture the web builds, and names its post folder', () => {
+    expect(parseJob(job())).toEqual({ ...FIXTURE, post: POST });
+    expect(parseJob(job({ width: 1920, height: 1080 }))).not.toBeNull();
+    expect(parseJob(job({ width: 1080, height: 1080 }))).not.toBeNull();
+    expect(parseJob(job({ tempo: 1.1 }))).not.toBeNull();
+    expect(parseJob(job({ renderId: LETTERS, output: `${POST}/renders/${LETTERS}.mp4` }))).not.toBeNull();
+  });
+
+  it('refuses a path out of its post folder: traversal, an absolute path, another post, a name that is not the render', () => {
+    for (const bad of [
+      { audio: `${POST}/audio/../../etc/passwd.mp3` },
+      { audio: `/data/video/${POST}/audio/33333333-3333-4333-8333-333333333333.mp3` },
+      { audio: `${POST}/clips/33333333-3333-4333-8333-333333333333.mp3` },
+      { output: `${POST}/renders/${OTHER}.mp4` },
+      { output: `${OTHER}/renders/${FIXTURE.renderId}.mp4` },
+      { output: `${POST}/renders/${FIXTURE.renderId}.mov` },
+      { frames: frames({ clip: `${OTHER}/clips/44444444-4444-4444-8444-444444444444.mp4` }) },
+      { frames: frames({ clip: `${POST}/clips/../audio/44444444-4444-4444-8444-444444444444.mp4` }) },
+      { frames: frames({ clip: `${POST}/clips/44444444-4444-4444-8444-444444444444.mp3` }) },
+      { frames: frames({ clip: `${POST}/clips/44444444-4444-4444-8444-44444444444.mp4` }) },
+      { renderId: LETTERS.toUpperCase(), output: `${POST}/renders/${LETTERS.toUpperCase()}.mp4` },
+    ]) {
+      expect(parseJob(job(bad)), JSON.stringify(bad)).toBeNull();
+    }
+  });
+
+  it('refuses frames that are not back to back from 0 to the length, out of order, or shorter than one picture', () => {
+    for (const bad of [
+      frames({ startSec: 0.1 }),
+      frames({}, { startSec: 1.4 }),
+      frames({}, { startSec: 1.6 }),
+      frames({ endSec: 3.2 }, { startSec: 3.2, endSec: 1.5 }),
+      frames({}, {}, { endSec: 5.1 }),
+      frames({}, { n: 1 }),
+      frames({}, { endSec: 1.51, startSec: 1.5 }, { startSec: 1.51 }),
+      [],
+      Array.from({ length: 61 }, (_, i) => ({ n: i + 1, startSec: i / 10, endSec: (i + 1) / 10, clip: null, animated: false })),
+    ]) {
+      expect(parseJob(job({ frames: bad })), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseJob(job({ lengthSec: 5.5 }))).toBeNull();
+  });
+
+  it('refuses a size, a rate, a tempo, a length or a token the web never sends, and keys it does not send', () => {
+    for (const bad of [
+      { width: 720, height: 1280 },
+      { width: 1920, height: 1920 },
+      { fps: 25 },
+      { tempo: 0.9 },
+      { tempo: 1.11 },
+      { tempo: Number.NaN },
+      { lengthSec: 0 },
+      { lengthSec: 611, frames: frames({}, {}, { endSec: 611 }) },
+      { token: 'short' },
+      { token: `${FIXTURE.token}?` },
+      { extra: true },
+    ]) {
+      expect(parseJob(job(bad)), JSON.stringify(bad)).toBeNull();
+    }
+    expect(parseJob(job({ frames: frames({ extra: 1 }) }))).toBeNull();
+    expect(parseJob(job({ frames: frames({ animated: 'yes' }) }))).toBeNull();
+    const { token, ...noToken } = FIXTURE;
+    expect(token).toBeTruthy();
+    expect(parseJob(noToken)).toBeNull();
+    for (const bad of [null, [], 'job', 1]) expect(parseJob(bad)).toBeNull();
+  });
+});
+
+describe('frameCount', () => {
+  it('counts whole pictures from 0, so the segments add up to the video', () => {
+    expect(frameCount(0, 1.5)).toBe(45);
+    expect(frameCount(1.5, 3.2)).toBe(51);
+    expect(frameCount(3.2, 5)).toBe(54);
+    expect([frameCount(0, 1.5), frameCount(1.5, 3.2), frameCount(3.2, 5)].reduce((a, b) => a + b)).toBe(150);
+    expect(frameCount(0.1, 0.2) + frameCount(0.2, 0.3)).toBe(frameCount(0.1, 0.3));
+  });
+});

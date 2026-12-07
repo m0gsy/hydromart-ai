@@ -2,6 +2,7 @@
 .git
 .github
 node_modules
+render/node_modules
 .next
 out
 coverage

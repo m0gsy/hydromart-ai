@@ -401,8 +401,9 @@ desktop preset, best of three runs; the page's own length dominates its timing).
 
 ## Deploy
 
-Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>` (the app)
-and `:<commit>-migrate` (the migration job); the run's summary prints both digests. The server never builds and never follows a tag: it runs
+Every push to `main` that passes CI publishes `ghcr.io/m0gsy/hydromart-ai:<commit>` (the app),
+`:<commit>-migrate` (the migration job), `:<commit>-n8n` (n8n) and `:<commit>-render` (the render worker, AI-18e); the
+run's summary prints the four digests. The server never builds and never follows a tag: it runs
 the digest pinned in hydromart-digital's `infra/aiweb/` (HD-9), which is where a release is
 chosen. This repository holds no server credential, by design, and neither does the server.
 The package is private and gives the hydromart-digital repository's Actions read access, so
@@ -412,6 +413,14 @@ in a throwaway docker config, only when a pinned image is missing, pulls by dige
 and deletes that config. The token expires when the workflow job ends, so no long-lived
 registry token is kept anywhere. A release can therefore only be pulled by that workflow,
 never by a deploy started by hand on the box.
+
+The render worker (`render/`, image `:<commit>-render`) makes the MP4s of "Buat video". It holds no database
+credential and no vendor key. Its settings: `RENDER_TOKEN` (32 characters or more, the same value as the app's), `PAGE_ORIGIN`
+(the app on the private network as a bare http origin, such as `http://aiweb:3000`; Chromium loads nothing else),
+`VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT` (default 3100). It runs on the
+private network only, read-only with `/tmp` a tmpfs (Chromium's profile; its scratch is on the volume), without
+capabilities, in 1 GB. One job at a time (409 while busy), each ended at 12 minutes; the CI job `image` renders a 5 s
+video through it end to end.
 
 What HD-9 has to give the database, as the CI job `image` does:
 
