@@ -29,6 +29,8 @@ vi.mock('./clip-client', async (orig) => {
   };
 });
 
+import { requireSession } from '@/lib/auth/session';
+
 import { SAMPLE_FRAMES } from '../../kit/storyboard-sample';
 import StoryboardPage from './page';
 
@@ -143,7 +145,7 @@ describe('/video/[id]', () => {
       // Only READY clips can be chosen; the unfinished one is offered to the uploader to resume.
       const options = [...document.querySelectorAll('select[name="klip"]')][0]!.querySelectorAll('option');
       expect([...options].map((o) => o.textContent)).toEqual(['Tanpa klip (desain kit)', 'depot pagi.mp4 (5,0 MB)']);
-      expect(text).not.toContain('separuh.mov (');
+      expect(text).not.toContain('separuh.mov (0,0 MB)');
       expect(text).toContain('Klip ini direkam di depot Hydromart, tanpa wajah pelanggan');
     });
 
@@ -177,6 +179,35 @@ describe('/video/[id]', () => {
       expect(text).not.toContain('Pasang klip');
     });
 
+    it("lists the person's own unfinished uploads with Batalkan, on a draft and on a submitted post, and not to a reader", async () => {
+      let text = await show(StoryboardPage({ params: params() }));
+      const list = () => [...document.querySelectorAll('section[aria-labelledby="unggahan-belum-selesai"] form')];
+      expect(text).toContain('Unggahan Anda yang belum selesai');
+      expect(text).toContain('separuh.mov (0,0 dari 0,0 MB terkirim)');
+      expect(list()).toHaveLength(1);
+      expect(Object.fromEntries([...list()[0]!.querySelectorAll('input[type="hidden"]')].map((i) => [i.getAttribute('name'), i.getAttribute('value')]))).toEqual({ id: ID, klip: HALF });
+      expect(list()[0]!.textContent).toBe('Batalkan unggahan separuh.mov');
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'PENDING', videoAsset: withClip(CLIP) }));
+      await show(StoryboardPage({ params: params() }));
+      expect(list()).toHaveLength(1);
+      access.mockResolvedValue({ kind: 'ok', read: true, manage: false, stop: false, role: 'FINANCE' });
+      text = await show(StoryboardPage({ params: params() }));
+      expect(text).not.toContain('Unggahan Anda yang belum selesai');
+      expect(list()).toHaveLength(0);
+    });
+
+    it('knows the person whatever the case of the id in their session, and lists nobody else', async () => {
+      const HEX = 'abcdef12-1111-4111-8111-111111111111';
+      vi.mocked(requireSession).mockResolvedValueOnce({ sub: HEX.toUpperCase(), role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' } as never);
+      db.videoClip.findMany.mockResolvedValue([half(HEX, null)]);
+      await show(StoryboardPage({ params: params() }));
+      expect(uploads[0]!.unfinished).toEqual([{ id: HALF, name: 'separuh.mov', declared: 9000, modified: null }]);
+      expect(document.querySelectorAll('section[aria-labelledby="unggahan-belum-selesai"] form')).toHaveLength(1);
+      db.videoClip.findMany.mockResolvedValue([half(OTHER, null)]);
+      await show(StoryboardPage({ params: params() }));
+      expect(document.querySelector('section[aria-labelledby="unggahan-belum-selesai"]')).toBeNull();
+    });
+
     it('says when the clip of a frame is gone (purged, or never finished)', async () => {
       db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: withClip(HALF) }));
       const text = await show(StoryboardPage({ params: params() }));
@@ -187,6 +218,8 @@ describe('/video/[id]', () => {
     it('tells the person what the last choice did', async () => {
       expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ ok: 'CLIP_ATTACHED' }) }))).toContain('Klip dipasang di frame.');
       expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ e: 'CLIP_NOT_READY' }) }))).toContain('Klip itu belum selesai diunggah');
+      expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ ok: 'UPLOAD_CANCELLED' }) }))).toContain('Unggahan dibatalkan.');
+      expect(await show(StoryboardPage({ params: params(), searchParams: Promise.resolve({ e: 'NOT_CANCELLABLE' }) }))).toContain('Unggahan itu sudah selesai, sudah dibatalkan, atau bukan milik Anda.');
     });
   });
 

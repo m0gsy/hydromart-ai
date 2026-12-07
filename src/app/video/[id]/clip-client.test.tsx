@@ -4,8 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 
 // AI-18b: the uploader in the browser against a fake server: the checks before anything is sent, 8 MiB chunks, resuming
-// from what the server kept (after a lost answer, a dropped connection or a reload), a lost upload started once more, and
-// the clip put on the frame at the end. The player shows the clip's length and warns past 60 seconds.
+// from what the server kept (after a lost answer, a dropped connection, a full disk or a reload), a lost upload started once
+// more, and the clip put on the frame at the end. The player shows the clip's length and warns past 60 seconds.
 const rethrow = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({ unstable_rethrow: (e: unknown) => rethrow(e) }));
 
@@ -275,6 +275,7 @@ describe('ClipUploader: sending', () => {
     const p = await start(video(100));
     await until(finished(p));
     expect(p.alert()).toBe('Sesi Anda berakhir. Muat ulang halaman, lalu pilih berkas yang sama: unggahan dilanjutkan dari bagian yang sudah tersimpan.');
+    expect(p.status()).toBe('0,0 dari 0,0 MB terkirim'); // resumable: the progress stays
     expect(p.attach).not.toHaveBeenCalled();
 
     calls = [];
@@ -282,6 +283,8 @@ describe('ClipUploader: sending', () => {
     const q = await start(video(100));
     await until(finished(q));
     expect(q.alert()).toBe('Berkas ini bukan video MP4 atau MOV. Unggah ulang klipnya.');
+    expect(q.status()).toBeNull(); // the upload is over: no progress left behind
+    expect(q.button().disabled).toBe(false);
     expect(puts()).toHaveLength(1);
   });
 
@@ -300,6 +303,27 @@ describe('ClipUploader: sending', () => {
     expect(q.status()).toBeNull();
   });
 
+  it('stops on a full disk without trying again, keeps the progress, and goes on with the same upload when the same file is picked again', async () => {
+    const sim = server();
+    let full = true;
+    const DISK = 'Penyimpanan server hampir penuh, jadi klip belum bisa diunggah. Kabari admin.';
+    answer = (c) => (c.method === 'PUT' && c.offset === CHUNK_BYTES && full ? { status: 507, body: { code: 'DISK', message: DISK } } : sim(c));
+    const p = await start(video(20 * MiB));
+    await until(finished(p));
+    expect(p.alert()).toBe(`${DISK} Bagian yang sudah terkirim tetap tersimpan: pilih berkas yang sama nanti untuk melanjutkan.`);
+    expect(p.status()).toBe('8,0 dari 20 MB terkirim');
+    expect(p.button().disabled).toBe(false);
+    expect(puts().map(([o]) => o)).toEqual([0, CHUNK_BYTES]);
+    full = false;
+    await p.pick(video(20 * MiB));
+    await p.send();
+    await until(() => p.attach.mock.calls.length > 0);
+    expect(posts()).toHaveLength(1); // the upload this page started, not a second one
+    expect(calls.filter((c) => c.url.endsWith('/status'))).toHaveLength(1);
+    expect(puts().map(([o]) => o)).toEqual([0, CHUNK_BYTES, CHUNK_BYTES, 2 * CHUNK_BYTES]);
+    expect(p.attach.mock.calls[0]![0].get('klip')).toBe(K);
+  });
+
   it('starts a lost upload once more from the first byte, and stops on a second loss', async () => {
     const sim = server(0, [K, K2]);
     let lost = 1;
@@ -315,6 +339,7 @@ describe('ClipUploader: sending', () => {
     await until(finished(q));
     expect(posts()).toHaveLength(2);
     expect(q.alert()).toBe('Klip atau naskah video tidak ditemukan.');
+    expect(q.status()).toBeNull();
   });
 });
 
@@ -347,6 +372,7 @@ describe('ClipUploader: a dropped connection', () => {
     const p = await start(video(100));
     await until(finished(p), 5000);
     expect(p.alert()).toBe('Koneksi terputus terlalu lama. Pilih berkas yang sama untuk melanjutkan unggahan.');
+    expect(p.status()).not.toBeNull(); // resumable: the progress stays
     expect(puts()).toHaveLength(13);
     expect(p.attach).not.toHaveBeenCalled();
   });
@@ -362,6 +388,16 @@ describe('ClipUploader: after a reload', () => {
     expect(posts()).toHaveLength(0);
     expect(calls[0]!.url).toBe(`/api/video/${C}/clips/${K}/status`);
     expect(puts().map(([o]) => o)).toEqual([CHUNK_BYTES, 2 * CHUNK_BYTES]);
+    expect(p.attach.mock.calls[0]![0].get('klip')).toBe(K);
+  });
+
+  it('starts from the first byte when the status cannot be read, and the 409 then names the place', async () => {
+    const sim = server(CHUNK_BYTES);
+    answer = (c) => (c.url.endsWith('/status') ? { status: 503, body: {} } : sim(c));
+    const p = await start(video(20 * MiB), [half()]);
+    await until(finished(p));
+    expect(posts()).toHaveLength(0);
+    expect(puts().map(([o]) => o)).toEqual([0, CHUNK_BYTES, 2 * CHUNK_BYTES]);
     expect(p.attach.mock.calls[0]![0].get('klip')).toBe(K);
   });
 

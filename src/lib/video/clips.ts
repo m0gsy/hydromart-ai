@@ -14,7 +14,7 @@ import { mayWriteClaim } from '@/lib/claims/rules';
 
 import { CHUNK_BYTES, cleanName, CLIP_TYPES, MAX_CLIP_BYTES, startsLikeVideo } from './clip-rules';
 import { renderEnabled } from './config';
-import { absPath, diskFree, DISK_RESERVE_BYTES, finishUpload, hasFtyp, isNoSpace, quotaFits, relPath, removeFile, reopenUpload, startUpload, videoDir, writeChunk } from './files';
+import { absPath, diskFree, DISK_RESERVE_BYTES, finishUpload, hasFtyp, isLostFile, isNoSpace, quotaFits, relPath, removeFile, reopenUpload, startUpload, videoDir, writeChunk } from './files';
 import { parseFrames } from './frames';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,6 +23,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * frames uploaded side by side, and a cap on how much of the 20 GB one session can hold without sending anything.
  */
 export const MAX_OPEN_UPLOADS = 6;
+/** How long one chunk's transaction may run (Prisma's timeout), and how long before that the chunk stops touching the file. */
+export const CHUNK_TX_MS = 60_000;
+export const CHUNK_TX_MARGIN_MS = 5_000;
 
 export type ClipCode =
   | 'NOT_FOUND'
@@ -52,18 +55,30 @@ export const CLIP_ERROR: Record<ClipCode, string> = {
   QUOTA: 'Ruang video penuh (20 GB). Hapus klip lama atau tunggu pembersihan.',
   BAD_OFFSET: 'Potongan unggahan tidak terbaca. Coba unggah lagi.',
   OFFSET: 'Unggahan dilanjutkan dari bagian yang sudah tersimpan.',
-  BAD_CHUNK: 'Potongan unggahan paling besar 8 MB. Coba unggah lagi.',
+  BAD_CHUNK: 'Potongan unggahan harus berisi 1 byte sampai 8 MB. Coba unggah lagi.',
   OVERRUN: 'Berkas lebih besar dari yang disebutkan di awal. Unggah ulang klipnya.',
   NOT_VIDEO: 'Berkas ini bukan video MP4 atau MOV. Unggah ulang klipnya.',
   DONE: 'Klip ini sudah selesai diunggah.',
   DISK: 'Penyimpanan server hampir penuh, jadi klip belum bisa diunggah. Kabari admin.',
-  TOO_MANY: `Ada ${MAX_OPEN_UPLOADS} unggahan Anda yang belum selesai. Lanjutkan salah satunya dengan memilih berkas yang sama di frame-nya, atau tunggu sampai unggahan yang terputus dibersihkan sehari setelah dimulai.`,
+  TOO_MANY: `Ada ${MAX_OPEN_UPLOADS} unggahan Anda yang belum selesai. Lanjutkan salah satunya dengan memilih berkas yang sama di frame-nya, batalkan yang tidak dipakai di daftar unggahan belum selesai, atau tunggu sampai unggahan yang terputus dibersihkan sehari setelah dimulai.`,
 };
 
 export type ClipFail = { ok: false; status: number; code: ClipCode; bytes?: number };
 const fail = (status: number, code: ClipCode, bytes?: number): ClipFail => ({ ok: false, status, code, ...(bytes === undefined ? {} : { bytes }) });
 
 type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
+
+/** The rest of every unfinished upload: bytes promised to the disk and not written yet. */
+async function unwritten(tx: Tx): Promise<number> {
+  const [r] = await tx.$queryRaw<{ n: bigint | number | null }[]>`SELECT COALESCE(SUM(declared_bytes - bytes), 0) AS n FROM video_clips WHERE status = 'UPLOADING' AND purged_at IS NULL`;
+  return Number(r?.n ?? 0);
+}
+
+/** True when `bytes` more on the disk under the video folder still leave DISK_RESERVE_BYTES free (an unreadable disk: the write decides). */
+async function diskKeeps(bytes: number): Promise<boolean> {
+  const free = await diskFree(videoDir());
+  return free === null || free - bytes >= DISK_RESERVE_BYTES;
+}
 
 /** The post a clip call may touch: a VIDEO post, held against a status change until the transaction ends. */
 async function editable(tx: Tx, contentId: string): Promise<ClipFail | null> {
@@ -74,9 +89,10 @@ async function editable(tx: Tx, contentId: string): Promise<ClipFail | null> {
 }
 
 /**
- * POST: a new upload. Checks the tick, the type and the size, the disk's free room, holds the quota for the whole declared
- * size, keeps the person under MAX_OPEN_UPLOADS, and opens an empty .tmp. `modified` is the file's own last-modified time
- * (File.lastModified), so the browser resumes only the same file.
+ * POST: a new upload. Checks the tick, the type and the size, holds the quota for the whole declared size, keeps the person
+ * under MAX_OPEN_UPLOADS, checks that the disk keeps its reserve once this and every other unfinished upload are written,
+ * and opens an empty .tmp. `modified` is the file's own last-modified time (File.lastModified), so the browser resumes only
+ * the same file.
  */
 export async function beginClip(db: PrismaClient, who: Who, contentId: string, input: { name?: unknown; size?: unknown; type?: unknown; attest?: unknown; modified?: unknown }, now: Date = new Date()): Promise<{ ok: true; id: string } | ClipFail> {
   if (!UUID.test(contentId)) return fail(404, 'NOT_FOUND');
@@ -89,8 +105,6 @@ export async function beginClip(db: PrismaClient, who: Who, contentId: string, i
   if (!name) return fail(400, 'BAD_NAME');
   const m = input.modified;
   const modified = typeof m === 'number' && Number.isSafeInteger(m) && m >= 0 ? BigInt(m) : null;
-  const free = await diskFree(videoDir());
-  if (free !== null && free - size < DISK_RESERVE_BYTES) return fail(507, 'DISK');
   const id = randomUUID();
   const abs = absPath(relPath(contentId.toLowerCase(), 'clips', id, ext));
   try {
@@ -100,6 +114,8 @@ export async function beginClip(db: PrismaClient, who: Who, contentId: string, i
       if (!(await quotaFits(tx, size))) return fail(507, 'QUOTA');
       // Counted under the quota's lock, so two uploads started at once cannot both take the last place.
       if ((await tx.videoClip.count({ where: { attestedBy: who.sub, status: 'UPLOADING', purgedAt: null } })) >= MAX_OPEN_UPLOADS) return fail(429, 'TOO_MANY');
+      // Also under the lock: what the other unfinished uploads will still write counts against the disk's reserve.
+      if (!(await diskKeeps((await unwritten(tx)) + size))) return fail(507, 'DISK');
       await tx.videoClip.create({ data: { id, contentId, ext, declaredBytes: BigInt(size), originalName: name, attestedBy: who.sub, attestedAt: now, sourceModifiedMs: modified } });
       await startUpload(abs);
       return { ok: true as const, id };
@@ -118,27 +134,38 @@ async function lockClip(tx: Tx, contentId: string, clipId: string) {
 }
 
 /**
- * PUT ?offset=N: one chunk, from the person who started the upload. N must be where the upload stands (else 409 with that
- * place, and the person's browser resumes there). More bytes than declared, or a first chunk that does not start like an MP4
- * or QuickTime file, end the upload (row and file go); the chunk that completes the file is checked the same way. The file
- * then takes its final name inside the transaction, before the row says READY: a READY row always has its file, and if the
- * commit fails the next try of that chunk takes the file back (reopenUpload). A file that is gone ends the upload too.
+ * PUT ?offset=N: one chunk, from the person who started the upload (anyone else: 404, whatever the post's state). N must be
+ * where the upload stands (else 409 with that place, and the person's browser resumes there). More bytes than declared, or a
+ * first chunk that does not start like an MP4 or QuickTime file, end the upload (row and file go); the chunk that completes
+ * the file is checked the same way. A chunk that would leave the disk under its reserve is refused (507) and can be sent
+ * again later. The file then takes its final name inside the transaction, before the row says READY: a READY row always has
+ * its file, and if the commit fails the next try of that chunk takes the file back (reopenUpload). A file that is gone ends
+ * the upload too (a file shorter than the row's bytes lost what was written). The write stays under the row's lock: it is
+ * what keeps two tries of one chunk from writing at once, so the work stops touching the file once that lock may be gone.
  */
 export async function appendChunk(db: PrismaClient, who: Who, contentId: string, clipId: string, offsetRaw: string | null, chunk: Uint8Array): Promise<{ ok: true; status: 'UPLOADING' | 'READY'; bytes: number } | ClipFail> {
   if (!UUID.test(contentId) || !UUID.test(clipId)) return fail(404, 'NOT_FOUND');
   if (!offsetRaw || !/^\d{1,10}$/.test(offsetRaw)) return fail(400, 'BAD_OFFSET');
   const offset = Number(offsetRaw);
-  if (chunk.byteLength < 1 || chunk.byteLength > CHUNK_BYTES) return fail(413, 'BAD_CHUNK');
+  if (chunk.byteLength < 1) return fail(400, 'BAD_CHUNK');
+  if (chunk.byteLength > CHUNK_BYTES) return fail(413, 'BAD_CHUNK');
   let abs = '';
   let drop = false;
   let r: { ok: true; status: 'UPLOADING' | 'READY'; bytes: number } | ClipFail;
+  // Prisma rolls back a transaction that outlives its timeout but lets the callback run on ($transaction settles only when
+  // the callback returns), and the next try of the chunk may then take the row's lock. So the work watches the clock itself,
+  // from before the transaction starts and with a margin, and stops touching the file once the lock may be gone.
+  const started = Date.now();
+  const live = () => {
+    if (Date.now() - started > CHUNK_TX_MS - CHUNK_TX_MARGIN_MS) throw new Error('the chunk ran past its transaction');
+  };
   try {
     r = await db.$transaction(
       async (tx) => {
+        const clip = await lockClip(tx, contentId, clipId);
+        if (!clip || clip.attestedBy !== who.sub.toLowerCase()) return fail(404, 'NOT_FOUND');
         const stop = await editable(tx, contentId);
         if (stop) return stop;
-        const clip = await lockClip(tx, contentId, clipId);
-        if (!clip || clip.attestedBy !== who.sub) return fail(404, 'NOT_FOUND');
         abs = absPath(relPath(contentId.toLowerCase(), 'clips', clipId.toLowerCase(), clip.ext));
         if (clip.status === 'READY') return fail(409, 'DONE', clip.bytes);
         if (offset !== clip.bytes) return fail(409, 'OFFSET', clip.bytes);
@@ -150,23 +177,27 @@ export async function appendChunk(db: PrismaClient, who: Who, contentId: string,
         };
         if (end > clip.declared) return endUpload(fail(400, 'OVERRUN'));
         if (offset === 0 && chunk.byteLength >= 8 && !startsLikeVideo(chunk)) return endUpload(fail(415, 'NOT_VIDEO'));
+        if (!(await diskKeeps(chunk.byteLength))) return fail(507, 'DISK');
         try {
+          live();
           await reopenUpload(abs);
-          await writeChunk(abs, offset, chunk);
+          await writeChunk(abs, offset, chunk, live);
         } catch (e) {
-          if ((e as { code?: unknown }).code === 'ENOENT') return endUpload(fail(404, 'NOT_FOUND'));
+          if (isLostFile(e)) return endUpload(fail(404, 'NOT_FOUND'));
           throw e;
         }
         if (end < clip.declared) {
           await tx.videoClip.update({ where: { id: clipId }, data: { bytes: BigInt(end) } });
           return { ok: true as const, status: 'UPLOADING' as const, bytes: end };
         }
+        live();
         if (!(await hasFtyp(abs))) return endUpload(fail(415, 'NOT_VIDEO'));
+        live();
         await finishUpload(abs);
         await tx.videoClip.update({ where: { id: clipId }, data: { bytes: BigInt(end), status: 'READY' } });
         return { ok: true as const, status: 'READY' as const, bytes: end };
       },
-      { timeout: 60_000 },
+      { timeout: CHUNK_TX_MS },
     );
   } catch (e) {
     if (isNoSpace(e)) return fail(507, 'DISK');
@@ -184,15 +215,42 @@ export async function clipStatus(db: PrismaClient, who: Who, contentId: string, 
   return c ? { ok: true, status: c.status, bytes: Number(c.bytes), declaredBytes: Number(c.declaredBytes) } : fail(404, 'NOT_FOUND');
 }
 
+export type CancelResult = { ok: true; done: 'UPLOAD_CANCELLED'; id: string } | { ok: false; error: 'NOT_ALLOWED' | 'NO_ITEM' | 'NOT_CANCELLABLE' };
+
+/**
+ * Ends one of the person's own unfinished uploads: the row goes, and with it the quota and the place among MAX_OPEN_UPLOADS
+ * it held, then the file. In any state of the post: an unfinished clip is on no frame, and once the post is submitted its
+ * upload cannot go on anyway. A chunk being written holds the row's lock, so a clip it finishes is READY and stays.
+ */
+export async function cancelClip(db: PrismaClient, who: Who, access: TeamAccess, contentId: string, clipId: string): Promise<CancelResult> {
+  if (!mayWriteClaim(access) || !renderEnabled()) return { ok: false, error: 'NOT_ALLOWED' };
+  if (!UUID.test(contentId) || !UUID.test(clipId)) return { ok: false, error: 'NO_ITEM' };
+  const ext = await db.$transaction(async (tx) => {
+    const clip = await lockClip(tx, contentId, clipId);
+    if (!clip || clip.attestedBy !== who.sub.toLowerCase() || clip.status !== 'UPLOADING') return null;
+    await tx.videoClip.delete({ where: { id: clipId } });
+    return clip.ext;
+  });
+  if (!ext) return { ok: false, error: 'NOT_CANCELLABLE' };
+  // Only once the row is gone for good, as appendChunk does.
+  await removeFile(absPath(relPath(contentId.toLowerCase(), 'clips', clipId.toLowerCase(), ext))).catch(() => undefined);
+  return { ok: true, done: 'UPLOAD_CANCELLED', id: contentId };
+}
+
 export type AttachResult = { ok: true; done: 'CLIP_ATTACHED' | 'CLIP_REMOVED'; id: string } | { ok: false; error: 'NOT_ALLOWED' | 'NO_ITEM' | 'WRONG_STATE' | 'NO_FRAME' | 'CLIP_NOT_READY' };
 
-export const ATTACH_DONE: Record<string, string> = { CLIP_ATTACHED: 'Klip dipasang di frame.', CLIP_REMOVED: 'Klip dilepas dari frame. Frame memakai desain kit.' };
+export const ATTACH_DONE: Record<string, string> = {
+  CLIP_ATTACHED: 'Klip dipasang di frame.',
+  CLIP_REMOVED: 'Klip dilepas dari frame. Frame memakai desain kit.',
+  UPLOAD_CANCELLED: 'Unggahan dibatalkan. Ruang yang ditahannya sudah lepas.',
+};
 export const ATTACH_ERROR: Record<string, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh memasang klip.',
   NO_ITEM: 'Naskah video tidak ditemukan.',
   WRONG_STATE: 'Klip hanya bisa dipasang selama naskah masih draf atau ditolak.',
   NO_FRAME: 'Frame itu tidak ada lagi. Muat ulang halaman.',
   CLIP_NOT_READY: 'Klip itu belum selesai diunggah, sudah dibersihkan, atau milik naskah lain.',
+  NOT_CANCELLABLE: 'Unggahan itu sudah selesai, sudah dibatalkan, atau bukan milik Anda.',
 };
 
 /**

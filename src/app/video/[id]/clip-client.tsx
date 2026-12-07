@@ -2,10 +2,10 @@
 
 // AI-18b: the two parts of a frame's "Klip" row that run in the browser: the player of the clip on the frame (with its length,
 // read from the file for display only) and the uploader. The uploader sends the file in 8 MiB chunks and resumes by itself
-// after a dropped connection from what the server says it kept; after a reload, picking the same file resumes the person's
-// unfinished upload. When the last chunk is in, the clip goes on this frame.
+// after a dropped connection from what the server says it kept; picking the same file again (after it stopped, or after a
+// reload) resumes the person's unfinished upload. When the last chunk is in, the clip goes on this frame.
 import { unstable_rethrow } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { ATTEST_TEXT, CHUNK_BYTES, cleanName, CLIP_TYPES, MAX_CLIP_BYTES, MAX_CLIP_SEC, startsLikeVideo } from '@/lib/video/clip-rules';
 
@@ -58,6 +58,8 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
   const [file, setFile] = useState<File | null>(null);
   const [sent, setSent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Uploads started on this page since it loaded (newest first): `unfinished` only knows those of earlier visits.
+  const started = useRef<Unfinished[]>([]);
   const busy = sent !== null && error === null;
   const base = `/api/video/${contentId}/clips`;
 
@@ -88,7 +90,7 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
     const sec = await readSeconds(file);
     if (sec !== null && sec > MAX_CLIP_SEC) return stop(`Klip ini ${clock(sec)}: paling lama ${MAX_CLIP_SEC} detik. Potong dulu di ponsel.`);
     // The same file (name, size and its own time) of an upload of this person that did not finish carries on from where the server stands.
-    const again = unfinished.find((u) => u.name === cleanName(file.name) && u.declared === file.size && u.modified === file.lastModified);
+    const again = [...started.current, ...unfinished].find((u) => u.name === cleanName(file.name) && u.declared === file.size && u.modified === file.lastModified);
     let id: string | null = again?.id ?? null;
     let at = id ? ((await standing(id)) ?? 0) : 0;
     let restarted = false;
@@ -101,6 +103,7 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
           if (!r.ok || !b.id) return stop(b.message ?? 'Unggahan tidak bisa dimulai. Coba lagi.');
           id = b.id;
           at = 0;
+          started.current = [{ id: b.id, name: cleanName(file.name) ?? '', declared: file.size, modified: file.lastModified }, ...started.current];
         } catch {
           return stop('Koneksi terputus. Coba lagi.');
         }
@@ -126,8 +129,11 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
           id = null;
           continue;
         }
+        // The progress stays only while the upload can still be resumed (a new session, a better connection).
         if (r.status === 401) return setError('Sesi Anda berakhir. Muat ulang halaman, lalu pilih berkas yang sama: unggahan dilanjutkan dari bagian yang sudah tersimpan.');
-        if (r.status < 500) return setError(b.message ?? 'Unggahan ditolak.');
+        // DISK: trying again in a few seconds would not free the disk; the chunk can be sent again once there is room.
+        if (r.status === 507) return setError(`${b.message ?? 'Penyimpanan server hampir penuh. Kabari admin.'} Bagian yang sudah terkirim tetap tersimpan: pilih berkas yang sama nanti untuk melanjutkan.`);
+        if (r.status < 500) return stop(b.message ?? 'Unggahan ditolak.');
       } catch {
         // the connection dropped: wait, then ask where the server stands
       }

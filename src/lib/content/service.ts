@@ -124,7 +124,8 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
       await tx.videoAsset.upsert({ where: { contentId: id }, create: { contentId: id, ...videoData(input.video) }, update: videoData(input.video) });
       // AI-AK7b: the frames describe the script as it was made (its words, narration and length); a person who changes any of them leaves them behind.
       // AI-18b: they are then built again from the new words (the opening keeps its on-screen part; a clip stays only on a frame
-      // that came out the same); words that do not fit leave none, and readers fall back to the text.
+      // that came out the same); words that do not fit leave none, and readers fall back to the text. Old frames that cannot
+      // be read carry no clip over; the clips themselves stay on the post, in the picker of every frame.
       const v = input.video;
       if (was?.frames && (item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText)) {
         const old = parseFrames(was.frames, was.durationSec);

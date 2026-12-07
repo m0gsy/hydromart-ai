@@ -1,16 +1,48 @@
 // AI-18b: the "Klip" row under a frame of the storyboard: the clip on the frame (or the kit design), and for a writer of a
-// draft the choice among this post's finished clips, "Tanpa klip", and the uploader. Server component; the player and the
-// uploader run in the browser (clip-client.tsx).
+// draft the choice among this post's finished clips, "Tanpa klip", and the uploader; and the person's own unfinished uploads
+// with "Batalkan". Server components; the player and the uploader run in the browser (clip-client.tsx).
 import type { Frame } from '@/lib/video/frames';
 
 import { Act, Submit } from '../../calon-mitra/ui';
-import { attachClipAction } from '../actions';
+import { attachClipAction, cancelUploadAction } from '../actions';
 import { ClipPlayer, ClipUploader } from './clip-client';
 
 /** A clip of the post as the page shows it; `mine` = the person viewing started it (only they can resume an unfinished one). */
 export type PostClip = { id: string; name: string; status: 'UPLOADING' | 'READY'; bytes: number; declared: number; mine: boolean; modified: number | null };
 
 const mb = (n: number) => (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',');
+
+/**
+ * The person's own unfinished uploads of the post, each with "Batalkan" (cancelClip): it frees the quota and the place among
+ * the six it holds. Shown in any state of the post, because a submitted post's uploads cannot go on.
+ */
+export function OpenUploads({ contentId, clips }: { contentId: string; clips: readonly PostClip[] }) {
+  const open = clips.filter((c) => c.status === 'UPLOADING' && c.mine);
+  if (open.length === 0) return null;
+  return (
+    <section aria-labelledby="unggahan-belum-selesai" className="mt-6 flex max-w-3xl flex-col gap-3">
+      <h2 id="unggahan-belum-selesai" className="type-h3">
+        Unggahan Anda yang belum selesai
+      </h2>
+      <p className="type-caption text-text-2">Lanjutkan dengan memilih berkas yang sama di frame-nya. Batalkan yang tidak dipakai, agar ruang yang ditahannya lepas.</p>
+      {/* basis-64: every row breaks the same way, the button beside the name on a wide screen and under it on a phone. */}
+      <ul className="flex flex-col gap-2">
+        {open.map((c) => (
+          <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 rounded-hm border border-rule p-3">
+            <span className="min-w-0 grow basis-64 break-words text-ink">
+              {c.name} <span className="type-caption text-text-2">({mb(c.bytes)} dari {mb(c.declared)} MB terkirim)</span>
+            </span>
+            <Act action={cancelUploadAction} hidden={{ id: contentId, klip: c.id }} className="shrink-0">
+              <Submit tone="secondary">
+                Batalkan<span className="sr-only"> unggahan {c.name}</span>
+              </Submit>
+            </Act>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function FrameClip({ contentId, frame, clips, editable }: { contentId: string; frame: Frame; clips: readonly PostClip[]; editable: boolean }) {
   const ready = clips.filter((c) => c.status === 'READY');

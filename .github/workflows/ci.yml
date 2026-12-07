@@ -280,6 +280,8 @@ jobs:
       # named volume as on the server. The mock listens on 127.0.0.1 only, so the app is pointed at that address, not localhost.
       - name: Video clip upload end to end (150 MB in chunks)
         run: |
+          # The container and its volume go however the step ends, so a failed run leaves nothing for the next steps.
+          trap 'docker rm -f ai-video >/dev/null 2>&1 || true; docker volume rm ai-video-ci >/dev/null 2>&1 || true' EXIT
           content_id="$(cat /proc/sys/kernel/random/uuid)"
           person_id=44444444-5555-4666-8777-888888888888
           day="$(date -u -d '+5 days' +%F)"
@@ -304,8 +306,6 @@ jobs:
           fi
           test "$(docker exec ai-video sh -c "stat -c %s /data/video/$content_id/clips/*.mp4")" = 157286400
           test -z "$(docker exec ai-video sh -c "ls /data/video/$content_id/clips/ | grep -F .tmp || true")"
-          docker rm -f ai-video
-          docker volume rm ai-video-ci
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

@@ -41,10 +41,24 @@ CREATE TABLE "video_clips" (
 CREATE INDEX "video_clips_content_id_idx" ON "video_clips"("content_id");
 ALTER TABLE "video_clips" ADD CONSTRAINT "video_clips_content_id_fkey" FOREIGN KEY ("content_id") REFERENCES "content_items"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- The consent record and the file's identity never change: who ticked, when, for which post, which file. An upload only
--- grows; a READY clip stays READY with its size; a purged clip stays purged. Only status, bytes and purged_at move.
+-- The consent record and the file's identity never change: who ticked, when, for which post, which file. A clip starts as
+-- an empty upload (READY only through its chunks); an upload only grows; a READY clip stays READY with its size; a purged
+-- clip stays purged. Only status, bytes and purged_at move. A finished or purged clip stays on record: only an unfinished
+-- upload is deleted (the app ends one), unless its post is gone (the cascade of a deleted post).
 CREATE FUNCTION "video_clips_frozen"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW."status" <> 'UPLOADING' OR NEW."bytes" <> 0 OR NEW."purged_at" IS NOT NULL THEN
+      RAISE EXCEPTION 'a clip starts as an empty upload';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    IF (OLD."status" = 'READY' OR OLD."purged_at" IS NOT NULL) AND EXISTS (SELECT 1 FROM "content_items" WHERE "id" = OLD."content_id") THEN
+      RAISE EXCEPTION 'a finished or purged clip stays on record';
+    END IF;
+    RETURN OLD;
+  END IF;
   IF NEW."id" IS DISTINCT FROM OLD."id" OR NEW."content_id" IS DISTINCT FROM OLD."content_id" OR NEW."ext" IS DISTINCT FROM OLD."ext"
      OR NEW."declared_bytes" IS DISTINCT FROM OLD."declared_bytes" OR NEW."original_name" IS DISTINCT FROM OLD."original_name"
      OR NEW."source_modified_ms" IS DISTINCT FROM OLD."source_modified_ms" OR NEW."attested_by" IS DISTINCT FROM OLD."attested_by"
@@ -62,7 +76,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER "video_clips_frozen" BEFORE UPDATE ON "video_clips" FOR EACH ROW EXECUTE FUNCTION "video_clips_frozen"();
+CREATE TRIGGER "video_clips_frozen" BEFORE INSERT OR UPDATE OR DELETE ON "video_clips" FOR EACH ROW EXECUTE FUNCTION "video_clips_frozen"();
 
 -- The narration of one text, model and voice: <content_id>/audio/<id>.mp3, with the vendor's character timings.
 CREATE TABLE "video_audio" (

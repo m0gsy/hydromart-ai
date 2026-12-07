@@ -1,6 +1,7 @@
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { redirect } from 'next/navigation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // AI-18b: the three clip routes in front of src/lib/video/clips.ts: the switches first (nothing read while off), the page's own
@@ -33,6 +34,15 @@ const post = (body: unknown, origin: string | null = OWN) =>
 const put = (data: Uint8Array<ArrayBuffer>, offset = '0', origin: string | null = OWN) =>
   PUT(new Request(`${OWN}/api/video/${C}/clips/${K}?offset=${offset}`, { method: 'PUT', headers: origin ? { origin } : {}, body: data }), { params: Promise.resolve({ id: C, clipId: K }) });
 const file = (range?: string) => FILE(new Request(`${OWN}/api/video/${C}/clips/${K}`, { headers: range ? { range } : {} }), { params: Promise.resolve({ id: C, clipId: K }) });
+/** What `fn` throws: next/navigation's redirect throws its own error, digest and all. */
+const thrown = (fn: () => unknown): unknown => {
+  try {
+    fn();
+  } catch (e) {
+    return e;
+  }
+  throw new Error('nothing thrown');
+};
 const status = () => STATUS(new Request(`${OWN}/api/video/${C}/clips/${K}/status`), { params: Promise.resolve({ id: C, clipId: K }) });
 
 beforeEach(() => {
@@ -57,8 +67,8 @@ describe('every clip route', () => {
     expect(session).not.toHaveBeenCalled();
   });
 
-  it('answers 401 without a session (the helper redirects by throwing), 503 when access cannot be read, 403 without access', async () => {
-    session.mockRejectedValue(new Error('NEXT_REDIRECT'));
+  it('answers 401 without a session (the helper redirects to the sign-in round by throwing), 503 when access cannot be read, 403 without access', async () => {
+    session.mockRejectedValue(thrown(() => redirect(`/masuk?${new URLSearchParams({ next: `/video/${C}` })}`)));
     for (const r of [await post({}), await put(new Uint8Array(4)), await file(), await status()]) {
       expect(r.status).toBe(401);
       expect((await r.json()).code).toBe('SESSION');
@@ -69,6 +79,18 @@ describe('every clip route', () => {
     access.mockResolvedValue({ kind: 'none' });
     expect((await status()).status).toBe(403);
     expect(clips.beginClip).not.toHaveBeenCalled();
+  });
+
+  it('answers 503 when the session cannot be checked (no keys, no setup), and lets any other failure through', async () => {
+    for (const to of [`/masuk/gagal?alasan=mati&next=%2Fvideo%2F${C}`, '/masuk/gagal?alasan=setelan']) {
+      session.mockRejectedValueOnce(thrown(() => redirect(to)));
+      const r = await put(new Uint8Array(4));
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ code: 'SESSION_CHECK', message: 'Sesi tidak bisa diperiksa sekarang. Coba lagi.' });
+    }
+    session.mockRejectedValueOnce(Object.assign(new Error('cookies unavailable'), { digest: 'NEXT_NOT_FOUND' }));
+    await expect(status()).rejects.toThrow('cookies unavailable');
+    expect(access).not.toHaveBeenCalled();
   });
 });
 
@@ -126,10 +148,10 @@ describe('PUT /api/video/<post>/clips/<clip>?offset=N', () => {
     expect((await put(new Uint8Array(4), '0', 'https://elsewhere.example')).status).toBe(403);
     expect(session).not.toHaveBeenCalled();
   });
-  it('refuses a chunk over 8 MiB, or an empty one, without touching the database', async () => {
-    for (const data of [new Uint8Array(CHUNK_BYTES + 1), new Uint8Array(0)]) {
+  it('refuses a chunk over 8 MiB (413) or an empty one (400) without touching the database', async () => {
+    for (const [data, s] of [[new Uint8Array(CHUNK_BYTES + 1), 413], [new Uint8Array(0), 400]] as const) {
       const r = await put(data);
-      expect(r.status).toBe(413);
+      expect(r.status).toBe(s);
       expect(await r.json()).toEqual({ code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
     }
     expect(clips.appendChunk).not.toHaveBeenCalled();

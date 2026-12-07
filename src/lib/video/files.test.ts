@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cleanName, startsLikeVideo } from './clip-rules';
-import { absPath, diskFree, fileResponse, finishUpload, hasFtyp, isNoSpace, parseRange, QUOTA_BYTES, quotaFits, relPath, REL_PATH, removeFile, reopenUpload, startUpload, tmpOf, videoDir, writeAtomic, writeChunk } from './files';
+import { absPath, diskFree, fileResponse, finishUpload, hasFtyp, isLostFile, isNoSpace, parseRange, QUOTA_BYTES, quotaFits, relPath, REL_PATH, removeFile, reopenUpload, startUpload, tmpOf, videoDir, writeAtomic, writeChunk } from './files';
 
 const C = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
 const K = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -134,6 +134,35 @@ describe('files on disk', () => {
     // The row stood at 4 while a longer write had landed: the next chunk cuts the file back to what the row counts.
     await writeChunk(at(), 4, Buffer.from('xy'));
     expect((await readFile(tmpOf(at()))).toString()).toBe('abcdxy');
+  });
+
+  it('refuses a .tmp shorter than the place the row counts (ESHORT) and writes nothing; isLostFile knows it and ENOENT', async () => {
+    await startUpload(at());
+    await writeChunk(at(), 0, Buffer.from('ab'));
+    const e = await writeChunk(at(), 4, Buffer.from('ef')).catch((x: unknown) => x);
+    expect((e as { code?: string }).code).toBe('ESHORT');
+    expect((await readFile(tmpOf(at()))).toString()).toBe('ab');
+    expect([e, Object.assign(new Error('x'), { code: 'ENOENT' }), Object.assign(new Error('x'), { code: 'EIO' }), null].map(isLostFile)).toEqual([true, true, false, false]);
+    // At exactly its size the file takes the chunk.
+    await writeChunk(at(), 2, Buffer.from('cd'));
+    expect((await readFile(tmpOf(at()))).toString()).toBe('abcd');
+  });
+
+  it('asks live() before every write and before it cuts the file, and a throw stops it there', async () => {
+    await startUpload(at());
+    await writeChunk(at(), 0, Buffer.from('abcd'));
+    let calls = 0;
+    await writeChunk(at(), 4, Buffer.from('ef'), () => void (calls += 1));
+    expect(calls).toBe(2); // one write, then the cut
+    const over = () => {
+      throw new Error('over');
+    };
+    await expect(writeChunk(at(), 6, Buffer.from('gh'), over)).rejects.toThrow('over');
+    expect((await readFile(tmpOf(at()))).toString()).toBe('abcdef');
+    // Over between the write and the cut: the bytes are in, the file is not cut, and the row (not moved) still decides.
+    let n = 0;
+    await expect(writeChunk(at(), 2, Buffer.from('xy'), () => (n += 1) === 2 && over())).rejects.toThrow('over');
+    expect((await readFile(tmpOf(at()))).toString()).toBe('abxyef');
   });
 
   it("knows an MP4 or QuickTime file by 'ftyp' at byte 4", async () => {

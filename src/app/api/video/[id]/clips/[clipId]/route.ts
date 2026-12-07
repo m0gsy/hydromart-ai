@@ -20,7 +20,8 @@ export async function PUT(req: Request, ctx: Ctx): Promise<Response> {
   const caller = await videoCaller(req, `/video/${UUID.test(id) ? id : ''}`, 'write');
   if (caller instanceof Response) return caller;
   const chunk = await readBody(req, CHUNK_BYTES);
-  if (!chunk || chunk.byteLength === 0) return reply(413, { code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
+  if (!chunk) return reply(413, { code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
+  if (chunk.byteLength === 0) return reply(400, { code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
   const r = await appendChunk(prisma, { sub: caller.session.sub, role: caller.access.role }, id, clipId, new URL(req.url).searchParams.get('offset'), chunk);
   if (r.ok) return reply(200, { status: r.status, bytes: r.bytes });
   return reply(r.status, { code: r.code, message: CLIP_ERROR[r.code], ...(r.bytes === undefined ? {} : { bytes: r.bytes }) });

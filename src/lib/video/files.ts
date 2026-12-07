@@ -78,19 +78,30 @@ export async function startUpload(abs: string): Promise<void> {
 }
 
 /**
- * Writes `chunk` at `offset` of the .tmp and cuts the file there: a chunk sent again after a lost answer overwrites
- * what it wrote before instead of adding to it. The database row's byte count is the truth, never the file's size.
+ * Writes `chunk` at `offset` of the .tmp, cuts the file there and syncs it to the disk before the row may count it: a chunk
+ * sent again after a lost answer overwrites what it wrote before instead of adding to it. The database row's byte count is
+ * the truth; a .tmp shorter than that count lost bytes (a crash, a restore) and fails with code ESHORT, so the upload ends
+ * instead of growing a hole. `live` throws once the caller's transaction is over, so a write that ran past it cuts nothing.
  */
-export async function writeChunk(abs: string, offset: number, chunk: Uint8Array): Promise<void> {
+export async function writeChunk(abs: string, offset: number, chunk: Uint8Array, live: () => void = () => undefined): Promise<void> {
   const fh = await open(tmpOf(abs), 'r+');
   try {
+    if ((await fh.stat()).size < offset) throw Object.assign(new Error('the upload file is shorter than its row says'), { code: 'ESHORT' });
     let done = 0;
-    while (done < chunk.byteLength) done += (await fh.write(chunk, done, chunk.byteLength - done, offset + done)).bytesWritten;
+    while (done < chunk.byteLength) {
+      live();
+      done += (await fh.write(chunk, done, chunk.byteLength - done, offset + done)).bytesWritten;
+    }
+    live();
     await fh.truncate(offset + chunk.byteLength);
+    await fh.sync();
   } finally {
     await fh.close();
   }
 }
+
+/** True for a write whose .tmp is gone (ENOENT) or shorter than the row (ESHORT): the upload cannot go on. */
+export const isLostFile = (e: unknown): boolean => ['ENOENT', 'ESHORT'].includes(String((e as { code?: unknown } | null)?.code));
 
 /** True when the .tmp is an ISO media file (MP4 or QuickTime): the box type 'ftyp' at byte 4. */
 export async function hasFtyp(abs: string): Promise<boolean> {

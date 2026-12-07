@@ -7,15 +7,16 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 import { createNextContentVersion, decideContent, requestContentRevision, updateContent } from '@/lib/content/service';
 import { addDays, wibDate } from '@/lib/read/format';
-import { appendChunk, attachClip, beginClip, clipStatus, MAX_OPEN_UPLOADS } from '@/lib/video/clips';
+import { appendChunk, attachClip, beginClip, cancelClip, clipStatus, MAX_OPEN_UPLOADS } from '@/lib/video/clips';
 import { QUOTA_BYTES } from '@/lib/video/files';
 import { framesFromBody, parseFrames } from '@/lib/video/frames';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18b on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR: the new tables' shapes, the
 // chunked upload (offset, resume, overrun, the MP4 check, the 20 GB quota and the per-person cap under its lock, a crash
-// between the rename and the commit, a lost file), the consent record the database keeps unchanged, attaching a clip to a
-// frame (READY clips of the same post only, the attacher becomes the last editor, the uploader never approves), the frames
+// between the rename and the commit, a lost or short file, cancelling), the consent record the database keeps unchanged (a
+// row starts as an empty upload; a finished or purged one stays on record), attaching a clip to a frame (READY clips of the
+// same post only, the attacher becomes the last editor, the uploader of a clip on the frames never approves), the frames
 // rebuilt by an edit, and the clips left behind by a next version. The posts are KABAR_HYDROMART with no digit, the one
 // kind that needs no cited claim to be submitted (content_cites_approved). Every PENDING row is reached through the real
 // path (a DRAFT, then an update). CI is the proof.
@@ -91,34 +92,55 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     return b.id;
   };
 
-  it('holds the shape of a clip row', async () => {
+  it('holds the shape of a clip row, and every clip starts as an empty upload', async () => {
     const content = await video();
-    const add = (over: Record<string, unknown>) => app.videoClip.create({ data: { contentId: content, ext: 'mp4', declaredBytes: 10n, originalName: 'a.mp4', attestedBy: WRITER, attestedAt: new Date(), ...over } as never });
+    const add = (over: Record<string, unknown> = {}) => app.videoClip.create({ data: { contentId: content, ext: 'mp4', declaredBytes: 10n, originalName: 'a.mp4', attestedBy: WRITER, attestedAt: new Date(), ...over } as never });
     await expect(add({ ext: 'avi' })).rejects.toThrow();
     await expect(add({ declaredBytes: 0n })).rejects.toThrow();
     await expect(add({ declaredBytes: 209_715_201n })).rejects.toThrow();
-    await expect(add({ bytes: 11n })).rejects.toThrow();
     await expect(add({ originalName: '' })).rejects.toThrow();
     await expect(add({ originalName: 'x'.repeat(121) })).rejects.toThrow();
     await expect(add({ sourceModifiedMs: -1n })).rejects.toThrow();
-    await expect(add({ status: 'READY', bytes: 5n })).rejects.toThrow(); // READY means the whole declared file is there
+    for (const over of [{ bytes: 4n }, { status: 'READY', bytes: 10n }, { purgedAt: new Date() }]) {
+      await expect(add(over), JSON.stringify(Object.keys(over))).rejects.toThrow(/starts as an empty upload/);
+    }
     await add({ ext: 'mov', declaredBytes: 209_715_200n });
-    await add({ status: 'READY', bytes: 10n });
+    const id = (await add()).id;
+    const change = (data: Record<string, unknown>) => app.videoClip.update({ where: { id }, data: data as never });
+    await expect(change({ bytes: 11n })).rejects.toThrow(); // never more than declared
+    await expect(change({ status: 'READY', bytes: 5n })).rejects.toThrow(); // READY means the whole declared file is there
+    await change({ status: 'READY', bytes: 10n });
     expect(await app.videoClip.count()).toBe(2);
   });
 
   it('keeps the consent record and the file unchanged: only the upload moves on, a finished clip stays finished, a purge is final', async () => {
     const content = await video();
-    const id = (await app.videoClip.create({ data: { contentId: content, ext: 'mp4', declaredBytes: 10n, bytes: 4n, originalName: 'a.mp4', sourceModifiedMs: 5n, attestedBy: WRITER, attestedAt: new Date('2026-12-07T03:00:00Z') } })).id;
+    const id = (await app.videoClip.create({ data: { contentId: content, ext: 'mp4', declaredBytes: 10n, originalName: 'a.mp4', sourceModifiedMs: 5n, attestedBy: WRITER, attestedAt: new Date('2026-12-07T03:00:00Z') } })).id;
     const change = (data: Record<string, unknown>) => app.videoClip.update({ where: { id }, data: data as never });
+    await change({ bytes: 4n });
     for (const data of [{ attestedBy: OTHER }, { attestedAt: new Date() }, { originalName: 'b.mp4' }, { ext: 'mov' }, { declaredBytes: 11n }, { sourceModifiedMs: 6n }, { contentId: await video() }, { createdAt: new Date(0) }]) {
       await expect(change(data), JSON.stringify(Object.keys(data))).rejects.toThrow(/keeps who vouched/);
     }
     await expect(change({ bytes: 3n })).rejects.toThrow(/only grows/);
     await change({ bytes: 10n, status: 'READY' });
     await expect(change({ status: 'UPLOADING' })).rejects.toThrow(/stays finished/);
-    await change({ purgedAt: new Date() });
+    await change({ purgedAt: new Date() }); // a finished clip can still be purged: the sweeper frees its file, the row stays
     await expect(change({ purgedAt: null })).rejects.toThrow(/stays purged/);
+  });
+
+  it('keeps a finished or purged clip on record: only an unfinished upload is deleted, and a post removed takes its clips', async () => {
+    const content = await video();
+    const make = async () => (await app.videoClip.create({ data: { contentId: content, ext: 'mp4', declaredBytes: 10n, originalName: 'a.mp4', attestedBy: WRITER, attestedAt: new Date() } })).id;
+    const ready = await make();
+    await app.videoClip.update({ where: { id: ready }, data: { bytes: 10n, status: 'READY' } });
+    const purged = await make();
+    await app.videoClip.update({ where: { id: purged }, data: { purgedAt: new Date() } });
+    const open = await make();
+    for (const id of [ready, purged]) await expect(app.videoClip.delete({ where: { id } })).rejects.toThrow(/stays on record/);
+    await app.videoClip.delete({ where: { id: open } });
+    // Removing the post (never done by the app) takes its clips with it.
+    await db.superuser.contentItem.delete({ where: { id: content } });
+    expect(await app.videoClip.count()).toBe(0);
   });
 
   it('holds the shape of narration and render rows: one MP3 per text, voice and model; one render running on the box, one waiting per aspect', async () => {
@@ -199,6 +221,10 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     expect(await put(content, id, 0, mp4(20), OTHER)).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
     expect(await clipStatus(app, who(OTHER), content, id)).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
     expect((await app.videoClip.findUniqueOrThrow({ where: { id } })).bytes).toBe(0n);
+    // Not even the post's state is told to someone else.
+    await submit(content);
+    expect(await put(content, id, 0, mp4(20), OTHER)).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
+    expect(await put(content, id, 0, mp4(20))).toMatchObject({ status: 409, code: 'WRONG_STATE' });
   });
 
   it('lets one of two chunks sent at once for the same place through, and two clips upload side by side', async () => {
@@ -264,6 +290,34 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     await rm(`${clipFile(content, lost.id)}.tmp`);
     expect(await put(content, lost.id, 12, file.subarray(12))).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
     expect(await app.videoClip.findUnique({ where: { id: lost.id } })).toBeNull();
+    // A file shorter than the row counts (restored from an older copy): the upload ends too, row and file.
+    const short = (await begin(content, 20)) as { id: string };
+    await put(content, short.id, 0, file.subarray(0, 12));
+    await writeFile(`${clipFile(content, short.id)}.tmp`, file.subarray(0, 4));
+    expect(await put(content, short.id, 12, file.subarray(12))).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
+    expect(await app.videoClip.findUnique({ where: { id: short.id } })).toBeNull();
+    await expect(stat(`${clipFile(content, short.id)}.tmp`)).rejects.toThrow();
+  });
+
+  it("cancels the person's own unfinished upload in any state of the post: row and file go, and its room and place are free again", async () => {
+    const content = await video();
+    for (let i = 0; i < MAX_OPEN_UPLOADS; i += 1) expect(await begin(content, 10)).toMatchObject({ ok: true });
+    expect(await begin(content, 10)).toMatchObject({ code: 'TOO_MANY' });
+    const open = await app.videoClip.findFirstOrThrow({ where: { attestedBy: WRITER, status: 'UPLOADING' } });
+    await put(content, open.id, 0, mp4(10).subarray(0, 8));
+    expect(await cancelClip(app, who(OTHER), marketing, content, open.id)).toEqual({ ok: false, error: 'NOT_CANCELLABLE' });
+    expect(await cancelClip(app, who(WRITER), finance, content, open.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    await submit(content);
+    expect(await cancelClip(app, who(WRITER), marketing, content, open.id.toUpperCase())).toEqual({ ok: true, done: 'UPLOAD_CANCELLED', id: content });
+    expect(await app.videoClip.findUnique({ where: { id: open.id } })).toBeNull();
+    await expect(stat(`${clipFile(content, open.id)}.tmp`)).rejects.toThrow();
+    expect(await cancelClip(app, who(WRITER), marketing, content, open.id)).toEqual({ ok: false, error: 'NOT_CANCELLABLE' });
+    // The place is free again (on a draft), and a finished clip cannot be cancelled.
+    const draft = await video();
+    expect(await begin(draft, 10)).toMatchObject({ ok: true });
+    const ready = await readyClip(draft, 16, OTHER);
+    expect(await cancelClip(app, who(OTHER), marketing, draft, ready)).toEqual({ ok: false, error: 'NOT_CANCELLABLE' });
+    expect((await stat(clipFile(draft, ready))).size).toBe(16);
   });
 
   it('treats a purged clip as gone', async () => {
@@ -349,6 +403,17 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     const approve = (by: string) => app.contentItem.update({ where: { id: content }, data: { status: 'APPROVED', decidedBy: by, decidedAt: new Date() } });
     await expect(approve(FILMER)).rejects.toThrow(/uploaded a clip/);
     expect((await approve(BOSS)).status).toBe('APPROVED');
+  });
+
+  it('lets the uploader of a clip that was taken off the frames approve the video', async () => {
+    const content = await video();
+    const filmed = await readyClip(content, 32, FILMER);
+    await attachClip(app, who(OTHER), marketing, content, 3, filmed);
+    await attachClip(app, who(OTHER), marketing, content, 3, null);
+    await submit(content);
+    // Past the clip check (the empty version given here is then STALE), and the database lets the approval through.
+    expect(await decideContent(app, who(FILMER, 'DIREKTUR'), direksi, content, 'APPROVED', '', '')).toEqual({ ok: false, error: 'STALE' });
+    expect((await app.contentItem.update({ where: { id: content }, data: { status: 'APPROVED', decidedBy: FILMER, decidedAt: new Date() } })).status).toBe('APPROVED');
   });
 
   it('refuses to attach while the render switch is off, and on a post without a storyboard', async () => {

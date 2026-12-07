@@ -72,6 +72,16 @@ if (foreign.status !== 403) fail('a chunk from another origin must be 403', fore
 
 const digest = createHash('sha256');
 const put = (at, data) => call('PUT', `/api/video/${CONTENT}/clips/${clip}?offset=${at}`, { headers: { ...origin, 'content-type': 'application/octet-stream' }, data });
+/** A chunk whose connection drops halfway through its body, as a phone that loses signal mid-chunk. */
+const cut = (at, data) =>
+  new Promise((resolve) => {
+    const req = request(new URL(`/api/video/${CONTENT}/clips/${clip}?offset=${at}`, APP), { method: 'PUT', headers: { cookie: COOKIE, ...origin, 'content-type': 'application/octet-stream', 'content-length': data.byteLength } });
+    req.on('error', () => undefined); // the drop itself
+    req.write(data.subarray(0, data.byteLength / 2), () => {
+      req.destroy();
+      setTimeout(resolve, 1000); // time for the server to see the drop
+    });
+  });
 for (let at = 0, n = 0; at < TOTAL; n += 1) {
   const piece = bytesAt(at, Math.min(CHUNK, TOTAL - at));
   if (n === 3) {
@@ -85,6 +95,12 @@ for (let at = 0, n = 0; at < TOTAL; n += 1) {
     const st = await call('GET', `/api/video/${CONTENT}/clips/${clip}/status`);
     const b = JSON.parse(st.body.toString('utf8'));
     if (st.status !== 200 || b.status !== 'UPLOADING' || b.bytes !== at || b.declaredBytes !== TOTAL) fail('status mid-upload', st);
+  }
+  if (n === 5) {
+    // Half a chunk then a dropped connection: none of it is kept, and the same chunk then goes in whole (the put below).
+    await cut(at, piece);
+    const st = await call('GET', `/api/video/${CONTENT}/clips/${clip}/status`);
+    if (st.status !== 200 || JSON.parse(st.body.toString('utf8')).bytes !== at) fail(`status after a chunk cut halfway at ${at}`, st);
   }
   digest.update(piece);
   const r = await put(at, piece);

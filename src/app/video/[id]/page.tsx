@@ -16,7 +16,7 @@ import { one, shortId } from '../../calon-mitra/ui';
 import { Card } from '../../ringkasan/views';
 import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
-import { FrameClip, type PostClip } from './clips';
+import { FrameClip, OpenUploads, type PostClip } from './clips';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Storyboard video' };
@@ -56,11 +56,12 @@ export default async function StoryboardPage({ params, searchParams }: { params:
   const frames = parseFrames(asset.frames, asset.durationSec);
   const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
   const render = renderEnabled();
-  const editable = render && mayWriteClaim(access) && (item.status === 'DRAFT' || item.status === 'REJECTED');
+  const writer = render && mayWriteClaim(access);
+  const editable = writer && (item.status === 'DRAFT' || item.status === 'REJECTED');
   const clips: PostClip[] = render
     ? (
         await prisma.videoClip.findMany({ where: { contentId: id, purgedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, originalName: true, status: true, bytes: true, declaredBytes: true, attestedBy: true, sourceModifiedMs: true } })
-      ).map((c) => ({ id: c.id, name: c.originalName, status: c.status, bytes: Number(c.bytes), declared: Number(c.declaredBytes), mine: c.attestedBy === session.sub, modified: c.sourceModifiedMs === null ? null : Number(c.sourceModifiedMs) }))
+      ).map((c) => ({ id: c.id, name: c.originalName, status: c.status, bytes: Number(c.bytes), declared: Number(c.declaredBytes), mine: c.attestedBy === session.sub.toLowerCase(), modified: c.sourceModifiedMs === null ? null : Number(c.sourceModifiedMs) }))
     : [];
   const made = item.author === 'PERSON' ? `Dibuat oleh ${item.createdBy === session.sub ? 'Anda' : item.createdBy ? shortId(item.createdBy) : 'seseorang'}` : (MADE_BY[item.author] ?? '');
   return (
@@ -90,6 +91,7 @@ export default async function StoryboardPage({ params, searchParams }: { params:
           </ul>
         </Card>
       </div>
+      {writer ? <OpenUploads contentId={id} clips={clips} /> : null}
       <div className="mt-6">
         {frames ? (
           <Storyboard frames={frames} durationSec={asset.durationSec} zones stpw={stpw} below={render ? (f) => <FrameClip contentId={id} frame={f} clips={clips} editable={editable} /> : undefined} />

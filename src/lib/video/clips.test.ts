@@ -4,13 +4,14 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // AI-18b: what src/lib/video/clips.ts decides before and around its transaction, on a fake database: the refusals that
-// never open one, the disk guard, the file an aborted upload leaves behind, and a full disk while a chunk is written.
+// never open one, the disk guard, the file an aborted upload leaves behind, a full disk while a chunk is written, a lost or
+// short file, a chunk that outlives its transaction, a commit lost after the rename, and cancelling an upload.
 // What happens inside the transaction runs against Postgres in test/db/ai18b-clips.db.test.ts.
 const free = vi.hoisted(() => vi.fn<(dir: string) => Promise<number | null>>());
 vi.mock('./files', async (orig) => ({ ...(await orig<typeof import('./files')>()), diskFree: (dir: string) => free(dir) }));
 
 import { CHUNK_BYTES, MAX_CLIP_BYTES } from './clip-rules';
-import { appendChunk, attachClip, beginClip, clipStatus, MAX_OPEN_UPLOADS } from './clips';
+import { appendChunk, attachClip, beginClip, cancelClip, CHUNK_TX_MARGIN_MS, CHUNK_TX_MS, clipStatus, MAX_OPEN_UPLOADS } from './clips';
 import { absPath, DISK_RESERVE_BYTES, relPath, startUpload, tmpOf } from './files';
 
 const C = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
@@ -20,7 +21,7 @@ const marketing = { read: true, manage: false, stop: false, role: 'MARKETING' };
 const ok = { name: 'depot.mp4', size: 100, type: 'video/mp4', attest: true };
 const ftyp = () => Uint8Array.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 1, 2]);
 
-/** A transaction client that answers in order: the post, then the quota's sum or the clip row. */
+/** A transaction client whose raw queries answer in order (beginClip: the post, the quota's sum, the unwritten rest; appendChunk: the clip row, the post). */
 function fakeTx(rows: unknown[][], open = 0) {
   const queryRaw = vi.fn();
   for (const r of rows) queryRaw.mockResolvedValueOnce(r);
@@ -77,19 +78,22 @@ describe('beginClip', () => {
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('refuses with DISK when the upload would leave less than the reserve free, and goes on at exactly the reserve', async () => {
-    free.mockResolvedValue(DISK_RESERVE_BYTES + 99);
-    const db = fakeDb(fakeTx([draft, [{ used: 0n }]]));
-    expect(await beginClip(db as never, ME, C, ok)).toEqual({ ok: false, status: 507, code: 'DISK' });
+  it('refuses with DISK, under the quota lock, when this upload and the unwritten rest of the others leave less than the reserve', async () => {
+    free.mockResolvedValue(DISK_RESERVE_BYTES + 1000 + 99);
+    const short = fakeTx([draft, [{ used: 0n }], [{ n: 1000n }]]);
+    expect(await beginClip(fakeDb(short) as never, ME, C, ok)).toEqual({ ok: false, status: 507, code: 'DISK' });
     expect(free).toHaveBeenCalledWith(dir);
-    expect(db.$transaction).not.toHaveBeenCalled();
-    free.mockResolvedValue(DISK_RESERVE_BYTES + 100);
-    expect(await beginClip(db as never, ME, C, ok)).toMatchObject({ ok: true });
+    expect((short.$queryRaw.mock.calls[2]![0] as string[]).join('?')).toContain('SUM(declared_bytes - bytes)');
+    expect(short.$executeRaw).toHaveBeenCalledTimes(1); // the lock, taken before the disk is weighed
+    expect(short.videoClip.create).not.toHaveBeenCalled();
+    await expect(stat(path.join(dir, C))).rejects.toThrow();
+    free.mockResolvedValue(DISK_RESERVE_BYTES + 1000 + 100);
+    expect(await beginClip(fakeDb(fakeTx([draft, [{ used: 0n }], [{ n: 1000n }]])) as never, ME, C, ok)).toMatchObject({ ok: true });
   });
 
   it('stores the file time only as a whole number of milliseconds from 0', async () => {
     for (const [modified, want] of [[1733500000000, 1733500000000n], [-1, null], [1.5, null], ['1', null], [Number.MAX_SAFE_INTEGER + 1, null], [undefined, null]] as const) {
-      const tx = fakeTx([draft, [{ used: 0n }]]);
+      const tx = fakeTx([draft, [{ used: 0n }], [{ n: 0n }]]);
       expect(await beginClip(fakeDb(tx) as never, ME, C, { ...ok, modified })).toMatchObject({ ok: true });
       expect(tx.videoClip.create.mock.calls[0]![0]).toMatchObject({ data: { sourceModifiedMs: want, attestedBy: ME.sub, declaredBytes: 100n, ext: 'mp4', originalName: 'depot.mp4' } });
     }
@@ -106,7 +110,7 @@ describe('beginClip', () => {
   });
 
   it('removes the empty .tmp when the transaction fails after it was made', async () => {
-    const tx = fakeTx([draft, [{ used: 0n }]]);
+    const tx = fakeTx([draft, [{ used: 0n }], [{ n: 0n }]]);
     await expect(beginClip(fakeDb(tx, false) as never, ME, C, ok)).rejects.toThrow('commit failed');
     const id = String(tx.videoClip.create.mock.calls[0]![0].data.id);
     await expect(stat(tmpOf(absPath(relPath(C, 'clips', id, 'mp4'))))).rejects.toThrow();
@@ -125,7 +129,7 @@ describe('appendChunk', () => {
     ['an offset that is not a number', C, K, '1e3', 4, 400, 'BAD_OFFSET'],
     ['a negative offset', C, K, '-1', 4, 400, 'BAD_OFFSET'],
     ['an offset of 11 digits', C, K, '12345678901', 4, 400, 'BAD_OFFSET'],
-    ['an empty chunk', C, K, '0', 0, 413, 'BAD_CHUNK'],
+    ['an empty chunk', C, K, '0', 0, 400, 'BAD_CHUNK'],
     ['a chunk over 8 MiB', C, K, '0', CHUNK_BYTES + 1, 413, 'BAD_CHUNK'],
   ])('refuses %s before the database', async (_n, content, clip, offset, size, status, code) => {
     const db = fakeDb(fakeTx([]));
@@ -141,23 +145,93 @@ describe('appendChunk', () => {
     await expect(appendChunk(db as never, ME, C, K, '0', ftyp())).rejects.toThrow('io');
   });
 
-  it('is NOT_FOUND for another person, before anything is written', async () => {
+  it('is NOT_FOUND for another person, before the post is read (a submitted post tells them nothing) or anything is written', async () => {
     await startUpload(abs());
-    const tx = fakeTx([draft, clipRow({ attested_by: '00000000-0000-4000-8000-0000000000e2' })]);
+    const tx = fakeTx([clipRow({ attested_by: '00000000-0000-4000-8000-0000000000e2' }), [{ format: 'VIDEO', status: 'PENDING' }]]);
     expect(await appendChunk(fakeDb(tx) as never, ME, C, K, '0', ftyp())).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     expect((await readFile(tmpOf(abs()))).byteLength).toBe(0);
     expect(tx.videoClip.update).not.toHaveBeenCalled();
+  });
+
+  it('knows the person whatever the case of the id in their session', async () => {
+    await startUpload(abs());
+    const tx = fakeTx([clipRow(), draft]);
+    expect(await appendChunk(fakeDb(tx) as never, { ...ME, sub: ME.sub.toUpperCase() }, C, K, '0', ftyp())).toEqual({ ok: true, status: 'UPLOADING', bytes: 10 });
+    expect(tx.videoClip.update).toHaveBeenCalledWith({ where: { id: K }, data: { bytes: 10n } });
+  });
+
+  it('refuses with DISK a chunk that would leave less than the reserve free, writing nothing, and takes it at exactly the reserve', async () => {
+    await startUpload(abs());
+    free.mockResolvedValue(DISK_RESERVE_BYTES + 9);
+    const short = fakeTx([clipRow(), draft]);
+    expect(await appendChunk(fakeDb(short) as never, ME, C, K, '0', ftyp())).toEqual({ ok: false, status: 507, code: 'DISK' });
+    expect((await readFile(tmpOf(abs()))).byteLength).toBe(0);
+    expect(short.videoClip.update).not.toHaveBeenCalled();
+    expect(short.videoClip.delete).not.toHaveBeenCalled();
+    free.mockResolvedValue(DISK_RESERVE_BYTES + 10);
+    expect(await appendChunk(fakeDb(fakeTx([clipRow(), draft])) as never, ME, C, K, '0', ftyp())).toMatchObject({ ok: true, bytes: 10 });
+  });
+
+  it.each([
+    ['a .tmp that is gone', false],
+    ['a .tmp shorter than the bytes the row counts', true],
+  ])('ends the upload (404, row then file) on %s', async (_n, short) => {
+    if (short) await startUpload(abs());
+    const tx = fakeTx([clipRow({ bytes: 10n }), draft]);
+    expect(await appendChunk(fakeDb(tx) as never, ME, C, K, '10', ftyp())).toEqual({ ok: false, status: 404, code: 'NOT_FOUND' });
+    expect(tx.videoClip.delete).toHaveBeenCalledWith({ where: { id: K } });
+    expect(tx.videoClip.update).not.toHaveBeenCalled();
+    await expect(stat(tmpOf(abs()))).rejects.toThrow();
+  });
+
+  it('stops before touching the file once its transaction may have timed out (a 60 s transaction, a 5 s margin)', async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+    try {
+      await startUpload(abs());
+      const late = (ms: number) => {
+        const tx = fakeTx([clipRow(), draft]);
+        const db = fakeDb(tx);
+        db.$transaction.mockImplementationOnce(async (fn: (t: unknown) => Promise<unknown>) => {
+          vi.setSystemTime(Date.now() + ms); // the lock and the post took this long
+          return fn(tx);
+        });
+        return { tx, db };
+      };
+      const over = late(CHUNK_TX_MS - CHUNK_TX_MARGIN_MS + 1);
+      await expect(appendChunk(over.db as never, ME, C, K, '0', ftyp())).rejects.toThrow('ran past its transaction');
+      expect((await readFile(tmpOf(abs()))).byteLength).toBe(0);
+      expect(over.tx.videoClip.update).not.toHaveBeenCalled();
+      const edge = late(CHUNK_TX_MS - CHUNK_TX_MARGIN_MS);
+      expect(await appendChunk(edge.db as never, ME, C, K, '0', ftyp())).toEqual({ ok: true, status: 'UPLOADING', bytes: 10 });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('heals a last chunk whose commit was lost after the rename: the next try takes the file back and finishes it', async () => {
+    await startUpload(abs());
+    const all = ftyp();
+    const lost = fakeTx([clipRow({ declared_bytes: 10n }), draft]);
+    await expect(appendChunk(fakeDb(lost, false) as never, ME, C, K, '0', all)).rejects.toThrow('commit failed');
+    expect((await stat(abs())).size).toBe(10);
+    await expect(stat(tmpOf(abs()))).rejects.toThrow();
+    const again = fakeTx([clipRow({ declared_bytes: 10n }), draft]);
+    expect(await appendChunk(fakeDb(again) as never, ME, C, K, '0', all)).toEqual({ ok: true, status: 'READY', bytes: 10 });
+    expect(again.videoClip.update).toHaveBeenCalledWith({ where: { id: K }, data: { bytes: 10n, status: 'READY' } });
+    expect(new Uint8Array(await readFile(abs()))).toEqual(all);
+    await expect(stat(tmpOf(abs()))).rejects.toThrow();
   });
 
   it('removes the file of an ended upload only once its row is gone for good', async () => {
     const page = new TextEncoder().encode('<html><script>');
     await startUpload(abs());
     // The delete rolls back: row and file both stay, and the same chunk can be refused again.
-    const kept = fakeTx([draft, clipRow()]);
+    const kept = fakeTx([clipRow(), draft]);
     await expect(appendChunk(fakeDb(kept, false) as never, ME, C, K, '0', page)).rejects.toThrow('commit failed');
     expect(kept.videoClip.delete).toHaveBeenCalledWith({ where: { id: K } });
     expect((await stat(tmpOf(abs()))).isFile()).toBe(true);
-    const gone = fakeTx([draft, clipRow()]);
+    const gone = fakeTx([clipRow(), draft]);
     expect(await appendChunk(fakeDb(gone) as never, ME, C, K, '0', page)).toEqual({ ok: false, status: 415, code: 'NOT_VIDEO' });
     await expect(stat(tmpOf(abs()))).rejects.toThrow();
   });
@@ -189,5 +263,54 @@ describe('clipStatus and attachClip refuse before the database', () => {
     const db = fakeDb(fakeTx([]));
     expect(await attachClip(db as never, ME, { ...marketing, manage: true }, C, 1, null)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect(db.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe('cancelClip', () => {
+  const clipRow = (over: Record<string, unknown> = {}) => [{ ext: 'mp4', status: 'UPLOADING', declared_bytes: 100n, bytes: 10n, attested_by: ME.sub, purged_at: null, ...over }];
+  const abs = () => absPath(relPath(C, 'clips', K, 'mp4'));
+
+  it.each<[string, typeof marketing, string, string, string]>([
+    ['a reader who may not write (Finance)', { ...marketing, role: 'FINANCE' }, C, K, 'NOT_ALLOWED'],
+    ['a post id that is not a uuid', marketing, 'x', K, 'NO_ITEM'],
+    ['a clip id that is not a uuid', marketing, C, '', 'NO_ITEM'],
+  ])('refuses %s before the database', async (_n, access, content, clip, error) => {
+    const db = fakeDb(fakeTx([]));
+    expect(await cancelClip(db as never, ME, access, content, clip)).toEqual({ ok: false, error });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses everyone while the render switch is off', async () => {
+    vi.stubEnv('VIDEO_RENDER_ENABLED', '');
+    const db = fakeDb(fakeTx([]));
+    expect(await cancelClip(db as never, ME, marketing, C, K)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("ends the person's own unfinished upload: the row, then the file", async () => {
+    await startUpload(abs());
+    const tx = fakeTx([clipRow()]);
+    expect(await cancelClip(fakeDb(tx) as never, { ...ME, sub: ME.sub.toUpperCase() }, marketing, C, K)).toEqual({ ok: true, done: 'UPLOAD_CANCELLED', id: C });
+    expect(tx.videoClip.delete).toHaveBeenCalledWith({ where: { id: K } });
+    await expect(stat(tmpOf(abs()))).rejects.toThrow();
+  });
+
+  it.each([
+    ['a finished clip', clipRow({ status: 'READY' })],
+    ["another person's upload", clipRow({ attested_by: '00000000-0000-4000-8000-0000000000e2' })],
+    ['a purged clip', clipRow({ purged_at: new Date() })],
+    ['no such clip on this post', []],
+  ])('keeps %s, row and file', async (_n, row) => {
+    await startUpload(abs());
+    const tx = fakeTx([row]);
+    expect(await cancelClip(fakeDb(tx) as never, ME, marketing, C, K)).toEqual({ ok: false, error: 'NOT_CANCELLABLE' });
+    expect(tx.videoClip.delete).not.toHaveBeenCalled();
+    expect((await stat(tmpOf(abs()))).isFile()).toBe(true);
+  });
+
+  it('keeps the file when the delete does not commit', async () => {
+    await startUpload(abs());
+    await expect(cancelClip(fakeDb(fakeTx([clipRow()]), false) as never, ME, marketing, C, K)).rejects.toThrow('commit failed');
+    expect((await stat(tmpOf(abs()))).isFile()).toBe(true);
   });
 });
