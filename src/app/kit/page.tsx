@@ -65,7 +65,7 @@ const SUBTITLE_RULES = [
 ];
 
 const CLOSING_RULES = [
-  'Logo mendatar, alamat hydromart.id, tombol Jadwalkan konsultasi, lalu Lanjut di WhatsApp.',
+  'Logo mendatar, alamat depothydromart.id, tombol Jadwalkan konsultasi, lalu Lanjut di WhatsApp.',
   'Nama PT Indowater Air Minum dan nomor STPW wajib tampil sejak awal frame.',
   'Tombol diam minimal 3 detik.',
 ];
@@ -123,7 +123,7 @@ export default function KitPage() {
     <div className="@container mx-auto flex w-full min-w-0 max-w-[100rem] flex-col gap-12 py-4 break-words">
       <header className="flex flex-col gap-3">
         <p className="type-kicker text-label">HYDROMART AI Company</p>
-        <h1 className="type-h2 @min-[48rem]:type-display">Desain Akrab: web internal, CRM calon mitra, tim agen AI, dan hydromart.id</h1>
+        <h1 className="type-h2 @min-[48rem]:type-display">Desain Akrab: web internal, CRM calon mitra, tim agen AI, dan depothydromart.id</h1>
         <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Chip kind="plain">Contoh tampilan, data rekaan</Chip>
           <span>
