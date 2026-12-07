@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { AlarmThrottle, bearerMatches, failureAlarm, readFailure } from './n8n-failure';
+import { describe, expect, it, vi } from 'vitest';
+import { AlarmThrottle, bearerMatches, failureAlarm, readFailure, throttledAlarm } from './n8n-failure';
 
 const TOKEN = 't'.repeat(40);
 
@@ -70,5 +70,33 @@ describe('AlarmThrottle', () => {
     expect(throttle.admit('a')).toBe(3);
     throttle.undo('a', 3);
     expect(throttle.admit('a')).toBe(4);
+  });
+});
+
+describe('throttledAlarm', () => {
+  it('sends one of a kind a window, with the count of those held back, and never throws', async () => {
+    let now = 0;
+    const throttle = new AlarmThrottle(1000, () => now);
+    const send = vi.fn<(text: string) => Promise<boolean>>(async () => true);
+    await throttledAlarm(throttle, 'k', 'down', send);
+    await throttledAlarm(throttle, 'k', 'down', send);
+    await throttledAlarm(throttle, 'k', 'down', send);
+    expect(send.mock.calls.map((c) => c[0])).toEqual(['down']);
+    now = 1000;
+    await throttledAlarm(throttle, 'k', 'down', send);
+    expect(send.mock.calls.at(-1)![0]).toBe('down (2 more time(s) since the last alarm)');
+  });
+
+  it('tries again at the next call when the send says no or throws, counting the one that did not go out', async () => {
+    const throttle = new AlarmThrottle(1000, () => 5);
+    const send = vi.fn<(text: string) => Promise<boolean>>(async () => false);
+    await throttledAlarm(throttle, 'k', 'down', send);
+    send.mockRejectedValueOnce(new Error('webhook'));
+    await expect(throttledAlarm(throttle, 'k', 'down', send)).resolves.toBeUndefined();
+    send.mockResolvedValueOnce(true);
+    await throttledAlarm(throttle, 'k', 'down', send);
+    expect(send.mock.calls.map((c) => c[0])).toEqual(['down', 'down (1 more time(s) since the last alarm)', 'down (2 more time(s) since the last alarm)']);
+    await throttledAlarm(throttle, 'k', 'down', send);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 });

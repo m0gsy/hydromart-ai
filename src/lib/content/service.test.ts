@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
+import { framesFromBody } from '@/lib/video/frames';
 import { CONTENT_DONE, CONTENT_ERROR } from './labels';
 import { contentVersion, ctaLine } from './rules';
 import { createContent, decideContent, markTayang, submitContent, updateContent, type ContentInput } from './service';
@@ -115,6 +116,42 @@ describe('submitting', () => {
   it('refuses a post that is not a draft, and a role that may not write', async () => {
     expect(await submitContent(fakeDb([item({ status: 'APPROVED' })]).db, WRITER, marketing, ID(5), NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
     expect(await submitContent(fakeDb([item()]).db, WRITER, finance, ID(5), NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+  });
+
+  describe('AI-18d: a video needs its made video while VIDEO_RENDER_ENABLED is on', () => {
+    const BODY = 'Buka pukul 07.00.';
+    const vertical = framesFromBody(BODY, 30, 'VERTICAL')!;
+    const video = (frames: unknown = vertical) => item({ format: 'VIDEO', channel: 'TIKTOK', videoAsset: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan 1: depot.', onScreenText: '', frames } });
+    /** The aspects whose newest made video is of the frames as they are now (rendersCurrent's query). */
+    const submitWith = async (row: Row, current: string[]) => {
+      const fake = fakeDb([row]);
+      const raw = (fake.db as unknown as { $queryRaw: ReturnType<typeof vi.fn> }).$queryRaw;
+      raw.mockImplementation(async (sql: TemplateStringsArray) => (sql.join('?').includes('video_renders') ? current.map((aspect) => ({ aspect })) : []));
+      return { result: await submitContent(fake.db, WRITER, marketing, ID(5), NOW), asked: raw.mock.calls.some(([sql]) => (sql as TemplateStringsArray).join('?').includes('video_renders')) };
+    };
+    beforeEach(() => {
+      vi.stubEnv('VIDEO_ENABLED', 'true');
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+    });
+    afterEach(() => vi.unstubAllEnvs());
+
+    it('is refused until every aspect timeline has its newest made video of the current frames', async () => {
+      expect(await submitWith(video(), [])).toEqual({ result: { ok: false, error: 'NO_RENDER' }, asked: true });
+      expect((await submitWith(video(), ['VERTICAL'])).result).toMatchObject({ ok: true, done: 'SUBMITTED' });
+      // A 16:9 cut follows the 9:16 frames, numbered on (parseFrames numbers the whole list).
+      const both = [...vertical, ...framesFromBody(BODY, 30, 'WIDE')!.map((f, i) => ({ ...f, n: vertical.length + i + 1 }))];
+      expect((await submitWith(video(both), ['VERTICAL'])).result).toEqual({ ok: false, error: 'NO_RENDER' });
+      expect((await submitWith(video(both), ['VERTICAL', 'WIDE'])).result).toMatchObject({ ok: true, done: 'SUBMITTED' });
+      expect(CONTENT_ERROR.NO_RENDER).toBe('Buat video dulu dari naskah dan klip terbaru.');
+    });
+
+    it('keeps the old flow with VIDEO_RENDER_ENABLED blank, and for frames that cannot be read (no video can be made of them)', async () => {
+      vi.stubEnv('VIDEO_RENDER_ENABLED', '');
+      expect(await submitWith(video(), [])).toMatchObject({ result: { ok: true, done: 'SUBMITTED' }, asked: false });
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+      expect(await submitWith(video(null), [])).toMatchObject({ result: { ok: true, done: 'SUBMITTED' }, asked: false });
+      expect(await submitWith(video([{ n: 1 }]), [])).toMatchObject({ result: { ok: true, done: 'SUBMITTED' }, asked: false });
+    });
   });
 });
 

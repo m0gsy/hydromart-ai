@@ -37,6 +37,9 @@ const pending = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/read/load', () => ({ readerFor: () => ({ reader: {}, webOrigin: 'https://hm.test' }), Run: class { pending = pending } }));
 const readHolds = vi.hoisted(() => vi.fn(async () => ({ holds: new Map([['d-1', {}]]), view: { remembered: false } })));
 vi.mock('@/lib/ringkasan/reads', () => ({ readHolds }));
+// AI-18d: the made videos of a post, read only with VIDEO_RENDER_ENABLED.
+const rendersOf = vi.hoisted(() => vi.fn(async (): Promise<unknown[]> => []));
+vi.mock('@/lib/video/render', async (orig) => ({ ...(await orig<typeof import('@/lib/video/render')>()), rendersOf }));
 
 import InboxPage from './page';
 
@@ -309,6 +312,37 @@ describe('/inbox detail', () => {
     const old = await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
     expect(old).toContain('Adegan 2: lima tahap');
     expect(old).not.toContain('Buka storyboard');
+  });
+
+  it('AI-18d: plays the made video of each aspect above the frames, with VIDEO_RENDER_ENABLED only', async () => {
+    const R = '88888888-8888-4888-8888-888888888888';
+    const frames = [
+      { n: 1, name: 'Pembuka', startSec: 0, endSec: 4, subtitle: 'Ingin punya depot air minum isi ulang?', motion: [], aspect: 'VERTICAL' },
+      { n: 2, name: 'Penutup', startSec: 4, endSec: 15, subtitle: 'Jadwalkan konsultasi di hydromart.id', motion: [], aspect: 'VERTICAL' },
+    ];
+    db.contentItem.findUnique.mockResolvedValue(post({ videoAsset: { shotList: 'Adegan 1: pembuka', onScreenText: '', durationSec: 15, frames } }));
+    const made = { id: R, aspect: 'VERTICAL', status: 'DONE', errorCode: null, current: true };
+    rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: made, done: made }]);
+    await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+    expect(document.querySelector('video')).toBeNull();
+    expect(rendersOf).not.toHaveBeenCalled();
+    vi.stubEnv('VIDEO_ENABLED', 'true');
+    vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+    try {
+      await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+      const player = document.querySelector('video')!;
+      expect(player.getAttribute('src')).toBe(`/api/video/${PID}/renders/${R}`);
+      expect(player.getAttribute('aria-label')).toBe('Video 9:16');
+      expect(player.compareDocumentPosition(document.querySelector('ol[aria-label="Frame video"]')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(rendersOf).toHaveBeenCalledWith(db, PID);
+      // Nothing made (render switched on after it was submitted): the frames alone, as before.
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: { ...made, status: 'FAILED', errorCode: 'STALLED' }, done: null }]);
+      await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+      expect(document.querySelector('video')).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+      rendersOf.mockResolvedValue([]);
+    }
   });
 
   it('draws an ad with its figures and both answers', async () => {

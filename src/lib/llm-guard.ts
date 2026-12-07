@@ -92,12 +92,18 @@ export function assertPurpose(purpose: string): void {
   if (!PURPOSE.test(purpose)) throw new Error(`not an LLM purpose: ${JSON.stringify(purpose)}`);
 }
 
+/** Switches of work that is not an LLM call: `video:render` (making videos, AI-18d). An LLM call never takes one as its purpose. */
+const OTHER_SCOPES: ReadonlySet<string> = new Set(['video:render']);
+const assertScope = (scope: string): void => {
+  if (!OTHER_SCOPES.has(scope)) assertPurpose(scope);
+};
+
 /**
  * True when `all` or this purpose's own switch is engaged, and true when the switches cannot
  * be read: a switch nobody can see must not read as off.
  */
 export async function isSwitchedOff(db: PrismaClient, purpose: string): Promise<boolean> {
-  assertPurpose(purpose);
+  assertScope(purpose);
   try {
     const engaged = await db.killSwitch.count({
       where: { scope: { in: ['all', purpose] }, engaged: true },
@@ -114,7 +120,7 @@ export async function applyKillSwitch(
   tx: Prisma.TransactionClient,
   change: { scope: string; engaged: boolean; reason: string; changedBy: string },
 ): Promise<void> {
-  if (change.scope !== 'all') assertPurpose(change.scope);
+  if (change.scope !== 'all') assertScope(change.scope);
   const reason = change.reason.trim();
   if (!reason || reason.length > MAX_REASON) {
     throw new Error(`a kill switch change needs a reason of 1 to ${MAX_REASON} characters`);

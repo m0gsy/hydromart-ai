@@ -13,8 +13,9 @@ import { gbpConfig } from '@/lib/gbp/config';
 import { gbpPostOk, queuePublications } from '@/lib/gbp/publish';
 
 import type { ContentDone, ContentError } from './labels';
-import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
+import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS, renderEnabled } from '@/lib/video/config';
 import { clipIdsOf, framesFromBody, keepClips, parseFrames, withoutClips, type Frame } from '@/lib/video/frames';
+import { rendersCurrent } from '@/lib/video/render';
 import { stpwText, videoRuleChecks, videoRuleInput, videoRulesPass } from '@/lib/video/rules';
 
 import { checksPass, CONTENT_RULE_CODES, contentChecks, contentVersion, revisionNoteOk, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
@@ -151,6 +152,13 @@ export async function submitContent(db: PrismaClient, who: Who, access: TeamAcce
     if (item.status !== 'DRAFT' && item.status !== 'REJECTED') return fail('WRONG_STATE');
     if (videoOff(item)) return fail('BAD_FIELDS');
     if (item.format === 'VIDEO' && !item.videoAsset) return fail('BAD_VIDEO');
+    // AI-18d: with real videos on, the approver watches what will be published: every aspect timeline needs a finished
+    // render of the frames as they are now (frames that cannot be read make no video and keep the old flow).
+    const frames = item.videoAsset && renderEnabled() ? parseFrames(item.videoAsset.frames, item.videoAsset.durationSec) : null;
+    if (frames) {
+      const done = await rendersCurrent(tx, id);
+      if (frames.some((f) => !done.has(f.aspect))) return fail('NO_RENDER');
+    }
     const problem = citationProblem(withVideo(item, item.videoAsset), citedOf(item));
     if (problem) return fail(problem);
     if (item.channel === 'GOOGLE_BUSINESS' && (!gbpConfig().enabled || !gbpPostOk(item.body))) return fail('GBP_RULES');

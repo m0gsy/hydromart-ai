@@ -16,13 +16,16 @@ import { CATEGORY_LABEL, SOURCE_LABEL } from '@/lib/claims/labels';
 import { AUTHOR_TEXT, CHANNEL_TEXT, RULE_TEXT } from '@/lib/content/labels';
 import { contentVersion, withVideo } from '@/lib/content/rules';
 import { prisma } from '@/lib/db';
+import { renderEnabled } from '@/lib/video/config';
 import { parseFrames } from '@/lib/video/frames';
+import { rendersOf } from '@/lib/video/render';
 import { stpwText } from '@/lib/video/rules';
 
 import { RejectTargetForm } from '../tim-ai/target-form';
 
 import { approveVariantAction, rejectVariantAction, reviseVariantAction } from '../iklan/varian-actions';
 import { approveContentAction, rejectContentAction, reviseContentAction } from '../konten/actions';
+import { RenderPlayer } from '../video/render-card';
 import { BackToList, DetailHead, FigureTable, PrimaryLink, Section, type FigureRow } from './view';
 
 export type DetailRow = {
@@ -80,6 +83,8 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
     const video = item.videoAsset;
     const frames = video ? parseFrames(video.frames, video.durationSec) : null;
     const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
+    // AI-18d: the approver watches the made video of each aspect (the submit gate let it through as the newest finished one).
+    const made = renderEnabled() && frames ? (await rendersOf(prisma, item.id)).flatMap((v) => (v.done ? [v.done] : [])) : [];
     const own = [item.createdBy, item.submittedBy, item.lastEditedBy].includes(who);
     // A Google Business post also needs its places picked: only its own screen has that.
     const here = mayAct && !own && item.channel !== 'GOOGLE_BUSINESS';
@@ -89,6 +94,9 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
         <Section question={video ? 'Seperti apa videonya?' : 'Seperti apa naskahnya?'}>
           {video && frames ? (
             <>
+              {made.map((r) => (
+                <RenderPlayer key={r.id} contentId={item.id} render={r} />
+              ))}
               <ol aria-label="Frame video" className="grid grid-cols-2 gap-3 @min-[48rem]:grid-cols-[repeat(3,11rem)]">
                 {frames.slice(0, 6).map((f) => (
                   <li key={f.n} className="flex min-w-0 flex-col gap-1">

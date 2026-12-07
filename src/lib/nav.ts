@@ -83,8 +83,11 @@ const TABS: TabDef[] = [
   { id: 'situs', label: 'Situs', icon: 'file-text', href: () => '/kelola-situs', routes: ['/kelola-situs/**'], subs: [{ label: 'Halaman', href: '/kelola-situs' }, { label: 'Statistik', href: '/kelola-situs/statistik' }] },
 ];
 
-/** Pages that belong to no tab: public pages, sign-in and system routes. Listed so a test can tell them from a forgotten page. */
-export const UTILITY_ROUTES = ['/cari', '/health', '/minta-akses', '/keluar', '/masuk/**', '/daftar-mitra/**', '/kebijakan-privasi', '/situs/**', '/dok/**', '/jadwal/**'];
+/**
+ * Pages that belong to no tab: public pages, sign-in and system routes (/render: the frames the render worker shoots, behind
+ * a token). Listed so a test can tell them from a forgotten page.
+ */
+export const UTILITY_ROUTES = ['/cari', '/health', '/minta-akses', '/keluar', '/masuk/**', '/daftar-mitra/**', '/kebijakan-privasi', '/situs/**', '/dok/**', '/jadwal/**', '/render/**'];
 
 /** Does `path` fall under `pattern`? */
 export function matches(pattern: string, path: string): boolean {

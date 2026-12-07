@@ -78,6 +78,17 @@ describe('decideAgentSpend', () => {
   });
 });
 
+describe('the video render switch (AI-18d)', () => {
+  it('is a switch scope, stopped by itself and by `all`, but never an LLM purpose', async () => {
+    const engaged = (scopes: string[]) => ({ killSwitch: { count: async ({ where }: { where: { scope: { in: string[] } } }) => where.scope.in.filter((s) => scopes.includes(s)).length } }) as unknown as PrismaClient;
+    expect(await isSwitchedOff(engaged(['video:render']), 'video:render')).toBe(true);
+    expect(await isSwitchedOff(engaged(['all']), 'video:render')).toBe(true);
+    expect(await isSwitchedOff(engaged(['assistant:sdm']), 'video:render')).toBe(false);
+    expect(() => assertPurpose('video:render')).toThrow();
+    await expect(isSwitchedOff(engaged([]), 'video:clips')).rejects.toThrow();
+  });
+});
+
 describe('assistant purposes (AI-21)', () => {
   it('accepts assistant:<id> and still refuses anything else', () => {
     for (const ok of ['assistant:keuangan', 'assistant:sdm', 'agent:keuangan', 'ask', 'eval']) expect(() => assertPurpose(ok)).not.toThrow();

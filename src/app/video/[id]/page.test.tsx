@@ -18,6 +18,11 @@ const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() }, claim: { fi
 vi.mock('@/lib/db', () => ({ prisma: db }));
 const narration = vi.hoisted(() => ({ keptNarration: vi.fn(), listen: vi.fn() }));
 vi.mock('@/lib/video/narration', () => narration);
+// AI-18d: the made videos and the switch, read only with VIDEO_RENDER_ENABLED.
+const rendersOf = vi.hoisted(() => vi.fn(async (): Promise<unknown[]> => []));
+vi.mock('@/lib/video/render', async (orig) => ({ ...(await orig<typeof import('@/lib/video/render')>()), rendersOf }));
+const isSwitchedOff = vi.hoisted(() => vi.fn(async () => false));
+vi.mock('@/lib/llm-guard', async (orig) => ({ ...(await orig<typeof import('@/lib/llm-guard')>()), isSwitchedOff }));
 // The uploader renders as it is; its props are kept to read what the page hands it.
 const uploads = vi.hoisted(() => [] as { n: number; unfinished: unknown[] }[]);
 vi.mock('./clip-client', async (orig) => {
@@ -294,6 +299,102 @@ describe('/video/[id]', () => {
       // NOT_ALLOWED may come from a clip action, "Dengar narasi" or a lapsed sign-in: words that fit all three.
       expect(await said({ e: 'NOT_ALLOWED' })).toContain('Peran Anda tidak boleh mengubah video ini.');
       expect(await said({ e: 'WRONG_STATE' })).toContain('Klip hanya bisa dipasang selama naskah masih draf atau ditolak.');
+    });
+  });
+
+  describe('AI-18d: the Video card, with VIDEO_RENDER_ENABLED', () => {
+    const R = '88888888-8888-4888-8888-888888888888';
+    const FINANCE = { kind: 'ok', read: true, manage: false, stop: false, role: 'FINANCE' };
+    const done = (aspect: string, current = true) => ({ id: R, aspect, status: 'DONE', errorCode: null, current });
+    beforeEach(() => {
+      vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT' }));
+      db.videoClip.findMany.mockResolvedValue([]);
+      narration.keptNarration.mockResolvedValue(null);
+      rendersOf.mockResolvedValue([]);
+    });
+    const card = () => [...document.querySelectorAll('section')].find((x) => x.querySelector('h2')?.textContent === 'Video');
+    const buttons = () => [...card()!.querySelectorAll('button')].map((b) => [b.textContent, b.hasAttribute('disabled')]);
+
+    it('offers a writer of a draft "Buat video" for each aspect not made yet, reading the renders and the switch', async () => {
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.textContent).toContain('Video 9:16');
+      expect(card()!.textContent).toContain('Video 16:9');
+      expect(card()!.textContent).toContain('Belum dibuat');
+      expect(card()!.querySelector('form input[name="id"]')!.getAttribute('value')).toBe(ID);
+      expect(buttons()).toEqual([['Buat video', false]]);
+      expect(rendersOf).toHaveBeenCalledWith(db, ID);
+      expect(isSwitchedOff).toHaveBeenCalledWith(db, 'video:render');
+    });
+
+    it('plays what is made and offers nothing more once every aspect is made from the current frames', async () => {
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: done('VERTICAL'), done: done('VERTICAL') }, { aspect: 'WIDE', latest: done('WIDE'), done: done('WIDE') }]);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelectorAll('video')).toHaveLength(2);
+      expect(card()!.textContent).toContain('Video dari naskah dan klip terbaru sudah ada.');
+      expect(buttons()).toEqual([]);
+    });
+
+    it('disables "Buat video" while the switch is on', async () => {
+      isSwitchedOff.mockResolvedValueOnce(true);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.textContent).toContain('Pembuatan video sedang dihentikan pengelola.');
+      expect(buttons()).toEqual([['Buat video', true]]);
+    });
+
+    it('shows a reader, and a writer of a submitted post, the videos but no button; the switch is not read for them', async () => {
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: done('VERTICAL'), done: done('VERTICAL') }]);
+      access.mockResolvedValue(FINANCE);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('video')!.getAttribute('src')).toBe(`/api/video/${ID}/renders/${R}`);
+      expect(buttons()).toEqual([]);
+      access.mockResolvedValue({ kind: 'ok', read: true, manage: false, stop: false, role: 'MARKETING' });
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'PENDING' }));
+      await show(StoryboardPage({ params: params() }));
+      expect(buttons()).toEqual([]);
+      expect(card()!.querySelector('a[download]')).toBeNull();
+      expect(isSwitchedOff).not.toHaveBeenCalled();
+    });
+
+    it('offers "Unduh MP4" to a writer once the post is approved or published, never to a reader', async () => {
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: done('VERTICAL'), done: done('VERTICAL') }]);
+      for (const status of ['APPROVED', 'TAYANG']) {
+        db.contentItem.findUnique.mockResolvedValue(row({ status }));
+        await show(StoryboardPage({ params: params() }));
+        expect(card()!.querySelector('a[download]')!.getAttribute('href')).toBe(`/api/video/${ID}/renders/${R}?download=1`);
+      }
+      access.mockResolvedValue(FINANCE);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('a[download]')).toBeNull();
+    });
+
+    it('shows a writer of a draft whose frames cannot be built a disabled "Buat video"; a reader no card', async () => {
+      db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: { durationSec: 20, aspect: 'VERTICAL', shotList: 'Adegan 1: pembuka', onScreenText: '', frames: null } }));
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.textContent).toContain('Frame naskah ini belum tersusun, jadi videonya belum bisa dibuat.');
+      expect(buttons()).toEqual([['Buat video', true]]);
+      expect(rendersOf).not.toHaveBeenCalled();
+      access.mockResolvedValue(FINANCE);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()).toBeUndefined();
+    });
+
+    it('is not there, and reads nothing, while VIDEO_RENDER_ENABLED is off', async () => {
+      vi.stubEnv('VIDEO_RENDER_ENABLED', '');
+      await show(StoryboardPage({ params: params() }));
+      expect(card()).toBeUndefined();
+      expect(rendersOf).not.toHaveBeenCalled();
+      expect(isSwitchedOff).not.toHaveBeenCalled();
+    });
+
+    it('tells what "Buat video" did', async () => {
+      const said = (query: Record<string, string>) => show(StoryboardPage({ params: params(), searchParams: Promise.resolve(query) }));
+      expect(await said({ ok: 'RENDER_QUEUED' })).toContain('Video masuk antrean.');
+      expect(await said({ e: 'RENDER_BUSY' })).toContain('Video naskah ini sedang dibuat. Tunggu sampai selesai.');
+      expect(await said({ e: 'NO_STPW' })).toContain('Nomor STPW yang disetujui belum ada untuk tanggal tayang ini');
+      expect(await said({ e: 'QUOTA' })).toContain('Ruang video penuh (20 GB).');
+      expect(await said({ e: 'SWITCHED_OFF' })).toContain('Pembuatan video sedang dihentikan pengelola.');
+      expect(await said({ e: 'NOT_RENDERER' })).toContain('Peran Anda tidak boleh membuat video.');
     });
   });
 

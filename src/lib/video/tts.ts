@@ -3,7 +3,7 @@
 // the same text sounds the same. A refused key or a voice that is gone tells on-call (once an hour); a 429 is tried once more after 5 s;
 // anything else is TTS_FAILED. Never throws: the caller gives its reserved characters back on any refusal.
 import { sendAlarm } from '@/lib/alarm';
-import { AlarmThrottle } from '@/lib/n8n-failure';
+import { AlarmThrottle, throttledAlarm } from '@/lib/n8n-failure';
 
 import type { Alignment } from './timeline';
 
@@ -27,11 +27,7 @@ const alarms = new AlarmThrottle(ALARM_EVERY_MS);
  * fails changes no answer.
  */
 export async function ttsAlarm(kind: string, text: string, deps: { alarms?: AlarmThrottle } = {}): Promise<void> {
-  const throttle = deps.alarms ?? alarms;
-  const held = throttle.admit(kind);
-  if (held === null) return;
-  const sent = await sendAlarm(held > 0 ? `${text} (${held} more time(s) since the last alarm)` : text).catch(() => false);
-  if (!sent) throttle.undo(kind, held);
+  await throttledAlarm(deps.alarms ?? alarms, kind, text, sendAlarm);
 }
 
 /** The key, voice and model of the environment. A voice or model id of another shape reads as not set (''). */

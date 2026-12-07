@@ -8,12 +8,13 @@ import { prisma } from '@/lib/db';
 import { addDays, dayLabel, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
 import { ATTACH_ERROR } from '@/lib/video/clips';
-import { CAP_DONE, CAP_ERROR, NARRATION_ERROR } from '@/lib/video/render-copy';
+import { CAP_DONE, CAP_ERROR, NARRATION_ERROR, RENDER_REQUEST_ERROR, SWITCH_DONE, SWITCH_ERROR } from '@/lib/video/render-copy';
 
 import { one } from '../calon-mitra/ui';
 import { Notice, StatusChip } from '../klaim/ui';
 import { gate, openTeam, TimFrame } from '../tim-ai/ui';
 import { narrationCap } from './narration-cap';
+import { renderSwitch } from './render-switch';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Pustaka video' };
@@ -78,7 +79,7 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
           : 'Naskah, jadwal, dan alamat publik tiap video. Tidak ada berkas video di sini: tim merekam dan mengunggahnya sendiri, lalu menandainya di halaman naskah.'}
       </p>
       {/* A storyboard form whose post id is not an id comes back here with its own code. */}
-      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...ATTACH_ERROR, ...NARRATION_ERROR, ...CAP_ERROR }} done={CAP_DONE} />
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...ATTACH_ERROR, ...NARRATION_ERROR, ...RENDER_REQUEST_ERROR, ...CAP_ERROR, ...SWITCH_ERROR }} done={{ ...CAP_DONE, ...SWITCH_DONE }} />
       <nav className="mt-4 flex gap-6" aria-label="Tampilan">
         <Link variant="action" href="/video">
           Pustaka
@@ -91,6 +92,7 @@ export default async function VideoPage({ searchParams }: { searchParams?: Promi
         </Link>
       </nav>
       {renderEnabled() && access.manage ? await narrationCap() : null}
+      {renderEnabled() && access.manage ? await renderSwitch() : null}
       {rows.length === 0 ? (
         <div className="mt-4">
           <Note title={jadwal ? 'Tidak ada video yang dijadwalkan di empat minggu ini' : 'Belum ada naskah video'}>Naskah video dibuat dari halaman Konten.</Note>
