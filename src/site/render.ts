@@ -1,7 +1,7 @@
 // AI-15: the public pages as strings. Pure functions, no React and no client runtime: the page is HTML plus one
 // inlined stylesheet plus one small script file (script.ts: hit counts and the Konsultasi form), no framework.
 // Everything a person typed is escaped; a number reaches the page only through a registry claim (CLAIM, FIGURE).
-import { LEGAL_REQUIRED } from '@/lib/claims/rules';
+import { COMPANY_FACT_KEYS, LEGAL_REQUIRED } from '@/lib/claims/rules';
 import { CAPITAL, START_PLAN } from '@/lib/crm/labels';
 import { FORM_CONSENT_TEXT, FORM_CONSENT_VERSION } from '@/lib/leads/consent-text';
 import { longDate } from '@/lib/read/format';
@@ -240,7 +240,7 @@ export const header = (mode: SiteMode, slug: string): string => {
 // A plain address: no space, query, fragment or percent escape that could change what mailto: opens.
 const EMAIL = /^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 /** The claims a footer line may carry, by figure key: the line shows only when the registry holds the claim approved and valid (never a placeholder). */
-export const FOOTER_KEYS = ['perusahaan.stpw', 'perusahaan.alamat'] as const;
+export const FOOTER_KEYS = COMPANY_FACT_KEYS;
 export type FooterCtx = Pick<RenderCtx, 'privacyUrl' | 'contactEmail'> & Partial<Pick<RenderCtx, 'termsUrl' | 'claims' | 'today'>> & { mode?: SiteMode };
 export const footer = (ctx: FooterCtx): string => {
   const mode: SiteMode = ctx.mode ?? 'live';

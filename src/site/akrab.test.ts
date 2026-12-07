@@ -13,7 +13,7 @@ import { FONT, FONT_FILE } from './assets';
 import { hasPlaceholder, parseBlocks, typedTexts, wordsProblem, blockRefs, type Block } from './blocks';
 import { cssFor } from './css';
 import { csp } from './respond';
-import { footer, header, renderPage, type RenderCtx, type SiteClaim } from './render';
+import { footer, header, renderPage, resolveClaim, type RenderCtx, type SiteClaim } from './render';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -109,8 +109,11 @@ describe('the footer', () => {
     expect(footer({ ...base, claims: [] })).not.toMatch(/STPW|\[|\]/);
     // ended or not yet valid: left out
     expect(footer({ ...base, claims: [{ ...stpw, validTo: '2026-12-01' }] })).not.toContain('STPW');
-    // a legal-required claim without clearance is left out on the live site
-    expect(footer({ ...base, claims: [{ ...stpw, legalState: 'NONE' }] })).not.toContain('STPW');
+    // a company fact is not legal-required: it shows with no legal review at all
+    expect(footer({ ...base, claims: [{ ...stpw, category: 'LAINNYA', legalState: 'NONE' }] })).toContain('STPW terdaftar.');
+    // any other legal-required claim without clearance is still left out on the live site
+    const other = claim({ text: 'Modal Rp100 juta.', figureKey: 'paket.owner.modal', category: 'KEUANGAN', legalState: 'NONE' });
+    expect(resolveClaim({ type: 'FIGURE', figureKey: 'paket.owner.modal' }, { claims: [other], today: '2026-12-05', mode: 'live' })).toBeNull();
   });
 });
 

@@ -35,6 +35,10 @@ export type ClaimProblem = 'BAD_TEXT' | 'BAD_CATEGORY' | 'BAD_SOURCE' | 'FINANCE
 const FIGURE_KEY = /^[a-z][a-z0-9_.]{2,60}$/;
 const FIGURE_CATEGORIES = ['KEUANGAN', 'KEMITRAAN', 'HARGA'];
 
+/** Facts about the company that come from an official document (the STPW number, the registered address): not figures, never legal-required. */
+export const COMPANY_FACT_KEYS = ['perusahaan.stpw', 'perusahaan.alamat'] as const;
+export const isCompanyFact = (key: string | null | undefined): boolean => (COMPANY_FACT_KEYS as readonly string[]).includes(key ?? '');
+
 /** The first thing wrong with a claim as typed, or null. */
 export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (c.text.length < 4 || c.text.length > 280 || breaksContentRules(c.text)) return 'BAD_TEXT';
@@ -44,6 +48,7 @@ export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (c.sourceKind === 'ASUMSI_HQ' && !c.text.startsWith(ASSUMPTION_LABEL)) return 'ASSUMPTION_LABEL';
   if (!isDay(c.validFrom) || (c.validTo !== null && (!isDay(c.validTo) || c.validTo < c.validFrom))) return 'BAD_DAYS';
   if (c.prospectusVersionId && c.sourceKind !== 'PROSPEKTUS') return 'BAD_SOURCE';
+  if (isCompanyFact(c.figureKey)) return c.category === 'LAINNYA' && c.sourceKind === 'DOKUMEN' && !c.prospectusVersionId ? null : 'BAD_FIGURE';
   if (c.figureKey != null && (!FIGURE_KEY.test(c.figureKey) || !FIGURE_CATEGORIES.includes(c.category) || (c.sourceKind !== 'PROSPEKTUS' && c.sourceKind !== 'ASUMSI_HQ'))) return 'BAD_FIGURE';
   // A new official money claim (and any figure from a prospectus) names its registered version.
   if (!c.prospectusVersionId && ((c.category === 'KEUANGAN' && c.sourceKind === 'PROSPEKTUS') || (c.figureKey != null && c.sourceKind === 'PROSPEKTUS'))) return 'NO_VERSION';
@@ -68,8 +73,9 @@ export const mayDecideClaim = (a: TeamAccess): boolean => a.manage;
 /** The automatic inbox check of a claim: its text holds no forbidden wording. */
 export const claimTextClean = (text: string): boolean => !breaksContentRules(text);
 
-/** Claims that need a legal clearance before a public page may carry them: finance and partnership, and any official figure. */
-export const LEGAL_REQUIRED = (c: { category: string; figureKey?: string | null }): boolean => c.category === 'KEUANGAN' || c.category === 'KEMITRAAN' || c.figureKey != null;
+/** Claims that need a legal clearance before a public page may carry them: finance and partnership, and any official figure (a company fact is not one). */
+export const LEGAL_REQUIRED = (c: { category: string; figureKey?: string | null }): boolean =>
+  c.category === 'KEUANGAN' || c.category === 'KEMITRAAN' || (c.figureKey != null && !isCompanyFact(c.figureKey));
 
 export type LegalState = 'NONE' | 'CLEARED' | 'CHANGES' | 'NOT_CLEARED' | 'EXPIRED';
 export type LegalItem = { outcome: string; reviewedOn: string; recordedAt: Date; validUntil: string | null };

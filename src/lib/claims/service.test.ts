@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, STATUS_LABEL } from './labels';
-import { claimProblem, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { claimProblem, COMPANY_FACT_KEYS, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
 import { approveClaim, createClaim, recordLegalReview, registerProspectusVersion, setEndDay, submitClaim, updateClaim, withdrawClaim, type ReviewInput } from './service';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -101,6 +101,19 @@ describe('claimProblem', () => {
     expect(claimProblem(ok({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: balik modal dalam 30 bulan.' }))).toBeNull();
   });
 
+  it('holds the shape of a company fact (STPW, registered address): LAINNYA, DOKUMEN, no prospectus version', () => {
+    for (const figureKey of COMPANY_FACT_KEYS) {
+      const fact = (over: Partial<ClaimInput>) => ok({ category: 'LAINNYA', sourceKind: 'DOKUMEN', figureKey, prospectusVersionId: null, ...over });
+      expect(claimProblem(fact({}))).toBeNull();
+      expect(claimProblem(fact({ category: 'KEUANGAN' }))).not.toBeNull(); // refused earlier, as a finance claim without a prospectus
+      for (const category of ['KEMITRAAN', 'HARGA', 'PRODUK']) expect(claimProblem(fact({ category })), category).toBe('BAD_FIGURE');
+      expect(claimProblem(fact({ sourceKind: 'PENGUKURAN' }))).toBe('BAD_FIGURE');
+      expect(claimProblem(fact({ sourceKind: 'PROSPEKTUS', prospectusVersionId: ID(8) }))).toBe('BAD_FIGURE');
+      expect(claimProblem(fact({ prospectusVersionId: ID(8) }))).not.toBeNull();
+    }
+    // every other key keeps the old rule: a LAINNYA / DOKUMEN figure is refused
+    expect(claimProblem(ok({ category: 'LAINNYA', sourceKind: 'DOKUMEN', figureKey: 'perusahaan.npwp' }))).toBe('BAD_FIGURE');
+  });
   it('holds the shape of an official figure', () => {
     const fig = (over: Partial<ClaimInput>) => ok({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', figureKey: 'paket.owner.modal', prospectusVersionId: ID(8), ...over });
     expect(claimProblem(fig({}))).toBeNull();
@@ -221,6 +234,11 @@ describe('legal state and expiry', () => {
     expect(LEGAL_REQUIRED({ category: 'KEMITRAAN' })).toBe(true);
     expect(LEGAL_REQUIRED({ category: 'HARGA', figureKey: 'harga.galon' })).toBe(true);
     for (const category of ['PRODUK', 'HARGA', 'DUKUNGAN', 'LAINNYA']) expect(LEGAL_REQUIRED({ category })).toBe(false);
+    for (const figureKey of COMPANY_FACT_KEYS) {
+      expect(LEGAL_REQUIRED({ category: 'LAINNYA', figureKey })).toBe(false);
+      expect(LEGAL_REQUIRED({ category: 'KEUANGAN', figureKey })).toBe(true);
+    }
+    expect(LEGAL_REQUIRED({ category: 'LAINNYA', figureKey: 'perusahaan.npwp' })).toBe(true);
   });
   it('warns 14 days ahead, 30 for a figure or a legal-required claim', () => {
     const plain = (validTo: string | null) => ({ category: 'PRODUK', validTo });
