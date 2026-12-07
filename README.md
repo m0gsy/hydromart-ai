@@ -420,8 +420,10 @@ credential and no vendor key. Its settings: `RENDER_TOKEN` (32 characters or mor
 resolves no other host name), `VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT`
 (default 3100). It runs on the private network only, its port never published, read-only with `/tmp` a tmpfs
 (Chromium's profile; its scratch is on the volume under `_work/`, cleared at each start), without capabilities, in
-1 GB, with tini as process 1. One job at a time (409 while busy), each ended at 12 minutes; the CI job `image` renders
-a 5 s video through it end to end.
+1 GB, with tini as process 1. One job at a time (409 while busy), each ended at 12 minutes; a clip may run 60 s, from
+480 px on its short side to 4K (4096 px) on its long side, else CLIP_BAD. The CI job `image` renders a 5 s video
+through it end to end, proves a script on the render page reaches nothing past the page (`chromium-check.mjs`), and
+makes the three sizes from 4K 10-bit HEVC phone clips, one filmed upright, within 1 GB and no swap (`graph-check.mjs`).
 
 What HD-9 has to give the database, as the CI job `image` does:
 

@@ -1,14 +1,17 @@
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { JOB_TIMEOUT_MS, RENDER_HEADROOM_BYTES, STALL_MS } from '@/lib/video/render';
 
 import { parseJob } from './contract.mjs';
 import { MAX_BYTES } from './graph.mjs';
-import { bareOrigin, chromiumArgs, GRACE_MS, JOB_MS, MAX_JOB_BYTES, makeVideo, Refusal, renderServer, runTool, start } from './server.mjs';
+import { bareOrigin, childEnv, chromiumArgs, GRACE_MS, JOB_MS, MAX_JOB_BYTES, makeVideo, MIN_FREE_BYTES, Refusal, renderServer, runTool, start } from './server.mjs';
 
 // AI-18e: the worker without Chromium or ffmpeg (CI's image step runs both for real). makeVideo with a stand-in browser and
 // stand-in tools: the order (clips checked, every shot, Chromium closed, one segment per frame, the join, ffprobe, the rename),
@@ -81,7 +84,8 @@ describe('makeVideo', () => {
     return typeof answer === 'string' ? answer : JSON.stringify(answer);
   });
   const CLIP = path.basename(FIXTURE.frames[0].clip);
-  const make = (job = JOB, signal = new AbortController().signal, tools = run) => makeVideo(job, { dataDir: dir, pageOrigin: ORIGIN, chromium: '/usr/bin/chromium', signal, launch, run: tools });
+  const ROOMY = async () => 64 * 1024 ** 3;
+  const make = (job = JOB, signal = new AbortController().signal, tools = run, free = ROOMY) => makeVideo(job, { dataDir: dir, pageOrigin: ORIGIN, chromium: '/usr/bin/chromium', signal, launch, run: tools, free });
   const workLeft = async () => (await readdir(path.join(dir, '_work')).catch(() => [])).length;
   const noOutput = () => expect(stat(path.join(dir, FIXTURE.output))).rejects.toThrow(/ENOENT/);
 
@@ -184,13 +188,16 @@ describe('makeVideo', () => {
     expect(chromiumArgs('http://127.0.0.1:3300')).toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
   });
 
-  it('refuses a missing clip, one it cannot read, one too long or too small, before Chromium starts', async () => {
+  it('refuses a missing clip, one it cannot read, one too long, too small or over 4K, before Chromium starts', async () => {
     const cases = [
       [() => rm(path.join(dir, FIXTURE.frames[0].clip)), 'CLIP_MISSING'],
       [() => (probe[CLIP] = new Refusal('RENDER_FAILED', 'ffprobe exited 1: moov atom not found')), 'CLIP_BAD'],
       [() => (probe[CLIP] = 'not json'), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920 }], format: { duration: '61' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 640, height: 360 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 7680, height: 4320 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 2160, height: 4097 }], format: { duration: '10' } }), 'CLIP_BAD'],
+      [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'audio' }], format: { duration: '10' } }), 'CLIP_BAD'],
     ];
     for (const [setUp, code] of cases) {
@@ -203,6 +210,80 @@ describe('makeVideo', () => {
       probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920 }], format: { duration: '60.4' } };
     }
     expect(await make()).toMatchObject({ bytes: 1234 });
+    // A phone's 4K clip either way up, the widest 4K, and a 480p one on its short side, are clips like any other.
+    for (const [width, height] of [
+      [3840, 2160],
+      [2160, 3840],
+      [4096, 2160],
+      [480, 854],
+    ]) {
+      probe[CLIP] = { streams: [{ codec_type: 'video', width, height }], format: { duration: '10' } };
+      expect(await make(), `${width}x${height}`).toMatchObject({ bytes: 1234 });
+    }
+  });
+
+  it('starts no job on a volume without 3 GB free', async () => {
+    const e = await failure(make(JOB, undefined, run, async () => MIN_FREE_BYTES - 1));
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', `the volume has ${MIN_FREE_BYTES - 1} bytes free, under ${MIN_FREE_BYTES}`]);
+    expect(launch).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    expect(await workLeft()).toBe(0);
+    expect(await make(JOB, undefined, run, async () => MIN_FREE_BYTES)).toMatchObject({ bytes: 1234 });
+  });
+
+  describe('a Chromium that will not close', () => {
+    let closing = false;
+    let killed = false;
+    const hung = async () => {
+      const b = await launch.getMockImplementation()();
+      let release;
+      return {
+        ...b,
+        close: () =>
+          new Promise((r) => {
+            closing = true;
+            release = r;
+          }),
+        process: () => ({
+          kill: () => {
+            killed = true;
+            release?.();
+          },
+        }),
+      };
+    };
+    beforeEach(() => {
+      closing = false;
+      killed = false;
+      status = 404;
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('is killed by the end of the job while it closes', async () => {
+      launch.mockImplementationOnce(hung);
+      const ac = new AbortController();
+      const p = failure(make(JOB, ac.signal));
+      await vi.waitFor(() => expect(closing).toBe(true));
+      expect(killed).toBe(false);
+      ac.abort();
+      expect((await p)?.message).toBe('the page of frame 1 answered 404');
+      expect(killed).toBe(true);
+      expect(await workLeft()).toBe(0);
+    });
+
+    it('is killed 10 s into its close when nothing ends the job', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      launch.mockImplementationOnce(hung);
+      const p = failure(make());
+      while (!closing) await new Promise((r) => setImmediate(r));
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(killed).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(killed).toBe(true);
+      expect((await p)?.message).toBe('the page of frame 1 answered 404');
+    });
   });
 
   it('does not blame the clip for ffprobe that would not start, nor for the job ending', async () => {
@@ -339,6 +420,18 @@ describe('runTool', () => {
     expect([e instanceof Refusal, e?.code, e?.message]).toEqual([true, 'RENDER_FAILED', `${process.execPath} exited 3: two | three | four`]);
   });
 
+  it('gives the tool where the tools are and a home, never RENDER_TOKEN', async () => {
+    expect(childEnv({ PATH: '/p', HOME: '/h', RENDER_TOKEN: TOKEN, PAGE_ORIGIN: ORIGIN })).toEqual({ PATH: '/p', HOME: '/h' });
+    expect(childEnv({})).toEqual({ PATH: '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', HOME: '/tmp' });
+    vi.stubEnv('RENDER_TOKEN', TOKEN);
+    vi.stubEnv('PAGE_ORIGIN', ORIGIN);
+    try {
+      expect(await node('process.stdout.write(JSON.stringify([process.env.RENDER_TOKEN ?? null, process.env.PAGE_ORIGIN ?? null]))')).toBe('[null,null]');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('kills the tool at once when the job ends', async () => {
     const ac = new AbortController();
     const p = failure(node('setTimeout(() => undefined, 60_000)', ac.signal));
@@ -371,6 +464,8 @@ describe('renderServer', () => {
 
   it('answers its health, and 404 to anything but POST /render', async () => {
     await listen({ run: vi.fn() });
+    // A job must arrive whole in 15 s (headers in 10 s), not Node's five minutes: a slow sender cannot hold the worker.
+    expect([server.requestTimeout, server.headersTimeout]).toEqual([15_000, 10_000]);
     const health = await fetch(`${base}/health`);
     expect([health.status, await health.json()]).toEqual([200, { ok: true, busy: false }]);
     expect((await fetch(`${base}/render`)).status).toBe(404);
@@ -414,6 +509,15 @@ describe('renderServer', () => {
     // A message that may hold the page address is never logged: only its name.
     expect(log.error.mock.calls.at(-1)[0]).toMatch(/RENDER_FAILED after .* \(TypeError\)$/);
     expect(JSON.stringify(log.error.mock.calls)).not.toContain(FIXTURE.token);
+  });
+
+  it('logs why a job failed on one line, whatever control characters a tool echoed from a clip', async () => {
+    const [lf, cr, esc, nul] = [10, 13, 27, 0].map((c) => String.fromCharCode(c));
+    await listen({ run: vi.fn(async () => Promise.reject(new Refusal('CLIP_BAD', `bad${lf}render x: done${cr}${esc}[2J${nul}end`))) });
+    expect((await post(FIXTURE)).status).toBe(422);
+    const line = log.error.mock.calls.at(-1)[0];
+    expect(line.endsWith('(bad render x: done  [2J end)')).toBe(true);
+    expect([...line].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)).toBe(false);
   });
 
   it('takes one job at a time: 409 while one runs (401 still for a wrong token), then the next', async () => {
@@ -532,6 +636,25 @@ describe('start', () => {
         await new Promise((r) => server.close(r));
       }
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects with the code of a port it cannot have, and the process run as the image runs it exits 1 and says so', async () => {
+    const taken = createServer();
+    await new Promise((r) => taken.listen(0, '0.0.0.0', r));
+    const dir = await mkdtemp(path.join(tmpdir(), 'render-port-'));
+    const PORT = String(taken.address().port);
+    try {
+      await expect(start({ ...ENV, PORT, VIDEO_DATA_DIR: dir })).rejects.toMatchObject({ code: 'EADDRINUSE' });
+      const child = spawnSync(process.execPath, [fileURLToPath(new URL('./server.mjs', import.meta.url))], {
+        env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, ...ENV, PORT, VIDEO_DATA_DIR: dir },
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      expect([child.status, child.stderr.trim()]).toEqual([1, 'render: could not start (EADDRINUSE)']);
+    } finally {
+      await new Promise((r) => taken.close(r));
       await rm(dir, { recursive: true, force: true });
     }
   });

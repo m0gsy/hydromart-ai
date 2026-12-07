@@ -57,13 +57,15 @@ export function verdict(seen, want) {
   return wrong;
 }
 
-const lumaAt = (file, at) => {
-  const shot = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-ss', `${at}`, '-i', file, '-frames:v', '1', '-vf', 'signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-'], { encoding: 'utf8' });
+/** The mean luma of the picture at `at` s, or of the part of it `crop` (an ffmpeg crop) cuts out; null when there is none. */
+export const lumaAt = (file, at, crop = null) => {
+  const vf = [...(crop ? [`crop=${crop}`] : []), 'signalstats', 'metadata=mode=print:key=lavfi.signalstats.YAVG'].join(',');
+  const shot = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-ss', `${at}`, '-i', file, '-frames:v', '1', '-vf', vf, '-f', 'null', '-'], { encoding: 'utf8' });
   return yavgOf(`${shot.stdout}${shot.stderr}`);
 };
 
-/** Everything verdict() looks at, read off the file with ffprobe, ffmpeg and its own bytes. */
-function read(file) {
+/** Everything verdict() looks at, read off the file with ffprobe, ffmpeg and its own bytes; the luma of the pictures at `times`. */
+export function read(file, times = [1, 4]) {
   const probe = JSON.parse(
     execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,profile,width,height,r_frame_rate,nb_read_frames,sample_rate,duration:format=duration', '-of', 'json', file], { encoding: 'utf8' }),
   );
@@ -95,7 +97,7 @@ function read(file) {
     duration: Number(probe.format?.duration),
     bytes: size,
     boxes,
-    luma: { 1: lumaAt(file, 1), 4: lumaAt(file, 4) },
+    luma: Object.fromEntries(times.map((at) => [at, lumaAt(file, at)])),
     meanVolume: meanVolumeOf(`${volume.stdout}${volume.stderr}`),
   };
 }

@@ -396,6 +396,20 @@ jobs:
             /e2e/render-check.mjs "/data/video/$post/renders/$render.mp4" 1080 1920 150 5 "$bytes"
           # The scratch went with the job, and nothing half written is left.
           test -z "$(docker run --rm -v ai-render-ci:/data/video:ro --entrypoint sh "$render_image" -c 'ls -A /data/video/_work 2>/dev/null; find /data/video -name "*.tmp"')"
+      - name: Video render checks (what the page can reach; sizes, phone clips and memory)
+        run: |
+          trap 'docker volume rm ai-graph-ci >/dev/null 2>&1 || true' EXIT
+          render_image="$IMAGE:$GITHUB_SHA-render"
+          # A script on the render page reaches nothing past the page's own host, by fetch, WebSocket or image (chromium-check.mjs).
+          docker run --rm --network none --read-only --tmpfs /tmp:size=256m --cap-drop ALL --security-opt no-new-privileges \
+            -v "$PWD/scripts/video-e2e:/e2e:ro" --entrypoint node "$render_image" /e2e/chromium-check.mjs
+          # The worker's makeVideo with the real ffmpeg on what the run above leaves out (graph-check.mjs), held to the staging
+          # worker's memory with no swap; the inputs are made first, without the limit.
+          docker run --rm -v ai-graph-ci:/data/video -v "$PWD/scripts/video-e2e:/e2e:ro" --entrypoint node "$render_image" \
+            /e2e/graph-check.mjs make /data/video
+          docker run --rm --network none -v ai-graph-ci:/data/video -v "$PWD/scripts/video-e2e:/e2e:ro" \
+            --read-only --tmpfs /tmp:size=256m --cap-drop ALL --security-opt no-new-privileges --memory 1024m --memory-swap 1024m --cpus 2 \
+            --entrypoint node "$render_image" /e2e/graph-check.mjs run /data/video
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

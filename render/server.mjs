@@ -8,7 +8,7 @@
 // and renamed into place whole.
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -25,9 +25,25 @@ export const MAX_JOB_BYTES = 64 * 1024;
 /** A clip may run 60 s (plan section 3, CLIP_BAD); a phone's "1:00" is often a few frames over. */
 const CLIP_MAX_SEC = 60.5;
 const CLIP_MIN_SIDE = 480;
+/**
+ * 4K at most (4096 x 2160, a phone's 3840 x 2160 within it): the video is 1080 at most, and the worker's memory holds a 4K
+ * 10-bit HEVC clip (CI measures it: scripts/video-e2e/graph-check.mjs) but not an 8K one (1.1 GiB measured, over 1024m).
+ */
+const CLIP_MAX_SIDE = 4096;
 const PAGE_MS = 60_000;
+/** How long Chromium has to close before it is killed. */
+const CLOSE_MS = 10_000;
+/** How long a request may take to arrive whole (the web sends a few KiB at once); headers first. */
+const REQUEST_MS = 15_000;
+const HEADERS_MS = 10_000;
 /** What is kept of a tool's standard output: ffprobe's JSON of one file is a few KiB. */
 const MAX_OUT = 1 << 20;
+/**
+ * Room the volume must have before a job starts: the 2 GB the web keeps free for everything else on the disk
+ * (src/lib/video/files.ts DISK_RESERVE_BYTES) and about 1 GB for the job's shots, segments and MP4.
+ */
+export const MIN_FREE_BYTES = 3 * 1024 ** 3;
+const DEFAULT_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
 
 /** A failure the web knows by its code (src/lib/video/render.ts WORKER_CODES). `why` is for the log, never the token. */
 export class Refusal extends Error {
@@ -58,10 +74,17 @@ export function bareOrigin(raw) {
   }
 }
 
+/**
+ * What Chromium, ffmpeg and ffprobe get of the environment: where the tools are and a home, never RENDER_TOKEN. (They run as
+ * the same user as node, so this keeps the token out of their own environment, not out of reach of a process that takes
+ * one of them over; on the private network the token only lets one post jobs to this worker.)
+ */
+export const childEnv = (env = process.env) => ({ PATH: env.PATH ?? DEFAULT_PATH, HOME: env.HOME ?? '/tmp' });
+
 /** Runs ffmpeg or ffprobe; its standard output (up to 1 MiB) when it exits 0, else a RENDER_FAILED with its last error lines. */
 export function runTool(cmd, args, signal) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(cmd, args, { signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
     let out = '';
     let err = '';
     child.stdout.on('data', (c) => {
@@ -77,9 +100,9 @@ export function runTool(cmd, args, signal) {
 
 /**
  * Chromium's switches. No sandbox: there are no user namespaces under cap_drop ALL, and the page is the web's own internal
- * page. Request interception (shootFrames) holds what the page asks for; beneath it, every host name but the page's resolves
- * to nothing and WebRTC sends nothing outside a proxy, so not even a script on the page could reach another service of the
- * private network by name.
+ * page. Request interception (shootFrames) holds what the page asks for; beneath it, every host but the page's resolves to
+ * nothing (host names and IP addresses alike, WebSocket included: CI's chromium-check.mjs holds it) and WebRTC sends nothing
+ * outside a proxy, so not even a script on the page could reach another service of the private network.
  */
 export const chromiumArgs = (pageOrigin) => [
   '--no-sandbox',
@@ -94,10 +117,24 @@ export const chromiumArgs = (pageOrigin) => [
 /** Chromium for the shots (plan section 4, V4); puppeteer-core is loaded only here, so the tests need none. */
 export async function launchChromium({ chromium, width, height, pageOrigin }) {
   const { default: puppeteer } = await import('puppeteer-core');
-  return puppeteer.launch({ executablePath: chromium, headless: true, args: chromiumArgs(pageOrigin), defaultViewport: { width, height, deviceScaleFactor: 1 } });
+  return puppeteer.launch({ executablePath: chromium, headless: true, args: chromiumArgs(pageOrigin), env: childEnv(), defaultViewport: { width, height, deviceScaleFactor: 1 } });
 }
 
-/** A clip ffmpeg can use: on the volume (else CLIP_MISSING), readable, at most 60 s, its short side at least 480 px (else CLIP_BAD). */
+/**
+ * The tab loads the web's own page and its assets, nothing else: any other origin is refused before it is asked, and no
+ * service worker answers in the network's place. (A WebSocket passes no interception: chromiumArgs' resolver rules hold it.)
+ */
+export async function guardPage(page, pageOrigin) {
+  await page.setBypassServiceWorker(true);
+  await page.setRequestInterception(true);
+  page.on('request', (r) => void (originOf(r.url()) === pageOrigin ? r.continue() : r.abort()).catch(() => undefined));
+  return page;
+}
+
+/**
+ * A clip ffmpeg can use: on the volume (else CLIP_MISSING), readable, at most 60 s, its short side at least 480 px and its long
+ * side at most 4096 px (else CLIP_BAD).
+ */
 async function checkClip(file, signal, run) {
   if (!(await isFile(file))) throw new Refusal('CLIP_MISSING', 'a clip is not on the volume');
   let info;
@@ -111,7 +148,9 @@ async function checkClip(file, signal, run) {
   }
   const video = info?.streams?.find((s) => s.codec_type === 'video');
   const seconds = Number(info?.format?.duration);
-  if (!video || !(Math.min(video.width, video.height) >= CLIP_MIN_SIDE)) throw new Refusal('CLIP_BAD', 'a clip has no picture of 480 px or more');
+  if (!video || !(Math.min(video.width, video.height) >= CLIP_MIN_SIDE && Math.max(video.width, video.height) <= CLIP_MAX_SIDE)) {
+    throw new Refusal('CLIP_BAD', `a clip has no picture from 480 to 4096 px (${video?.width}x${video?.height})`);
+  }
   if (!(seconds > 0 && seconds <= CLIP_MAX_SEC)) throw new Refusal('CLIP_BAD', `a clip runs ${seconds} s`);
 }
 
@@ -130,12 +169,7 @@ async function shootFrames(job, work, { pageOrigin, chromium, signal, launch }) 
   const kill = () => browser.process()?.kill('SIGKILL');
   signal.addEventListener('abort', kill, { once: true });
   try {
-    const page = await browser.newPage();
-    // Nothing but the web's own page and its assets: any other origin is refused before it is asked, and no service worker
-    // answers in the network's place.
-    await page.setBypassServiceWorker(true);
-    await page.setRequestInterception(true);
-    page.on('request', (r) => void (originOf(r.url()) === pageOrigin ? r.continue() : r.abort()).catch(() => undefined));
+    const page = await guardPage(await browser.newPage(), pageOrigin);
     const shots = [];
     for (const [k, f] of job.frames.entries()) {
       for (const [i, t] of shotTimes(f.animated).entries()) {
@@ -160,8 +194,11 @@ async function shootFrames(job, work, { pageOrigin, chromium, signal, launch }) 
     }
     return shots;
   } finally {
-    signal.removeEventListener('abort', kill);
+    // Closed, or killed when it will not close in time; the job's end still kills it meanwhile.
+    const stuck = setTimeout(kill, CLOSE_MS);
     await browser.close().catch(kill);
+    clearTimeout(stuck);
+    signal.removeEventListener('abort', kill);
   }
 }
 
@@ -177,17 +214,26 @@ async function probeVideo(file, signal, run) {
   return Number(streams.find((s) => s.codec_type === 'video').duration);
 }
 
+/** The bytes free on the volume for an unprivileged writer. */
+const freeBytes = async (dir) => {
+  const s = await statfs(dir);
+  return s.bavail * s.bsize;
+};
+
 /**
- * Makes the MP4 of `job` (parsed by contract.mjs) under `dataDir` and returns its size and length. The narration and every
- * clip are checked first, then the shots, one segment per frame, the join with the narration, ffprobe (the picture within
- * one frame of the job's length), and the rename into place. The scratch folder goes however it ends.
+ * Makes the MP4 of `job` (parsed by contract.mjs) under `dataDir` and returns its size and length. The room on the volume,
+ * the narration and every clip are checked first, then the shots, one segment per frame, the join with the narration,
+ * ffprobe (the picture within one frame of the job's length), and the rename into place. The scratch folder goes however it
+ * ends.
  */
-export async function makeVideo(job, { dataDir, pageOrigin, chromium, signal, launch = launchChromium, run = runTool }) {
+export async function makeVideo(job, { dataDir, pageOrigin, chromium, signal, launch = launchChromium, run = runTool, free = freeBytes }) {
   const abs = (rel) => path.join(dataDir, rel);
   const work = path.join(dataDir, '_work', job.renderId);
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
   try {
+    const room = await free(dataDir);
+    if (!(room >= MIN_FREE_BYTES)) throw new Refusal('RENDER_FAILED', `the volume has ${room} bytes free, under ${MIN_FREE_BYTES}`);
     if (!(await isFile(abs(job.audio)))) throw new Refusal('RENDER_FAILED', 'the narration is not on the volume');
     for (const clip of new Set(job.frames.flatMap((f) => (f.clip ? [f.clip] : [])))) await checkClip(abs(clip), signal, run);
     const shots = await shootFrames(job, work, { pageOrigin, chromium, signal, launch });
@@ -204,10 +250,11 @@ export async function makeVideo(job, { dataDir, pageOrigin, chromium, signal, la
     await run('ffmpeg', finalArgs({ list, audio: abs(job.audio), tempo: job.tempo, lengthSec: job.lengthSec, out: tmp }), signal);
     const seconds = await probeVideo(tmp, signal, run);
     if (!(Math.abs(seconds - job.lengthSec) <= 1 / FPS + 1e-6)) throw new Refusal('RENDER_FAILED', `the video runs ${seconds} s, the job ${job.lengthSec} s`);
-    // Ended meanwhile: the web has its answer already and keeps no file of this render.
-    signal.throwIfAborted();
     const output = abs(job.output);
     await mkdir(path.dirname(output), { recursive: true });
+    // Ended meanwhile: the web has its answer already and keeps no file of this render. Nothing awaits between this and the
+    // rename (V5's purge removes a FAILED render's late file all the same).
+    signal.throwIfAborted();
     await rename(tmp, output);
     return { bytes: (await stat(output)).size, durationMs: Math.round(seconds * 1000) };
   } finally {
@@ -232,6 +279,8 @@ async function readJson(req, max) {
 }
 
 const answer = (res, status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+/** A log line's free text on one line: a tool's error output may echo control characters from a clip. */
+const oneLine = (text) => `${text}`.replace(/\p{Cc}/gu, ' ');
 
 /**
  * The worker's HTTP server. `run(job, signal)` makes the video (makeVideo); the signal goes at `jobMs`, when the answer is
@@ -273,7 +322,7 @@ export function renderServer({ token, run, jobMs = JOB_MS, graceMs = GRACE_MS, e
       clearTimeout(timer);
       const took = `${Math.round((Date.now() - started) / 100) / 10} s`;
       if (result.ok) log.info(`render ${renderId}: done in ${took}, ${result.bytes} bytes`);
-      else log.error(`render ${renderId}: ${result.code} after ${took} (${result.why})`);
+      else log.error(`render ${renderId}: ${result.code} after ${took} (${oneLine(result.why)})`);
       answer(res, result.ok ? 200 : 422, result.ok ? { ok: true, bytes: result.bytes, durationMs: result.durationMs } : { ok: false, code: result.code });
     } finally {
       if (work) {
@@ -289,7 +338,9 @@ export function renderServer({ token, run, jobMs = JOB_MS, graceMs = GRACE_MS, e
       busy = false;
     }
   }
-  return createServer((req, res) => {
+  // A request arrives whole within 15 s or its connection goes: a token holder that sends its job slowly cannot hold the
+  // worker busy for Node's default five minutes. (Only while it arrives: the answer to a job may take 12 minutes.)
+  return createServer({ requestTimeout: REQUEST_MS, headersTimeout: HEADERS_MS }, (req, res) => {
     handle(req, res).catch((e) => {
       log.error(`render: ${e?.name ?? 'error'} while answering`);
       if (!res.headersSent) answer(res, 500, { ok: false, code: 'RENDER_FAILED' });
@@ -314,7 +365,14 @@ export async function start(env = process.env) {
   const dataDir = env.VIDEO_DATA_DIR || '/data/video';
   await rm(path.join(dataDir, '_work'), { recursive: true, force: true });
   const server = renderServer({ token, run: (job, signal) => makeVideo(job, { dataDir, pageOrigin, chromium: env.CHROMIUM_PATH, signal }) });
-  await new Promise((resolve) => server.listen(port, '0.0.0.0', resolve));
+  // A port it cannot have (EADDRINUSE) rejects, and the caller exits 1 with its code.
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '0.0.0.0', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
   console.info(`render: listening on ${server.address().port}`);
   return server;
 }

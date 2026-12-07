@@ -7,7 +7,7 @@ import { concatList, finalArgs, MAX_BYTES, probeArgs, segmentArgs, shotTimes } f
 // parameters, which is what lets the concat demuxer join them with -c copy.
 const W = 1080;
 const H = 1920;
-const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '30', '-bf', '0', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0', '-video_track_timescale', '15360'];
+const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '30', '-bf', '0', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0', '-video_track_timescale', '15360', '-threads', '2'];
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
 /** A file from outside is read as a file, by the demuxer its kind needs. */
 const LOCAL = ['-protocol_whitelist', 'file'];
@@ -16,7 +16,7 @@ describe('segmentArgs', () => {
   it('lays an animated kit over a clip that covers the frame, held when short, fading in on the first frame', () => {
     expect(segmentArgs({ width: W, height: H, count: 45, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: '/v/c.mov', out: '/w/seg-000.mp4' })).toEqual([
       ...QUIET,
-      '-f', 'mov', ...LOCAL, '-i', '/v/c.mov',
+      '-f', 'mov', ...LOCAL, '-threads', '2', '-i', '/v/c.mov',
       '-framerate', '30', '-i', '/w/f000-%03d.png',
       '-filter_complex',
       '[0:v]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
@@ -29,7 +29,7 @@ describe('segmentArgs', () => {
   it('loops one still shot over a clip as the second input, fading out when it is the last frame', () => {
     expect(segmentArgs({ width: W, height: H, count: 90, first: false, last: true, shot: '/w/f003-000.png', animated: false, clip: '/v/c.mp4', out: '/w/seg-003.mp4' })).toEqual([
       ...QUIET,
-      '-f', 'mov', ...LOCAL, '-i', '/v/c.mp4',
+      '-f', 'mov', ...LOCAL, '-threads', '2', '-i', '/v/c.mp4',
       '-loop', '1', '-framerate', '30', '-i', '/w/f003-000.png',
       '-filter_complex',
       '[0:v]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
@@ -55,6 +55,15 @@ describe('segmentArgs', () => {
       '-filter_complex', '[0:v]tpad=stop_mode=clone:stop=-1,scale=1920:1080,setsar=1,format=yuv420p,fade=t=out:st=1.3:d=0.5[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '54', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-002.mp4',
     ]);
+  });
+
+  it('cuts an animated frame shorter than its motion at its own length: the shots past it are never shown', () => {
+    // An opening frame of 0.4 s gets 12 pictures of the 25 shot; by design its motion is cut, not sped up, so the frame
+    // keeps its time on the narration.
+    const args = segmentArgs({ width: W, height: H, count: 12, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: null, out: '/w/seg-000.mp4' });
+    expect(args.slice(args.indexOf('-frames:v'), args.indexOf('-frames:v') + 2)).toEqual(['-frames:v', '12']);
+    expect(args.slice(0, args.indexOf('-filter_complex'))).toEqual([...QUIET, '-framerate', '30', '-i', '/w/f000-%03d.png']);
+    expect(args[args.indexOf('-filter_complex') + 1]).toBe('[0:v]tpad=stop_mode=clone:stop=-1,scale=1080:1920,setsar=1,format=yuv420p,fade=t=in:st=0:d=0.3[v]');
   });
 
   it('fades both ways in a video of one frame, never from before its start', () => {

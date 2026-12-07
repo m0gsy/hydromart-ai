@@ -12,8 +12,14 @@ export const MOTION_END_MS = 800;
 const FADE_IN_SEC = 0.3;
 const FADE_OUT_SEC = 0.5;
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+/**
+ * The clip's decoder and x264 run as many threads as the worker has CPUs (cpus 2.0). ffmpeg would otherwise start them by
+ * the cores of the box, each holding pictures in memory: 904 MiB rather than 445 for a 1080 segment on 16 cores, so the
+ * memory CI measures (scripts/video-e2e/graph-check.mjs) would not be the VPS's. Two CPUs are no faster with more.
+ */
+const THREADS = ['-threads', '2'];
 /** The same for every segment: what lets -c copy join them. */
-const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', `${FPS}`, '-bf', '0', '-g', `${FPS}`, '-keyint_min', `${FPS}`, '-sc_threshold', '0', '-video_track_timescale', '15360'];
+const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', `${FPS}`, '-bf', '0', '-g', `${FPS}`, '-keyint_min', `${FPS}`, '-sc_threshold', '0', '-video_track_timescale', '15360', ...THREADS];
 const HOLD = 'tpad=stop_mode=clone:stop=-1';
 /**
  * What a file from outside may make ffmpeg open: the file itself, read by the one demuxer its kind needs, never one ffmpeg
@@ -42,7 +48,7 @@ export function segmentArgs({ width, height, count, first, last, shot, animated,
   const graph = clip
     ? `[0:v]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
     : `${kit},${finish}[v]`;
-  return [...QUIET, ...(clip ? [...MOV, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+  return [...QUIET, ...(clip ? [...MOV, ...THREADS, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
 
 /** The concat list of the segments, in order (the paths are built from UUIDs and fixed names: no quote can be in one). */
