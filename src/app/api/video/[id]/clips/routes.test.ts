@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({ videoClip: { findFirst: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
 
 import { CHUNK_BYTES } from '@/lib/video/clip-rules';
+import { CLIP_ERROR, type ClipCode } from '@/lib/video/clips';
 
 import { POST } from './route';
 import { GET as FILE, PUT } from './[clipId]/route';
@@ -22,6 +23,7 @@ import { GET as STATUS } from './[clipId]/status/route';
 
 const C = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
 const K = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
+const ME = { sub: '00000000-0000-4000-8000-0000000000e1', role: 'MARKETING' };
 const OWN = 'https://ai.example.test';
 const marketing = { kind: 'ok', read: true, manage: false, stop: false, role: 'MARKETING' };
 const finance = { kind: 'ok', read: true, manage: false, stop: false, role: 'FINANCE' };
@@ -40,7 +42,7 @@ beforeEach(() => {
   vi.stubEnv('AI_WEB_URL', `${OWN}/`);
   vi.stubEnv('HYDROMART_WEB_URL', 'https://web.example.test');
   vi.stubEnv('HYDROMART_API_URL', 'https://api.example.test');
-  session.mockResolvedValue({ sub: '00000000-0000-4000-8000-0000000000e1', role: 'MARKETING', token: 'jwt' });
+  session.mockResolvedValue({ sub: ME.sub, role: 'MARKETING', token: 'jwt' });
   access.mockResolvedValue(marketing);
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -57,8 +59,10 @@ describe('every clip route', () => {
 
   it('answers 401 without a session (the helper redirects by throwing), 503 when access cannot be read, 403 without access', async () => {
     session.mockRejectedValue(new Error('NEXT_REDIRECT'));
-    expect((await post({})).status).toBe(401);
-    expect((await file()).status).toBe(401);
+    for (const r of [await post({}), await put(new Uint8Array(4)), await file(), await status()]) {
+      expect(r.status).toBe(401);
+      expect((await r.json()).code).toBe('SESSION');
+    }
     session.mockResolvedValue({ sub: 'x', role: 'MARKETING', token: 'jwt' });
     access.mockResolvedValue({ kind: 'unavailable' });
     expect((await put(new Uint8Array(4))).status).toBe(503);
@@ -85,7 +89,7 @@ describe('POST /api/video/<post>/clips', () => {
     const r = await post({ name: 'a.mp4', size: 10, type: 'video/mp4', attest: true });
     expect(r.status).toBe(201);
     expect(await r.json()).toEqual({ id: K });
-    expect(clips.beginClip).toHaveBeenCalledWith(db, { sub: '00000000-0000-4000-8000-0000000000e1', role: 'MARKETING' }, C, { name: 'a.mp4', size: 10, type: 'video/mp4', attest: true });
+    expect(clips.beginClip).toHaveBeenCalledWith(db, ME, C, { name: 'a.mp4', size: 10, type: 'video/mp4', attest: true });
   });
   it('passes an unreadable body as no fields, and answers a refusal with its code and words', async () => {
     clips.beginClip.mockResolvedValue({ ok: false, status: 400, code: 'NO_ATTEST' });
@@ -94,6 +98,27 @@ describe('POST /api/video/<post>/clips', () => {
     expect(r.status).toBe(400);
     expect(await r.json()).toMatchObject({ code: 'NO_ATTEST', message: expect.stringContaining('Centang') });
   });
+  it.each<[ClipCode, number]>([
+    ['NOT_FOUND', 404],
+    ['WRONG_STATE', 409],
+    ['BAD_TYPE', 415],
+    ['BAD_SIZE', 413],
+    ['BAD_NAME', 400],
+    ['QUOTA', 507],
+    ['DISK', 507],
+    ['TOO_MANY', 429],
+  ])('answers %s with status %i, the code and its words', async (code, s) => {
+    clips.beginClip.mockResolvedValue({ ok: false, status: s, code });
+    const r = await post({ attest: true });
+    expect(r.status).toBe(s);
+    expect(await r.json()).toEqual({ code, message: CLIP_ERROR[code] });
+  });
+  it('passes a JSON array or a bare value as no fields', async () => {
+    clips.beginClip.mockResolvedValue({ ok: false, status: 400, code: 'NO_ATTEST' });
+    await post([{ attest: true }]);
+    await post('true');
+    expect(clips.beginClip.mock.calls.map((c) => c[3])).toEqual([{}, {}]);
+  });
 });
 
 describe('PUT /api/video/<post>/clips/<clip>?offset=N', () => {
@@ -101,36 +126,65 @@ describe('PUT /api/video/<post>/clips/<clip>?offset=N', () => {
     expect((await put(new Uint8Array(4), '0', 'https://elsewhere.example')).status).toBe(403);
     expect(session).not.toHaveBeenCalled();
   });
-  it('refuses a chunk over 8 MiB without touching the database', async () => {
-    const r = await put(new Uint8Array(CHUNK_BYTES + 1));
-    expect(r.status).toBe(413);
-    expect((await r.json()).code).toBe('BAD_CHUNK');
+  it('refuses a chunk over 8 MiB, or an empty one, without touching the database', async () => {
+    for (const data of [new Uint8Array(CHUNK_BYTES + 1), new Uint8Array(0)]) {
+      const r = await put(data);
+      expect(r.status).toBe(413);
+      expect(await r.json()).toEqual({ code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
+    }
     expect(clips.appendChunk).not.toHaveBeenCalled();
   });
-  it('passes the offset and the bytes, and answers where the upload stands', async () => {
+  it('refuses a person who may read but not write (Finance)', async () => {
+    access.mockResolvedValue(finance);
+    expect((await put(new Uint8Array(4))).status).toBe(403);
+    expect(clips.appendChunk).not.toHaveBeenCalled();
+  });
+  it('passes who sends it, the offset and the bytes, and answers where the upload stands', async () => {
     clips.appendChunk.mockResolvedValue({ ok: true, status: 'UPLOADING', bytes: CHUNK_BYTES });
     const r = await put(new Uint8Array(CHUNK_BYTES), '0');
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ status: 'UPLOADING', bytes: CHUNK_BYTES });
-    const [, content, clip, offset, chunk] = clips.appendChunk.mock.calls[0]!;
-    expect([content, clip, offset, (chunk as Uint8Array).byteLength]).toEqual([C, K, '0', CHUNK_BYTES]);
+    const [d, who, content, clip, offset, chunk] = clips.appendChunk.mock.calls[0]!;
+    expect([d, who, content, clip, offset, (chunk as Uint8Array).byteLength]).toEqual([db, ME, C, K, '0', CHUNK_BYTES]);
   });
-  it('answers a wrong offset with 409 and the place to resume from', async () => {
-    clips.appendChunk.mockResolvedValue({ ok: false, status: 409, code: 'OFFSET', bytes: 4096 });
+  it('passes a missing offset as null, for the library to refuse', async () => {
+    clips.appendChunk.mockResolvedValue({ ok: false, status: 400, code: 'BAD_OFFSET' });
+    const r = await PUT(new Request(`${OWN}/api/video/${C}/clips/${K}`, { method: 'PUT', headers: { origin: OWN }, body: new Uint8Array(4) }), { params: Promise.resolve({ id: C, clipId: K }) });
+    expect(clips.appendChunk.mock.calls[0]![4]).toBeNull();
+    expect(r.status).toBe(400);
+  });
+  it.each<[ClipCode, number, number | undefined]>([
+    ['OFFSET', 409, 4096],
+    ['DONE', 409, 20],
+    ['NOT_FOUND', 404, undefined],
+    ['WRONG_STATE', 409, undefined],
+    ['BAD_OFFSET', 400, undefined],
+    ['OVERRUN', 400, undefined],
+    ['NOT_VIDEO', 415, undefined],
+    ['DISK', 507, undefined],
+  ])('answers %s with status %i, the code, its words and the place to resume from (%s)', async (code, s, bytes) => {
+    clips.appendChunk.mockResolvedValue({ ok: false, status: s, code, ...(bytes === undefined ? {} : { bytes }) });
     const r = await put(new Uint8Array(4), '8');
-    expect(r.status).toBe(409);
-    expect(await r.json()).toMatchObject({ code: 'OFFSET', bytes: 4096 });
+    expect(r.status).toBe(s);
+    expect(await r.json()).toEqual({ code, message: CLIP_ERROR[code], ...(bytes === undefined ? {} : { bytes }) });
   });
 });
 
 describe('GET /api/video/<post>/clips/<clip>/status', () => {
-  it('is a writer’s call, without an origin check (a GET carries none)', async () => {
+  it('is a writer’s call, without an origin check (a GET carries none), asked for the caller', async () => {
     clips.clipStatus.mockResolvedValue({ ok: true, status: 'UPLOADING', bytes: 8, declaredBytes: 20 });
     const r = await status();
     expect(r.status).toBe(200);
     expect(await r.json()).toEqual({ status: 'UPLOADING', bytes: 8, declaredBytes: 20 });
+    expect(clips.clipStatus).toHaveBeenCalledWith(db, ME, C, K);
     access.mockResolvedValue(finance);
     expect((await status()).status).toBe(403);
+  });
+  it('answers an upload that is not the caller’s, or gone, as 404 with its words', async () => {
+    clips.clipStatus.mockResolvedValue({ ok: false, status: 404, code: 'NOT_FOUND' });
+    const r = await status();
+    expect(r.status).toBe(404);
+    expect(await r.json()).toEqual({ code: 'NOT_FOUND', message: CLIP_ERROR.NOT_FOUND });
   });
 });
 

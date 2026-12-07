@@ -2,11 +2,12 @@
 
 // AI-18b: the two parts of a frame's "Klip" row that run in the browser: the player of the clip on the frame (with its length,
 // read from the file for display only) and the uploader. The uploader sends the file in 8 MiB chunks and resumes by itself
-// after a dropped connection from what the server says it kept; after a reload, picking the same file resumes the unfinished
-// upload. When the last chunk is in, the clip goes on this frame.
+// after a dropped connection from what the server says it kept; after a reload, picking the same file resumes the person's
+// unfinished upload. When the last chunk is in, the clip goes on this frame.
+import { unstable_rethrow } from 'next/navigation';
 import { useState } from 'react';
 
-import { ATTEST_TEXT, CHUNK_BYTES, cleanName, CLIP_TYPES, MAX_CLIP_BYTES, MAX_CLIP_SEC } from '@/lib/video/clip-rules';
+import { ATTEST_TEXT, CHUNK_BYTES, cleanName, CLIP_TYPES, MAX_CLIP_BYTES, MAX_CLIP_SEC, startsLikeVideo } from '@/lib/video/clip-rules';
 
 const mb = (n: number) => (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',');
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -49,7 +50,8 @@ function readSeconds(file: File): Promise<number | null> {
   });
 }
 
-type Unfinished = { id: string; name: string; declared: number };
+/** An unfinished upload of the person viewing; `modified` is the file's own time when it started (File.lastModified). */
+export type Unfinished = { id: string; name: string; declared: number; modified: number | null };
 
 export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: string; n: number; unfinished: Unfinished[]; attach: (form: FormData) => Promise<void> }) {
   const [attested, setAttested] = useState(false);
@@ -59,7 +61,7 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
   const busy = sent !== null && error === null;
   const base = `/api/video/${contentId}/clips`;
 
-  /** Where the server says the upload stands, or null when it cannot be asked now. */
+  /** Where the server says the upload stands, or null when it cannot be asked now (or the upload is gone). */
   const standing = async (id: string): Promise<number | null> => {
     try {
       const r = await fetch(`${base}/${id}/status`, { cache: 'no-store' });
@@ -78,39 +80,50 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
     if (file.size < 1 || file.size > MAX_CLIP_BYTES) return setError('Klip paling besar 200 MB.');
     setError(null);
     setSent(0);
-    const sec = await readSeconds(file);
-    if (sec !== null && sec > MAX_CLIP_SEC) {
+    const stop = (why: string) => {
       setSent(null);
-      return setError(`Klip ini ${clock(sec)}: paling lama ${MAX_CLIP_SEC} detik. Potong dulu di ponsel.`);
-    }
-    // The same file of an upload that did not finish (by name and size) carries on from where the server stands.
-    const again = unfinished.find((u) => u.name === cleanName(file.name) && u.declared === file.size);
-    let id = again?.id ?? null;
-    let at = 0;
-    if (id) at = (await standing(id)) ?? 0;
-    else {
-      try {
-        const r = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, size: file.size, type, attest: true }) });
-        const b = (await r.json().catch(() => ({}))) as { id?: string; message?: string };
-        if (!r.ok || !b.id) return setError(b.message ?? 'Unggahan tidak bisa dimulai. Coba lagi.');
-        id = b.id;
-      } catch {
-        return setError('Koneksi terputus. Coba lagi.');
-      }
-    }
+      setError(why);
+    };
+    if (!startsLikeVideo(new Uint8Array(await file.slice(0, 8).arrayBuffer()))) return stop('Berkas ini bukan video MP4 atau MOV. Pilih rekaman dari kamera ponsel.');
+    const sec = await readSeconds(file);
+    if (sec !== null && sec > MAX_CLIP_SEC) return stop(`Klip ini ${clock(sec)}: paling lama ${MAX_CLIP_SEC} detik. Potong dulu di ponsel.`);
+    // The same file (name, size and its own time) of an upload of this person that did not finish carries on from where the server stands.
+    const again = unfinished.find((u) => u.name === cleanName(file.name) && u.declared === file.size && u.modified === file.lastModified);
+    let id: string | null = again?.id ?? null;
+    let at = id ? ((await standing(id)) ?? 0) : 0;
+    let restarted = false;
     let tries = 0;
-    while (at < file.size) {
+    while (id === null || at < file.size) {
+      if (id === null) {
+        try {
+          const r = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: file.name, size: file.size, type, attest: true, modified: file.lastModified }) });
+          const b = (await r.json().catch(() => ({}))) as { id?: string; message?: string };
+          if (!r.ok || !b.id) return stop(b.message ?? 'Unggahan tidak bisa dimulai. Coba lagi.');
+          id = b.id;
+          at = 0;
+        } catch {
+          return stop('Koneksi terputus. Coba lagi.');
+        }
+      }
+      const clip: string = id;
       setSent(at);
       try {
-        const r = await fetch(`${base}/${id}?offset=${at}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: file.slice(at, Math.min(at + CHUNK_BYTES, file.size)) });
+        const r = await fetch(`${base}/${clip}?offset=${at}`, { method: 'PUT', headers: { 'content-type': 'application/octet-stream' }, body: file.slice(at, Math.min(at + CHUNK_BYTES, file.size)) });
         const b = (await r.json().catch(() => ({}))) as { bytes?: unknown; code?: string; message?: string };
         if (r.ok && typeof b.bytes === 'number') {
           at = b.bytes;
           tries = 0;
           continue;
         }
+        // OFFSET: resume where the server stands. DONE: the clip is READY, and a READY clip holds its whole declared size.
         if (r.status === 409 && typeof b.bytes === 'number') {
-          at = b.code === 'DONE' ? file.size : b.bytes;
+          at = b.bytes;
+          continue;
+        }
+        if (r.status === 404 && !restarted) {
+          // The upload is gone (cleaned up after a day, or its file was lost): start it again once, from the first byte.
+          restarted = true;
+          id = null;
           continue;
         }
         if (r.status === 401) return setError('Sesi Anda berakhir. Muat ulang halaman, lalu pilih berkas yang sama: unggahan dilanjutkan dari bagian yang sudah tersimpan.');
@@ -121,7 +134,7 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
       tries += 1;
       if (tries > 12) return setError('Koneksi terputus terlalu lama. Pilih berkas yang sama untuk melanjutkan unggahan.');
       await sleep(Math.min(30_000, 1000 * 2 ** Math.min(tries, 5)));
-      const s = await standing(id);
+      const s = await standing(clip);
       if (s !== null) at = s;
     }
     setSent(file.size);
@@ -129,7 +142,13 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
     form.set('id', contentId);
     form.set('frame', String(n));
     form.set('klip', id);
-    await attach(form);
+    try {
+      await attach(form);
+    } catch (e) {
+      unstable_rethrow(e); // the action's redirect to the page with its result: Next follows it
+      return stop('Klip sudah terunggah, tetapi belum terpasang di frame. Pilih klipnya di daftar klip frame ini, lalu Simpan pilihan.');
+    }
+    setSent(null);
   }
 
   return (

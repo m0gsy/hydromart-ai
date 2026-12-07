@@ -1,5 +1,5 @@
 // AI-18b: one clip of a video post.
-// PUT ?offset=N: the next chunk of an upload (at most 8 MiB; a writer, from the page's own origin).
+// PUT ?offset=N: the next chunk of an upload (1 byte to 8 MiB; the writer who started it, from the page's own origin).
 // GET: the clip itself for the player beside the frame, with byte ranges (anyone who may open /video/<post>).
 import { stat } from 'node:fs/promises';
 
@@ -20,8 +20,8 @@ export async function PUT(req: Request, ctx: Ctx): Promise<Response> {
   const caller = await videoCaller(req, `/video/${UUID.test(id) ? id : ''}`, 'write');
   if (caller instanceof Response) return caller;
   const chunk = await readBody(req, CHUNK_BYTES);
-  if (!chunk) return reply(413, { code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
-  const r = await appendChunk(prisma, id, clipId, new URL(req.url).searchParams.get('offset'), chunk);
+  if (!chunk || chunk.byteLength === 0) return reply(413, { code: 'BAD_CHUNK', message: CLIP_ERROR.BAD_CHUNK });
+  const r = await appendChunk(prisma, { sub: caller.session.sub, role: caller.access.role }, id, clipId, new URL(req.url).searchParams.get('offset'), chunk);
   if (r.ok) return reply(200, { status: r.status, bytes: r.bytes });
   return reply(r.status, { code: r.code, message: CLIP_ERROR[r.code], ...(r.bytes === undefined ? {} : { bytes: r.bytes }) });
 }

@@ -22,7 +22,7 @@ export function ContentFields({ v, claims, cited = [] }: { v?: Partial<ContentIn
       <Field label="Judul (paling banyak 100 karakter)" name="judul" required maxLength={100} defaultValue={v?.title} />
       <Area label="Isi naskah (paling banyak 2000 karakter)" name="isi" required maxLength={2000} defaultValue={v?.body} />
       {render && v?.format === 'VIDEO' ? (
-        <p className="type-caption text-label">Mengubah isi, durasi, rasio, daftar adegan, atau teks di layar menyusun ulang frame storyboard: klip yang sudah dipasang di frame terlepas dan perlu dipasang lagi.</p>
+        <p className="type-caption text-label">Mengubah isi, durasi, rasio, daftar adegan, atau teks di layar menyusun ulang frame storyboard. Klip tetap terpasang di frame yang teks dan waktunya tidak berubah; di frame lain klip terlepas dan perlu dipasang lagi.</p>
       ) : null}
       <Area label="Brief visual (foto asli dari tim, tanpa orang atau depot buatan AI)" name="brief" maxLength={300} defaultValue={v?.visualBrief} />
       {video ? (

@@ -1311,18 +1311,20 @@ model VideoAsset {
 /// AI-18b: a phone clip of a video post, on the volume at <contentId>/clips/<id>.<ext> (src/lib/video/files.ts). The uploader
 /// ticked that it was filmed at a Hydromart depot, without customer faces, with the staff's consent (kept by the depot head).
 model VideoClip {
-  id            String          @id @default(uuid()) @db.Uuid
-  contentId     String          @map("content_id") @db.Uuid
-  ext           String
-  status        VideoClipStatus @default(UPLOADING)
-  declaredBytes BigInt          @map("declared_bytes")
+  id               String          @id @default(uuid()) @db.Uuid
+  contentId        String          @map("content_id") @db.Uuid
+  ext              String
+  status           VideoClipStatus @default(UPLOADING)
+  declaredBytes    BigInt          @map("declared_bytes")
   /// What is on disk so far.
-  bytes         BigInt          @default(0)
-  originalName  String          @map("original_name")
-  attestedBy    String          @map("attested_by") @db.Uuid
-  attestedAt    DateTime        @map("attested_at") @db.Timestamptz(3)
-  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
-  purgedAt      DateTime?       @map("purged_at") @db.Timestamptz(3)
+  bytes            BigInt          @default(0)
+  originalName     String          @map("original_name")
+  /// The file's own last-modified time as the browser read it (File.lastModified), so an upload resumes only with that file.
+  sourceModifiedMs BigInt?         @map("source_modified_ms")
+  attestedBy       String          @map("attested_by") @db.Uuid
+  attestedAt       DateTime        @map("attested_at") @db.Timestamptz(3)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  purgedAt         DateTime?       @map("purged_at") @db.Timestamptz(3)
 
   content ContentItem @relation(fields: [contentId], references: [id], onDelete: Cascade)
 

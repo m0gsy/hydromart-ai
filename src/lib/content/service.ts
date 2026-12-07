@@ -14,7 +14,7 @@ import { gbpPostOk, queuePublications } from '@/lib/gbp/publish';
 
 import type { ContentDone, ContentError } from './labels';
 import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS } from '@/lib/video/config';
-import { framesFromBody, parseFrames, withoutClips, type Frame } from '@/lib/video/frames';
+import { clipIdsOf, framesFromBody, keepClips, parseFrames, withoutClips, type Frame } from '@/lib/video/frames';
 import { stpwText, videoRuleChecks, videoRuleInput, videoRulesPass } from '@/lib/video/rules';
 
 import { checksPass, CONTENT_RULE_CODES, contentChecks, contentVersion, revisionNoteOk, validOn, withBriefRule, withVideo, type CitedClaim } from './rules';
@@ -123,12 +123,13 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
       const was = await tx.videoAsset.findUnique({ where: { contentId: id }, select: { durationSec: true, aspect: true, shotList: true, onScreenText: true, frames: true } });
       await tx.videoAsset.upsert({ where: { contentId: id }, create: { contentId: id, ...videoData(input.video) }, update: videoData(input.video) });
       // AI-AK7b: the frames describe the script as it was made (its words, narration and length); a person who changes any of them leaves them behind.
-      // AI-18b: they are then built again from the new words (the opening keeps its on-screen part, no clip stays on a frame); words too long
-      // for the duration leave none, and readers fall back to the text.
+      // AI-18b: they are then built again from the new words (the opening keeps its on-screen part; a clip stays only on a frame
+      // that came out the same); words that do not fit leave none, and readers fall back to the text.
       const v = input.video;
       if (was?.frames && (item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText)) {
-        const rebuilt = framesFromBody(input.body, v.durationSec, v.aspect as Frame['aspect'], parseFrames(was.frames, was.durationSec)?.[0]?.screen);
-        await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(rebuilt) : null}::jsonb WHERE content_id = ${id}::uuid`;
+        const old = parseFrames(was.frames, was.durationSec);
+        const rebuilt = framesFromBody(input.body, v.durationSec, v.aspect as Frame['aspect'], old?.[0]?.screen);
+        await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
       }
     }
     else if (item.format === 'VIDEO') await tx.videoAsset.deleteMany({ where: { contentId: id } });
@@ -171,6 +172,9 @@ export async function decideContent(db: PrismaClient, who: Who, access: TeamAcce
     if (decision === 'APPROVED') {
       // Never the one who wrote it, submitted it, or last edited it (an agent draft included).
       if ([item.createdBy, item.submittedBy, item.lastEditedBy].includes(who.sub)) return fail('SAME_PERSON');
+      // AI-18b: nor whoever uploaded a clip on its frames, who vouched for that footage (video_clip_attester_not_approver too).
+      const clips = clipIdsOf(item.videoAsset?.frames);
+      if (clips.length > 0 && (await tx.videoClip.count({ where: { id: { in: clips }, attestedBy: who.sub } })) > 0) return fail('CLIP_UPLOADER');
       const checked = withVideo(item, item.videoAsset);
       if (contentVersion(checked, citedOf(item)) !== version) return fail('STALE');
       const problem = citationProblem(checked, citedOf(item));

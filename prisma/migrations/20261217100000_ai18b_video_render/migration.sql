@@ -4,7 +4,9 @@
 -- timeline) and tts_caps / tts_usage (the monthly narration cap). Expand only: the release before this one reads none of them,
 -- and its frame reader ignores the new optional frame key `clipId`, so a rollback still reads every row.
 -- No row level security: brand data, like content_items; ai_app gets rows through the owner's default privileges.
--- Rollback: DROP TABLE "video_renders", "video_audio", "video_clips", "tts_usage", "tts_caps";
+-- Rollback: DROP TRIGGER "video_clip_attester_not_approver" ON "content_items";
+--           DROP TABLE "video_renders", "video_audio", "video_clips", "tts_usage", "tts_caps";
+--           DROP FUNCTION "video_clip_attester_not_approver"(), "video_clips_frozen"();
 --           DROP TYPE "VideoRenderStatus", "VideoClipStatus".
 
 CREATE TYPE "VideoRenderStatus" AS ENUM ('QUEUED', 'RUNNING', 'DONE', 'FAILED');
@@ -12,6 +14,7 @@ CREATE TYPE "VideoClipStatus" AS ENUM ('UPLOADING', 'READY');
 
 -- A clip on the volume at <content_id>/clips/<id>.<ext>. `bytes` is what is on disk so far; READY only once it is all there.
 -- The person who uploaded it ticked that it was filmed at a Hydromart depot, with no customer face and with the staff's consent.
+-- `source_modified_ms` is the file's own last-modified time as the browser read it, so an upload resumes only with that file.
 CREATE TABLE "video_clips" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
     "content_id" UUID NOT NULL,
@@ -20,6 +23,7 @@ CREATE TABLE "video_clips" (
     "declared_bytes" BIGINT NOT NULL,
     "bytes" BIGINT NOT NULL DEFAULT 0,
     "original_name" TEXT NOT NULL,
+    "source_modified_ms" BIGINT,
     "attested_by" UUID NOT NULL,
     "attested_at" TIMESTAMPTZ(3) NOT NULL,
     "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -31,10 +35,34 @@ CREATE TABLE "video_clips" (
       AND "declared_bytes" BETWEEN 1 AND 209715200
       AND "bytes" BETWEEN 0 AND "declared_bytes"
       AND length("original_name") BETWEEN 1 AND 120
+      AND ("source_modified_ms" IS NULL OR "source_modified_ms" >= 0)
       AND ("status" = 'UPLOADING' OR "bytes" = "declared_bytes"))
 );
 CREATE INDEX "video_clips_content_id_idx" ON "video_clips"("content_id");
 ALTER TABLE "video_clips" ADD CONSTRAINT "video_clips_content_id_fkey" FOREIGN KEY ("content_id") REFERENCES "content_items"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- The consent record and the file's identity never change: who ticked, when, for which post, which file. An upload only
+-- grows; a READY clip stays READY with its size; a purged clip stays purged. Only status, bytes and purged_at move.
+CREATE FUNCTION "video_clips_frozen"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF NEW."id" IS DISTINCT FROM OLD."id" OR NEW."content_id" IS DISTINCT FROM OLD."content_id" OR NEW."ext" IS DISTINCT FROM OLD."ext"
+     OR NEW."declared_bytes" IS DISTINCT FROM OLD."declared_bytes" OR NEW."original_name" IS DISTINCT FROM OLD."original_name"
+     OR NEW."source_modified_ms" IS DISTINCT FROM OLD."source_modified_ms" OR NEW."attested_by" IS DISTINCT FROM OLD."attested_by"
+     OR NEW."attested_at" IS DISTINCT FROM OLD."attested_at" OR NEW."created_at" IS DISTINCT FROM OLD."created_at" THEN
+    RAISE EXCEPTION 'a clip keeps who vouched for it, when, and which file it is';
+  END IF;
+  IF OLD."status" = 'READY' AND (NEW."status" <> 'READY' OR NEW."bytes" <> OLD."bytes") THEN
+    RAISE EXCEPTION 'a finished clip stays finished';
+  END IF;
+  IF NEW."bytes" < OLD."bytes" THEN
+    RAISE EXCEPTION 'an upload only grows';
+  END IF;
+  IF OLD."purged_at" IS NOT NULL AND NEW."purged_at" IS DISTINCT FROM OLD."purged_at" THEN
+    RAISE EXCEPTION 'a purged clip stays purged';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "video_clips_frozen" BEFORE UPDATE ON "video_clips" FOR EACH ROW EXECUTE FUNCTION "video_clips_frozen"();
 
 -- The narration of one text, model and voice: <content_id>/audio/<id>.mp3, with the vendor's character timings.
 CREATE TABLE "video_audio" (
@@ -118,3 +146,20 @@ CREATE TABLE "tts_usage" (
 -- Owner decision (video render plan, 7 Dec 2026): 30,000 narration characters a month. changed_by as the assist-caps seed.
 INSERT INTO "tts_caps" ("id", "monthly_chars", "changed_by") VALUES (1, 30000, '00000000-0000-4000-8000-000000000000')
 ON CONFLICT ("id") DO NOTHING;
+
+-- The second person of a video (content_items_second_person) is also not whoever uploaded a clip on its frames: that person
+-- vouched for the footage (no customer face, the staff's consent), and the approval is the check on it.
+CREATE FUNCTION "video_clip_attester_not_approver"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM "video_assets" a
+    CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(a."frames") = 'array' THEN a."frames" ELSE '[]'::jsonb END) f
+    JOIN "video_clips" c ON c."id"::text = f->>'clipId'
+    WHERE a."content_id" = NEW."id" AND c."attested_by" = NEW."decided_by") THEN
+    RAISE EXCEPTION 'a video is approved by someone other than who uploaded a clip on its frames';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER "video_clip_attester_not_approver" BEFORE UPDATE ON "content_items" FOR EACH ROW
+  WHEN (NEW."status" = 'APPROVED' AND OLD."status" IS DISTINCT FROM 'APPROVED')
+  EXECUTE FUNCTION "video_clip_attester_not_approver"();

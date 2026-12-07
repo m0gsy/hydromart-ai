@@ -58,7 +58,9 @@ export default async function StoryboardPage({ params, searchParams }: { params:
   const render = renderEnabled();
   const editable = render && mayWriteClaim(access) && (item.status === 'DRAFT' || item.status === 'REJECTED');
   const clips: PostClip[] = render
-    ? (await prisma.videoClip.findMany({ where: { contentId: id, purgedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, originalName: true, status: true, bytes: true, declaredBytes: true } })).map((c) => ({ id: c.id, name: c.originalName, status: c.status, bytes: Number(c.bytes), declared: Number(c.declaredBytes) }))
+    ? (
+        await prisma.videoClip.findMany({ where: { contentId: id, purgedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true, originalName: true, status: true, bytes: true, declaredBytes: true, attestedBy: true, sourceModifiedMs: true } })
+      ).map((c) => ({ id: c.id, name: c.originalName, status: c.status, bytes: Number(c.bytes), declared: Number(c.declaredBytes), mine: c.attestedBy === session.sub, modified: c.sourceModifiedMs === null ? null : Number(c.sourceModifiedMs) }))
     : [];
   const made = item.author === 'PERSON' ? `Dibuat oleh ${item.createdBy === session.sub ? 'Anda' : item.createdBy ? shortId(item.createdBy) : 'seseorang'}` : (MADE_BY[item.author] ?? '');
   return (

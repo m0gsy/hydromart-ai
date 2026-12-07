@@ -23,7 +23,8 @@ export type ContentError =
   | 'REVISION_NOTE'
   | 'BAD_RULE'
   | 'HAS_NEXT'
-  | 'VIDEO_RULES';
+  | 'VIDEO_RULES'
+  | 'CLIP_UPLOADER';
 export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG' | 'REVISION' | 'NEXT_VERSION';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
@@ -37,6 +38,7 @@ export const CONTENT_ERROR: Record<ContentError, string> = {
   BAD_WORDING: 'Naskah memuat kata terlarang (janji pasti, testimoni), emoji, tanda pisah panjang, atau tidak memakai "calon mitra".',
   STRAY_NUMBER: 'Ada angka di naskah yang tidak berasal dari klaim yang dikutip.',
   SAME_PERSON: 'Naskah disetujui orang lain, bukan penulis, pengaju, atau penyunting terakhirnya.',
+  CLIP_UPLOADER: 'Video ini memakai klip yang Anda unggah, jadi orang lain yang menyetujuinya.',
   STALE: 'Naskah atau klaim yang dikutipnya berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
   NOTE_REQUIRED: 'Tulis catatan penolakan (1 sampai 300 karakter).',
   BAD_URL: 'Tautan harus dimulai dengan https:// dan paling banyak 300 karakter. Untuk video: alamat publik di YouTube, TikTok, Instagram, atau Facebook.',

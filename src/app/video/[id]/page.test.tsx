@@ -9,12 +9,25 @@ vi.mock('next/navigation', () => ({
   notFound: () => {
     throw new Error('NOT_FOUND');
   },
+  unstable_rethrow: vi.fn(),
 }));
 vi.mock('@/lib/auth/session', () => ({ requireSession: vi.fn(async () => ({ sub: '11111111-1111-4111-8111-111111111111', role: 'MARKETING', depotId: null, exp: 0, token: 'jwt' })) }));
 const access = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/agents/access', () => ({ teamAccess: (...a: unknown[]) => access(...a) }));
 const db = vi.hoisted(() => ({ contentItem: { findUnique: vi.fn() }, claim: { findFirst: vi.fn(async () => null) }, videoClip: { findMany: vi.fn() } }));
 vi.mock('@/lib/db', () => ({ prisma: db }));
+// The uploader renders as it is; its props are kept to read what the page hands it.
+const uploads = vi.hoisted(() => [] as { n: number; unfinished: unknown[] }[]);
+vi.mock('./clip-client', async (orig) => {
+  const real = await orig<typeof import('./clip-client')>();
+  return {
+    ...real,
+    ClipUploader: (p: Parameters<typeof real.ClipUploader>[0]) => {
+      uploads.push(p);
+      return real.ClipUploader(p);
+    },
+  };
+});
 
 import { SAMPLE_FRAMES } from '../../kit/storyboard-sample';
 import StoryboardPage from './page';
@@ -104,19 +117,23 @@ describe('/video/[id]', () => {
   describe('AI-18b: clips on frames, with VIDEO_RENDER_ENABLED', () => {
     const CLIP = '44444444-4444-4444-8444-444444444444';
     const HALF = '55555555-5555-4555-8555-555555555555';
+    const ME = '11111111-1111-4111-8111-111111111111';
+    const OTHER = '66666666-6666-4666-8666-666666666666';
+    const half = (attestedBy: string, sourceModifiedMs: bigint | null) => ({ id: HALF, originalName: 'separuh.mov', status: 'UPLOADING', bytes: 1024n, declaredBytes: 9000n, attestedBy, sourceModifiedMs });
     const withClip = (clipId: string) => ({ durationSec: 20, aspect: 'VERTICAL', shotList: 'Adegan 1: pembuka', onScreenText: 'Hydromart', frames: SAMPLE_FRAMES.map((f) => (f.n === 1 ? { ...f, clipId } : f)) });
     beforeEach(() => {
       vi.stubEnv('VIDEO_RENDER_ENABLED', 'true');
       db.contentItem.findUnique.mockResolvedValue(row({ status: 'DRAFT', videoAsset: withClip(CLIP) }));
+      uploads.length = 0;
       db.videoClip.findMany.mockResolvedValue([
-        { id: CLIP, originalName: 'depot pagi.mp4', status: 'READY', bytes: 5n * 1024n * 1024n, declaredBytes: 5n * 1024n * 1024n },
-        { id: HALF, originalName: 'separuh.mov', status: 'UPLOADING', bytes: 1024n, declaredBytes: 9000n },
+        { id: CLIP, originalName: 'depot pagi.mp4', status: 'READY', bytes: 5n * 1024n * 1024n, declaredBytes: 5n * 1024n * 1024n, attestedBy: OTHER, sourceModifiedMs: null },
+        half(ME, 1_733_500_000_000n),
       ]);
     });
 
     it('lets a writer of a draft choose among the finished clips of this post, and shows the clip on its frame', async () => {
       const text = await show(StoryboardPage({ params: params() }));
-      expect(db.videoClip.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { contentId: ID, purgedAt: null } }));
+      expect(db.videoClip.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { contentId: ID, purgedAt: null }, select: expect.objectContaining({ attestedBy: true, sourceModifiedMs: true }) }));
       const players = [...document.querySelectorAll('video')].map((v) => v.getAttribute('src'));
       expect(players).toEqual([`/api/video/${ID}/clips/${CLIP}`]);
       expect(text).toContain('depot pagi.mp4');
@@ -128,6 +145,23 @@ describe('/video/[id]', () => {
       expect([...options].map((o) => o.textContent)).toEqual(['Tanpa klip (desain kit)', 'depot pagi.mp4 (5,0 MB)']);
       expect(text).not.toContain('separuh.mov (');
       expect(text).toContain('Klip ini direkam di depot Hydromart, tanpa wajah pelanggan');
+    });
+
+    it('offers to resume only an unfinished upload the person started, with the file time it began with', async () => {
+      let text = await show(StoryboardPage({ params: params() }));
+      expect(text).toContain('Unggahan yang belum selesai: separuh.mov. Pilih berkas yang sama untuk melanjutkannya.');
+      expect(uploads.map((u) => u.n)).toEqual([1, 2, 3, 4]);
+      for (const u of uploads) expect(u.unfinished).toEqual([{ id: HALF, name: 'separuh.mov', declared: 9000, modified: 1_733_500_000_000 }]);
+      uploads.length = 0;
+      db.videoClip.findMany.mockResolvedValue([half(ME, null)]);
+      await show(StoryboardPage({ params: params() }));
+      expect(uploads[0]!.unfinished).toEqual([{ id: HALF, name: 'separuh.mov', declared: 9000, modified: null }]);
+      uploads.length = 0;
+      db.videoClip.findMany.mockResolvedValue([half(OTHER, 1_733_500_000_000n)]);
+      text = await show(StoryboardPage({ params: params() }));
+      expect(text).not.toContain('belum selesai');
+      expect(uploads.length).toBeGreaterThan(0);
+      for (const u of uploads) expect(u.unfinished).toEqual([]);
     });
 
     it('shows the clips but no choice on a submitted post, or to a role that may not write', async () => {

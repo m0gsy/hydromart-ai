@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { checksPass, contentChecks, narrationFits, withVideo, type CitedClaim } from '../content/rules';
 import { createContent, markTayang, submitContent, type ContentInput } from '../content/service';
-import { retryOnCodeClash, videoEnabled, videoLinks, videoUrlOk } from './config';
+import { renderEnabled, retryOnCodeClash, videoEnabled, videoLinks, videoUrlOk } from './config';
 import { HOOK, videoTemplateDraft } from './copy';
 import { createVideoDraft } from './service';
 
@@ -41,6 +41,17 @@ describe('the switch and the links', () => {
     expect(videoEnabled({ VIDEO_ENABLED: value })).toBe(on);
   });
   it('is off when the variable is absent', () => expect(videoEnabled({})).toBe(false));
+  it.each([
+    ['true', 'true', true],
+    ['1', ' TRUE ', true],
+    ['true', '', false],
+    ['true', 'false', false],
+    ['true', undefined, false],
+    ['', 'true', false],
+    [undefined, '1', false],
+  ])('VIDEO_ENABLED=%j and VIDEO_RENDER_ENABLED=%j make videos in the app: %s', (video, render, on) => {
+    expect(renderEnabled({ VIDEO_ENABLED: video, VIDEO_RENDER_ENABLED: render })).toBe(on);
+  });
 
   it('accepts an https address on a known site only', () => {
     for (const ok of ['https://www.youtube.com/shorts/abc', 'https://youtu.be/abc', 'https://www.tiktok.com/@hm/video/1', 'https://instagram.com/reel/x', 'https://www.facebook.com/x']) expect(videoUrlOk(ok)).toBe(true);

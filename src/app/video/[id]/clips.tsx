@@ -7,7 +7,8 @@ import { Act, Submit } from '../../calon-mitra/ui';
 import { attachClipAction } from '../actions';
 import { ClipPlayer, ClipUploader } from './clip-client';
 
-export type PostClip = { id: string; name: string; status: 'UPLOADING' | 'READY'; bytes: number; declared: number };
+/** A clip of the post as the page shows it; `mine` = the person viewing started it (only they can resume an unfinished one). */
+export type PostClip = { id: string; name: string; status: 'UPLOADING' | 'READY'; bytes: number; declared: number; mine: boolean; modified: number | null };
 
 const mb = (n: number) => (n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0).replace('.', ',');
 
@@ -48,7 +49,7 @@ export function FrameClip({ contentId, frame, clips, editable }: { contentId: st
             ) : (
               <p className="type-caption text-text-2">Belum ada klip yang selesai diunggah ke naskah ini.</p>
             )}
-            <ClipUploader contentId={contentId} n={frame.n} unfinished={clips.filter((c) => c.status === 'UPLOADING').map((c) => ({ id: c.id, name: c.name, declared: c.declared }))} attach={attachClipAction} />
+            <ClipUploader contentId={contentId} n={frame.n} unfinished={clips.filter((c) => c.status === 'UPLOADING' && c.mine).map((c) => ({ id: c.id, name: c.name, declared: c.declared, modified: c.modified }))} attach={attachClipAction} />
           </div>
         </details>
       ) : null}

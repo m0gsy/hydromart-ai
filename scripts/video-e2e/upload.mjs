@@ -12,7 +12,7 @@ const CONTENT = process.env.CONTENT_ID ?? '';
 const SUB = process.env.PERSON_ID ?? randomUUID();
 const TOTAL = Number(process.env.CLIP_BYTES ?? 150 * 1024 * 1024);
 const CHUNK = 8 * 1024 * 1024;
-if (!/^[0-9a-f-]{36}$/.test(CONTENT)) throw new Error('CONTENT_ID must be the uuid of a VIDEO draft');
+if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(CONTENT)) throw new Error('CONTENT_ID must be the uuid of a VIDEO draft');
 
 // hydromart-digital's part: ES256 keys under a kid, and a MARKETING person with read access.
 const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
@@ -71,10 +71,23 @@ const foreign = await call('PUT', `/api/video/${CONTENT}/clips/${clip}?offset=0`
 if (foreign.status !== 403) fail('a chunk from another origin must be 403', foreign);
 
 const digest = createHash('sha256');
-for (let at = 0; at < TOTAL; ) {
+const put = (at, data) => call('PUT', `/api/video/${CONTENT}/clips/${clip}?offset=${at}`, { headers: { ...origin, 'content-type': 'application/octet-stream' }, data });
+for (let at = 0, n = 0; at < TOTAL; n += 1) {
   const piece = bytesAt(at, Math.min(CHUNK, TOTAL - at));
+  if (n === 3) {
+    // Mid-upload, as a phone that lost an answer or skipped ahead: the chunk sent again and a chunk past the place are both
+    // refused with where the upload stands, nothing is written, and the status call says the same.
+    for (const wrong of [at - CHUNK, at + 1]) {
+      const r = await put(wrong, bytesAt(wrong, CHUNK));
+      const a = JSON.parse(r.body.toString('utf8'));
+      if (r.status !== 409 || a.code !== 'OFFSET' || a.bytes !== at) fail(`a chunk at ${wrong} while the upload stands at ${at} must be 409 OFFSET with ${at}`, r);
+    }
+    const st = await call('GET', `/api/video/${CONTENT}/clips/${clip}/status`);
+    const b = JSON.parse(st.body.toString('utf8'));
+    if (st.status !== 200 || b.status !== 'UPLOADING' || b.bytes !== at || b.declaredBytes !== TOTAL) fail('status mid-upload', st);
+  }
   digest.update(piece);
-  const r = await call('PUT', `/api/video/${CONTENT}/clips/${clip}?offset=${at}`, { headers: { ...origin, 'content-type': 'application/octet-stream' }, data: piece });
+  const r = await put(at, piece);
   if (r.status !== 200) fail(`chunk at ${at}`, r);
   const a = JSON.parse(r.body.toString('utf8'));
   if (a.bytes !== at + piece.byteLength) fail(`chunk at ${at} answered bytes ${a.bytes}`);

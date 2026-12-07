@@ -3,11 +3,13 @@
 // file renamed once complete). Layout: <contentId>/clips/<clipId>.mp4|.mov, <contentId>/audio/<audioId>.mp3,
 // <contentId>/renders/<renderId>.mp4. The render worker refuses any path that does not have this shape.
 import { createReadStream } from 'node:fs';
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, rename, rm, statfs, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
 import type { Prisma } from '@/generated/prisma/client';
+
+import { startsLikeVideo } from './clip-rules';
 
 export const videoDir = (env: Record<string, string | undefined> = process.env): string => (env.VIDEO_DATA_DIR ?? '').trim() || '/data/video';
 
@@ -36,6 +38,25 @@ export async function usedBytes(tx: Prisma.TransactionClient): Promise<number> {
          + (SELECT COALESCE(SUM(bytes), 0) FROM video_renders WHERE purged_at IS NULL) AS used`;
   return Number(r?.used ?? 0);
 }
+
+/**
+ * Free bytes the disk must keep after an upload, for the database and everything else on the server: the quota is a count
+ * of rows, not of the disk. ponytail: one fixed floor; a setting when a server needs another.
+ */
+export const DISK_RESERVE_BYTES = 2 * 1024 ** 3;
+
+/** Bytes free for this process on the disk under `dir`, or null when it cannot be read (the write then decides). */
+export async function diskFree(dir: string): Promise<number | null> {
+  try {
+    const s = await statfs(dir);
+    return Number(s.bavail) * Number(s.bsize);
+  } catch {
+    return null;
+  }
+}
+
+/** True for the error a write gets when the disk is full. */
+export const isNoSpace = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === 'ENOSPC';
 
 /** Takes the quota's lock for the rest of the transaction; true when `extra` more bytes still fit under the 20 GB. */
 export async function quotaFits(tx: Prisma.TransactionClient, extra: number): Promise<boolean> {
@@ -75,15 +96,28 @@ export async function writeChunk(abs: string, offset: number, chunk: Uint8Array)
 export async function hasFtyp(abs: string): Promise<boolean> {
   const fh = await open(tmpOf(abs), 'r');
   try {
-    const b = Buffer.alloc(4);
-    const { bytesRead } = await fh.read(b, 0, 4, 4);
-    return bytesRead === 4 && b.toString('latin1') === 'ftyp';
+    const b = Buffer.alloc(8);
+    const { bytesRead } = await fh.read(b, 0, 8, 0);
+    return startsLikeVideo(b.subarray(0, bytesRead));
   } finally {
     await fh.close();
   }
 }
 
+/** The finished upload takes its final name. */
 export const finishUpload = (abs: string): Promise<void> => rename(tmpOf(abs), abs);
+
+/**
+ * For a clip still UPLOADING: a file under its final name means the last chunk was renamed but its transaction never
+ * committed (a crash, a lost connection). It goes back to .tmp, so that chunk can be sent again. Nothing to do otherwise.
+ */
+export async function reopenUpload(abs: string): Promise<void> {
+  try {
+    await rename(abs, tmpOf(abs));
+  } catch (e) {
+    if ((e as { code?: unknown }).code !== 'ENOENT') throw e;
+  }
+}
 
 /** Removes the file and its .tmp; a file already gone is fine. */
 export async function removeFile(abs: string): Promise<void> {

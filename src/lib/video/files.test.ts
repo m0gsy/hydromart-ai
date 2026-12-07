@@ -1,10 +1,10 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cleanName } from './clip-rules';
-import { absPath, fileResponse, finishUpload, hasFtyp, parseRange, QUOTA_BYTES, quotaFits, relPath, REL_PATH, removeFile, startUpload, tmpOf, videoDir, writeAtomic, writeChunk } from './files';
+import { cleanName, startsLikeVideo } from './clip-rules';
+import { absPath, diskFree, fileResponse, finishUpload, hasFtyp, isNoSpace, parseRange, QUOTA_BYTES, quotaFits, relPath, REL_PATH, removeFile, reopenUpload, startUpload, tmpOf, videoDir, writeAtomic, writeChunk } from './files';
 
 const C = '0b6f3c2a-1d4e-4f5a-8b9c-0d1e2f3a4b5c';
 const K = '9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d';
@@ -61,6 +61,39 @@ describe('cleanName: the file name shown back', () => {
     ['𝐀'.repeat(130), '𝐀'.repeat(120)],
   ])('%j', (raw, want) => expect(cleanName(raw)).toBe(want));
   it.each([[''], ['   '], ['dir/'], [7], [null]])('refuses %j', (raw) => expect(cleanName(raw)).toBeNull());
+
+  // Built from code points, so this file holds no invisible character: each end of every range INVISIBLE takes out.
+  const hidden = [0x00, 0x1f, 0x7f, 0x9f, 0xad, 0x200b, 0x200f, 0x2028, 0x202e, 0x2060, 0x2069, 0xfeff];
+  it.each(hidden.map((cp): [string, number] => [cp.toString(16), cp]))('takes out U+%s', (_hex, cp) => expect(cleanName(`a${String.fromCodePoint(cp)}b.mp4`)).toBe('ab.mp4'));
+  // The neighbours of those ranges stay: a space inside the name, NBSP, the hyphen, superscript zero, a full-width letter.
+  const shown = [0x20, 0xa0, 0x2010, 0x2070, 0xff21];
+  it.each(shown.map((cp): [string, number] => [cp.toString(16), cp]))('keeps U+%s', (_hex, cp) => expect(cleanName(`a${String.fromCodePoint(cp)}b.mp4`)).toBe(`a${String.fromCodePoint(cp)}b.mp4`));
+  it('refuses a name made only of invisible characters', () => expect(cleanName(String.fromCodePoint(0x200b, 0xfeff, 0x202e))).toBeNull());
+});
+
+describe('startsLikeVideo', () => {
+  const ftyp = [0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70];
+  it.each<[string, number[], boolean]>([
+    ['an MP4 or MOV start', ftyp, true],
+    ['the same with more bytes after', [...ftyp, 1, 2, 3], true],
+    ['seven bytes', ftyp.slice(0, 7), false],
+    ['nothing', [], false],
+    ['ftyp at byte 0', [0x66, 0x74, 0x79, 0x70, 0, 0, 0, 0], false],
+    ['an HTML page', [...Buffer.from('<html><b>')], false],
+  ])('%s', (_name, bytes, want) => expect(startsLikeVideo(Uint8Array.from(bytes))).toBe(want));
+});
+
+describe('the disk', () => {
+  it('diskFree reads the free bytes of a folder, null for one that does not exist', async () => {
+    const free = await diskFree(tmpdir());
+    expect(typeof free).toBe('number');
+    expect(free!).toBeGreaterThan(0);
+    expect(await diskFree(path.join(tmpdir(), 'ai18b-no-such-folder', 'x'))).toBeNull();
+  });
+  it('isNoSpace knows only ENOSPC', () => {
+    expect(isNoSpace(Object.assign(new Error('full'), { code: 'ENOSPC' }))).toBe(true);
+    for (const e of [Object.assign(new Error('gone'), { code: 'ENOENT' }), new Error('plain'), null, undefined, 'ENOSPC']) expect(isNoSpace(e)).toBe(false);
+  });
 });
 
 describe('the quota', () => {
@@ -124,6 +157,31 @@ describe('files on disk', () => {
     await removeFile(at());
   });
 
+  it('reopenUpload takes a renamed file back to .tmp, so its last chunk can be sent again; with none it does nothing', async () => {
+    await startUpload(at());
+    await writeChunk(at(), 0, Buffer.from('data'));
+    await finishUpload(at());
+    await reopenUpload(at());
+    await expect(stat(at())).rejects.toThrow();
+    expect((await readFile(tmpOf(at()))).toString()).toBe('data');
+    await reopenUpload(at());
+    expect((await readFile(tmpOf(at()))).toString()).toBe('data');
+    await writeChunk(at(), 2, Buffer.from('TA'));
+    expect((await readFile(tmpOf(at()))).toString()).toBe('daTA');
+  });
+
+  it('reopenUpload passes on an error other than a missing file', async () => {
+    // The .tmp is a folder that holds something: no file can be renamed onto it (EISDIR on Linux, EPERM on Windows).
+    await mkdir(path.join(tmpOf(at()), 'inside'), { recursive: true });
+    await writeFile(at(), 'x');
+    await expect(reopenUpload(at())).rejects.toMatchObject({ code: expect.not.stringMatching(/^ENOENT$/) });
+    expect((await readFile(at())).toString()).toBe('x');
+  });
+
+  it('writeChunk on a .tmp that is gone fails with ENOENT (the upload then ends)', async () => {
+    await expect(writeChunk(at(), 0, Buffer.from('x'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   it('writeAtomic leaves the whole file and no .tmp', async () => {
     const f = path.join(dir, relPath(C, 'audio', K, 'mp3'));
     await writeAtomic(f, Buffer.from('mp3 data'));
@@ -149,5 +207,16 @@ describe('files on disk', () => {
     const out = fileResponse(f, 10, 'video/mp4', 'bytes=10-');
     expect(out.status).toBe(416);
     expect(out.headers.get('content-range')).toBe('bytes */10');
+  });
+
+  it('answers an empty file as 200 with no body, and any range of it as 416', async () => {
+    const f = at();
+    await startUpload(f);
+    await writeFile(f, Buffer.alloc(0));
+    const whole = fileResponse(f, 0, 'video/mp4', null);
+    expect(whole.status).toBe(200);
+    expect(whole.headers.get('content-length')).toBe('0');
+    expect(await whole.text()).toBe('');
+    expect(fileResponse(f, 0, 'video/mp4', 'bytes=0-').status).toBe(416);
   });
 });

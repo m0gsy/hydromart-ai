@@ -146,6 +146,25 @@ export function templateFrames(segments: readonly Segment[], durationSec: number
   return parseFrames(frames, durationSec);
 }
 
+/** AI-18b: the clip ids on stored frames, read from any shape (an unreadable storyboard still names its clips). */
+export const clipIdsOf = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value.flatMap((f: unknown) => {
+        const c = f && typeof f === 'object' ? (f as { clipId?: unknown }).clipId : undefined;
+        return typeof c === 'string' && CLIP_ID.test(c) ? [c] : [];
+      })
+    : [];
+
+/**
+ * AI-18b: the clips of `old` carried onto the frames of `next` that are the same frame (number, name, timing, aspect and
+ * subtitle): an edit that rebuilds the storyboard without changing a frame keeps that frame's clip.
+ */
+export const keepClips = (next: Frame[], old: readonly Frame[] | null): Frame[] =>
+  next.map((f) => {
+    const o = old?.find((x) => x.n === f.n);
+    return o?.clipId && o.name === f.name && o.startSec === f.startSec && o.endSec === f.endSec && o.aspect === f.aspect && o.subtitle === f.subtitle ? { ...f, clipId: o.clipId } : f;
+  });
+
 /** AI-18b: stored frames without their clips (a next version is filmed again). Anything else is returned as it is. */
 export const withoutClips = (value: unknown): unknown =>
   Array.isArray(value) ? value.map((f: unknown) => (f && typeof f === 'object' && !Array.isArray(f) ? Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'clipId')) : f)) : value;

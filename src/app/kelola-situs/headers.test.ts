@@ -19,4 +19,16 @@ describe('next.config headers', () => {
     expect(denied('/kelola-situs/peluang/pratinjau')).toBe(false);
     expect(denied('/situs/x')).toBe(false);
   });
+
+  it('runs nothing from a video file (AI-18b): /api/video/* gets a sandbox policy, set after the global one so it replaces it', async () => {
+    const all = await nextConfig.headers!();
+    const video = all.filter((r) => r.headers.some((h) => h.key === 'Content-Security-Policy' && h.value.startsWith('sandbox')));
+    expect(video).toHaveLength(1);
+    expect(video[0]!.headers).toEqual([{ key: 'Content-Security-Policy', value: "sandbox; default-src 'none'; frame-ancestors 'none'" }]);
+    const re = pathToRegexp(video[0]!.source);
+    for (const path of ['/api/video/a/clips', '/api/video/a/clips/b', '/api/video/a/clips/b/status']) expect(re.test(path), path).toBe(true);
+    for (const path of ['/api/videox', '/video/a', '/api/other/video']) expect(re.test(path), path).toBe(false);
+    // Next sends the last matching rule's value of a header name; the global frame ban comes first.
+    expect(all.indexOf(video[0]!)).toBeGreaterThan(all.findIndex((r) => r.headers.some((h) => h.key === 'X-Frame-Options')));
+  });
 });
