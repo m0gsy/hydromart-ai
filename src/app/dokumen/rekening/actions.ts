@@ -15,7 +15,7 @@ import { decideAccount, retireAccount, saveAccount, submitAccount, type AccountI
 import { ID, text } from '../../klaim/act';
 
 const idOf = (form: FormData) => {
-  const id = text(form, 'id');
+  const id = text(form, 'accountId');
   return ID.test(id) ? id : '';
 };
 

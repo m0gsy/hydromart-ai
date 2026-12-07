@@ -9,7 +9,7 @@ import { applyOp, blocksFromForm } from '../../kelola-situs/form';
 import { act, ID, text } from '../../klaim/act';
 
 const idOf = (form: FormData) => {
-  const id = text(form, 'id');
+  const id = text(form, 'templateId');
   return ID.test(id) ? id : '';
 };
 const pathOf = (form: FormData) => (idOf(form) ? `/dokumen/templat/${idOf(form)}` : '/dokumen/templat');

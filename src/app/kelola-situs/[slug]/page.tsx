@@ -70,7 +70,7 @@ export default async function KelolaSitusSlugPage({ params, searchParams }: { pa
       : [];
   const own = [v.createdBy, v.submittedBy, v.lastEditedBy].includes(session.sub);
   const hasOpen = versions.some((x) => OPEN.includes(x.status));
-  const hidden = { id: v.id, slug };
+  const hidden = { versionId: v.id, slug };
   const notCleared = cited.filter((c) => {
     const known = claims.find((x) => x.id === c.id);
     return known !== undefined && known.legal !== 'CLEARED';
