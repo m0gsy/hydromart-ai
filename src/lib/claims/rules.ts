@@ -37,7 +37,9 @@ const FIGURE_CATEGORIES = ['KEUANGAN', 'KEMITRAAN', 'HARGA'];
 
 /** Facts about the company that come from an official document (the STPW number, the registered address): not figures, never legal-required. */
 export const COMPANY_FACT_KEYS = ['perusahaan.stpw', 'perusahaan.alamat'] as const;
-export const isCompanyFact = (key: string | null | undefined): boolean => (COMPANY_FACT_KEYS as readonly string[]).includes(key ?? '');
+const isCompanyKey = (key: string | null | undefined): boolean => (COMPANY_FACT_KEYS as readonly string[]).includes(key ?? '');
+/** A company fact is identified by its shape: a company key AND category LAINNYA (the database CHECK then forces DOKUMEN and no version). An older KEUANGAN/KEMITRAAN/HARGA row with such a key is an ordinary figure. */
+export const isCompanyFact = (c: { category: string; figureKey?: string | null }): boolean => isCompanyKey(c.figureKey) && c.category === 'LAINNYA';
 
 /** The first thing wrong with a claim as typed, or null. */
 export function claimProblem(c: ClaimInput): ClaimProblem | null {
@@ -48,7 +50,7 @@ export function claimProblem(c: ClaimInput): ClaimProblem | null {
   if (c.sourceKind === 'ASUMSI_HQ' && !c.text.startsWith(ASSUMPTION_LABEL)) return 'ASSUMPTION_LABEL';
   if (!isDay(c.validFrom) || (c.validTo !== null && (!isDay(c.validTo) || c.validTo < c.validFrom))) return 'BAD_DAYS';
   if (c.prospectusVersionId && c.sourceKind !== 'PROSPEKTUS') return 'BAD_SOURCE';
-  if (isCompanyFact(c.figureKey)) return c.category === 'LAINNYA' && c.sourceKind === 'DOKUMEN' && !c.prospectusVersionId ? null : 'BAD_FIGURE';
+  if (isCompanyKey(c.figureKey)) return c.category === 'LAINNYA' && c.sourceKind === 'DOKUMEN' && !c.prospectusVersionId ? null : 'BAD_FIGURE';
   if (c.figureKey != null && (!FIGURE_KEY.test(c.figureKey) || !FIGURE_CATEGORIES.includes(c.category) || (c.sourceKind !== 'PROSPEKTUS' && c.sourceKind !== 'ASUMSI_HQ'))) return 'BAD_FIGURE';
   // A new official money claim (and any figure from a prospectus) names its registered version.
   if (!c.prospectusVersionId && ((c.category === 'KEUANGAN' && c.sourceKind === 'PROSPEKTUS') || (c.figureKey != null && c.sourceKind === 'PROSPEKTUS'))) return 'NO_VERSION';
@@ -75,7 +77,7 @@ export const claimTextClean = (text: string): boolean => !breaksContentRules(tex
 
 /** Claims that need a legal clearance before a public page may carry them: finance and partnership, and any official figure (a company fact is not one). */
 export const LEGAL_REQUIRED = (c: { category: string; figureKey?: string | null }): boolean =>
-  c.category === 'KEUANGAN' || c.category === 'KEMITRAAN' || (c.figureKey != null && !isCompanyFact(c.figureKey));
+  c.category === 'KEUANGAN' || c.category === 'KEMITRAAN' || (c.figureKey != null && !isCompanyFact(c));
 
 export type LegalState = 'NONE' | 'CLEARED' | 'CHANGES' | 'NOT_CLEARED' | 'EXPIRED';
 export type LegalItem = { outcome: string; reviewedOn: string; recordedAt: Date; validUntil: string | null };

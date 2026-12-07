@@ -5,7 +5,7 @@ import { EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { CLAIM_DONE, CLAIM_ERROR, OUTCOME_LABEL } from '@/lib/claims/labels';
 import { legalOf } from '@/lib/claims/read';
-import { mayDecideClaim } from '@/lib/claims/rules';
+import { COMPANY_FACT_KEYS, mayDecideClaim } from '@/lib/claims/rules';
 import { prisma } from '@/lib/db';
 import { longDate, wibDate } from '@/lib/read/format';
 
@@ -38,11 +38,11 @@ export default async function HukumPage({ searchParams }: { searchParams?: Promi
       items: { select: { id: true, outcome: true, note: true, claim: { select: { id: true, text: true } } } },
     },
   });
-  // Claims a page may carry only once cleared (finance, partnership, any figure) and that are not cleared today.
+  // Claims a page may carry only once cleared (finance, partnership, any figure but a company fact) and that are not cleared today.
   const candidates = mayDecideClaim(access)
     ? (
         await prisma.claim.findMany({
-          where: { status: 'APPROVED', OR: [{ category: { in: ['KEUANGAN', 'KEMITRAAN'] } }, { figureKey: { not: null } }] },
+          where: { status: 'APPROVED', OR: [{ category: { in: ['KEUANGAN', 'KEMITRAAN'] } }, { figureKey: { not: null }, NOT: { figureKey: { in: [...COMPANY_FACT_KEYS] }, category: 'LAINNYA' } }] },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
           take: 1000,
           select: { id: true, text: true, legalItems: { select: { outcome: true, review: { select: { reviewedOn: true, recordedAt: true, validUntil: true } } } } },
@@ -55,7 +55,7 @@ export default async function HukumPage({ searchParams }: { searchParams?: Promi
     <TimFrame section="Klaim">
       <h1 className="type-display mt-4">Tinjauan hukum</h1>
       <p className="mt-2 max-w-3xl text-text-2">
-        Peninjau hukum adalah orang luar yang namanya dicatat di sini; ia tidak punya akun. Klaim keuangan, kemitraan, dan angka resmi baru boleh tampil di halaman publik setelah lolos. &quot;Lolos dengan perubahan&quot; tidak dihitung lolos: perbaikannya ditulis sebagai klaim pengganti.
+        Peninjau hukum adalah orang luar yang namanya dicatat di sini; ia tidak punya akun. Klaim keuangan, kemitraan, dan angka resmi (bukan data perusahaan seperti STPW dan alamat) baru boleh tampil di halaman publik setelah lolos. &quot;Lolos dengan perubahan&quot; tidak dihitung lolos: perbaikannya ditulis sebagai klaim pengganti.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={CLAIM_ERROR} done={CLAIM_DONE} />
       <div className="mt-4 flex flex-wrap gap-6">

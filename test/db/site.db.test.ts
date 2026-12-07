@@ -216,34 +216,46 @@ describeDb('AI-15: the public site on real Postgres', () => {
     await setStatus(v.id, back);
   });
 
-  it('company facts: the CHECK takes only LAINNYA + DOKUMEN + no version, they go LIVE without a legal review, and the site view returns them uncited', async () => {
-    const fact = (over: Record<string, unknown> = {}) =>
-      claim({ text: 'STPW nomor 123/2026.', category: 'LAINNYA', sourceKind: 'DOKUMEN', sourceRef: 'STPW', figureKey: 'perusahaan.stpw', ...over });
-    const draft = (over: Record<string, unknown>) =>
-      app.claim.create({ data: { id: randomUUID(), text: 'STPW nomor 123/2026.', category: 'LAINNYA', sourceKind: 'DOKUMEN', sourceRef: 'STPW', validFrom: '2026-01-01', createdBy: WRITER, figureKey: 'perusahaan.stpw', ...over } as never });
-    await expect(draft({ category: 'PRODUK' })).rejects.toThrow();
-    await expect(draft({ sourceKind: 'PENGUKURAN' })).rejects.toThrow();
-    await expect(draft({ figureKey: 'perusahaan.npwp' })).rejects.toThrow(); // any other key keeps the old shape
-    await expect(draft({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: modal.', figureKey: 'paket.lama' })).resolves.toBeTruthy(); // the old shape still holds
+  const FACT = { category: 'LAINNYA', sourceKind: 'DOKUMEN', sourceRef: 'Dokumen resmi' };
+  const draftClaim = (over: Record<string, unknown>) =>
+    app.claim.create({ data: { id: randomUUID(), text: 'STPW nomor 123/2026.', validFrom: '2026-01-01', createdBy: WRITER, ...FACT, figureKey: 'perusahaan.stpw', ...over } as never });
+  const viewIds = async (ids: string[]) => (await app.$queryRaw<{ id: string }[]>`SELECT id::text AS id FROM site_live_claims WHERE id = ANY(${ids}::uuid[])`).map((r) => r.id).sort();
 
-    // Not cited by any LIVE page: still on the site view (the footer reads it), with no legal review at all.
-    const stpw = await fact();
-    const rows = async () => (await app.$queryRaw<{ figure_key: string | null; legal_state: string }[]>`SELECT figure_key, legal_state FROM site_live_claims`);
-    expect(await rows()).toEqual([{ figure_key: 'perusahaan.stpw', legal_state: 'NONE' }]);
-    // An ordinary claim nobody cites stays off it.
-    await claim({ text: 'Disetujui tetapi tidak dikutip.' });
-    expect((await rows()).map((r) => r.figure_key)).toEqual(['perusahaan.stpw']);
+  it('company facts: the CHECK takes only the company shape; stpw and alamat go LIVE without a legal review; the view returns them uncited unless a review turns them down', async () => {
+    await expect(draftClaim({ category: 'PRODUK' })).rejects.toThrow();
+    await expect(draftClaim({ sourceKind: 'PENGUKURAN' })).rejects.toThrow();
+    await expect(draftClaim({ figureKey: 'perusahaan.npwp' })).rejects.toThrow(); // any other key keeps the old shape
+    await expect(draftClaim({ category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: modal.', figureKey: 'paket.lama' })).resolves.toBeTruthy(); // the old shape still holds
 
-    // A LIVE version may show it without a legal clearance; another figure still needs one.
-    const shows = await version({ blocks: [{ type: 'FIGURE', figureKey: 'perusahaan.stpw' }] });
+    const stpw = await claim({ ...FACT, text: 'STPW nomor 123/2026.', figureKey: 'perusahaan.stpw' });
+    const alamat = await claim({ ...FACT, text: 'Alamat terdaftar: Jl. Contoh 1, Bogor.', figureKey: 'perusahaan.alamat' });
+    const ordinary = await claim({ text: 'Disetujui tetapi tidak dikutip.' });
+    // Not cited by any LIVE page: both are still on the site view (the footer reads them), with no legal review at all; an ordinary claim is not.
+    expect(await viewIds([stpw.id, alamat.id, ordinary.id])).toEqual([stpw.id, alamat.id].sort());
+    // A review that does not clear a company fact still takes it off the view, as for any claim.
+    const review = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: 'Opini 20/2026', reviewedOn: '2026-12-03', scopeNote: 'STPW', recordedBy: BOSS } });
+    await app.legalReviewItem.create({ data: { reviewId: review.id, claimId: stpw.id, outcome: 'NOT_CLEARED' } });
+    expect(await viewIds([stpw.id, alamat.id])).toEqual([alamat.id]);
+
+    // A LIVE version may show either one with no legal clearance.
+    const shows = await version({ blocks: [{ type: 'FIGURE', figureKey: 'perusahaan.alamat' }, { type: 'FIGURE', figureKey: 'perusahaan.stpw' }] });
+    await cite(shows.id, alamat.id);
     await cite(shows.id, stpw.id);
     await submit(shows.id);
     await approve(shows.id);
     await publish(shows.id);
     await setStatus(shows.id, { status: 'RETIRED', retiredBy: BOSS, retiredAt: new Date(), retiredNote: 'Diganti.' });
+    // Negative control: another figure still needs a clearance.
     const money = await claim({ text: 'Asumsi HQ: modal paket owner.', category: 'KEUANGAN', sourceKind: 'ASUMSI_HQ', figureKey: 'paket.owner.modal' });
     const needs = await approved([money.id]);
     await expect(publish(needs.id)).rejects.toThrow(/legal clearance/);
+  });
+
+  it('company facts are identified by shape: an old-shape claim with a company key stays legal-required and is not on the view uncited', async () => {
+    const old = await claim({ text: 'Asumsi HQ: harga STPW.', category: 'HARGA', sourceKind: 'ASUMSI_HQ', sourceRef: 'Asumsi', figureKey: 'perusahaan.stpw' });
+    expect(await viewIds([old.id])).toEqual([]);
+    const v = await approved([old.id]);
+    await expect(publish(v.id)).rejects.toThrow(/legal clearance/);
   });
 
   it('shows the site only the LIVE version and the claims a LIVE version cites, today, not turned down by a review, with no person id', async () => {

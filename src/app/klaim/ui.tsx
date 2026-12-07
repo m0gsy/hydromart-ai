@@ -52,7 +52,7 @@ export function ClaimFields({ v = {}, versions = {} }: { v?: ClaimValues; /** Re
       <details open={!!v.figureKey} className="rounded-hm border border-rule p-3">
         <summary className="type-label cursor-pointer text-ink">Angka resmi (opsional)</summary>
         <div className="mt-3 flex flex-col gap-3">
-          <p className="text-text-2">Hanya untuk kategori Keuangan, Kemitraan atau Harga (kecuali data perusahaan di bawah). Satu angka resmi hanya punya satu klaim yang berlaku pada satu hari.</p>
+          <p className="text-text-2">Hanya untuk kategori Keuangan, Kemitraan atau Harga. Satu angka resmi hanya punya satu klaim yang berlaku pada satu hari.</p>
           <Field label="Kunci angka" name="kunciAngka" maxLength={61} defaultValue={v.figureKey ?? undefined} hint="Huruf kecil, angka, titik dan garis bawah, contoh: paket.owner.modal. Khusus perusahaan.stpw dan perusahaan.alamat: kategori Lainnya, sumber Dokumen, tanpa versi prospektus." />
           <Pick label="Versi prospektus" name="versiProspektus" options={versions} defaultValue={v.prospectusVersionId ?? undefined} empty="Tidak ada" />
         </div>

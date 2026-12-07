@@ -6,6 +6,11 @@
 --   2. the three legal checks exempt a company-fact key: site_cites_valid (from 20261205160000_ak5a_site),
 --      quote_cites_valid (from 20261201110000_ai24_quotes), video_tayang_cleared (from 20261202120100_ai18_video);
 --   3. site_live_claims also returns an approved company fact that no LIVE version cites (grants are kept by CREATE OR REPLACE).
+-- A company fact is identified by shape: a company key AND category LAINNYA (the CHECK then forces DOKUMEN and no version). An
+-- older KEUANGAN / KEMITRAAN / HARGA row that carries such a key stays an ordinary figure: legal-required, and not returned by
+-- the view unless a LIVE version cites it.
+-- A company fact needs no legal review, but a review that exists still counts: the view hides any claim whose newest review is
+-- neither NONE nor CLEARED, a company fact included (the same as for every other claim that is not legal-required).
 -- No data changes. Rollback: ALTER TABLE claims DROP CONSTRAINT claims_figure_shape, then re-add it as in 20261128170000_ai15a_claims_full
 --   (it fails while a company-fact claim exists: withdraw or delete those first); restore the three functions from the migrations
 --   named above and site_live_claims from 20261129120100_ai15b_site_views (CREATE OR REPLACE VIEW).
@@ -39,7 +44,7 @@ BEGIN
   IF bad > 0 THEN RAISE EXCEPTION 'a site version cites a claim that is not approved and valid today'; END IF;
   IF NEW."status" = 'LIVE' THEN
     SELECT count(*) INTO bad FROM "site_version_claims" vc JOIN "claims" c ON c."id" = vc."claim_id"
-      WHERE vc."version_id" = NEW."id" AND (c."category" IN ('KEUANGAN', 'KEMITRAAN') OR (c."figure_key" IS NOT NULL AND c."figure_key" NOT IN ('perusahaan.stpw', 'perusahaan.alamat')))
+      WHERE vc."version_id" = NEW."id" AND (c."category" IN ('KEUANGAN', 'KEMITRAAN') OR (c."figure_key" IS NOT NULL AND NOT (c."figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND c."category" = 'LAINNYA')))
         AND claim_legal_state(c."id", today) <> 'CLEARED';
     IF bad > 0 THEN RAISE EXCEPTION 'a site version cites a claim without a legal clearance'; END IF;
   END IF;
@@ -63,7 +68,7 @@ BEGIN
   IF bad > 0 THEN RAISE EXCEPTION 'a quote template cites a claim that is not approved and valid today'; END IF;
   IF NEW."status" = 'APPROVED' THEN
     SELECT count(*) INTO bad FROM "quote_template_claims" tc JOIN "claims" c ON c."id" = tc."claim_id"
-      WHERE tc."template_id" = NEW."id" AND (c."category" IN ('KEUANGAN', 'KEMITRAAN') OR (c."figure_key" IS NOT NULL AND c."figure_key" NOT IN ('perusahaan.stpw', 'perusahaan.alamat')))
+      WHERE tc."template_id" = NEW."id" AND (c."category" IN ('KEUANGAN', 'KEMITRAAN') OR (c."figure_key" IS NOT NULL AND NOT (c."figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND c."category" = 'LAINNYA')))
         AND claim_legal_state(c."id", today) <> 'CLEARED';
     IF bad > 0 THEN RAISE EXCEPTION 'a quote template cites a claim without a legal clearance'; END IF;
   END IF;
@@ -76,7 +81,7 @@ BEGIN
   IF NEW."format" <> 'VIDEO' OR NEW."status" <> 'TAYANG' OR OLD."status" = 'TAYANG' THEN RETURN NEW; END IF;
   IF NEW."tayang_url" IS NULL THEN RAISE EXCEPTION 'a video needs its public address to go live'; END IF;
   SELECT count(*) INTO bad FROM "content_claims" cc JOIN "claims" c ON c."id" = cc."claim_id"
-    WHERE cc."content_id" = NEW."id" AND (c."category" IN ('KEUANGAN', 'KEMITRAAN') OR (c."figure_key" IS NOT NULL AND c."figure_key" NOT IN ('perusahaan.stpw', 'perusahaan.alamat')))
+    WHERE cc."content_id" = NEW."id" AND (c."category" IN ('KEUANGAN', 'KEMITRAAN') OR (c."figure_key" IS NOT NULL AND NOT (c."figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND c."category" = 'LAINNYA')))
       AND claim_legal_state(c."id", NEW."tayang_on") <> 'CLEARED';
   IF bad > 0 THEN RAISE EXCEPTION 'a video cites a claim without a legal clearance'; END IF;
   RETURN NEW;
@@ -92,6 +97,6 @@ CROSS JOIN (SELECT to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD') AS "to
 LEFT JOIN "prospectus_versions" pv ON pv."id" = c."prospectus_version_id"
 WHERE c."status" = 'APPROVED' AND c."valid_from" <= d."today" AND (c."valid_to" IS NULL OR c."valid_to" >= d."today")
   AND claim_legal_state(c."id", d."today") IN ('NONE', 'CLEARED')
-  AND (c."figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat')
+  AND ((c."figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND c."category" = 'LAINNYA')
        OR EXISTS (SELECT 1 FROM "site_version_claims" vc JOIN "site_page_versions" v ON v."id" = vc."version_id"
                   WHERE vc."claim_id" = c."id" AND v."status" = 'LIVE'));

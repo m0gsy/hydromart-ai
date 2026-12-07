@@ -113,6 +113,31 @@ describeDb('AI-24a: quote templates and quotes on real Postgres', () => {
     expect(await retireTemplate(app, direksi, a.id)).toMatchObject({ ok: true, done: 'RETIRED' });
   });
 
+  const submitted = async (kind: string, figureKeys: string[]) => {
+    const started = await startTemplate(app, WRITER, marketing, kind);
+    if (!started.ok) throw new Error(started.error);
+    await saveTemplate(app, WRITER, marketing, started.id, { title: 'Templat', blocks: figureKeys.map((figureKey) => ({ type: 'FIGURE', figureKey })) });
+    expect(await submitTemplate(app, WRITER, marketing, started.id)).toMatchObject({ ok: true });
+    return started.id;
+  };
+  const approveRaw = (id: string) => app.quoteTemplate.update({ where: { id }, data: { status: 'APPROVED', approvedBy: BOSS.sub, approvedAt: new Date() } });
+
+  it('company facts: the trigger lets a template cite one without a clearance, and still asks for it for any other figure, a company key on an old-shape row included', async () => {
+    const fact = (figureKey: string, text: string) => claim({ category: 'LAINNYA', sourceKind: 'DOKUMEN', sourceRef: 'Dokumen resmi', text, figureKey });
+    await fact('perusahaan.stpw', 'STPW nomor 123/2026.');
+    await fact('perusahaan.alamat', 'Alamat terdaftar: Jl. Contoh 1, Bogor.');
+    await claim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
+    const both = await submitted('QUOTE', ['perusahaan.stpw', 'perusahaan.alamat']);
+    expect((await approveRaw(both)).status).toBe('APPROVED');
+    const needs = await submitted('PROPOSAL', ['paket.owner.modal']);
+    await expect(approveRaw(needs)).rejects.toThrow(/without a legal clearance/);
+  });
+
+  it('company facts are identified by shape: an old-shape claim with a company key still needs the clearance', async () => {
+    await claim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.', figureKey: 'perusahaan.stpw' });
+    await expect(approveRaw(await submitted('QUOTE', ['perusahaan.stpw']))).rejects.toThrow(/without a legal clearance/);
+  });
+
   it('holds what the service checks: frozen words, a legal-required claim without clearance, a second person', async () => {
     const figure = await claim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
     const started = await startTemplate(app, WRITER, marketing, 'PROPOSAL');

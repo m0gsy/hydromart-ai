@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
+import { markTayang } from '@/lib/content/service';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18 on real Postgres, as the app's role: video_assets' shape and its generated tracking code, the three holds
@@ -123,6 +124,40 @@ describeDb('AI-18: video on real Postgres', () => {
     await expect(tayang(id)).rejects.toThrow(/legal clearance/);
     await clear(kemitraan.id);
     expect((await tayang(id)).status).toBe('TAYANG');
+  });
+
+  const fact = (figureKey: string, text: string) => approvedClaim({ category: 'LAINNYA', sourceRef: 'Dokumen resmi', text, figureKey });
+  const approvedVideo = async (claimIds: string[]) => {
+    const id = await video(claimIds);
+    await submit(id);
+    await approve(id);
+    return id;
+  };
+
+  it('company facts: a video citing the STPW or the address goes TAYANG without a clearance; another figure, and a company key on an old-shape row, still need one', async () => {
+    const stpw = await fact('perusahaan.stpw', 'STPW nomor 123/2026.');
+    const alamat = await fact('perusahaan.alamat', 'Alamat terdaftar: Jl. Contoh 1, Bogor.');
+    expect((await tayang(await approvedVideo([stpw.id, alamat.id]))).status).toBe('TAYANG');
+    const money = await approvedClaim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
+    await expect(tayang(await approvedVideo([money.id]))).rejects.toThrow(/legal clearance/);
+  });
+
+  it('company facts are identified by shape in the video hold too', async () => {
+    const old = await approvedClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.', figureKey: 'perusahaan.stpw' });
+    await expect(tayang(await approvedVideo([old.id]))).rejects.toThrow(/legal clearance/);
+  });
+
+  it('the service (markTayang) applies the same line as the trigger', async () => {
+    process.env.VIDEO_ENABLED = 'true';
+    const access = { read: true, manage: false, stop: false, role: 'MARKETING' };
+    const url = 'https://www.tiktok.com/@hydromart/video/1';
+    const stpw = await fact('perusahaan.stpw', 'STPW nomor 123/2026.');
+    expect(await markTayang(app, access, await approvedVideo([stpw.id]), DAY, url)).toMatchObject({ ok: true, done: 'TAYANG' });
+    const money = await approvedClaim({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.', figureKey: 'paket.owner.modal' });
+    expect(await markTayang(app, access, await approvedVideo([money.id]), DAY, url)).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    const old = await approvedClaim({ category: 'HARGA', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: harga STPW.', figureKey: 'perusahaan.npwp.lama' });
+    expect(await markTayang(app, access, await approvedVideo([old.id]), DAY, url)).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    delete process.env.VIDEO_ENABLED;
   });
 
   it('needs no clearance for a video that cites only claims with no legal requirement', async () => {
