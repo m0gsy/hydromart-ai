@@ -83,10 +83,9 @@ describeDb('AREA-4: market data and assumptions on real Postgres', () => {
     if (!parsed.ok) throw new Error('the edited fixture no longer parses');
     const byKey = (a: { level: string; code: string; category: string }, b: typeof a) =>
       `${a.level} ${a.code} ${a.category}`.localeCompare(`${b.level} ${b.code} ${b.category}`);
-    const sent = parsed.data.rows.map((r) => ({ ...r, pctWithPhone: Number(r.pctWithPhone).toFixed(4) })).sort(byKey);
-    const stored = (await db.app.marketRow.findMany())
-      .map(({ datasetId: _, pctWithPhone, ...r }) => ({ ...r, pctWithPhone: pctWithPhone.toFixed(4) }))
-      .sort(byKey);
+    const datasetId = (await getCurrentDataset(db.app))?.id;
+    const sent = parsed.data.rows.map((r) => ({ ...r, datasetId, pctWithPhone: Number(r.pctWithPhone).toFixed(4) })).sort(byKey);
+    const stored = (await db.app.marketRow.findMany()).map((r) => ({ ...r, pctWithPhone: r.pctWithPhone.toFixed(4) })).sort(byKey);
     expect(stored).toEqual(sent);
     expect(stored).toHaveLength(67);
     expect(stored).toContainEqual(expect.objectContaining({ name: 'Cibatok 2', servedByDepot: 'BKS-Puri Gading', dataAgeDaysMedian: null, dataAgeDaysMax: null }));
