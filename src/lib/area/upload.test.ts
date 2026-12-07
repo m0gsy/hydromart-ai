@@ -22,10 +22,18 @@ function fakeDb(over: { existing?: boolean; failCreate?: unknown } = {}) {
   const calls: string[] = [];
   const created: Record<string, unknown>[] = [];
   const chunks: number[] = [];
+  const inserts: unknown[][] = [];
   const tx = {
-    $executeRaw: vi.fn(async () => {
-      calls.push('lock');
-      return 1;
+    // The lock and the row inserts are both raw: the SQL tells them apart.
+    $executeRaw: vi.fn(async (sql: TemplateStringsArray, ...values: unknown[]) => {
+      if (!sql.join('?').includes('INSERT INTO "market_rows"')) {
+        calls.push('lock');
+        return 1;
+      }
+      calls.push('rows');
+      inserts.push(values);
+      chunks.push((values[1] as unknown[]).length);
+      return (values[1] as unknown[]).length;
     }),
     marketDataset: {
       create: vi.fn(async (a: { data: Record<string, unknown> }) => {
@@ -35,13 +43,6 @@ function fakeDb(over: { existing?: boolean; failCreate?: unknown } = {}) {
         return { id: '00000000-0000-4000-8000-0000000000d1' };
       }),
       findUnique: vi.fn(async () => ({ id: '00000000-0000-4000-8000-0000000000d2', period: '2026-10' })),
-    },
-    marketRow: {
-      createMany: vi.fn(async (a: { data: unknown[] }) => {
-        calls.push('rows');
-        chunks.push(a.data.length);
-        return { count: a.data.length };
-      }),
     },
     marketCurrent: {
       upsert: vi.fn(async () => {
@@ -54,7 +55,7 @@ function fakeDb(over: { existing?: boolean; failCreate?: unknown } = {}) {
     marketDataset: { findUnique: vi.fn(async () => (over.existing ? { id: 'x' } : null)) },
     $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   } as unknown as PrismaClient;
-  return { db, tx, calls, created, chunks };
+  return { db, tx, calls, created, chunks, inserts };
 }
 
 describe('uploading the market pair', () => {
@@ -89,11 +90,17 @@ describe('uploading the market pair', () => {
   });
 
   it('takes the lock, then writes the dataset, the rows and the pointer, in that order, in one transaction', async () => {
-    const { db, calls, created, chunks } = fakeDb();
+    const { db, calls, created, chunks, inserts } = fakeDb();
     const r = await uploadMarket(db, WHO, manage, files(pair.csv, pair.meta, pair.report));
     expect(r).toEqual({ ok: true, done: 'UPLOADED', detail: { periode: '2026-11' } });
     expect(calls).toEqual(['lock', 'dataset', 'rows', 'current']);
     expect(chunks).toEqual([67]);
+    // The dataset id, then one array per column in the INSERT's order (level ... by_source).
+    const [datasetId, ...columns] = inserts[0] as unknown[];
+    expect(datasetId).toBe('00000000-0000-4000-8000-0000000000d1');
+    expect(columns).toHaveLength(11);
+    expect(columns.every((c) => Array.isArray(c) && c.length === 67)).toBe(true);
+    expect(typeof (columns[10] as unknown[])[0]).toBe('string'); // by_source as JSON text, cast to jsonb in SQL
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(created[0]).toMatchObject({
       period: '2026-11',

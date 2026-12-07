@@ -4,6 +4,7 @@ import { DenseTable } from '@/components/cards';
 import { Chip, EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { CATEGORIES, categoryLabel } from '@/lib/area/categories';
+import { DEPOT_CODE } from '@/lib/area/depot-code';
 import {
   datasetCoverage,
   getCurrentDataset,
@@ -31,7 +32,7 @@ const CATEGORY_OPTIONS: Record<string, string> = {
   unmapped: categoryLabel('unmapped'),
 };
 const when = (at: Date) => `${longDate(wibDate(at))}, ${wibClock(at)}`;
-const DEPOT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/;
+const DEPOT = new RegExp(`^${DEPOT_CODE}$`);
 const num = (n: number) => count(n, '').trim();
 
 /** Numbers of the run report that the panel shows: `dropped` per reason, when it holds plain counts. */
@@ -137,7 +138,7 @@ export default async function DataPasarPage({ searchParams }: { searchParams?: P
         <Pick label="Kategori" name="kategori" options={CATEGORY_OPTIONS} defaultValue={category} />
         <label className="flex flex-col gap-1">
           <span className="type-label text-ink">Depot (kode, atau luar)</span>
-          <input name="depot" defaultValue={depotParam} maxLength={24} className="min-h-12 rounded-hm border border-ink bg-surface px-3 text-ink" />
+          <input name="depot" defaultValue={depotParam} maxLength={30} className="min-h-12 rounded-hm border border-ink bg-surface px-3 text-ink" />
         </label>
         <Submit tone="secondary">Terapkan</Submit>
       </form>

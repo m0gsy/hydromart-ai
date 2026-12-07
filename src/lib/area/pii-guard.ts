@@ -39,6 +39,10 @@ const PROPORTION = /^(?:0|1|0\.\d{4}|1\.0000)$/;
 const REGION_NAME = /^[\p{L} .'/-]{1,60}$/u;
 const FREE = new Set(['servedByDepot', 'release']);
 const NAME_HINT = /[\d@,]|https?|www/i;
+// BPS names a few kelurahan with a small number at the end ("Cibatok 2", "Cimanggu 1", Kab. Bogor), so a space and
+// one or two digits there are allowed (owner, 8 Dec 2026). The rest of the name is held to the rules above, so a
+// phone, a code or any longer digit run still refuses the file.
+const TRAILING_NUMBER = / \d{1,2}$/;
 
 /** A hyphen, dot or space between digits hides a phone from the shape test; the digits alone give it away. */
 const digitRun = (s: string) => /\d{9,}/.test(s.replace(/\d{4}-\d{2}-\d{2}/g, '').replace(/[\s.-]/g, ''));
@@ -58,8 +62,9 @@ export function guardRows(headers: readonly string[], rows: readonly (readonly s
       const hit = (): Fail => ({ error: 'PII_VALUE', berkas: 'csv', n: r + 2, kolom: name ?? 'tidak dikenal' });
       if (name === 'name') {
         if (cell === '') continue;
-        if (isCell || NAME_HINT.test(cell)) return hit();
-        if (!REGION_NAME.test(cell)) return { error: 'BAD_VALUE', n: r + 2, kolom: 'name', alasan: 'NAME' };
+        const words = cell.replace(TRAILING_NUMBER, '');
+        if (isCell || NAME_HINT.test(words)) return hit();
+        if (!REGION_NAME.test(words)) return { error: 'BAD_VALUE', n: r + 2, kolom: 'name', alasan: 'NAME' };
         continue;
       }
       if (cell === '') continue;

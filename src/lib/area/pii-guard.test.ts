@@ -74,10 +74,19 @@ describe('the PII guard: cells', () => {
     expect(refused(run(setCell(pair.csv, kel, 'code', '0811111111')))).toMatchObject({ error: 'PII_VALUE', kolom: 'code' });
   });
 
-  it('refuses a name on a cell row, and a name with a comma or a digit anywhere', () => {
+  it('refuses a name on a cell row, and a name with a comma or a digit anywhere but a small number at its end', () => {
     expect(refused(run(setCell(pair.csv, cell, 'name', 'Kebon Jeruk')))).toMatchObject({ error: 'PII_VALUE', kolom: 'name' });
     expect(refused(run(setCell(pair.csv, kec, 'name', 'Jl. Contoh, No. 1')))).toMatchObject({ error: 'PII_VALUE', kolom: 'name' });
     expect(refused(run(setCell(pair.csv, kec, 'name', 'Toko 24 Jam')))).toMatchObject({ error: 'PII_VALUE', kolom: 'name' });
+  });
+
+  it('lets a BPS name end in a space and one or two digits ("Cibatok 2"), and nothing longer', () => {
+    expect(run(setCell(pair.csv, kel, 'name', 'Cibatok 2')).ok).toBe(true);
+    expect(run(setCell(pair.csv, kec, 'name', 'Cimanggu 12')).ok).toBe(true);
+    for (const name of ['Cibatok 123', 'Cibatok2', 'Blok 1 2', '7']) {
+      expect(refused(run(setCell(pair.csv, kel, 'name', name))), name).toMatchObject({ error: 'PII_VALUE', kolom: 'name' });
+    }
+    expect(refused(run(setCell(pair.csv, cell, 'name', 'Cibatok 2')))).toMatchObject({ error: 'PII_VALUE', kolom: 'name' });
   });
 
   it('never carries the offending value in the refusal', () => {

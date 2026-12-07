@@ -157,6 +157,8 @@ describe('typed values', () => {
     expect(isScopeOf('households', 'kec:3171010')).toBe(true);
     expect(isScopeOf('households', 'kec:12')).toBe(false);
     expect(isScopeOf('fixedCostIdr', 'depot:JKT-01')).toBe(true);
+    expect(isScopeOf('fixedCostIdr', 'depot:BKS-Puri Gading')).toBe(true);
+    expect(isScopeOf('fixedCostIdr', 'depot: BKS')).toBe(false);
     expect(isScopeOf('conversion', 'cat:agen_galon')).toBe(false);
     expect(isScopeOf('nothing', 'all')).toBe(false);
   });

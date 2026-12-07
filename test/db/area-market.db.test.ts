@@ -5,7 +5,8 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { saveAssumptions } from '@/lib/area/control';
 import { getAssumptions, getCompetitors, getCurrentDataset, getMarketRows, versionHistory } from '@/lib/area/read';
-import { goodPair, setCell } from '@/lib/area/test-fixture';
+import { parseMarketFiles } from '@/lib/area/market-file';
+import { edited, goodPair, setCell } from '@/lib/area/test-fixture';
 import { setCurrent, uploadMarket } from '@/lib/area/upload';
 
 import { describeDb, freshDatabase, type FreshDatabase } from './fresh-db';
@@ -68,6 +69,28 @@ describeDb('AREA-4: market data and assumptions on real Postgres', () => {
     expect(await db.app.marketRow.count()).toBe(67);
   });
 
+  it('stores every column of every row as the file has it: a spaced depot code, a numbered BPS name, an unknown age', async () => {
+    // The rows go in through one INSERT over column arrays; a column put in the wrong array would land here.
+    const csv = edited(pair.csv, (rows, headers) => {
+      const first = rows[0] as string[];
+      first[headers.indexOf('servedByDepot')] = 'BKS-Puri Gading';
+      first[headers.indexOf('name')] = 'Cibatok 2';
+      first[headers.indexOf('dataAgeDaysMedian')] = '';
+      first[headers.indexOf('dataAgeDaysMax')] = '';
+    });
+    expect(await uploadMarket(db.app, WHO, MANAGE, files(csv))).toMatchObject({ ok: true, done: 'UPLOADED' });
+    const parsed = parseMarketFiles({ csv, meta: JSON.stringify(pair.meta), laporan: JSON.stringify(pair.report) });
+    if (!parsed.ok) throw new Error('the edited fixture no longer parses');
+    const byKey = (a: { level: string; code: string; category: string }, b: typeof a) =>
+      `${a.level} ${a.code} ${a.category}`.localeCompare(`${b.level} ${b.code} ${b.category}`);
+    const datasetId = (await getCurrentDataset(db.app))?.id;
+    const sent = parsed.data.rows.map((r) => ({ ...r, datasetId, pctWithPhone: Number(r.pctWithPhone).toFixed(4) })).sort(byKey);
+    const stored = (await db.app.marketRow.findMany()).map((r) => ({ ...r, pctWithPhone: r.pctWithPhone.toFixed(4) })).sort(byKey);
+    expect(stored).toEqual(sent);
+    expect(stored).toHaveLength(67);
+    expect(stored).toContainEqual(expect.objectContaining({ name: 'Cibatok 2', servedByDepot: 'BKS-Puri Gading', dataAgeDaysMedian: null, dataAgeDaysMax: null }));
+  });
+
   it('rolls the whole upload back when a later write fails, and leaves the pointer where it was', async () => {
     await uploadMarket(db.app, WHO, MANAGE, files());
     const before = await getCurrentDataset(db.app);
@@ -119,6 +142,11 @@ describeDb('AREA-4: market data and assumptions on real Postgres', () => {
     await expect(db.app.assumptionValue.create({ data: { ...base, scope: 'kec:3171010', num: 1, text: 'x' } })).rejects.toThrow();
     await expect(db.app.assumptionValue.create({ data: { ...base, scope: 'kec:3171010' } })).rejects.toThrow();
     await expect(db.app.assumptionValue.create({ data: { ...base, scope: 'kec:3171010', num: 1 } })).resolves.toBeTruthy();
+    // HD depot codes hold spaces ("BKS-Puri Gading"); a space at either end, or a 31st character, is still refused.
+    const depot = { ...base, key: 'fixedCostIdr', num: 1 };
+    await expect(db.app.assumptionValue.create({ data: { ...depot, scope: 'depot:BKS-Puri Gading' } })).resolves.toBeTruthy();
+    await expect(db.app.assumptionValue.create({ data: { ...depot, scope: 'depot: BKS' } })).rejects.toThrow();
+    await expect(db.app.assumptionValue.create({ data: { ...depot, scope: `depot:${'A'.repeat(31)}` } })).rejects.toThrow();
     await expect(db.app.assumptionVersion.create({ data: { number: 2, effectiveFrom: '2026-13', note: 'Uji', createdBy: ME, createdByRole: 'DIREKTUR' } })).rejects.toThrow();
     await expect(db.app.assumptionVersion.create({ data: { number: 3, effectiveFrom: '2026-12', note: '', createdBy: ME, createdByRole: 'DIREKTUR' } })).rejects.toThrow();
   });
