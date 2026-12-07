@@ -66,6 +66,7 @@ describe('parseParams', () => {
     expect(parseParams({ hal: '100000' }, NOW).hal).toBe(100000);
     expect(parseParams({ tingkat: 'sel', bulan: '2026-08', depot: 'luar', hal: '3' }, NOW)).toEqual({ depot: '', tingkat: 'sel', bulan: '2026-08', hal: 3 });
     expect(parseParams({ depot: 'D01' }, NOW).depot).toBe('D01');
+    expect(parseParams({ depot: 'BKS-Puri Gading' }, NOW).depot).toBe('BKS-Puri Gading');
   });
 });
 

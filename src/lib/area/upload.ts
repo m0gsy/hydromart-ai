@@ -8,16 +8,33 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { TeamAccess } from '@/lib/agents/rules';
 
 import { fail, type Result } from './labels';
-import { parseMarketFiles } from './market-file';
+import { parseMarketFiles, type MarketRowIn } from './market-file';
 
 export type Who = { sub: string; role: string };
 const MB = 1024 * 1024;
 export const LIMITS = { csv: 15 * MB, meta: 256 * 1024, laporan: MB } as const;
 const CHUNK = 5000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LEVEL = { KECAMATAN: 'KECAMATAN', KELURAHAN: 'KELURAHAN', CELL1KM: 'CELL1KM' } as const;
 
 const lock = (tx: Prisma.TransactionClient) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('market-current'))`;
+
+/**
+ * One INSERT per chunk, from one array per column. Not createMany: Prisma 7 keeps the arguments of its last 100
+ * debug calls even with debugging off, and one of them is each createMany's query plan (about 6 KB a row). On
+ * 8 Dec 2026 a 34,839-row upload held some 300 MB that way and ran the production server's 259 MB heap out of
+ * memory. A raw query's plan is the SQL and these arrays of plain values.
+ */
+const insertRows = (tx: Prisma.TransactionClient, datasetId: string, rows: readonly MarketRowIn[]) => tx.$executeRaw`
+  INSERT INTO "market_rows" ("dataset_id", "level", "code", "category", "name", "served_by_depot", "businesses", "with_phone",
+    "pct_with_phone", "data_age_days_median", "data_age_days_max", "by_source")
+  SELECT ${datasetId}::uuid, t.level::"MarketLevel", t.code, t.category, t.name, t.depot, t.businesses, t.with_phone,
+    t.pct::numeric, t.age_median, t.age_max, t.by_source::jsonb
+  FROM unnest(
+    ${rows.map((r) => r.level)}::text[], ${rows.map((r) => r.code)}::text[], ${rows.map((r) => r.category)}::text[],
+    ${rows.map((r) => r.name)}::text[], ${rows.map((r) => r.servedByDepot)}::text[], ${rows.map((r) => r.businesses)}::int[],
+    ${rows.map((r) => r.withPhone)}::int[], ${rows.map((r) => r.pctWithPhone)}::text[], ${rows.map((r) => r.dataAgeDaysMedian)}::int[],
+    ${rows.map((r) => r.dataAgeDaysMax)}::int[], ${rows.map((r) => JSON.stringify(r.bySource))}::text[]
+  ) AS t(level, code, category, name, depot, businesses, with_phone, pct, age_median, age_max, by_source)`;
 
 type Upload = { csv: Blob | null; meta: Blob | null; laporan: Blob | null };
 
@@ -69,12 +86,7 @@ export async function uploadMarket(db: PrismaClient, who: Who, access: TeamAcces
             uploadedByRole: access.role,
           },
         });
-        for (let i = 0; i < d.rows.length; i += CHUNK) {
-          await tx.marketRow.createMany({
-            data: d.rows.slice(i, i + CHUNK).map((r) => ({ ...r, level: LEVEL[r.level], datasetId: ds.id })),
-            skipDuplicates: false,
-          });
-        }
+        for (let i = 0; i < d.rows.length; i += CHUNK) await insertRows(tx, ds.id, d.rows.slice(i, i + CHUNK));
         await tx.marketCurrent.upsert({
           where: { id: 1 },
           create: { id: 1, datasetId: ds.id, changedBy: who.sub },

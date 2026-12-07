@@ -3,6 +3,7 @@
 // guard runs before any other check; the first failure wins and nothing is written until all pass.
 import { ROW_CATEGORIES } from './categories';
 import { parseCsv } from './csv';
+import { DEPOT_CODE } from './depot-code';
 import type { Mismatch, Reason } from './labels';
 import { AGGREGATE_COLUMNS, cleanRunReport, guardHeader, guardMeta, guardRows, readBbox, type Fail } from './pii-guard';
 
@@ -43,7 +44,7 @@ const CODE: Record<MarketLevelName, RegExp> = { KECAMATAN: /^\d{7}$/, KELURAHAN:
 const SOURCES = new Set(['overture', 'osm', 'foursquare_os']);
 const INT = /^\d{1,9}$/;
 const PCT = /^(?:0|1|0\.\d{4}|1\.0000)$/;
-const DEPOT = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,23})?$/;
+const DEPOT = new RegExp(`^(?:${DEPOT_CODE})?$`);
 const RELEASE = /^[0-9A-Za-z._-]{0,40}$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;

@@ -7,30 +7,42 @@ export function parseCsv(input: string): Csv {
   const sep = first.split(';').length > first.split(',').length ? ';' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
-  let field = '';
+  // Each field is cut out of `src` with slice rather than grown by `field += ch`, which leaves a chain of
+  // one-character strings per field and holds a large upload (34,839 rows on 8 Dec 2026) in more heap than its
+  // text. `done` holds the quoted parts of a field already closed.
+  let done = '';
+  let start = 0;
   let quoted = false;
   for (let i = 0; i < src.length; i += 1) {
     const ch = src[i];
     if (quoted) {
-      if (ch === '"' && src[i + 1] === '"') {
-        field += '"';
+      if (ch !== '"') continue;
+      if (src[i + 1] === '"') {
+        done += src.slice(start, i + 1);
         i += 1;
-      } else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === sep) {
-      row.push(field);
-      field = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && src[i + 1] === '\n') i += 1;
-      row.push(field);
-      field = '';
-      rows.push(row);
-      row = [];
-    } else field += ch;
+      } else {
+        done += src.slice(start, i);
+        quoted = false;
+      }
+      start = i + 1;
+    } else if (ch === '"') {
+      done += src.slice(start, i);
+      quoted = true;
+      start = i + 1;
+    } else if (ch === sep || ch === '\n' || ch === '\r') {
+      row.push(done + src.slice(start, i));
+      done = '';
+      if (ch !== sep) {
+        if (ch === '\r' && src[i + 1] === '\n') i += 1;
+        rows.push(row);
+        row = [];
+      }
+      start = i + 1;
+    }
   }
-  if (field !== '' || row.length) {
-    row.push(field);
+  const last = done + src.slice(start);
+  if (last !== '' || row.length) {
+    row.push(last);
     rows.push(row);
   }
   const [head = [], ...body] = rows.filter((r) => r.some((c) => c !== ''));

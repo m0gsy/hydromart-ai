@@ -68,6 +68,14 @@ describeDb('AREA-4: market data and assumptions on real Postgres', () => {
     expect(await db.app.marketRow.count()).toBe(67);
   });
 
+  it('stores an HD depot code with a space and a BPS name ending in a number exactly as sent', async () => {
+    const csv = setCell(setCell(pair.csv, 0, 'servedByDepot', 'BKS-Puri Gading'), 0, 'name', 'Cibatok 2');
+    expect(await uploadMarket(db.app, WHO, MANAGE, files(csv))).toMatchObject({ ok: true, done: 'UPLOADED' });
+    const row = await db.app.marketRow.findFirst({ where: { servedByDepot: 'BKS-Puri Gading' } });
+    expect(row).toMatchObject({ name: 'Cibatok 2', servedByDepot: 'BKS-Puri Gading' });
+    expect(await db.app.marketRow.count()).toBe(67);
+  });
+
   it('rolls the whole upload back when a later write fails, and leaves the pointer where it was', async () => {
     await uploadMarket(db.app, WHO, MANAGE, files());
     const before = await getCurrentDataset(db.app);
@@ -119,6 +127,11 @@ describeDb('AREA-4: market data and assumptions on real Postgres', () => {
     await expect(db.app.assumptionValue.create({ data: { ...base, scope: 'kec:3171010', num: 1, text: 'x' } })).rejects.toThrow();
     await expect(db.app.assumptionValue.create({ data: { ...base, scope: 'kec:3171010' } })).rejects.toThrow();
     await expect(db.app.assumptionValue.create({ data: { ...base, scope: 'kec:3171010', num: 1 } })).resolves.toBeTruthy();
+    // HD depot codes hold spaces ("BKS-Puri Gading"); a space at either end, or a 31st character, is still refused.
+    const depot = { ...base, key: 'fixedCostIdr', num: 1 };
+    await expect(db.app.assumptionValue.create({ data: { ...depot, scope: 'depot:BKS-Puri Gading' } })).resolves.toBeTruthy();
+    await expect(db.app.assumptionValue.create({ data: { ...depot, scope: 'depot: BKS' } })).rejects.toThrow();
+    await expect(db.app.assumptionValue.create({ data: { ...depot, scope: `depot:${'A'.repeat(31)}` } })).rejects.toThrow();
     await expect(db.app.assumptionVersion.create({ data: { number: 2, effectiveFrom: '2026-13', note: 'Uji', createdBy: ME, createdByRole: 'DIREKTUR' } })).rejects.toThrow();
     await expect(db.app.assumptionVersion.create({ data: { number: 3, effectiveFrom: '2026-12', note: '', createdBy: ME, createdByRole: 'DIREKTUR' } })).rejects.toThrow();
   });

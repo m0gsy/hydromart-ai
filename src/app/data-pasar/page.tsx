@@ -4,6 +4,7 @@ import { DenseTable } from '@/components/cards';
 import { Chip, EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
 import { CATEGORIES, categoryLabel } from '@/lib/area/categories';
+import { DEPOT_CODE } from '@/lib/area/depot-code';
 import {
   datasetCoverage,
   getCurrentDataset,
@@ -31,7 +32,7 @@ const CATEGORY_OPTIONS: Record<string, string> = {
   unmapped: categoryLabel('unmapped'),
 };
 const when = (at: Date) => `${longDate(wibDate(at))}, ${wibClock(at)}`;
-const DEPOT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/;
+const DEPOT = new RegExp(`^${DEPOT_CODE}$`);
 const num = (n: number) => count(n, '').trim();
 
 /** Numbers of the run report that the panel shows: `dropped` per reason, when it holds plain counts. */

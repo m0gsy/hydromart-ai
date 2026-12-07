@@ -74,6 +74,14 @@ describe('the market file, refusals (first failure wins, nothing is stored)', ()
     expect(refused(run(setCell(pair.csv, 0, 'code', '317101')))).toMatchObject({ error: 'BAD_VALUE', kolom: 'code', alasan: 'CODE' });
     expect(refused(run(setCell(pair.csv, kecKos, 'category', 'toko')))).toMatchObject({ error: 'BAD_VALUE', kolom: 'category', alasan: 'CATEGORY' });
     expect(refused(run(setCell(pair.csv, 0, 'servedByDepot', '-x')))).toMatchObject({ error: 'BAD_VALUE', kolom: 'servedByDepot', alasan: 'DEPOT' });
+    expect(refused(run(setCell(pair.csv, 0, 'servedByDepot', 'BKS/Puri')))).toMatchObject({ error: 'BAD_VALUE', kolom: 'servedByDepot', alasan: 'DEPOT' });
+    expect(refused(run(setCell(pair.csv, 0, 'servedByDepot', 'A'.repeat(31))))).toMatchObject({ error: 'BAD_VALUE', kolom: 'servedByDepot', alasan: 'DEPOT' });
+  });
+
+  it('takes an HD depot code with spaces inside, up to 30 characters, exactly as HD stores it', () => {
+    const r = run(setCell(pair.csv, 0, 'servedByDepot', 'BKS-Puri Gading'));
+    expect(r.ok && r.data.rows[0]?.servedByDepot).toBe('BKS-Puri Gading');
+    expect(run(setCell(pair.csv, 0, 'servedByDepot', 'A'.repeat(30))).ok).toBe(true);
   });
 
   it('BAD_VALUE for a withPhone above businesses and for a percentage that does not match', () => {

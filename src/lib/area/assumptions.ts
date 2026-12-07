@@ -4,6 +4,7 @@
 // and shown and edited as percent. A key added later needs no migration: a version that lacks it
 // falls back to the default here.
 import { B2B_IDS, CATEGORIES } from './categories';
+import { DEPOT_CODE } from './depot-code';
 
 export type Source = 'ASSUMED' | 'TYPED' | 'SURVEY';
 export type Segment = 'GROSIR' | 'AGEN' | 'DEPOT';
@@ -42,7 +43,7 @@ const GALLONS: Record<string, number> = {
 };
 const CAT_SCOPE = new RegExp(`^(?:all|cat:(?:${B2B_IDS.join('|')}))$`);
 const ALL = /^all$/;
-const ALL_OR_DEPOT = /^(?:all|depot:[A-Za-z0-9_-]{1,24})$/;
+const ALL_OR_DEPOT = new RegExp(`^(?:all|depot:${DEPOT_CODE})$`);
 
 export const ASSUMPTION_KEYS: readonly KeyDef[] = [
   { key: 'qualifiedShare', label: 'Prospek berkualitas (dari yang punya nomor telepon)', unit: '%', group: 'volume', percent: true, min: 0, max: 1, rows: B2B_IDS.map((id) => `cat:${id}`), scope: CAT_SCOPE, defaults: cat(() => 0.6) },

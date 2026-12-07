@@ -4,6 +4,7 @@
 import { getAssumptions, getCompetitors, getCurrentDataset, getMarketRows, pageMarketRows, type DatasetInfo, type Level, type MarketRowOut, type RowFilter } from './read';
 import type { Assumptions } from './assumptions';
 import { B2B_IDS } from './categories';
+import { DEPOT_CODE } from './depot-code';
 import { b2bLine, b2cLine, depotPotential, type B2bRow, type B2cResult, type DepotPotential } from './potential';
 import { networkWide, pick, scopedByR02, srcOf, type Hm, type Src } from './wilayah-read';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
@@ -25,7 +26,7 @@ export const PAGE_SIZE = 50;
 export const HEADLINE_ROWS = 20_000;
 export const MAX_DEPOTS = 100;
 const CODE_CHUNK = 500;
-const DEPOT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/;
+const DEPOT = new RegExp(`^${DEPOT_CODE}$`);
 
 export const ASSUMED_CHIP = 'ASUMSI AWAL, ganti dengan hasil survei Tahap 1';
 
