@@ -42,7 +42,7 @@ export async function reserveTts(db: PrismaClient, chars: number, now: Date = ne
         }
         const first = usage.stoppedAt === null;
         if (first) await tx.ttsUsage.update({ where: { monthKey: month }, data: { stoppedAt: now } });
-        return { hold: null, alarm: first ? `the narration cap for ${month} is reached: ${usage.chars} of ${cap.monthlyChars} characters used, no more narration this month` : null };
+        return { hold: null, alarm: first ? `the narration cap for ${month} is reached: ${usage.chars} of ${cap.monthlyChars} characters used, a narration of ${chars} no longer fits` : null };
       }
       // An increment, not a value read earlier: a release landing at the same time is not lost.
       await tx.ttsUsage.update({ where: { monthKey: month }, data: { chars: { increment: chars }, ...(d.warn ? { warnedAt: now } : {}) } });

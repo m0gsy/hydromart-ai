@@ -177,6 +177,16 @@ describe('ttsAlarm', () => {
     await at('TTS_AUTH', 60);
     expect(sendAlarm.mock.calls.map((c) => c[0])).toEqual(['TTS_AUTH at 0', 'NO_KEY at 59', 'TTS_AUTH at 60']);
   });
+
+  it('tries again at the next press when the alarm did not get through (no webhook, webhook down, a throw)', async () => {
+    const alarmed = new Map<string, number>();
+    sendAlarm.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('down'));
+    await ttsAlarm('TTS_AUTH', 'first', { alarmed, now: 0 });
+    await ttsAlarm('TTS_AUTH', 'second', { alarmed, now: 60_000 });
+    await ttsAlarm('TTS_AUTH', 'third', { alarmed, now: 120_000 });
+    await ttsAlarm('TTS_AUTH', 'fourth', { alarmed, now: 180_000 });
+    expect(sendAlarm.mock.calls.map((c) => c[0])).toEqual(['first', 'second', 'third']);
+  });
 });
 
 describe('alignmentOf', () => {

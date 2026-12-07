@@ -22,7 +22,8 @@ const alarmed: Alarmed = new Map();
 
 /**
  * Tells on-call about `kind` at most once an hour, so pressing "Dengar narasi" again with a refused key does not page again.
- * Never throws: an alarm that fails changes no answer. ponytail: per process (one web instance); a restart may send one more.
+ * An alarm that did not get through (no webhook, webhook down) is tried again at the next press. Never throws: an alarm
+ * that fails changes no answer. ponytail: per process (one web instance); a restart may send one more.
  */
 export async function ttsAlarm(kind: string, text: string, deps: { alarmed?: Alarmed; now?: number } = {}): Promise<void> {
   const seen = deps.alarmed ?? alarmed;
@@ -30,7 +31,8 @@ export async function ttsAlarm(kind: string, text: string, deps: { alarmed?: Ala
   const last = seen.get(kind);
   if (last !== undefined && now - last < ALARM_EVERY_MS) return;
   seen.set(kind, now);
-  await sendAlarm(text).catch(() => false);
+  const sent = await sendAlarm(text).catch(() => false);
+  if (!sent && seen.get(kind) === now) seen.delete(kind);
 }
 
 /** The key, voice and model of the environment. A voice or model id of another shape reads as not set (''). */

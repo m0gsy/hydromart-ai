@@ -159,7 +159,10 @@ describe('timeline', () => {
     for (const [audio, video] of [
       [Number.NaN, 10],
       [-1, 10],
+      [Number.POSITIVE_INFINITY, 10],
       [8, 0],
+      [8, -1],
+      [8, Number.NaN],
       [8, Number.POSITIVE_INFINITY],
     ]) {
       expect(() => timeline(THREE, null, audio!, video!), `${audio} ${video}`).toThrow('length of its audio and of its video');

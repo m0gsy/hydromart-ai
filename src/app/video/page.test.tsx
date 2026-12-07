@@ -121,7 +121,7 @@ describe('/video', () => {
     it('tells what the last save did', async () => {
       expect(await show(VideoPage({ searchParams: q({ ok: 'TTS_CAP_SAVED' }) }))).toContain('Plafon narasi disimpan.');
       expect(await show(VideoPage({ searchParams: q({ e: 'BAD_CAP' }) }))).toContain('Plafon harus angka 0 sampai 1.000.000 karakter.');
-      expect(await show(VideoPage({ searchParams: q({ e: 'NOT_ALLOWED' }) }))).toContain('Hanya pengelola yang boleh mengubah plafon narasi.');
+      expect(await show(VideoPage({ searchParams: q({ e: 'NOT_ALLOWED' }) }))).toContain('Peran Anda tidak boleh melakukan ini.');
     });
 
     it('tells what went wrong when a storyboard form with a bad post id lands here', async () => {

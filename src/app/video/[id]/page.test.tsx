@@ -288,7 +288,7 @@ describe('/video/[id]', () => {
     it('tells what "Dengar narasi" did, beside the words of the clip actions', async () => {
       const said = (query: Record<string, string>) => show(StoryboardPage({ params: params(), searchParams: Promise.resolve(query) }));
       expect(await said({ ok: 'NARRATION_READY' })).toContain('Narasi siap. Putar di bagian Narasi.');
-      expect(await said({ e: 'TTS_CAP' })).toContain('Kuota narasi bulan ini habis.');
+      expect(await said({ e: 'TTS_CAP' })).toContain('Plafon narasi bulan ini habis.');
       expect(await said({ e: 'NOT_WRITER' })).toContain('Peran Anda tidak boleh membuat narasi.');
       expect(await said({ e: 'NOT_DRAFT' })).toContain('Narasi hanya dibuat selama naskah masih draf atau ditolak.');
       // NOT_ALLOWED may come from a clip action, "Dengar narasi" or a lapsed sign-in: words that fit all three.

@@ -97,7 +97,8 @@ beforeEach(async () => {
   env = { VIDEO_DATA_DIR: dir, VIDEO_ENABLED: 'true', VIDEO_RENDER_ENABLED: 'true', ELEVENLABS_API_KEY: 'sk_test', VIDEO_VOICE_ID: 'Zan123', VIDEO_TTS_MODEL: '', ALERT_WEBHOOK_URL: '' };
   cap.reserveTts.mockImplementation(async (_db: unknown, chars: number) => ({ month: '2026-12', chars }));
   io.fail = null;
-  io.free = null;
+  // Plenty free, so no test depends on the disk it runs on; the reserve test sets its own.
+  io.free = 100 * 1024 ** 3;
 });
 afterEach(() => {
   vi.clearAllMocks();
@@ -150,7 +151,7 @@ describe('narrate', () => {
       [404, 'TTS_VOICE_GONE'],
       [500, 'TTS_FAILED'],
     ] as const) {
-      const r = await narrate(f.db, POST, BODY, { env, fetchImpl: vendor(new Response('{}', { status })).fetchImpl });
+      const r = await narrate(f.db, POST, BODY, { env, fetchImpl: vendor(new Response('{}', { status })).fetchImpl, alarmed: new Map() });
       expect(r).toEqual({ ok: false, code });
       expect(cap.releaseTts).toHaveBeenLastCalledWith(f.db, { month: '2026-12', chars: BODY.length });
     }
@@ -238,6 +239,8 @@ describe('narrate', () => {
     f.tx.videoAudio.create.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'P1001' }));
     await expect(narrate(f.db, POST, BODY, { env, fetchImpl: vendor(said(BODY)).fetchImpl })).rejects.toThrow('boom');
     expect(await audioFiles()).toEqual([]);
+    // ElevenLabs already made it: the characters stay spent (kept by design; keeping the file would need a sweep of its own).
+    expect(cap.releaseTts).not.toHaveBeenCalled();
   });
 
   it('answers DISK when the file cannot be written after the call, keeps the characters (ElevenLabs made it), and leaves no half file', async () => {
