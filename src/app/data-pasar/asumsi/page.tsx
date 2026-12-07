@@ -146,7 +146,7 @@ export default async function AsumsiPage({ searchParams }: { searchParams?: Prom
           {body}
           <h2 className="type-h2 mt-8 border-t border-ink pt-4">Pengecualian per depot</h2>
           <div className="grid max-w-xl gap-3">
-            <Field label="Kode depot" name="depotKode" maxLength={24} hint="Kosongkan kalau tidak ada." />
+            <Field label="Kode depot" name="depotKode" maxLength={30} hint="Kosongkan kalau tidak ada." />
             <Field label="Biaya tetap depot ini (Rp/bulan)" name="depotBiaya" />
             <Field label="Kapasitas depot ini (galon/bulan)" name="depotKapasitas" />
           </div>

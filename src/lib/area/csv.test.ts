@@ -15,6 +15,10 @@ describe('the CSV reader', () => {
     });
   });
 
+  it('ends a line at a lone CR, and keeps a quote that never closes to the end of the text', () => {
+    expect(parseCsv('a,b\r1,2\r"x,y\n3')).toEqual({ headers: ['a', 'b'], rows: [['1', '2'], ['x,y\n3']] });
+  });
+
   it('takes ; as the separator when the header has more of them', () => {
     expect(parseCsv('a;b\n1,5;2\n')).toEqual({ headers: ['a', 'b'], rows: [['1,5', '2']] });
   });
