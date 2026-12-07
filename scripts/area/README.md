@@ -22,7 +22,11 @@ export and carries bank accounts: delete it after each run.
 - The regions asset: copy `services/customer-service/src/infrastructure/geo/regions.json` from
   hydromart-digital to `.area-data/cache/regions.json`.
 - The HQ "Ekspor depot" file as `.area-data/in/depots.csv` (CSV; an XLSX must be saved as CSV first).
-  Only `code, name, ownershipType, lat, lng, serviceRadiusKm, areaLayanan` are read.
+  Only `code, name, ownershipType, lat, lng, serviceRadiusKm, areaLayanan` are read. Rows whose code starts
+  with `DEMO-` (the Play reviewer depot) are skipped: kept, it stretched the bbox from Jakarta to Malang.
+- `data/osmconf.ini` is GDAL's default OSM configuration. The DuckDB spatial build does not embed it, so the
+  PBF extract passes it to `ST_Read` as `CONFIG_FILE`. Without it, every PBF read fails with "Could not parse
+  configuration file for OSM import".
 
 ## Commands
 
@@ -42,9 +46,10 @@ npm run area -- all                    (extract, build, aggregate, excel: the mo
 `--osm overpass` is for dev runs only; the Geofabrik PBF is the compliant default.
 Foursquare OS Places is off by default (it is gated, and Overture already carries Foursquare records).
 
-First run: `doctor`, then `extract`, then `build`. Check the extract output once by hand: the DuckDB
-SQL (Overture schema, `ST_Read` on the PBF) could not be run during the build of part 1, so the first
-real run is the proof. `run-report.json` records the measured bytes and seconds per source.
+First run: `doctor`, then `extract`, then `build`. `run-report.json` records the measured bytes and
+seconds per source. The first real run was 8 Dec 2026 (DuckDB 2.0.1, Overture 2026-11-18.0 or newer,
+Geofabrik java-latest). It needed the osmconf.ini and DEMO- fixes above, and the PBF read takes about
+10 minutes per layer.
 
 ## Outputs
 

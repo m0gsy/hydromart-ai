@@ -32,9 +32,10 @@ describe('depots', () => {
     'A-1,Satu,HKP,-6.25,106.82,3,0000000000,',
     'B-2,Dua,WARALABA,-6.25,106.88,5,0000000000,"-6.28,106.86|-6.28,106.90|-6.22,106.90|-6.22,106.86"',
     'C-3,Rusak,HKP,abc,106.9,5,,',
+    'DEMO-01,Depot Demo,HKP,-8.438,112.686,3,,',
   ].join('\r\n');
   const depots = parseDepots(csv);
-  it('reads only what it needs and never carries bank data', () => {
+  it('reads only what it needs, never carries bank data, and skips the Play reviewer depot', () => {
     expect(depots.map((d) => d.code)).toEqual(['A-1', 'B-2', 'C-3']);
     expect(JSON.stringify(depots)).not.toMatch(/0000000000|payment/i);
     expect(depots[1].serviceArea[0]).toHaveLength(4);
@@ -134,6 +135,12 @@ describe('extract SQL', () => {
     osmPbfSql({ pbf: 'cache/x.pbf', bbox: BBOX, outFile: 'out/m.ndjson' }),
     fsqSql({ dir: 'in/fsq', bbox: BBOX, outFile: 'out/f.ndjson' }),
   ];
+  it('reads the PBF with the shipped osmconf.ini and keeps the area categories', () => {
+    const sql = all[1];
+    expect(sql.match(/open_options=\['CONFIG_FILE=[^']*\/data\/osmconf\.ini'\]/g)).toHaveLength(2);
+    expect(sql).toMatch(/NULL::VARCHAR AS amenity, NULL::VARCHAR AS shop/);
+    expect(sql).toMatch(/AS lng,\s+amenity, shop, leisure, tourism, building, office, craft\s+FROM ST_Read\('cache\/x\.pbf', layer='multipolygons'/);
+  });
   it('lists columns and never selects everything, a review or a rating', () => {
     for (const sql of all) {
       expect(sql).not.toMatch(/select\s+\*/i);
