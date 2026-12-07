@@ -1,6 +1,7 @@
 // AI-18d: a finished video of a post, with byte ranges. Inline for the player (anyone who may open /video/<post>, the
 // approver included); with ?download=1 as the file hydromart-<tracking code>-<aspect>.mp4, for a writer once the post is
-// APPROVED or TAYANG (the person uploads it to the channel by hand).
+// APPROVED or TAYANG (the person uploads it to the channel by hand). Only the NEWEST finished video of its aspect (owner,
+// 7 Dec: the one "Ajukan" checked): a video a newer one replaced is never played or downloaded, whoever holds its id.
 import { stat } from 'node:fs/promises';
 
 import { mayWriteClaim } from '@/lib/claims/rules';
@@ -24,6 +25,12 @@ export async function GET(req: Request, ctx: Ctx): Promise<Response> {
     select: { aspect: true, content: { select: { status: true, videoAsset: { select: { trackingCode: true } } } } },
   });
   if (!row) return gone;
+  const newest = await prisma.videoRender.findFirst({
+    where: { contentId: id.toLowerCase(), aspect: row.aspect, status: 'DONE', purgedAt: null },
+    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    select: { id: true },
+  });
+  if (newest?.id !== renderId.toLowerCase()) return gone;
   const download = new URL(req.url).searchParams.get('download') === '1';
   if (download && !(mayWriteClaim(caller.access) && (row.content.status === 'APPROVED' || row.content.status === 'TAYANG'))) {
     return reply(403, { code: 'NOT_ALLOWED', message: 'Unduh MP4 hanya untuk penulis, setelah naskah disetujui.' });

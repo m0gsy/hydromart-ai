@@ -5,7 +5,8 @@ import { redirect } from 'next/navigation';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // AI-18d: the made video for the player and "Unduh MP4": the switches first (nothing read while off), the session, the access
-// asked again; inline to any reader of the post, as a download only to a writer of an approved or published post.
+// asked again; inline to any reader of the post, as a download only to a writer of an approved or published post; only the
+// newest finished video of its aspect.
 const session = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/auth/session', () => ({ requireSession: (...a: unknown[]) => session(...a) }));
 const access = vi.hoisted(() => vi.fn());
@@ -25,6 +26,13 @@ const get = (o: { range?: string; id?: string; renderId?: string; q?: string } =
   return GET(new Request(`${OWN}/api/video/${id}/renders/${renderId}${o.q ?? ''}`, { headers: o.range ? { range: o.range } : {} }), { params: Promise.resolve({ id, renderId }) });
 };
 const done = (status = 'DRAFT', trackingCode = 'v-1a2b3c', aspect = 'VERTICAL') => ({ aspect, content: { status, videoAsset: { trackingCode } } });
+/** The render asked for (`row`, by its id), and the newest finished one of its aspect (`newest`, by created_at then id). */
+let row: unknown = null;
+let newest: unknown = { id: R };
+const rows = (r: unknown, n: unknown = { id: R }) => {
+  row = r;
+  newest = n;
+};
 const thrown = (fn: () => unknown): unknown => {
   try {
     fn();
@@ -47,6 +55,8 @@ beforeEach(async () => {
   vi.stubEnv('VIDEO_DATA_DIR', dir);
   session.mockResolvedValue({ sub: '00000000-0000-4000-8000-0000000000e1', role: 'FINANCE', token: 'jwt' });
   access.mockResolvedValue(finance);
+  rows(null);
+  db.videoRender.findFirst.mockImplementation(async (q: { orderBy?: unknown }) => (q.orderBy ? newest : row));
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
@@ -71,7 +81,7 @@ describe('GET /api/video/<post>/renders/<render>', () => {
   });
 
   it('plays a finished, kept video of this post inline to any reader, with ranges', async () => {
-    db.videoRender.findFirst.mockResolvedValue(done());
+    rows(done());
     await put();
     const r = await get({ range: 'bytes=0-2' });
     expect(r.status).toBe(206);
@@ -84,39 +94,44 @@ describe('GET /api/video/<post>/renders/<render>', () => {
       where: { id: R, contentId: C, status: 'DONE', purgedAt: null, content: { format: 'VIDEO' } },
       select: { aspect: true, content: { select: { status: true, videoAsset: { select: { trackingCode: true } } } } },
     });
+    expect(db.videoRender.findFirst).toHaveBeenCalledWith({
+      where: { contentId: C, aspect: 'VERTICAL', status: 'DONE', purgedAt: null },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { id: true },
+    });
     // Upper-case ids name the same row and file.
     const whole = await get({ id: C.toUpperCase(), renderId: R.toUpperCase() });
     expect(whole.status).toBe(200);
     expect(await whole.text()).toBe('MP4BYTES12');
-    expect(db.videoRender.findFirst.mock.calls.at(-1)![0].where).toMatchObject({ id: R, contentId: C });
+    expect(db.videoRender.findFirst.mock.calls.at(-2)![0].where).toMatchObject({ id: R, contentId: C });
   });
 
   it('downloads as hydromart-<code>-<aspect>.mp4 for a writer once the post is approved or published', async () => {
     access.mockResolvedValue(marketing);
     await put();
     for (const [status, aspect] of [['APPROVED', 'VERTICAL'], ['TAYANG', 'WIDE']] as const) {
-      db.videoRender.findFirst.mockResolvedValueOnce(done(status, 'v-1a2b3c', aspect));
+      rows(done(status, 'v-1a2b3c', aspect));
       const r = await get({ q: '?download=1' });
       expect(r.status).toBe(200);
       expect(r.headers.get('content-disposition')).toBe(`attachment; filename="hydromart-v-1a2b3c-${aspect.toLowerCase()}.mp4"`);
     }
     // A code that is not a plain code never reaches the header.
-    db.videoRender.findFirst.mockResolvedValueOnce(done('APPROVED', 'v-1"; x=y'));
+    rows(done('APPROVED', 'v-1"; x=y'));
     expect((await get({ q: '?download=1' })).headers.get('content-disposition')).toBe('attachment; filename="hydromart-video-vertical.mp4"');
   });
 
   it('refuses the download to a reader, and to a writer before approval, while the player still plays', async () => {
     await put();
-    db.videoRender.findFirst.mockResolvedValue(done('APPROVED'));
+    rows(done('APPROVED'));
     const reader = await get({ q: '?download=1' });
     expect(reader.status).toBe(403);
     expect(await reader.json()).toEqual({ code: 'NOT_ALLOWED', message: 'Unduh MP4 hanya untuk penulis, setelah naskah disetujui.' });
     access.mockResolvedValue(marketing);
     for (const status of ['DRAFT', 'PENDING', 'REJECTED', 'REVISI']) {
-      db.videoRender.findFirst.mockResolvedValueOnce(done(status));
+      rows(done(status));
       expect((await get({ q: '?download=1' })).status).toBe(403);
     }
-    db.videoRender.findFirst.mockResolvedValueOnce(done('PENDING'));
+    rows(done('PENDING'));
     expect((await get({ q: '?download=0' })).headers.get('content-disposition')).toBe('inline');
   });
 
@@ -124,13 +139,28 @@ describe('GET /api/video/<post>/renders/<render>', () => {
     expect((await get({ id: '../x' })).status).toBe(404);
     expect((await get({ renderId: 'x.mp4' })).status).toBe(404);
     expect(db.videoRender.findFirst).not.toHaveBeenCalled();
-    db.videoRender.findFirst.mockResolvedValue(null);
+    rows(null);
     expect((await get()).status).toBe(404);
-    db.videoRender.findFirst.mockResolvedValue(done());
+    rows(done());
     const r = await get();
     expect(r.status).toBe(404);
     expect(await r.json()).toEqual({ code: 'NOT_FOUND', message: 'Video tidak ditemukan.' });
     await mkdir(path.join(dir, C, 'renders', `${R}.mp4`), { recursive: true });
     expect((await get()).status).toBe(404);
+  });
+
+  it('is 404 for a video a newer one of its aspect replaced, to the player and the download alike (owner, 7 Dec)', async () => {
+    access.mockResolvedValue(marketing);
+    await put();
+    for (const q of ['', '?download=1']) {
+      rows(done('APPROVED'), { id: '7e6d5c4b-3a29-4180-9f7e-6d5c4b3a2918' });
+      const r = await get({ q });
+      expect(r.status).toBe(404);
+      expect(await r.json()).toEqual({ code: 'NOT_FOUND', message: 'Video tidak ditemukan.' });
+      rows(done('APPROVED'), null);
+      expect((await get({ q })).status).toBe(404);
+    }
+    rows(done('APPROVED'));
+    expect((await get({ q: '?download=1' })).status).toBe(200);
   });
 });

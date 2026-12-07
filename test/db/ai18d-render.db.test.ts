@@ -24,7 +24,8 @@ import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 // video_renders_one_running and returns quietly); a worker still busy puts the render back in the queue; the reaper, and a
 // late answer never reviving a reaped render; the token-only page (right token of a RUNNING render only, from its snapshot,
 // never a closing frame without the STPW); "Ajukan" held to the newest finished video of every aspect (WIDE missing, a clip
-// attached meanwhile, A to B to A) and left as it was with the switch blank; "Hentikan pembuatan video". CI is the proof.
+// attached meanwhile, A to B to A), refused while one still waits or runs, and left as it was with the switch blank;
+// "Hentikan pembuatan video". CI is the proof.
 const WRITER = randomUUID();
 const BOSS = randomUUID();
 const marketing = { read: true, manage: false, stop: false, role: 'MARKETING' };
@@ -403,6 +404,35 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     await make(post);
     expect(await rendersCurrent(app, post)).toEqual(new Set(['VERTICAL']));
     expect(await submit(post)).toEqual({ ok: true, done: 'SUBMITTED', id: post });
+  });
+
+  it('refuses "Ajukan" while a video of the post waits or runs, so none finishes after it as the newest (owner, 7 Dec)', async () => {
+    const post = await video();
+    expect(await attach(post, 1, null)).toMatchObject({ ok: true });
+    await make(post);
+    const clip = await readyClip(post);
+    expect(await attach(post, 1, clip)).toMatchObject({ ok: true, done: 'CLIP_ATTACHED' });
+    expect(await ask(post)).toMatchObject({ ok: true });
+    // Back to the frames of the finished video while the video of the clip waits: that finished one is current again.
+    expect(await attach(post, 1, null)).toMatchObject({ ok: true, done: 'CLIP_REMOVED' });
+    expect(await rendersCurrent(app, post)).toEqual(new Set(['VERTICAL']));
+    expect(await submit(post)).toEqual({ ok: false, error: 'RENDER_PENDING' });
+    const h = hold();
+    answer = h.answer;
+    const run = advanceRenders(app, deps());
+    const job = await h.got;
+    expect(await statusOf(job.renderId)).toBe('RUNNING');
+    expect(await submit(post)).toEqual({ ok: false, error: 'RENDER_PENDING' });
+    answer = made;
+    h.release();
+    await run;
+    // The video of the clip finished last: it is the newest, and it is not of the frames of the moment.
+    expect(await statusOf(job.renderId)).toBe('DONE');
+    expect(await submit(post)).toEqual({ ok: false, error: 'NO_RENDER' });
+    await make(post);
+    expect(await submit(post)).toEqual({ ok: true, done: 'SUBMITTED', id: post });
+    // Once submitted nothing more is queued, so the video "Ajukan" checked stays the newest.
+    expect(await ask(post)).toEqual({ ok: false, error: 'RENDER_NOT_DRAFT' });
   });
 
   it('leaves "Ajukan" as it was while VIDEO_RENDER_ENABLED is blank: no video is asked for', async () => {

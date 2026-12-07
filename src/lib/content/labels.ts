@@ -25,7 +25,8 @@ export type ContentError =
   | 'HAS_NEXT'
   | 'VIDEO_RULES'
   | 'CLIP_UPLOADER'
-  | 'NO_RENDER';
+  | 'NO_RENDER'
+  | 'RENDER_PENDING';
 export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG' | 'REVISION' | 'NEXT_VERSION';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
@@ -53,6 +54,7 @@ export const CONTENT_ERROR: Record<ContentError, string> = {
   HAS_NEXT: 'Versi berikutnya dari naskah ini sudah dibuat.',
   VIDEO_RULES: 'Ada aturan video yang belum lolos (lihat daftar cek di inbox atau di halaman naskah), jadi video ini belum bisa disetujui.',
   NO_RENDER: 'Buat video dulu dari naskah dan klip terbaru.',
+  RENDER_PENDING: 'Tunggu video selesai dibuat.',
 };
 
 export const CONTENT_DONE: Record<ContentDone, string> = {

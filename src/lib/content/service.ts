@@ -153,9 +153,12 @@ export async function submitContent(db: PrismaClient, who: Who, access: TeamAcce
     if (videoOff(item)) return fail('BAD_FIELDS');
     if (item.format === 'VIDEO' && !item.videoAsset) return fail('BAD_VIDEO');
     // AI-18d: with real videos on, the approver watches what will be published: every aspect timeline needs a finished
-    // render of the frames as they are now (frames that cannot be read make no video and keep the old flow).
+    // render of the frames as they are now (frames that cannot be read make no video and keep the old flow). None of the
+    // post's renders may still wait or run (owner, 7 Dec): one finishing after "Ajukan" would become its newest video. Read
+    // first: no render starts while this transaction holds the post, and one settled by then is in rendersCurrent.
     const frames = item.videoAsset && renderEnabled() ? parseFrames(item.videoAsset.frames, item.videoAsset.durationSec) : null;
     if (frames) {
+      if ((await tx.videoRender.count({ where: { contentId: id, status: { in: ['QUEUED', 'RUNNING'] } } })) > 0) return fail('RENDER_PENDING');
       const done = await rendersCurrent(tx, id);
       if (frames.some((f) => !done.has(f.aspect))) return fail('NO_RENDER');
     }
