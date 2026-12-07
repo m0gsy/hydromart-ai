@@ -80,19 +80,25 @@ describe('workerFetch', () => {
   it("ends with the signal's own reason when the worker is slower, before the answer's headers or after them", async () => {
     answer = () => undefined;
     expect((await failure(post({ signal: AbortSignal.timeout(100) })))?.name).toBe('TimeoutError');
-    // Headers sent, then the body stalls: the body read fails when the signal runs out, it never hangs.
+    // Headers sent, then the body stalls: the body read fails once the signal goes, it never hangs. Aborted by hand after
+    // the headers, so a slow machine cannot run the clock out before them.
     answer = (res) => {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.write('{"ok":');
     };
-    const res = await post({ signal: AbortSignal.timeout(150) });
+    const stop = new AbortController();
+    const res = await post({ signal: stop.signal });
     expect(res.status).toBe(200);
+    stop.abort();
     expect(await failure(res.text())).toBeInstanceOf(Error);
   });
 
-  it('fails the call, never throwing past it, on an answer whose headers are too long to read', async () => {
+  it('fails the call, never throwing past it, on an answer it cannot take: headers too long for node, a status out of range', async () => {
     answer = (res) => res.writeHead(200, { 'x-long': 'x'.repeat(20 * 1024) }).end('{}');
     expect(await failure(post())).toBeInstanceOf(Error);
+    // Node reads a status of 600; the Response refuses it inside the call's try.
+    answer = (res) => res.writeHead(600, { 'content-type': 'application/json' }).end('{}');
+    expect((await failure(post()))?.name).toBe('RangeError');
   });
 
   it('refuses what it does not send: TLS, a Request, a body that is not a string', async () => {
