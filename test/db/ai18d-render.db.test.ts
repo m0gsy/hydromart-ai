@@ -279,7 +279,8 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
       expect(await db.superuser.videoRender.count({ where: { contentId: post } })).toBe(0);
     } finally {
       release();
-      await lock;
+      // A failed assertion above stays the error reported; the lock only held the presses.
+      await lock.catch(() => undefined);
     }
     const both = await Promise.all(presses);
     expect(both.map((r) => (r.ok ? r.done : r.error)).sort()).toEqual(['RENDER_BUSY', 'RENDER_QUEUED']);
@@ -621,19 +622,43 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
 
   it('fails a render whose run throws after the worker answered, removing the MP4 the worker wrote', async () => {
     const post = await video();
-    // The database refuses the DONE write (a stand-in for a connection lost at that moment).
-    await db.superuser.$executeRawUnsafe(
-      `CREATE FUNCTION test_refuse_done() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'DONE' THEN RAISE EXCEPTION 'refused for the test'; END IF; RETURN NEW; END $$`,
-    );
-    await db.superuser.$executeRawUnsafe('CREATE TRIGGER test_refuse_done BEFORE UPDATE ON video_renders FOR EACH ROW EXECUTE FUNCTION test_refuse_done()');
+    // The database refuses the DONE write (a stand-in for a connection lost at that moment). Made inside the try, so a
+    // half-made pair is dropped too.
     try {
+      await db.superuser.$executeRawUnsafe(
+        `CREATE OR REPLACE FUNCTION test_refuse_done() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'DONE' THEN RAISE EXCEPTION 'refused for the test'; END IF; RETURN NEW; END $$`,
+      );
+      await db.superuser.$executeRawUnsafe('CREATE TRIGGER test_refuse_done BEFORE UPDATE ON video_renders FOR EACH ROW EXECUTE FUNCTION test_refuse_done()');
       await make(post);
     } finally {
-      await db.superuser.$executeRawUnsafe('DROP TRIGGER test_refuse_done ON video_renders');
-      await db.superuser.$executeRawUnsafe('DROP FUNCTION test_refuse_done()');
+      await db.superuser.$executeRawUnsafe('DROP TRIGGER IF EXISTS test_refuse_done ON video_renders');
+      await db.superuser.$executeRawUnsafe('DROP FUNCTION IF EXISTS test_refuse_done()');
     }
     const [r] = await rows(post);
     expect([r!.status, r!.errorCode, r!.bytes, r!.pageTokenHash]).toEqual(['FAILED', 'RENDER_FAILED', null, null]);
+    expect(seen).toHaveLength(1);
+    await expect(stat(path.join(dir, post, 'renders', `${r!.id}.mp4`))).rejects.toThrow(/ENOENT/);
+  });
+
+  it('removes the MP4 when the run throws after the reaper ended the render: the render stays as the reaper left it', async () => {
+    const post = await video();
+    expect(await ask(post)).toMatchObject({ ok: true });
+    // While the worker makes it, the reaper ends the render; then the run throws as it settles (here at the clock read for the
+    // DONE write). Its own FAILED write then finds no RUNNING row, so only the read-back tells it the MP4 must go.
+    let refuse = false;
+    answer = async (job) => {
+      await db.superuser.videoRender.update({ where: { id: job.renderId }, data: { status: 'FAILED', errorCode: 'STALLED', finishedAt: new Date(), pageTokenHash: null } });
+      refuse = true;
+      return made();
+    };
+    const now = (): Date => {
+      if (!refuse) return new Date();
+      refuse = false;
+      throw new Error('refused for the test');
+    };
+    await advanceRenders(app, { ...deps(), now });
+    const [r] = await rows(post);
+    expect([r!.status, r!.errorCode, r!.bytes, r!.pageTokenHash]).toEqual(['FAILED', 'STALLED', null, null]);
     expect(seen).toHaveLength(1);
     await expect(stat(path.join(dir, post, 'renders', `${r!.id}.mp4`))).rejects.toThrow(/ENOENT/);
   });

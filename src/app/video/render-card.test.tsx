@@ -158,13 +158,15 @@ describe('RenderCard', () => {
   });
 
   it('never says removed while the newest render waits, runs or failed, or is the video played', () => {
-    const older = row({ id: O, current: false });
-    for (const [latest, said] of [
-      [row({ status: 'QUEUED' }), 'Antre'],
-      [row({ status: 'RUNNING' }), 'Sedang dibuat'],
-      [row({ status: 'FAILED', errorCode: 'CLIP_BAD' }), `Gagal: ${RENDER_ERROR.CLIP_BAD}`],
-    ] as const) {
-      expect(lines(card({ views: [{ aspect: 'VERTICAL', latest, done: older }] }))).toEqual([said]);
+    // The older video played is of older frames, or of the frames of the moment again (A to B to A).
+    for (const older of [row({ id: O, current: false }), row({ id: O })]) {
+      for (const [latest, said] of [
+        [row({ status: 'QUEUED' }), 'Antre'],
+        [row({ status: 'RUNNING' }), 'Sedang dibuat'],
+        [row({ status: 'FAILED', errorCode: 'CLIP_BAD' }), `Gagal: ${RENDER_ERROR.CLIP_BAD}`],
+      ] as const) {
+        expect(lines(card({ views: [{ aspect: 'VERTICAL', latest, done: older }] })), `${latest.status} over current ${older.current}`).toEqual([said]);
+      }
     }
     expect(lines(card({ views: [view(row())] }))).toEqual(['Selesai']);
     expect(lines(card({ views: [view(row({ current: false }))] }))).toEqual(['Selesai (versi lama)']);
