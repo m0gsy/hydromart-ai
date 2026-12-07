@@ -1,6 +1,6 @@
 // AI-18e (CI only): the worker's own makeVideo with the real ffmpeg and ffprobe, Chromium's shots stood in by plain PNGs, on
 // what the render end to end leaves out: the wide and the square size, a narration sped up (atempo), an animated opening
-// shorter than its motion (12 of its 25 shots under the fade-in: its pictures are counted, while which shots they are is
+// shorter than its motion, fading in (cut after 12 of its 25 shots: its pictures are counted, while which shots they are is
 // graph.test.mjs's, the stand-in's shots being alike), a .mov clip shorter than its frame (its last picture held), a clip
 // of one picture, and 10-bit HEVC clips as phones film them, a 4K one stored on its side (the rotation in its metadata must
 // stand it up) and the largest the worker takes (4096 x 2304), the costliest to fit in a vertical video, all under the
