@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { scan } from '../../../scripts/repo-rules.mjs';
 import { CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, STATUS_LABEL } from './labels';
-import { claimProblem, COMPANY_BANNED_TERMS, COMPANY_FACT_KEYS, isCompanyFact, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { claimProblem, COMPANY_BANNED_SQL, COMPANY_BANNED_TERMS, COMPANY_FACT_KEYS, COMPANY_TEXT_CHARS, isCompanyFact, claimVersion, expiryWindow, LEGAL_REQUIRED, legalState, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
 import { approveClaim, createClaim, recordLegalReview, registerProspectusVersion, setEndDay, submitClaim, updateClaim, withdrawClaim, type ReviewInput } from './service';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -115,18 +115,28 @@ describe('claimProblem', () => {
       for (const sample of [`Jl. Contoh 1 ${word} Bogor.`, `Jl. Contoh 1 ${word.toUpperCase()} Bogor.`]) expect(at('perusahaan.alamat', sample), sample).toBe('BAD_COMPANY_TEXT');
     }
     for (const text of ['Jl. Contoh 1, bagi  hasil 30 persen.', 'Jl. Contoh 1, 30% per bulan.', 'Jl. Contoh 1, Rp 10 juta.', 'Jl. Contoh 1, bagi hasil.', 'Jl. Contoh 1, balik modal.']) expect(at('perusahaan.alamat', text), text).toBe('BAD_COMPANY_TEXT');
-    // whole words only: "Rpa" and "omsetan" are not the banned words
+    // a longer word that only contains a banned one passes: "Rpa", "omsetan"
     expect(at('perusahaan.alamat', 'Jl. Rpa Raya No. 3, Bogor.')).toBeNull();
+    expect(at('perusahaan.alamat', 'Jl. Omsetan No. 3, Bogor.')).toBeNull();
     expect(at('perusahaan.stpw', 'PB-UMKU 912010986288800000009')).toBe('BAD_COMPANY_TEXT'); // no STPW prefix
     expect(at('perusahaan.stpw', 'stpw PB-UMKU 912010986288800000009')).toBe('BAD_COMPANY_TEXT'); // case-sensitive
     expect(at('perusahaan.stpw', 'STPW PB-UMKU 9120, laba 10%')).toBe('BAD_COMPANY_TEXT');
+    // a digit or a sign touching the word, a joined phrase, an amount with separators, a word not in plain ASCII
+    const zw = String.fromCharCode(0x200b);
+    const cyrO = String.fromCharCode(0x43e);
+    const wideRp = String.fromCharCode(0xff32, 0xff50);
+    for (const text of ['STPW 123 Mitra dapat 50jt/bulan.', 'STPW 123, Rp5.000.000.', 'STPW 123, 5juta.', 'STPW 123, 20rb.', 'STPW 123, bagi-hasil.', 'STPW 123, bagihasil.', 'STPW 123, profit tiap bulan.', 'STPW 123, cuan.', 'STPW 123, 50.000.000 sebulan.', 'STPW 123, 5 USD.', 'STPW 123, $500.', `STPW 123, mo${zw}dal.`, `STPW 123, m${cyrO}dal.`, `STPW 123, ${wideRp} 5.`, 'STPW 123; modal.'])
+      expect(at('perusahaan.stpw', text), text).toBe('BAD_COMPANY_TEXT');
+    expect(at('perusahaan.alamat', 'Jl. Contoh 1, 5000000 Bogor.')).toBe('BAD_COMPANY_TEXT'); // six digits or more
+    expect(at('perusahaan.alamat', 'Jl. Contoh 1, Bogor 16111.')).toBeNull(); // a postal code has five
     expect(CLAIM_ERROR.BAD_COMPANY_TEXT).toMatch(/STPW/);
   });
 
-  it('keeps the migration, the video SQL and the TS word list in step', () => {
+  it('keeps the migration, the video SQL and the TS text rules in step', () => {
     const sql = readFileSync('prisma/migrations/20261218100000_company_facts/migration.sql', 'utf8');
     for (const key of COMPANY_FACT_KEYS) expect(sql, key).toContain(`'${key}'`);
-    for (const term of COMPANY_BANNED_TERMS) expect(sql, term).toContain(term.replace(' ', '\\s+'));
+    expect(sql).toContain(`'${COMPANY_TEXT_CHARS}'`);
+    expect(sql).toContain(`'${COMPANY_BANNED_SQL}'`);
     const tayang = readFileSync('src/lib/content/service.ts', 'utf8');
     for (const key of COMPANY_FACT_KEYS) expect(tayang, key).toContain(`'${key}'`);
   });

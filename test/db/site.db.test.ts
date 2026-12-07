@@ -232,6 +232,11 @@ describeDb('AI-15: the public site on real Postgres', () => {
     await expect(draftClaim({ text: 'STPW 123, omzet besar.' })).rejects.toThrow(SHAPE);
     await expect(draftClaim({ text: 'Nomor 123 tanpa awalan.' })).rejects.toThrow(SHAPE);
     await expect(draftClaim({ text: 'stpw 123 huruf kecil.' })).rejects.toThrow(SHAPE);
+    // a digit or a sign touching the word, a joined phrase, an amount with separators, a character outside plain ASCII
+    for (const text of ['STPW 123 Mitra dapat 50jt/bulan.', 'STPW 123, Rp5.000.000.', 'STPW 123, bagi-hasil.', 'STPW 123, 50.000.000 sebulan.', 'STPW 123, $500.', `STPW 123, mo${String.fromCharCode(0x200b)}dal.`, `STPW 123, m${String.fromCharCode(0x43e)}dal.`])
+      await expect(draftClaim({ text }), text).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, 5000000 Bogor.' })).rejects.toThrow(SHAPE);
+    await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Rpa Raya No. 3, Bogor 16111.' })).resolves.toBeTruthy(); // "Rpa" is not "rp"; five digits are a postal code
     await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, laba 10 persen.' })).rejects.toThrow(SHAPE);
     await expect(draftClaim({ figureKey: 'perusahaan.alamat', text: 'Jl. Contoh 1, 5% per bulan.' })).rejects.toThrow(SHAPE);
     // the keys are reserved: an old-shape row cannot carry them

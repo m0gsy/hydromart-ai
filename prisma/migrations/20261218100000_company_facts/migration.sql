@@ -9,8 +9,11 @@
 -- The two keys are reserved for the company shape: an old-shape (KEUANGAN / KEMITRAAN / HARGA) row can no longer carry them.
 -- A company fact is identified by shape: a company key AND category LAINNYA (the CHECK then forces DOKUMEN and no version); the
 -- triggers and the view still test the category too (defence in depth).
--- Its text is constrained, since it is public without a legal review: no percent sign, none of the money and return words below
--- (whole words, any case), and the STPW text starts with "STPW " (the same list is COMPANY_BANNED_TERMS in src/lib/claims/rules.ts).
+-- Its text is constrained, since it is public without a legal review (src/lib/claims/rules.ts holds the same rules:
+-- COMPANY_TEXT_CHARS, COMPANY_BANNED_SQL): only ASCII letters, digits, space and . , ( ) / - (no percent or currency sign, no
+-- invisible or look-alike character); none of the money and return words below, in any case, also when a digit or a sign
+-- touches them ("Rp5.000", "50jt", "bagi-hasil"); no digits around a . or , ("50.000"); the STPW text starts with "STPW "; the
+-- address holds no run of six digits or more (a postal code has five).
 -- A company fact needs no legal review, but a review that exists still counts: the view hides any claim whose newest review is
 -- neither NONE nor CLEARED, a company fact included (the same as for every other claim that is not legal-required).
 -- No data changes. Rollback: ALTER TABLE claims DROP CONSTRAINT claims_figure_shape, then re-add it as in 20261128170000_ai15a_claims_full
@@ -25,9 +28,10 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_figure_shape" CHECK (
           AND "figure_key" NOT IN ('perusahaan.stpw', 'perusahaan.alamat'))
       OR ("figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND "category" = 'LAINNYA' AND "source_kind" = 'DOKUMEN'
           AND "prospectus_version_id" IS NULL
-          AND position('%' IN "text") = 0
-          AND "text" !~* '\m(rp|rupiah|ribu|juta|miliar|triliun|untung|keuntungan|laba|rugi|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi\s+hasil|balik\s+modal)\M'
-          AND ("figure_key" <> 'perusahaan.stpw' OR "text" LIKE 'STPW %')))));
+          AND "text" ~ '^[A-Za-z0-9 .,()/-]+$'
+          AND "text" !~* '(^|[^A-Za-z])(rp|rupiah|idr|usd|ribu|rb|juta|jt|miliar|triliun|untung|keuntungan|laba|rugi|profit|cuan|margin|return|income|gaji|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi[^A-Za-z]*hasil|balik[^A-Za-z]*modal)($|[^A-Za-z])'
+          AND "text" !~ '[0-9][.,][0-9]'
+          AND (("figure_key" = 'perusahaan.stpw' AND "text" LIKE 'STPW %') OR ("figure_key" = 'perusahaan.alamat' AND "text" !~ '[0-9]{6}'))))));
 
 CREATE OR REPLACE FUNCTION "site_cites_valid"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); bad integer;
