@@ -215,8 +215,8 @@ describe('ttsAlarm', () => {
     answer(false);
     await first;
     await ttsAlarm('TTS_AUTH', 'third', { alarms });
-    expect(sendAlarm).toHaveBeenCalledTimes(2);
-    expect(sendAlarm.mock.calls[1]![0]).toMatch(/^third \(\d+ more time\(s\) since the last alarm\)$/);
+    // Counted: the first, which failed, and the second, held back while the first was being sent.
+    expect(sendAlarm.mock.calls.map((c) => c[0])).toEqual(['first', 'third (2 more time(s) since the last alarm)']);
   });
 });
 

@@ -60,4 +60,15 @@ describe('AlarmThrottle', () => {
     throttle.undo('a', 0);
     expect(throttle.admit('a')).toBe(1);
   });
+
+  it('counts the reports held back while the failed alarm was being sent, and those it carried', () => {
+    const throttle = new AlarmThrottle(1000, () => 5);
+    expect(throttle.admit('a')).toBe(0);
+    expect(throttle.admit('a')).toBeNull();
+    expect(throttle.admit('a')).toBeNull();
+    throttle.undo('a', 0);
+    expect(throttle.admit('a')).toBe(3);
+    throttle.undo('a', 3);
+    expect(throttle.admit('a')).toBe(4);
+  });
 });

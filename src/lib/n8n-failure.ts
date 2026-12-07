@@ -69,8 +69,9 @@ export class AlarmThrottle {
     return suppressed;
   }
 
-  /** The alarm did not go out: let the next report try again, with this one counted. */
+  /** The alarm did not go out: let the next report try again, with this one and those held back while it was sent counted. */
   undo(key: string, suppressed: number): void {
-    this.last.set(key, { at: Number.NEGATIVE_INFINITY, suppressed: suppressed + 1 });
+    const meanwhile = this.last.get(key)?.suppressed ?? 0;
+    this.last.set(key, { at: Number.NEGATIVE_INFINITY, suppressed: meanwhile + suppressed + 1 });
   }
 }
