@@ -83,8 +83,10 @@ describe('postJob', () => {
     expect(init!.signal).toBeInstanceOf(AbortSignal);
   });
 
-  it('reads 409 as busy, and a worker code it knows as that code', async () => {
-    expect(await postJob(job(), env, worker(new Response('busy', { status: 409 })) as unknown as typeof fetch, throttle)).toEqual({ kind: 'busy' });
+  it('reads 409 as busy, telling on-call once an hour (a worker busy then is stuck), and a worker code it knows as that code', async () => {
+    for (let i = 0; i < 2; i += 1) expect(await postJob(job(), env, worker(new Response('busy', { status: 409 })) as unknown as typeof fetch, throttle)).toEqual({ kind: 'busy' });
+    expect(sendAlarm.mock.calls.map((c) => c[0])).toEqual(['video: the render worker is still busy with another job (409); the render waits for the next tick']);
+    sendAlarm.mockClear();
     for (const code of ['CLIP_BAD', 'CLIP_MISSING', 'RENDER_FAILED']) {
       expect(await postJob(job(), env, worker(Response.json({ ok: false, code }, { status: 422 })) as unknown as typeof fetch, throttle)).toEqual({ kind: 'failed', code });
     }

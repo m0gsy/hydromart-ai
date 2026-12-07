@@ -56,7 +56,8 @@ export function RenderCard({ contentId, aspects, views, make, download, stopped 
   const free = stale.filter((a) => !working(of(a)?.latest));
   // A render of an aspect the frames no longer have still holds "Ajukan" until it ends: its status is shown, nothing else.
   const gone = views.filter((v) => !aspects.includes(v.aspect) && working(v.latest));
-  const why = aspects.length === 0 ? RENDER_REQUEST_ERROR.RENDER_NO_FRAMES : stopped ? RENDER_ERROR.SWITCHED_OFF : null;
+  // In the server's order: the switch is read before the frames.
+  const why = stopped ? RENDER_ERROR.SWITCHED_OFF : aspects.length === 0 ? RENDER_REQUEST_ERROR.RENDER_NO_FRAMES : null;
   const whyId = `buat-video-${contentId}`;
   return (
     <Card title="Video">
@@ -64,10 +65,12 @@ export function RenderCard({ contentId, aspects, views, make, download, stopped 
         <ul className="flex flex-col gap-6">
           {aspects.map((a) => {
             const v = of(a);
+            // The newest render finished, but its file was purged since: the player has an older one, if any.
+            const purged = v?.latest.status === 'DONE' && v.done?.id !== v.latest.id;
             return (
               <li key={a} className="flex flex-col gap-2">
                 <p className="type-label text-ink">Video {ASPECT_NAME[a]}</p>
-                <p aria-live="polite">{statusLine(v?.latest)}</p>
+                <p aria-live="polite">{purged ? 'Sudah dihapus dari server' : statusLine(v?.latest)}</p>
                 {v?.done ? (
                   <>
                     {v.done.current ? null : <p className="type-caption text-text-2">Video ini dibuat dari naskah atau klip sebelumnya.</p>}

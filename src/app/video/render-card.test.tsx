@@ -138,6 +138,29 @@ describe('RenderCard', () => {
     }
   });
 
+  it('says the newest video was removed from the server once its file is purged, playing an older one if there is one', () => {
+    const newest = row();
+    let b = card({ views: [{ aspect: 'VERTICAL', latest: newest, done: null }], make: true });
+    expect(lines(b)).toEqual(['Sudah dihapus dari server']);
+    expect(b.querySelector('video')).toBeNull();
+    expect(buttons(b)).toEqual([['Buat video', false]]);
+    b = card({ views: [{ aspect: 'VERTICAL', latest: newest, done: row({ id: O, current: false }) }], download: true });
+    expect(lines(b)).toEqual(['Sudah dihapus dari server']);
+    expect([...b.querySelectorAll('video')].map((v) => v.getAttribute('src'))).toEqual([`/api/video/${C}/renders/${O}`]);
+    expect(b.querySelector('a[download]')).toBeNull();
+  });
+
+  it('gives the switch as the reason first, as the server reads it first: over made videos and over frames that cannot be read', () => {
+    let b = card({ views: [view(row())], make: true, stopped: true });
+    expect(b.textContent).toContain(RENDER_ERROR.SWITCHED_OFF);
+    expect(b.textContent).not.toContain(RENDER_REQUEST_ERROR.RENDER_CURRENT);
+    expect(buttons(b)).toEqual([['Buat video', true]]);
+    b = card({ make: true, aspects: [], stopped: true });
+    expect(b.textContent).toContain(RENDER_ERROR.SWITCHED_OFF);
+    expect(b.textContent).not.toContain(RENDER_REQUEST_ERROR.RENDER_NO_FRAMES);
+    expect(buttons(b)).toEqual([['Buat video', true]]);
+  });
+
   it('ties the disabled "Buat video" to the reason it is disabled, and keeps the list itself quiet', () => {
     const b = card({ make: true, stopped: true });
     const button = b.querySelector('button')!;

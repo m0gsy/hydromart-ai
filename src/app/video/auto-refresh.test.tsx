@@ -41,4 +41,31 @@ describe('AutoRefresh', () => {
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('asks at once when the tab comes back, nothing when it goes to the background, and nothing once unmounted', async () => {
+    const root = createRoot(document.createElement('div'));
+    await act(async () => root.render(<AutoRefresh seconds={15} />));
+    hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(refresh).not.toHaveBeenCalled();
+    hidden = false;
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => root.unmount());
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a new period when rendered again with one, keeping a single timer', async () => {
+    const root = createRoot(document.createElement('div'));
+    await act(async () => root.render(<AutoRefresh seconds={15} />));
+    await act(async () => root.render(<AutoRefresh seconds={5} />));
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(5_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(10_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    await act(async () => root.unmount());
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

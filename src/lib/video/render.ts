@@ -5,7 +5,7 @@
 // replays) its narration, times its frames, and posts the job to the render worker on the private network. The worker opens
 // the token-only page /render/<id>/<n> for each frame, builds the MP4 with ffmpeg and writes it to the shared volume.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { rm, stat } from 'node:fs/promises';
 
 import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { Who } from '@/lib/agents/control';
@@ -263,6 +263,22 @@ async function claim(db: PrismaClient, now: Date): Promise<Claimed | null> {
 /** Ends a RUNNING render (never one the reaper or the switch already ended). */
 const settle = (db: PrismaClient, id: string, data: Prisma.VideoRenderUpdateManyMutationInput) => db.videoRender.updateMany({ where: { id, status: 'RUNNING' }, data: { ...data, pageTokenHash: null } });
 
+/** Removes the MP4 of a render that did not end DONE: no one sees it and the quota does not count it. */
+async function dropOutput(contentId: string, id: string, env: Env): Promise<void> {
+  try {
+    await rm(absPath(relPath(contentId, 'renders', id, 'mp4'), env), { force: true });
+  } catch (e) {
+    console.error(`video: the MP4 of render ${id} could not be removed (${(e as Error | null)?.name ?? 'error'})`);
+  }
+}
+
+/** While "Hentikan pembuatan video" is on, what waits is cancelled. True when it is on. */
+async function cancelIfStopped(db: PrismaClient, at: Date): Promise<boolean> {
+  if (!(await isSwitchedOff(db, RENDER_SWITCH))) return false;
+  await db.videoRender.updateMany({ where: { status: 'QUEUED' }, data: { status: 'FAILED', errorCode: 'SWITCHED_OFF', finishedAt: at } });
+  return true;
+}
+
 /** The files of the clips on `frames` (clip id to path under /data/video), or null when one is gone. */
 async function clipFiles(db: PrismaClient, contentId: string, frames: readonly Frame[], env: Env): Promise<Map<string, string> | null> {
   const ids = [...new Set(frames.flatMap((f) => (f.clipId ? [f.clipId] : [])))];
@@ -313,6 +329,9 @@ export async function postJob(job: RenderJob, env: Env, fetchImpl: typeof fetch,
     const res = await fetchImpl(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(job), redirect: 'error', signal: AbortSignal.timeout(JOB_TIMEOUT_MS) });
     if (res.status === 409) {
       await res.body?.cancel();
+      // Busy happens only when a job outlived the web that sent it, and the reaper waits past the worker's own limit: a worker
+      // still busy then is stuck, and every render waits behind it.
+      await workerAlarm('BUSY', 'video: the render worker is still busy with another job (409); the render waits for the next tick', throttle);
       return { kind: 'busy' };
     }
     const j = await answerOf(res);
@@ -362,22 +381,32 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
       await db.videoRender.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { status: 'QUEUED', startedAt: null, pageTokenHash: null } });
       return 'busy';
     }
-    if (answer.kind === 'failed') return await fail(answer.code);
+    if (answer.kind === 'failed') {
+      await dropOutput(job.contentId, job.id, env);
+      return await fail(answer.code);
+    }
     const size = await stat(absPath(body.output, env)).then((s) => (s.isFile() ? s.size : null), () => null);
     if (size !== answer.bytes) {
       console.error(`video: the worker reported ${answer.bytes} bytes for render ${job.id}, the volume holds ${size ?? 'no file'}`);
+      await dropOutput(job.contentId, job.id, env);
       return await fail('RENDER_FAILED');
     }
     // The MP4 runs the length of the job: a video cut short or run on is not the one the frames were timed for.
     if (Math.abs(answer.durationMs - Math.round(body.lengthSec * 1000)) > DURATION_SLACK_MS) {
       console.error(`video: the worker reported ${answer.durationMs} ms for render ${job.id}, the job is ${body.lengthSec} s`);
+      await dropOutput(job.contentId, job.id, env);
       return await fail('RENDER_FAILED');
     }
-    await settle(db, job.id, { status: 'DONE', bytes: BigInt(answer.bytes), durationMs: answer.durationMs, finishedAt: now() });
+    const done = await settle(db, job.id, { status: 'DONE', bytes: BigInt(answer.bytes), durationMs: answer.durationMs, finishedAt: now() });
+    // Reaped while the worker made it: the render failed, so its MP4 goes.
+    if (done.count === 0) await dropOutput(job.contentId, job.id, env);
     return 'next';
   } catch (e) {
     console.error(`video: render ${job.id} failed (${(e as Error | null)?.name ?? 'error'})`);
-    return await fail('RENDER_FAILED');
+    // Failed here, it has no video: whatever the worker wrote goes. Not when it is no longer RUNNING, since a DONE written
+    // before the throw keeps its file.
+    if ((await settle(db, job.id, { status: 'FAILED', errorCode: 'RENDER_FAILED', finishedAt: now() })).count > 0) await dropOutput(job.contentId, job.id, env);
+    return 'next';
   }
 }
 
@@ -387,17 +416,26 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
  * with a job a restart left behind (the next tick tries again). The switch cancels what waits.
  */
 export async function advanceRenders(db: PrismaClient, deps: Deps = {}): Promise<void> {
-  if (!renderEnabled(deps.env ?? process.env)) return;
+  const env = deps.env ?? process.env;
+  if (!renderEnabled(env)) return;
   const now = deps.now ?? (() => new Date());
   for (;;) {
     const at = now();
-    await db.videoRender.updateMany({ where: { status: 'RUNNING', startedAt: { lt: new Date(at.getTime() - STALL_MS) } }, data: { status: 'FAILED', errorCode: 'STALLED', finishedAt: at, pageTokenHash: null } });
-    if (await isSwitchedOff(db, RENDER_SWITCH)) {
-      await db.videoRender.updateMany({ where: { status: 'QUEUED' }, data: { status: 'FAILED', errorCode: 'SWITCHED_OFF', finishedAt: at } });
-      return;
-    }
+    const reaped = await db.videoRender.updateManyAndReturn({
+      where: { status: 'RUNNING', startedAt: { lt: new Date(at.getTime() - STALL_MS) } },
+      data: { status: 'FAILED', errorCode: 'STALLED', finishedAt: at, pageTokenHash: null },
+      select: { id: true, contentId: true },
+    });
+    // The worker is past its own limit by now, so what it wrote for a reaped render is no video.
+    for (const r of reaped) await dropOutput(r.contentId, r.id, env);
+    if (await cancelIfStopped(db, at)) return;
     const job = await claim(db, at);
     if (!job) return;
-    if ((await runRender(db, job, deps)) === 'busy') return;
+    if ((await runRender(db, job, deps)) === 'busy') {
+      // The switch turned on while the worker was asked: the render just put back is cancelled now, not at the next tick.
+      // ponytail: a flip in the same few milliseconds as the put-back is caught by the next tick (10 minutes).
+      await cancelIfStopped(db, now());
+      return;
+    }
   }
 }

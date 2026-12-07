@@ -20,13 +20,15 @@ import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 // AI-18d on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR, a stand-in for ElevenLabs and a
 // stand-in render worker on 127.0.0.1 (the POST contract of render/fixtures/job.json): "Buat video" refused one reason at a
 // time, then one QUEUED render per aspect timeline holding a snapshot of the frames and its md5 from the same statement, and
-// one only when pressed twice at once; the queue run to DONE with the size and length the worker wrote (a length a second off
-// fails); one run owning the box (a second run at the same time hits video_renders_one_running and returns quietly); a worker
-// still busy puts the render back in the queue; the reaper, a late answer never reviving a reaped render, and a render reaped
-// during its narration never sent; the token-only page (right token of a RUNNING render only, from its snapshot, never a
-// closing frame without the STPW); what a page shows per aspect (rendersOf); "Ajukan" held to the newest finished video of
-// every aspect (WIDE missing, a clip attached meanwhile, A to B to A), refused while one still waits or runs, and left as it
-// was with the switch blank or frames that cannot be read; "Hentikan pembuatan video". CI is the proof.
+// one only when pressed twice at once; the queue run to DONE with the size and length the worker wrote (more than a second off
+// fails, and the MP4 of a render that did not end DONE is removed); one run owning the box (a second run at the same time
+// hits video_renders_one_running and returns quietly); a worker still busy puts the render back in the queue, or cancels it
+// when the switch went on meanwhile; the reaper (its clock restarting when the job is posted), a late answer never reviving
+// a reaped render, and a render reaped during its narration never sent; the token-only page (right token of a RUNNING
+// render only, from its snapshot, never a closing frame without the STPW); what a page shows per aspect (rendersOf);
+// "Ajukan" held to the newest finished video of every aspect (WIDE missing, a clip attached meanwhile, A to B to A),
+// refused while one still waits or runs, and left as it was with the switch blank or frames that cannot be read;
+// "Hentikan pembuatan video". CI is the proof.
 const WRITER = randomUUID();
 const BOSS = randomUUID();
 const marketing = { read: true, manage: false, stop: false, role: 'MARKETING' };
@@ -247,7 +249,36 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
 
   it('queues one video when "Buat video" is pressed twice at once: the second waits for the post lock and finds it waiting', async () => {
     const post = await video();
-    const both = await Promise.all([ask(post), ask(post)]);
+    // The post's lock held elsewhere, so both presses are surely waiting on it at the same time.
+    let release = (): void => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let locked = (): void => undefined;
+    const held = new Promise<void>((r) => {
+      locked = r;
+    });
+    const lock = db.superuser.$transaction(
+      async (tx) => {
+        await tx.$queryRawUnsafe('SELECT id FROM content_items WHERE id = $1::uuid FOR UPDATE', post);
+        locked();
+        await gate;
+      },
+      { timeout: 30_000 },
+    );
+    await held;
+    let ended = 0;
+    const presses = [ask(post), ask(post)].map((p) =>
+      p.finally(() => {
+        ended += 1;
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    expect(ended).toBe(0);
+    expect(await db.superuser.videoRender.count({ where: { contentId: post } })).toBe(0);
+    release();
+    await lock;
+    const both = await Promise.all(presses);
     expect(both.map((r) => (r.ok ? r.done : r.error)).sort()).toEqual(['RENDER_BUSY', 'RENDER_QUEUED']);
     expect(await db.superuser.videoRender.count({ where: { contentId: post } })).toBe(1);
   });
@@ -317,6 +348,19 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     expect(await statusOf(r!.id)).toBe('DONE');
   });
 
+  it('cancels at once a render the busy worker hands back after the switch went on, not at the next tick', async () => {
+    const post = await video();
+    expect(await ask(post)).toMatchObject({ ok: true });
+    answer = async () => {
+      await setRenderSwitch(app, who(BOSS, 'DIREKTUR'), direksi, true, 'Uji sibuk');
+      return { status: 409, body: { code: 'BUSY' } };
+    };
+    await advanceRenders(app, deps());
+    expect(await db.superuser.killSwitch.findUniqueOrThrow({ where: { scope: 'video:render' } })).toMatchObject({ engaged: true });
+    expect((await rows(post)).map((r) => [r.status, r.errorCode, r.pageTokenHash])).toEqual([['FAILED', 'SWITCHED_OFF', null]]);
+    expect(seen).toHaveLength(1);
+  });
+
   it('never sends a render reaped while its narration was being made: its page token is gone', async () => {
     const post = await video();
     expect(await ask(post)).toMatchObject({ ok: true });
@@ -333,6 +377,31 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     expect(reaping).toHaveBeenCalled();
     expect((await rows(post)).map((r) => [r.status, r.errorCode, r.pageTokenHash])).toEqual([['FAILED', 'STALLED', null]]);
     expect(seen).toHaveLength(0);
+    // The same post goes all the way to the worker once nothing reaps it: what held the first one back was the reaping.
+    await make(post);
+    expect((await rows(post)).map((r) => r.status)).toEqual(['FAILED', 'DONE']);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('starts the reaper clock again when the job is posted, so a slow narration never eats into the time of the worker', async () => {
+    const post = await video();
+    expect(await ask(post)).toMatchObject({ ok: true });
+    // The narration took 14 of the 15 minutes.
+    const slow = vi.fn(async (_url: unknown, init?: RequestInit) => {
+      await db.superuser.$executeRawUnsafe(`UPDATE video_renders SET started_at = now() - interval '14 minutes' WHERE content_id = $1::uuid AND status = 'RUNNING'`, post);
+      const text = (JSON.parse(String(init?.body)) as { text: string }).text;
+      return Response.json({ audio_base64: MP3.toString('base64'), alignment: timesOf(text) });
+    }) as unknown as typeof fetch;
+    const h = hold();
+    answer = h.answer;
+    const first = advanceRenders(app, { ...deps(), tts: slow });
+    const job = await h.got;
+    // Two minutes into the job, a run reaps what has run 15 minutes: not this render, whose clock started at the post.
+    await advanceRenders(app, { ...deps(), now: () => new Date(Date.now() + 2 * 60_000) });
+    expect(await statusOf(job.renderId)).toBe('RUNNING');
+    h.release();
+    await first;
+    expect(await statusOf(job.renderId)).toBe('DONE');
   });
 
   it('reaps a render lost past 15 minutes, and a late answer from the worker never brings it back', async () => {
@@ -347,15 +416,22 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     await advanceRenders(app, { ...deps(), now: () => new Date(Date.now() + STALL_MS - 60_000) });
     expect(await statusOf(job.renderId)).toBe('RUNNING');
     await db.superuser.$executeRawUnsafe(`UPDATE video_renders SET started_at = now() - interval '16 minutes' WHERE id = $1::uuid`, job.renderId);
+    // An MP4 the worker left for it (its answer lost) goes with the reaped render: the quota does not count it.
+    const file = path.join(dir, job.output);
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, Buffer.alloc(MADE, 1));
     await advanceRenders(app, deps());
     const reaped = await db.superuser.videoRender.findUniqueOrThrow({ where: { id: job.renderId } });
     expect(reaped).toMatchObject({ status: 'FAILED', errorCode: 'STALLED', pageTokenHash: null, bytes: null });
     expect(reaped.finishedAt).not.toBeNull();
+    await expect(stat(file)).rejects.toThrow(/ENOENT/);
     // The page closes with the token.
     expect(await renderPageFrame(app, job.renderId, '1', job.token)).toBeNull();
     h.release();
     await first;
     expect(await db.superuser.videoRender.findUniqueOrThrow({ where: { id: job.renderId } })).toMatchObject({ status: 'FAILED', errorCode: 'STALLED', bytes: null });
+    // The late answer wrote the MP4 again; the run that sent the job removes it, the render having failed.
+    await expect(stat(file)).rejects.toThrow(/ENOENT/);
   });
 
   it('draws a frame for the right token of a RUNNING render only, from its snapshot: a clip attached meanwhile stays out, and "Ajukan" then wants a new video', async () => {
@@ -398,12 +474,16 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
 
   it('holds "Ajukan" until every aspect timeline has its video: a WIDE the worker refused is made again alone', async () => {
     const post = await video(['VERTICAL', 'WIDE']);
-    answer = (job) => (job.width === 1920 ? { status: 422, body: { ok: false, code: 'CLIP_BAD' } } : made());
+    // The refusal leaves part of an MP4 behind: it is removed, the finished VERTICAL one kept.
+    answer = (job) => (job.width === 1920 ? { status: 422, body: { ok: false, code: 'CLIP_BAD' }, write: 10 } : made());
     await make(post);
     expect((await rows(post)).map((r) => [r.aspect, r.status, r.errorCode]).sort()).toEqual([
       ['VERTICAL', 'DONE', null],
       ['WIDE', 'FAILED', 'CLIP_BAD'],
     ]);
+    const mp4Of = (aspect: string) => rows(post).then((all) => path.join(dir, post, 'renders', `${all.find((r) => r.aspect === aspect)!.id}.mp4`));
+    await expect(stat(await mp4Of('WIDE'))).rejects.toThrow(/ENOENT/);
+    expect((await stat(await mp4Of('VERTICAL'))).size).toBe(MADE);
     expect(await submit(post)).toEqual({ ok: false, error: 'NO_RENDER' });
     answer = made;
     await make(post);
@@ -529,15 +609,26 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
     expect((await rows(other)).map((r) => [r.status, r.errorCode, r.pageTokenHash])).toEqual([['FAILED', 'RENDER_FAILED', null]]);
   });
 
-  it('fails a render whose MP4 runs more than a second off the job, and keeps one a second off', async () => {
-    const long = await video();
-    answer = (job) => ({ write: MADE, body: { ok: true, bytes: MADE, durationMs: Math.round(job.lengthSec * 1000) + 1001 } });
-    await make(long);
-    expect((await rows(long)).map((r) => [r.status, r.errorCode, r.bytes, r.durationMs, r.pageTokenHash])).toEqual([['FAILED', 'RENDER_FAILED', null, null, null]]);
-    const close = await video();
-    answer = (job) => ({ write: MADE, body: { ok: true, bytes: MADE, durationMs: Math.round(job.lengthSec * 1000) - 1000 } });
-    await make(close);
-    expect((await rows(close)).map((r) => [r.status, r.bytes, r.durationMs])).toEqual([['DONE', BigInt(MADE), Math.round(seen.at(-1)!.job.lengthSec * 1000) - 1000]]);
+  it('fails a render whose MP4 runs more than a second off the job either way, removing it, and keeps one a second off', async () => {
+    for (const [off, kept] of [
+      [1001, false],
+      [-1001, false],
+      [1000, true],
+      [-1000, true],
+    ] as const) {
+      const post = await video();
+      answer = (job) => ({ write: MADE, body: { ok: true, bytes: MADE, durationMs: Math.round(job.lengthSec * 1000) + off } });
+      await make(post);
+      const [r] = await rows(post);
+      const file = path.join(dir, post, 'renders', `${r!.id}.mp4`);
+      if (kept) {
+        expect([r!.status, r!.bytes, r!.durationMs], String(off)).toEqual(['DONE', BigInt(MADE), Math.round(seen.at(-1)!.job.lengthSec * 1000) + off]);
+        expect((await stat(file)).size).toBe(MADE);
+      } else {
+        expect([r!.status, r!.errorCode, r!.bytes, r!.durationMs, r!.pageTokenHash], String(off)).toEqual(['FAILED', 'RENDER_FAILED', null, null, null]);
+        await expect(stat(file)).rejects.toThrow(/ENOENT/);
+      }
+    }
   });
 
   it('stops and resumes making videos: what waits is cancelled, nothing new is queued or run, every flip kept with its reason', async () => {
