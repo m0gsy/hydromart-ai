@@ -309,9 +309,11 @@ function workerUrl(raw: string | undefined): URL | null {
   }
 }
 
-/** The worker's JSON answer, read up to 4 KiB (a longer or unreadable one is no answer). */
+/** The worker's JSON answer, read up to 4 KiB (a longer or unreadable one is no answer, and its connection is let go). */
 async function answerOf(res: Response): Promise<{ ok?: unknown; bytes?: unknown; durationMs?: unknown; code?: unknown } | null> {
   const raw = await readBody(res, 4096).catch(() => null);
+  // A length declared over the limit is refused before any read, so the body is still open: closed here, not by the worker.
+  if (!raw) await res.body?.cancel().catch(() => undefined);
   try {
     const j: unknown = raw ? JSON.parse(raw.toString('utf8')) : null;
     return j && typeof j === 'object' ? j : null;

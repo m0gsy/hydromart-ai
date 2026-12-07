@@ -76,6 +76,7 @@ describe('the guard is the only way to a vendor', () => {
     // test/db/ai18d-render.db.test.ts (AI-18d, CI only) serves a stand-in render worker on 127.0.0.1: no vendor, no client.
     // src/lib/video/worker-http.ts (AI-18d) posts a render job to the worker on the private network over plain http, refusing
     // any other scheme: the global fetch gives up after 300 s waiting for an answer's headers, and a render takes up to 12 minutes.
+    // Its test serves a stand-in worker on 127.0.0.1.
     const allowed = new Set([
       'src/lib/llm/providers.ts',
       'scripts/n8n-e2e/mock.mjs',
@@ -83,8 +84,11 @@ describe('the guard is the only way to a vendor', () => {
       'test/db/ai18d-render.db.test.ts',
       'src/lib/llm/provider-isolation.test.ts',
       'src/lib/video/worker-http.ts',
+      'src/lib/video/worker-http.test.ts',
     ]);
     expect(sources.filter((s) => !allowed.has(s.path) && named(s.text).some(clients)).map((s) => s.path)).toEqual([]);
+    // The worker's transport may never grow another way out (TLS, undici): node:http and the stream adapter only.
+    expect(named(sources.find((s) => s.path === 'src/lib/video/worker-http.ts')?.text ?? '').sort()).toEqual(['node:http', 'node:stream']);
   });
 
   it('lets only call.ts, the live evaluation and tests use runLlm, budgetLedger and guardLedger', () => {

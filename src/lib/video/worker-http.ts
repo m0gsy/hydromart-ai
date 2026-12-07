@@ -4,7 +4,7 @@
 // so postJob's tests hand it a stand-in the same way. Plain http only: RENDER_URL is a bare http origin on the private network
 // (http://render:3100), never a vendor. No redirect is followed (node:http follows none). A new connection per job (one job
 // at a time, minutes apart, so no kept-alive socket the worker already closed). The signal ends it with its own reason, as
-// fetch does: a TimeoutError after 13 minutes.
+// fetch does: a TimeoutError after 13 minutes. Whatever the worker answers, it can only fail this call, never throw past it.
 import { request } from 'node:http';
 import { Readable } from 'node:stream';
 
@@ -16,16 +16,20 @@ export const workerFetch: typeof fetch = (input, init) =>
     if (typeof input !== 'string' && !(input instanceof URL)) throw new TypeError('workerFetch takes a URL');
     const url = new URL(input);
     if (url.protocol !== 'http:') throw new TypeError('workerFetch speaks plain http only');
-    const body = typeof init?.body === 'string' ? init.body : '';
+    const body = init?.body ?? '';
+    if (typeof body !== 'string') throw new TypeError('workerFetch sends a string body');
     const signal = init?.signal ?? undefined;
-    const headers = { ...Object.fromEntries(new Headers(init?.headers)), 'content-length': String(Buffer.byteLength(body)) };
-    const req = request(url, { method: init?.method ?? 'GET', headers, agent: false, signal }, (res) => {
-      const status = res.statusCode ?? 0;
-      const out = new Headers();
-      for (const [name, value] of Object.entries(res.headers)) for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) out.append(name, v);
+    const sent = new Headers(init?.headers);
+    // The length is the body's own, in bytes; nothing else frames it.
+    sent.delete('transfer-encoding');
+    sent.set('content-length', String(Buffer.byteLength(body)));
+    const req = request(url, { method: init?.method ?? 'GET', headers: Object.fromEntries(sent), agent: false, signal }, (res) => {
       try {
+        const status = res.statusCode ?? 0;
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(res.headers)) for (const v of Array.isArray(value) ? value : value === undefined ? [] : [value]) headers.append(name, v);
         if (NO_BODY.has(status)) res.resume();
-        resolve(new Response(NO_BODY.has(status) ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status, headers: out }));
+        resolve(new Response(NO_BODY.has(status) ? null : (Readable.toWeb(res) as ReadableStream<Uint8Array>), { status, headers }));
       } catch (e) {
         res.destroy();
         reject(e);
