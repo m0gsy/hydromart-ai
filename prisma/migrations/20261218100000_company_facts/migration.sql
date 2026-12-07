@@ -27,7 +27,7 @@ ALTER TABLE "claims" ADD CONSTRAINT "claims_figure_shape" CHECK (
           AND "prospectus_version_id" IS NULL
           AND position('%' IN "text") = 0
           AND "text" !~* '\m(rp|rupiah|ribu|juta|miliar|triliun|untung|keuntungan|laba|rugi|omzet|omset|modal|penghasilan|pendapatan|dividen|bep|roi|persen|bonus|komisi|cicilan|bagi\s+hasil|balik\s+modal)\M'
-          AND ("figure_key" <> 'perusahaan.stpw' OR "text" LIKE 'STPW %'))));
+          AND ("figure_key" <> 'perusahaan.stpw' OR "text" LIKE 'STPW %')))));
 
 CREATE OR REPLACE FUNCTION "site_cites_valid"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); bad integer;
