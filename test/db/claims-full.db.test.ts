@@ -194,6 +194,7 @@ describeDb('AI-15: the full claims registry on real Postgres', () => {
     const rollback = [
       'DROP TABLE ad_gate_events, ad_gate',
       'DROP VIEW site_live_pages, site_live_claims',
+      'DROP FUNCTION site_claim_legal_state(uuid, text)',
       'DROP TABLE site_daily_hits, site_version_claims, site_page_versions, site_pages',
       'DROP FUNCTION site_version_transition(), site_cites_valid(), site_version_claims_editable(), site_version_deletable()',
       'DROP TYPE "SiteVersionStatus"',

@@ -358,4 +358,38 @@ describeDb('AI-15: the public site on real Postgres', () => {
       await db.superuser.$executeRawUnsafe(`DROP ROLE IF EXISTS ${role}`).catch(() => undefined);
     }
   });
+
+  it('reads site_live_claims AS a site role: the legal state runs as its owner, the legal tables stay closed (go-live, 7 Dec 2026)', async () => {
+    const role = `ai_site_r${randomUUID().slice(0, 8).replace(/-/g, '')}`;
+    const stranger = `ai_x_${randomUUID().slice(0, 8).replace(/-/g, '')}`;
+    const read = (file: string) => readFileSync(join(process.cwd(), 'prisma/migrations', file, 'migration.sql'), 'utf8');
+    const doBlock = (sql: string) => sql.slice(sql.indexOf('DO ' + '$$'));
+    try {
+      await db.superuser.$executeRawUnsafe(`CREATE ROLE ${role} NOLOGIN`);
+      await db.superuser.$executeRawUnsafe(`CREATE ROLE ${stranger} NOLOGIN`);
+      // As on the box: the role holds the views' grants first, then this migration's grants run.
+      await db.owner.$executeRawUnsafe(doBlock(read('20261129120100_ai15b_site_views')).replaceAll('ai_site', role));
+      await db.owner.$executeRawUnsafe(doBlock(read('20261219100000_site_claims_definer')));
+      const ok = await claim();
+      const turnedDown = await claim({ text: 'Klaim yang ditolak.' });
+      await publish((await approved([ok.id, turnedDown.id])).id);
+      const review = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: 'Opini 21/2026', reviewedOn: '2026-12-03', scopeNote: 'Situs', recordedBy: BOSS } });
+      await app.legalReviewItem.create({ data: { reviewId: review.id, claimId: turnedDown.id, outcome: 'NOT_CLEARED' } });
+      const asSite = <T>(sql: string) =>
+        db.superuser.$transaction(async (tx) => {
+          await tx.$executeRawUnsafe(`SET LOCAL ROLE ${role}`);
+          return tx.$queryRawUnsafe<T>(sql);
+        });
+      // Before the fix this read failed with "permission denied for table legal_review_items" and every page answered 503.
+      expect(await asSite<{ id: string; legal_state: string }[]>('SELECT id::text AS id, legal_state FROM site_live_claims')).toEqual([{ id: ok.id, legal_state: 'NONE' }]);
+      await expect(asSite('SELECT count(*) FROM legal_review_items')).rejects.toThrow(/permission denied/);
+      const runs = async (who: string) => (await db.superuser.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_function_privilege('${who}', 'site_claim_legal_state(uuid, text)', 'EXECUTE') AS ok`))[0]!.ok;
+      expect([await runs(role), await runs(stranger)]).toEqual([true, false]); // only a role that may read the view
+    } finally {
+      for (const r of [role, stranger]) {
+        await db.superuser.$executeRawUnsafe(`DROP OWNED BY ${r}`).catch(() => undefined);
+        await db.superuser.$executeRawUnsafe(`DROP ROLE IF EXISTS ${r}`).catch(() => undefined);
+      }
+    }
+  });
 });
