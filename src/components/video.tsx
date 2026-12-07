@@ -2,8 +2,32 @@
 // Every size is in em of one base set in container width units, so a thumbnail and a full
 // 1080 x 1920 frame keep the same proportions. Static assets: the seven data states do not
 // apply to them.
+// AI-18d: the render page draws a frame at `t` ms of its motion (plan section 2.2), full size and, over a depot clip,
+// `transparent`. Without `t` nothing moves and every frame is drawn as before.
 
 import { useId } from 'react';
+
+/** When every motion of a frame has ended, in ms: an animated frame is shot from 0 to here, then held. */
+export const MOTION_END = 800;
+
+/** How far a motion running from `from` to `to` ms has come at `t` ms, eased out (cubic): 0 to 1. No `t` is the end. */
+export function progress(t: number | undefined, from: number, to: number): number {
+  if (t === undefined) return 1;
+  const x = Math.min(1, Math.max(0, (t - from) / (to - from)));
+  return 1 - (1 - x) ** 3;
+}
+
+/** Rising into place and fading in: from 12 % of its own height lower and unseen. At the end no style at all, as before. */
+export const rise = (p: number): React.CSSProperties | undefined => (p >= 1 ? undefined : { opacity: p, transform: `translateY(${((1 - p) * 12).toFixed(3)}%)` });
+
+/**
+ * When step `i` of `n` comes in, in ms: 0.4 s each, 0.12 s apart; more than 4 come closer together so the last one is in by
+ * MOTION_END (owner, 7 Dec: a frame may hold 8 steps and the motion is shot for 0.8 s only).
+ */
+export function stepSpan(i: number, n: number): [number, number] {
+  const gap = Math.min(120, (MOTION_END - 400) / Math.max(1, n - 1));
+  return [i * gap, i * gap + 400];
+}
 
 const BASE = {
   // The subtitle size: 60 px on 1080 x 1920, 48 px on 1920 x 1080.
@@ -48,8 +72,9 @@ function Logo({ className = 'h-[1.1em] w-auto' }: { className?: string }) {
   );
 }
 
-/** The brand waves, blue over green, along the bottom of every frame. */
-function Waves() {
+/** The brand waves, blue over green, along the bottom of every frame. With `t` they slide in from the left (opening frame). */
+function Waves({ t }: { t?: number }) {
+  const p = progress(t, 0, MOTION_END);
   return (
     <svg
       viewBox="0 0 120 16"
@@ -57,6 +82,7 @@ function Waves() {
       aria-hidden="true"
       focusable="false"
       className="absolute inset-x-0 bottom-0 h-[1.6em] w-full"
+      style={p >= 1 ? undefined : { opacity: p, transform: `translateX(${(-30 * (1 - p)).toFixed(3)}%)` }}
     >
       <path d="M0 6 C20 0 40 12 60 6 S100 0 120 6" fill="none" className="stroke-(--hm-brand-blue)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
       <path d="M0 11 C20 5 40 17 60 11 S100 5 120 11" fill="none" className="stroke-(--hm-brand-green)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
@@ -85,22 +111,29 @@ function Hatch({ label, className }: { label: string; className: string }) {
 /**
  * One frame. `zones` draws the spec's zones in the kit: the safe zone (6 % of the sides, 18 % of
  * the bottom) as a dashed accent line, and the app buttons' zone as a hatch.
+ * AI-18d: with `t` the frame is a picture of the video (the render page): as wide as its box, no border or corners, the waves
+ * at `t` ms of their slide; `transparent` leaves out the paper so the clip behind shows.
  */
 export function VideoFrame({
   orientation,
   label,
   zones = false,
+  t,
+  transparent = false,
   children,
 }: {
   orientation: Orientation;
   /** What the frame shows, for screen readers: the frame is a picture. */
   label: string;
   zones?: boolean;
+  t?: number;
+  transparent?: boolean;
   children: React.ReactNode;
 }) {
   const base = BASE[orientation];
+  const box = t === undefined ? `@container relative max-w-full overflow-hidden rounded-hm border border-rule bg-paper ${base.aspect}` : `@container relative w-full overflow-hidden ${transparent ? '' : 'bg-paper '}${base.aspect}`;
   return (
-    <div role="img" aria-label={label} className={`@container relative max-w-full overflow-hidden rounded-hm border border-rule bg-paper ${base.aspect}`}>
+    <div role="img" aria-label={label} className={box}>
       <div className="absolute inset-0" style={{ fontSize: base.font }}>
         {zones && orientation === 'portrait' ? (
           <>
@@ -117,7 +150,7 @@ export function VideoFrame({
           </>
         ) : null}
         <AiLabel />
-        <Waves />
+        <Waves t={t} />
         <div className="relative flex size-full flex-col pb-[1.2em]">{children}</div>
       </div>
     </div>
@@ -127,20 +160,24 @@ export function VideoFrame({
 /**
  * The closing frame: the logo, depothydromart.id, one button, "atau Lanjut di WhatsApp", and the legal
  * line with the STPW number from the first frame on. Without a number the line says so, and the
- * frame does not pass.
+ * frame does not pass. AI-18d: with `t` the button rises into place from 0.2 to 0.8 s; the rest stands from the start.
  */
-export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id' }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string }) {
+export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id', t, transparent }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string; t?: number; transparent?: boolean }) {
   const portrait = orientation === 'portrait';
   return (
     <VideoFrame
       orientation={orientation}
       zones={zones}
+      t={t === undefined ? undefined : MOTION_END}
+      transparent={transparent}
       label="Frame penutup: Jadwalkan konsultasi di depothydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
         <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em] w-auto'} />
         <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>depothydromart.id</p>
-        <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`}>Jadwalkan konsultasi</p>
+        <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`} style={rise(progress(t, 200, MOTION_END))}>
+          Jadwalkan konsultasi
+        </p>
         <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
         <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
           PT Indowater Air Minum. STPW:{' '}
@@ -171,11 +208,12 @@ export function OpeningFrame() {
 
 const STEPS = ['Konsultasi', 'Survei lokasi', 'Prospektus diserahkan', 'Perjanjian dan pembangunan', 'Pelatihan dan buka'];
 
-export function Steps({ className, items = STEPS }: { className: string; items?: readonly string[] }) {
+/** The numbered steps; with `t` they come in one after another (stepSpan). */
+export function Steps({ className, items = STEPS, t }: { className: string; items?: readonly string[]; t?: number }) {
   return (
     <ol className={`flex flex-col gap-[0.25em] font-bold text-ink ${className}`}>
       {items.map((step, i) => (
-        <li key={step} className="flex items-start gap-[0.5em]">
+        <li key={step} className="flex items-start gap-[0.5em]" style={rise(progress(t, ...stepSpan(i, items.length)))}>
           <span aria-hidden="true" className="grid size-[1.7em] shrink-0 place-items-center rounded-full bg-data text-[0.85em] text-paper">
             {i + 1}
           </span>

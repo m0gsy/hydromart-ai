@@ -75,3 +75,14 @@ export class AlarmThrottle {
     this.last.set(key, { at: Number.NEGATIVE_INFINITY, suppressed: meanwhile + suppressed + 1 });
   }
 }
+
+/**
+ * Sends `text` through `send` unless `throttle` holds `key` back; the presses held back are counted into the one that goes
+ * out, and one that did not go out (false or a throw) is tried again at the next call. Never throws.
+ */
+export async function throttledAlarm(throttle: AlarmThrottle, key: string, text: string, send: (text: string) => Promise<boolean>): Promise<void> {
+  const held = throttle.admit(key);
+  if (held === null) return;
+  const sent = await send(held > 0 ? `${text} (${held} more time(s) since the last alarm)` : text).catch(() => false);
+  if (!sent) throttle.undo(key, held);
+}

@@ -7,11 +7,13 @@ import { Link } from '@/components/ui';
 import { CHANNEL_TEXT, MADE_BY, STATUS_TEXT } from '@/lib/content/labels';
 import { prisma } from '@/lib/db';
 import { mayWriteClaim } from '@/lib/claims/rules';
+import { isSwitchedOff } from '@/lib/llm-guard';
 import { ATTACH_DONE, ATTACH_ERROR } from '@/lib/video/clips';
 import { ASPECT_TEXT, renderEnabled, videoEnabled } from '@/lib/video/config';
 import { framesFromBody, parseFrames } from '@/lib/video/frames';
 import { keptNarration } from '@/lib/video/narration';
-import { NARRATION_DONE, NARRATION_ERROR } from '@/lib/video/render-copy';
+import { RENDER_SWITCH, rendersOf } from '@/lib/video/render';
+import { NARRATION_DONE, NARRATION_ERROR, RENDER_DONE, RENDER_REQUEST_ERROR } from '@/lib/video/render-copy';
 import { stpwText } from '@/lib/video/rules';
 import { firstTimeline, narrationText, timeline } from '@/lib/video/timeline';
 
@@ -19,6 +21,7 @@ import { one, shortId } from '../../calon-mitra/ui';
 import { Card } from '../../ringkasan/views';
 import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
+import { RenderCard } from '../render-card';
 import { FrameClip, OpenUploads, type PostClip } from './clips';
 import { NarrationCard } from './narration';
 
@@ -71,6 +74,9 @@ export default async function StoryboardPage({ params, searchParams }: { params:
   const spoken = render && frames ? firstTimeline(frames) : null;
   const narration = spoken ? await keptNarration(prisma, id, narrationText(spoken)) : null;
   const fit = spoken && narration ? timeline(spoken, narration.alignment, narration.durationMs / 1000, asset.durationSec) : null;
+  // AI-18d: the made videos; "Buat video" for a writer of a draft (disabled while the frames cannot be read or the switch is on).
+  const views = render && frames ? await rendersOf(prisma, id) : [];
+  const stopped = editable ? await isSwitchedOff(prisma, RENDER_SWITCH) : false;
   const made = item.author === 'PERSON' ? `Dibuat oleh ${item.createdBy === session.sub ? 'Anda' : item.createdBy ? shortId(item.createdBy) : 'seseorang'}` : (MADE_BY[item.author] ?? '');
   return (
     <TimFrame section="Konten">
@@ -78,7 +84,7 @@ export default async function StoryboardPage({ params, searchParams }: { params:
       <p className="mt-2 max-w-3xl text-text-2">
         Versi {item.version} untuk {CHANNEL_TEXT[item.channel]}, {asset.durationSec} detik, {ASPECT_TEXT[asset.aspect]}. {made}.
       </p>
-      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...ATTACH_ERROR, ...NARRATION_ERROR }} done={{ ...ATTACH_DONE, ...NARRATION_DONE }} />
+      <Notice e={one(q.e)} ok={one(q.ok)} errors={{ ...ATTACH_ERROR, ...NARRATION_ERROR, ...RENDER_REQUEST_ERROR }} done={{ ...ATTACH_DONE, ...NARRATION_DONE, ...RENDER_DONE }} />
       <div className="mt-2 flex flex-wrap items-center gap-4">
         {item.status === 'PENDING' ? <Chip kind="waiting">{STATUS_TEXT.PENDING}</Chip> : <StatusChip status={item.status} text={STATUS_TEXT[item.status] ?? item.status} />}
         {item.status === 'PENDING' || item.status === 'REVISI' ? (
@@ -102,6 +108,18 @@ export default async function StoryboardPage({ params, searchParams }: { params:
       {spoken ? (
         <div className="mt-6">
           <NarrationCard contentId={id} audioId={narration?.id ?? null} tooLong={fit?.ok === false} editable={editable} />
+        </div>
+      ) : null}
+      {render && (frames || editable) ? (
+        <div className="mt-6">
+          <RenderCard
+            contentId={id}
+            aspects={frames ? [...new Set(frames.map((f) => f.aspect))] : []}
+            views={views}
+            make={editable}
+            download={writer && (item.status === 'APPROVED' || item.status === 'TAYANG')}
+            stopped={stopped}
+          />
         </div>
       ) : null}
       {writer ? <OpenUploads contentId={id} clips={clips} /> : null}

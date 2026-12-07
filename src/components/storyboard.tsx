@@ -2,7 +2,7 @@
 // and the motion notes. Static pictures of data; no video file is made or linked. Server-safe: no hooks of its own.
 import type { Frame } from '@/lib/video/frames';
 
-import { ClosingFrame, Steps, Subtitle, VideoFrame } from './video';
+import { ClosingFrame, MOTION_END, progress, rise, Steps, Subtitle, VideoFrame } from './video';
 
 const ORIENTATION = { VERTICAL: 'portrait', WIDE: 'landscape', SQUARE: 'square' } as const;
 /** Just above the app buttons (the bottom 420 px of 1080 x 1920); a 16:9 or 1:1 cut keeps a small margin. */
@@ -18,19 +18,27 @@ export const ASPECT_TITLE: Record<Frame['aspect'], string> = { VERTICAL: 'Frame 
  * One frame drawn as PDF page 18 shows it: the on-screen part inside the safe zone (the headline, the numbered steps, the
  * line under them), the subtitle at the bottom of the safe zone; the closing frame is the kit's own. Every size is in cqw of
  * the frame, so the text grows and shrinks with it. `stpw` is the registry's STPW text, or null while it is missing.
+ * AI-18d: the render page passes `t` (ms), `opening` and `transparent` (plan section 2.2): the opening frame's waves slide in,
+ * its headline fades up from 0.15 to 0.75 s and its steps come in one by one; the closing frame's button rises; any other
+ * frame stands still (its subtitle whole from the start).
  */
-export function StoryFrame({ frame, zones = false, stpw = null }: { frame: Frame; zones?: boolean; stpw?: string | null }) {
+export function StoryFrame({ frame, zones = false, stpw = null, t, opening = false, transparent }: { frame: Frame; zones?: boolean; stpw?: string | null; t?: number; opening?: boolean; transparent?: boolean }) {
   const orientation = ORIENTATION[frame.aspect];
-  if (frame.closing) return <ClosingFrame orientation={orientation} zones={zones} stpw={stpw ?? undefined} subtitle={frame.subtitle} />;
+  if (frame.closing) return <ClosingFrame orientation={orientation} zones={zones} stpw={stpw ?? undefined} subtitle={frame.subtitle} t={t} transparent={transparent} />;
+  const at = t === undefined || opening ? t : MOTION_END;
   const s = frame.screen;
   const wide = frame.aspect === 'WIDE';
   // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred.
   const place = wide ? 'grid flex-1 grid-cols-[45%_1fr] items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : 'pt-[56cqw]'}`;
   return (
-    <VideoFrame orientation={orientation} zones={zones} label={`Frame ${frame.n}, ${frame.name}: ${[...(s ? [s.headline, ...(s.steps ?? []), s.note] : []), frame.subtitle].filter(Boolean).join(', ')}, dengan label Dibuat dengan AI`}>
+    <VideoFrame orientation={orientation} zones={zones} t={at} transparent={transparent} label={`Frame ${frame.n}, ${frame.name}: ${[...(s ? [s.headline, ...(s.steps ?? []), s.note] : []), frame.subtitle].filter(Boolean).join(', ')}, dengan label Dibuat dengan AI`}>
       <div className={place}>
-        {s?.headline ? <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[4.5cqw]' : 'text-[9.5cqw]'}`}>{s.headline}</p> : null}
-        {s?.steps ? <Steps className={wide ? 'text-[2.6cqw]' : 'text-[5.5cqw]'} items={s.steps} /> : null}
+        {s?.headline ? (
+          <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[4.5cqw]' : 'text-[9.5cqw]'}`} style={rise(progress(at, 150, 750))}>
+            {s.headline}
+          </p>
+        ) : null}
+        {s?.steps ? <Steps className={wide ? 'text-[2.6cqw]' : 'text-[5.5cqw]'} items={s.steps} t={at} /> : null}
         {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[2.6cqw]' : 'text-[4.5cqw]'}`}>{s.note}</p> : null}
       </div>
       <div className={wide ? 'mb-[7.5%] flex justify-start px-[6cqw] text-[3cqw] [&>p]:mx-0 [&>p]:max-w-[28em]! [&>p]:text-left' : `${SUBTITLE_AT[frame.aspect]} mt-[2cqw] text-[6cqw]`}>
