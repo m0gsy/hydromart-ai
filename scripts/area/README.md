@@ -48,8 +48,8 @@ Foursquare OS Places is off by default (it is gated, and Overture already carrie
 
 First run: `doctor`, then `extract`, then `build`. `run-report.json` records the measured bytes and
 seconds per source. The first real run was 8 Dec 2026 (DuckDB 2.0.1, Overture 2026-11-18.0 or newer,
-Geofabrik java-latest). It needed the osmconf.ini and DEMO- fixes above, and the PBF read takes about
-10 minutes per layer.
+Geofabrik java-latest). It needed the osmconf.ini, DEMO- and file-name fixes, and the PBF read took
+about 10 minutes.
 
 ## Outputs
 
@@ -68,7 +68,9 @@ The AI web receives only `market-aggregates.csv`, its `.meta.json` (attributions
 holds starting assumptions (all 0, marked "ASUMSI AWAL, ganti dengan hasil survei Tahap 1"); the owner types
 the B2B price and the per-category numbers into the shaded cells and every formula recalculates.
 
-Each depot file holds at most 500 rows, sorted by category priority, then distance, then name. A
+Each depot file holds at most 500 rows, sorted by category priority, then distance, then name. HD depot
+codes may hold spaces: the file name turns every character other than a letter, digit, `-` or `_` into `_`
+(`BGR-Bojong Kulur` writes `BGR-Bojong_Kulur-01.csv`), and each row keeps the exact code in `ownerDepotCode`. A
 business goes to the one depot that serves it; with none, it goes to `opportunity`; shops that resell
 gallons go to `agen-galon` for the agen program. Competitors (depot air) and unmapped businesses count
 in the report but are never candidates. The columns are exactly `CANDIDATE_COLUMNS` in `candidates.mjs`
