@@ -37,10 +37,18 @@ describe('renderSwitch', () => {
     expect(b.textContent).toContain('Dihentikan.');
     expect(aksi(b)).toBe('start');
     expect(b.querySelector('button')!.textContent).toBe('Nyalakan pembuatan video');
+    expect(b.textContent).not.toContain('Tim AI');
     db.killSwitch.findMany.mockResolvedValue([{ scope: 'all' }]);
     b = await show();
     expect(b.textContent).toContain('semua kerja AI sedang dihentikan');
     expect(aksi(b)).toBe('stop');
+  });
+
+  it('says both when this switch and the one for all AI work are on, offering to start this one', async () => {
+    db.killSwitch.findMany.mockResolvedValue([{ scope: 'video:render' }, { scope: 'all' }]);
+    const b = await show();
+    expect(b.querySelector('p')!.textContent).toBe('Dihentikan. "Buat video" ditolak sampai dinyalakan lagi. Semua kerja AI juga sedang dihentikan di Tim AI; video baru dibuat lagi setelah keduanya dinyalakan.');
+    expect(aksi(b)).toBe('start');
   });
 
   it('reads switches it cannot read as stopped, as the queue does', async () => {

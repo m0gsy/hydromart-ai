@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 // without it.
 import type { Frame } from '@/lib/video/frames';
 
-import { StoryFrame } from './storyboard';
+import { StoryFrame, Storyboard } from './storyboard';
 import { MOTION_END, progress, rise, stepSpan } from './video';
 
 const OPEN: Frame = { n: 1, name: 'Pembuka', startSec: 0, endSec: 4, subtitle: 'Ingin punya depot sendiri?', motion: [], aspect: 'VERTICAL', screen: { headline: 'Depot air minum isi ulang', steps: ['Satu', 'Dua', 'Tiga', 'Empat', 'Lima'] } };
@@ -56,6 +56,17 @@ describe('a frame on the render page', () => {
       expect(root.className).toContain('max-w-full');
       expect(root.querySelector('[style*="opacity"]')).toBeNull();
     }
+  });
+
+  it('without t, the only inline styles are the subtitle size box and, on the storyboard, the timing bar widths', () => {
+    const styles = (root: Element) => [...root.querySelectorAll('[style]')].map((el) => el.getAttribute('style'));
+    for (const f of [OPEN, BODY, CLOSE]) {
+      for (const zones of [false, true]) expect(styles(draw(<StoryFrame frame={f} zones={zones} stpw="STPW 1" />))).toEqual([expect.stringMatching(/^font-size:[0-9.]+cqw$/)]);
+    }
+    document.body.innerHTML = renderToStaticMarkup(<Storyboard frames={[OPEN, { ...BODY, startSec: 4, endSec: 8 }, CLOSE]} durationSec={10} stpw="STPW 1" />);
+    const all = styles(document.body);
+    expect(all.filter((s) => /^font-size:[0-9.]+cqw$/.test(s!))).toHaveLength(3);
+    expect(all.filter((s) => !/^font-size:[0-9.]+cqw$/.test(s!))).toEqual(['width:40%', 'width:40%', 'width:20%']);
   });
 
   it('with t is full width, without border or corners, on paper unless a clip plays behind it', () => {

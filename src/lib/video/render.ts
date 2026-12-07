@@ -12,6 +12,7 @@ import type { Who } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { sendAlarm } from '@/lib/alarm';
 import { mayWriteClaim } from '@/lib/claims/rules';
+import { readBody } from '@/lib/http-body';
 import { applyKillSwitch, isSwitchedOff } from '@/lib/llm-guard';
 import { AlarmThrottle, throttledAlarm } from '@/lib/n8n-failure';
 
@@ -31,8 +32,10 @@ export const RENDER_SWITCH = 'video:render';
 export const STALL_MS = 15 * 60_000;
 /** How long the web waits for the worker's answer: past the worker's own limit, short of the reaper. */
 const JOB_TIMEOUT_MS = 13 * 60_000;
-/** Room a render may take on the volume, held against the quota when it is queued (plan section 2.3). */
+/** Room a render may take on the volume, checked against the quota when it is queued (plan section 2.3); nothing is held. */
 const RENDER_HEADROOM_BYTES = 300 * 1024 ** 2;
+/** How far the MP4's length may be from the job's (a frame, the audio encoder's padding). */
+const DURATION_SLACK_MS = 1000;
 /** The longest video (video_assets' CHECK and the edit form): a snapshot is read against it. */
 const MAX_VIDEO_SEC = 600;
 /** The codes the worker may answer with; anything else is RENDER_FAILED. */
@@ -275,17 +278,34 @@ async function clipFiles(db: PrismaClient, contentId: string, frames: readonly F
   return out;
 }
 
+/** The worker's /render on RENDER_URL, which must be a bare origin: a path, a query or a user in it would be dropped or sent along. */
+function workerUrl(raw: string | undefined): URL | null {
+  try {
+    const base = new URL((raw ?? '').trim());
+    if (!['http:', 'https:'].includes(base.protocol) || base.pathname !== '/' || base.search || base.hash || base.username || base.password) return null;
+    return new URL('/render', base);
+  } catch {
+    return null;
+  }
+}
+
+/** The worker's JSON answer, read up to 4 KiB (a longer or unreadable one is no answer). */
+async function answerOf(res: Response): Promise<{ ok?: unknown; bytes?: unknown; durationMs?: unknown; code?: unknown } | null> {
+  const raw = await readBody(res, 4096).catch(() => null);
+  try {
+    const j: unknown = raw ? JSON.parse(raw.toString('utf8')) : null;
+    return j && typeof j === 'object' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Posts the job to the worker (POST <RENDER_URL>/render, Bearer RENDER_TOKEN) and reads its answer. Never throws. */
 export async function postJob(job: RenderJob, env: Env, fetchImpl: typeof fetch, throttle: AlarmThrottle = alarms): Promise<WorkerAnswer> {
   const token = (env.RENDER_TOKEN ?? '').trim();
-  let url: URL | null = null;
-  try {
-    url = new URL('/render', (env.RENDER_URL ?? '').trim());
-  } catch {
-    url = null;
-  }
-  if (!url || !['http:', 'https:'].includes(url.protocol) || !token) {
-    await workerAlarm('CONFIG', 'video: RENDER_URL or RENDER_TOKEN is not set, so no video is made', throttle);
+  const url = workerUrl(env.RENDER_URL);
+  if (!url || !token) {
+    await workerAlarm('CONFIG', 'video: RENDER_URL (an http origin, no path) or RENDER_TOKEN is not set, so no video is made', throttle);
     return { kind: 'failed', code: 'RENDER_FAILED' };
   }
   try {
@@ -295,7 +315,7 @@ export async function postJob(job: RenderJob, env: Env, fetchImpl: typeof fetch,
       await res.body?.cancel();
       return { kind: 'busy' };
     }
-    const j = (await res.json().catch(() => null)) as { ok?: unknown; bytes?: unknown; durationMs?: unknown; code?: unknown } | null;
+    const j = await answerOf(res);
     const whole = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
     if (res.ok && j?.ok === true && whole(j.bytes) && whole(j.durationMs)) return { kind: 'done', bytes: j.bytes, durationMs: j.durationMs };
     const code = typeof j?.code === 'string' && WORKER_CODES.has(j.code) ? j.code : 'RENDER_FAILED';
@@ -334,6 +354,9 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
     const t = timeline(frames, kept.alignment, kept.durationMs / 1000, Math.max(...frames.map((f) => f.endSec)));
     if (!t.ok) return await fail(t.code);
     const body = renderJob({ renderId: job.id, contentId: job.contentId, aspect: job.aspect, token: job.token, audioId: kept.id, frames, clips, tempo: t.tempo, starts: t.starts, lengthSec: t.lengthSec });
+    // The reaper's clock starts again with the job, so the worker has its whole time whatever the narration took. A render
+    // reaped meanwhile is not sent: its page token is gone.
+    if ((await db.videoRender.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { startedAt: now() } })).count === 0) return 'next';
     const answer = await postJob(body, env, deps.worker ?? fetch, deps.alarms ?? alarms);
     if (answer.kind === 'busy') {
       await db.videoRender.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { status: 'QUEUED', startedAt: null, pageTokenHash: null } });
@@ -343,6 +366,11 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
     const size = await stat(absPath(body.output, env)).then((s) => (s.isFile() ? s.size : null), () => null);
     if (size !== answer.bytes) {
       console.error(`video: the worker reported ${answer.bytes} bytes for render ${job.id}, the volume holds ${size ?? 'no file'}`);
+      return await fail('RENDER_FAILED');
+    }
+    // The MP4 runs the length of the job: a video cut short or run on is not the one the frames were timed for.
+    if (Math.abs(answer.durationMs - Math.round(body.lengthSec * 1000)) > DURATION_SLACK_MS) {
+      console.error(`video: the worker reported ${answer.durationMs} ms for render ${job.id}, the job is ${body.lengthSec} s`);
       return await fail('RENDER_FAILED');
     }
     await settle(db, job.id, { status: 'DONE', bytes: BigInt(answer.bytes), durationMs: answer.durationMs, finishedAt: now() });

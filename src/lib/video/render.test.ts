@@ -101,10 +101,31 @@ describe('postJob', () => {
       Response.json({ ok: 'true', bytes: 10, durationMs: 5000 }),
       new Response('<html>', { status: 200 }),
       Response.json({ ok: true, bytes: 10, durationMs: 5000 }, { status: 500 }),
+      Response.json(null),
+      Response.json([{ ok: true, bytes: 10, durationMs: 5000 }]),
+      new Response(null, { status: 200 }),
     ]) {
       expect(await postJob(job(), env, worker(res) as unknown as typeof fetch, throttle)).toEqual({ kind: 'failed', code: 'RENDER_FAILED' });
     }
     expect(sendAlarm).not.toHaveBeenCalled();
+  });
+
+  it('reads at most 4 KiB of an answer: a longer one is no answer, whether it says its length or streams', async () => {
+    const pad = 'x'.repeat(4096);
+    const stream = () =>
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('{"ok":true,"bytes":10,"durationMs":5000,"pad":"'));
+          for (let i = 0; i < 8; i += 1) c.enqueue(new TextEncoder().encode('x'.repeat(1024)));
+          c.enqueue(new TextEncoder().encode('"}'));
+          c.close();
+        },
+      });
+    for (const res of [new Response(JSON.stringify({ ok: true, bytes: 10, durationMs: 5000, pad }), { headers: { 'content-length': '5000' } }), new Response(stream())]) {
+      expect(await postJob(job(), env, worker(res) as unknown as typeof fetch, throttle)).toEqual({ kind: 'failed', code: 'RENDER_FAILED' });
+    }
+    // Under the limit the same answer is read.
+    expect(await postJob(job(), env, worker(Response.json({ ok: true, bytes: 10, durationMs: 5000, pad: 'x'.repeat(3000) })) as unknown as typeof fetch, throttle)).toEqual({ kind: 'done', bytes: 10, durationMs: 5000 });
   });
 
   it('tells on-call once an hour about a refused token and a worker it cannot reach, not about a slow one', async () => {
@@ -119,13 +140,24 @@ describe('postJob', () => {
     sendAlarm.mockClear();
   });
 
-  it('sends nothing without RENDER_URL (or one that is not http) or RENDER_TOKEN, and says so', async () => {
-    for (const bad of [{ RENDER_URL: '' }, { RENDER_URL: 'file:///etc/passwd' }, { RENDER_URL: 'not a url' }, { RENDER_TOKEN: ' ' }]) {
+  it('sends nothing without RENDER_URL (or one that is not a bare http origin) or RENDER_TOKEN, and says so', async () => {
+    for (const bad of [
+      { RENDER_URL: '' },
+      { RENDER_URL: 'file:///etc/passwd' },
+      { RENDER_URL: 'not a url' },
+      // A path would be dropped by /render, a query or a fragment too, and a user would ride along to the worker.
+      { RENDER_URL: 'http://render:3100/api' },
+      { RENDER_URL: 'http://render:3100/?x=1' },
+      { RENDER_URL: 'http://render:3100/#x' },
+      { RENDER_URL: 'http://user:pw@render:3100' },
+      { RENDER_URL: 'http://user@render:3100' },
+      { RENDER_TOKEN: ' ' },
+    ]) {
       const fetchImpl = worker(Response.json({ ok: true, bytes: 1, durationMs: 1 }));
       expect(await postJob(job(), { ...env, ...bad }, fetchImpl as unknown as typeof fetch, new AlarmThrottle(3_600_000))).toEqual({ kind: 'failed', code: 'RENDER_FAILED' });
       expect(fetchImpl).not.toHaveBeenCalled();
     }
-    expect(sendAlarm.mock.calls[0]![0]).toBe('video: RENDER_URL or RENDER_TOKEN is not set, so no video is made');
+    expect(sendAlarm.mock.calls[0]![0]).toBe('video: RENDER_URL (an http origin, no path) or RENDER_TOKEN is not set, so no video is made');
     sendAlarm.mockClear();
   });
 });
@@ -150,6 +182,40 @@ describe('refusals made before anything is read', () => {
     expect(await setRenderSwitch(none, who, boss, false, 'x'.repeat(501))).toEqual({ ok: false, error: 'REASON_REQUIRED' });
     vi.stubEnv('VIDEO_RENDER_ENABLED', '');
     expect(await setRenderSwitch(none, who, boss, true, 'rusak')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+  });
+
+  it('the render page: the opening is the first "Pembuka" of the render aspect; a frame of another aspect is none', async () => {
+    const hash = new Uint8Array(createHash('sha256').update(TOKEN).digest());
+    const snapshot = [
+      { n: 1, name: 'Pembuka', startSec: 0, endSec: 2, subtitle: 'Satu.', motion: [], aspect: 'VERTICAL' },
+      { n: 2, name: 'Pembuka', startSec: 2, endSec: 4, subtitle: 'Dua.', motion: [], aspect: 'VERTICAL' },
+      { n: 3, name: 'Isi', startSec: 0, endSec: 2, subtitle: 'Tiga.', motion: [], aspect: 'WIDE' },
+      { n: 4, name: 'Pembuka', startSec: 2, endSec: 4, subtitle: 'Empat.', motion: [], aspect: 'WIDE' },
+      { n: 5, name: 'Penutup', startSec: 4, endSec: 6, subtitle: 'Lima.', motion: [], aspect: 'WIDE', closing: true },
+    ];
+    const page = (aspect: string, stpw: string | null) =>
+      ({
+        videoRender: { findUnique: vi.fn(async () => ({ status: 'RUNNING', pageTokenHash: hash, aspect, frames: snapshot, content: { scheduledOn: '2026-12-10' } })) },
+        claim: { findFirst: vi.fn(async () => (stpw ? { text: stpw } : null)) },
+      }) as unknown as PrismaClient;
+    const at = async (db: PrismaClient, n: string) => {
+      const got = await renderPageFrame(db, R, n, TOKEN);
+      return got && { n: got.frame.n, opening: got.opening, stpw: got.stpw };
+    };
+    const tall = page('VERTICAL', 'STPW 1');
+    expect(await at(tall, '1')).toEqual({ n: 1, opening: true, stpw: 'STPW 1' });
+    expect(await at(tall, '2')).toEqual({ n: 2, opening: false, stpw: 'STPW 1' });
+    expect(await at(tall, '3')).toBeNull();
+    expect(await at(tall, '6')).toBeNull();
+    const wide = page('WIDE', 'STPW 1');
+    expect(await at(wide, '3')).toEqual({ n: 3, opening: false, stpw: 'STPW 1' });
+    expect(await at(wide, '4')).toEqual({ n: 4, opening: true, stpw: 'STPW 1' });
+    expect(await at(wide, '5')).toEqual({ n: 5, opening: false, stpw: 'STPW 1' });
+    expect(await at(wide, '1')).toBeNull();
+    // Without its STPW the closing frame is refused (the render fails, never a video with the placeholder); others are drawn.
+    const bare = page('WIDE', null);
+    expect(await at(bare, '5')).toBeNull();
+    expect(await at(bare, '4')).toEqual({ n: 4, opening: true, stpw: null });
   });
 
   it('the render page: a render id, a frame number 1 to 999 and a token of the right shape, else nothing is read', async () => {

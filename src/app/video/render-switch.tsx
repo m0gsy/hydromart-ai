@@ -18,7 +18,7 @@ export async function renderSwitch(): Promise<React.ReactNode> {
       </h2>
       <p>
         {own
-          ? 'Dihentikan. "Buat video" ditolak sampai dinyalakan lagi.'
+          ? `Dihentikan. "Buat video" ditolak sampai dinyalakan lagi.${engaged.has('all') ? ' Semua kerja AI juga sedang dihentikan di Tim AI; video baru dibuat lagi setelah keduanya dinyalakan.' : ''}`
           : engaged.has('all')
             ? 'Berhenti karena semua kerja AI sedang dihentikan di Tim AI.'
             : 'Berjalan. Hentikan bila videonya bermasalah; video yang antre ikut dibatalkan, yang sedang dibuat diselesaikan.'}

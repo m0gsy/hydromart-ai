@@ -3,7 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
 // AI-18d: the "Video" card of a storyboard: the status of each aspect's newest render, the player of its newest finished one,
-// "Unduh MP4" to a writer of an approved post, and "Buat video" to a writer of a draft only when it has something to do.
+// "Unduh MP4" of the video of the frames of the moment to a writer of an approved post, and "Buat video" to a writer of a
+// draft only when it has something to do.
 const renderAction = vi.hoisted(() => vi.fn());
 vi.mock('./actions', () => ({ renderAction }));
 vi.mock('./auto-refresh', () => ({ AutoRefresh: ({ seconds }: { seconds: number }) => <i data-refresh={seconds} /> }));
@@ -21,6 +22,11 @@ const card = (p: Partial<Parameters<typeof RenderCard>[0]> = {}) => {
   return document.body;
 };
 const buttons = (b: HTMLElement) => [...b.querySelectorAll('button')].map((x) => [x.textContent, x.hasAttribute('disabled')]);
+const W = '33333333-3333-4333-8333-333333333333';
+const O = '66666666-6666-4666-8666-666666666666';
+/** The status lines, in order (each its own polite live region). */
+const lines = (b: HTMLElement) => [...b.querySelectorAll('li > p[aria-live="polite"]')].map((p) => p.textContent);
+const refreshes = (b: HTMLElement) => b.querySelector('[data-refresh]') !== null;
 
 describe('statusLine', () => {
   it('says Belum dibuat, Antre, Sedang dibuat, Selesai, or Gagal with the reason', () => {
@@ -31,6 +37,12 @@ describe('statusLine', () => {
     expect(statusLine(row({ status: 'FAILED', errorCode: 'NO_STPW' }))).toBe(`Gagal: ${RENDER_ERROR.NO_STPW}`);
     expect(statusLine(row({ status: 'FAILED', errorCode: 'TTS_CAP' }))).toBe(`Gagal: ${RENDER_ERROR.TTS_CAP}`);
     expect(statusLine(row({ status: 'FAILED', errorCode: 'SOMETHING_NEW' }))).toBe(`Gagal: ${RENDER_ERROR.RENDER_FAILED}`);
+    expect(statusLine(row({ status: 'FAILED', errorCode: 'SWITCHED_OFF' }))).toBe(`Gagal: ${RENDER_ERROR.SWITCHED_OFF}`);
+  });
+
+  it('says a finished video of older frames is the old version, and reads only its own codes', () => {
+    expect(statusLine(row({ current: false }))).toBe('Selesai (versi lama)');
+    for (const errorCode of ['constructor', 'toString', '__proto__', null]) expect(statusLine(row({ status: 'FAILED', errorCode }))).toBe(`Gagal: ${RENDER_ERROR.RENDER_FAILED}`);
   });
 });
 
@@ -80,6 +92,59 @@ describe('RenderCard', () => {
     expect(b.textContent).toContain(RENDER_REQUEST_ERROR.RENDER_NO_FRAMES);
     expect(buttons(b)).toEqual([['Buat video', true]]);
     expect(b.querySelector('ul')).toBeNull();
+  });
+
+  it('shows the older video while a new one is made, without "Unduh MP4" (it is not of these frames), and waits', () => {
+    const old = row({ id: O, current: false });
+    const b = card({ views: [view(row({ status: 'RUNNING' }), old)], make: true, download: true });
+    expect(lines(b)).toEqual(['Sedang dibuat']);
+    expect(b.textContent).toContain('Video ini dibuat dari naskah atau klip sebelumnya.');
+    expect([...b.querySelectorAll('video')].map((v) => v.getAttribute('src'))).toEqual([`/api/video/${C}/renders/${O}`]);
+    expect(b.querySelector('a[download]')).toBeNull();
+    expect(buttons(b)).toEqual([['Buat video', true]]);
+    expect(b.textContent).toContain(RENDER_REQUEST_ERROR.RENDER_BUSY);
+    expect(refreshes(b)).toBe(true);
+  });
+
+  it('offers "Buat video" while one aspect is being made and another has none, and after a failure with no video', () => {
+    let b = card({ aspects: ['VERTICAL', 'WIDE'], views: [view(row({ status: 'RUNNING' }))], make: true });
+    expect(lines(b)).toEqual(['Sedang dibuat', 'Belum dibuat']);
+    expect(buttons(b)).toEqual([['Buat video', false]]);
+    expect(refreshes(b)).toBe(true);
+    b = card({ views: [view(row({ status: 'FAILED', errorCode: 'STALLED' }))], make: true });
+    expect(lines(b)).toEqual([`Gagal: ${RENDER_ERROR.STALLED}`]);
+    expect(b.querySelector('video')).toBeNull();
+    expect(buttons(b)).toEqual([['Buat video', false]]);
+    expect(refreshes(b)).toBe(false);
+  });
+
+  it('lists a render still waiting or running of an aspect the frames no longer have, by its status only', () => {
+    const wide = (status: RenderRow['status']) => view(row({ id: W, aspect: 'WIDE', status, current: false }));
+    let b = card({ views: [view(row()), wide('RUNNING')], download: true });
+    expect([...b.querySelectorAll('li > p.type-label')].map((p) => p.textContent)).toEqual(['Video 9:16', 'Video 16:9']);
+    expect(lines(b)).toEqual(['Selesai', 'Sedang dibuat']);
+    expect(b.textContent).toContain('Ukuran ini sudah tidak ada di frame naskah');
+    expect([...b.querySelectorAll('video')].map((v) => v.getAttribute('aria-label'))).toEqual(['Video 9:16']);
+    expect([...b.querySelectorAll('a[download]')].map((a) => a.textContent)).toEqual(['Unduh MP4 9:16']);
+    expect(refreshes(b)).toBe(true);
+    b = card({ views: [view(row()), wide('QUEUED')] });
+    expect(lines(b)).toEqual(['Selesai', 'Antre']);
+    // One that ended is not listed; nothing is left to wait for.
+    for (const status of ['DONE', 'FAILED'] as const) {
+      b = card({ views: [view(row()), wide(status)] });
+      expect(lines(b)).toEqual(['Selesai']);
+      expect(b.querySelectorAll('video')).toHaveLength(1);
+      expect(refreshes(b)).toBe(false);
+    }
+  });
+
+  it('ties the disabled "Buat video" to the reason it is disabled, and keeps the list itself quiet', () => {
+    const b = card({ make: true, stopped: true });
+    const button = b.querySelector('button')!;
+    const why = b.querySelector(`#${button.getAttribute('aria-describedby')}`)!;
+    expect(why.textContent).toBe(RENDER_ERROR.SWITCHED_OFF);
+    expect(b.querySelector('ul')!.hasAttribute('aria-live')).toBe(false);
+    expect(lines(b)).toEqual(['Belum dibuat']);
   });
 
   it('shows a reader the status and the player, never a button; "Unduh MP4" only when download is given', () => {

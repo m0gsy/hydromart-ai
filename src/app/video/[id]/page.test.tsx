@@ -23,6 +23,8 @@ const rendersOf = vi.hoisted(() => vi.fn(async (): Promise<unknown[]> => []));
 vi.mock('@/lib/video/render', async (orig) => ({ ...(await orig<typeof import('@/lib/video/render')>()), rendersOf }));
 const isSwitchedOff = vi.hoisted(() => vi.fn(async () => false));
 vi.mock('@/lib/llm-guard', async (orig) => ({ ...(await orig<typeof import('@/lib/llm-guard')>()), isSwitchedOff }));
+// The page's own refresh while a video is made, as a mark in the markup.
+vi.mock('../auto-refresh', () => ({ AutoRefresh: ({ seconds }: { seconds: number }) => <i data-refresh={seconds} /> }));
 // The uploader renders as it is; its props are kept to read what the page hands it.
 const uploads = vi.hoisted(() => [] as { n: number; unfinished: unknown[] }[]);
 vi.mock('./clip-client', async (orig) => {
@@ -335,11 +337,31 @@ describe('/video/[id]', () => {
       expect(buttons()).toEqual([]);
     });
 
-    it('disables "Buat video" while the switch is on', async () => {
+    it('disables "Buat video" while the switch is on, also when every aspect is made (pressing it would be refused so)', async () => {
       isSwitchedOff.mockResolvedValueOnce(true);
       await show(StoryboardPage({ params: params() }));
       expect(card()!.textContent).toContain('Pembuatan video sedang dihentikan pengelola.');
       expect(buttons()).toEqual([['Buat video', true]]);
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: done('VERTICAL'), done: done('VERTICAL') }, { aspect: 'WIDE', latest: done('WIDE'), done: done('WIDE') }]);
+      isSwitchedOff.mockResolvedValueOnce(true);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelectorAll('video')).toHaveLength(2);
+      expect(card()!.textContent).toContain('Pembuatan video sedang dihentikan pengelola.');
+      expect(card()!.textContent).not.toContain('Video dari naskah dan klip terbaru sudah ada.');
+      expect(buttons()).toEqual([['Buat video', true]]);
+    });
+
+    it('fetches the page again every 15 s while a render waits or runs, for a reader too, and stops once all ended', async () => {
+      const running = { id: R, aspect: 'WIDE', status: 'RUNNING', errorCode: null, current: true };
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: done('VERTICAL'), done: done('VERTICAL') }, { aspect: 'WIDE', latest: running, done: null }]);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('[data-refresh]')!.getAttribute('data-refresh')).toBe('15');
+      access.mockResolvedValue(FINANCE);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('[data-refresh]')).not.toBeNull();
+      rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: done('VERTICAL'), done: done('VERTICAL') }, { aspect: 'WIDE', latest: { ...running, status: 'FAILED', errorCode: 'STALLED' }, done: null }]);
+      await show(StoryboardPage({ params: params() }));
+      expect(card()!.querySelector('[data-refresh]')).toBeNull();
     });
 
     it('shows a reader, and a writer of a submitted post, the videos but no button; the switch is not read for them', async () => {

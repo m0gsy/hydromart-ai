@@ -339,6 +339,20 @@ describe('/inbox detail', () => {
       rendersOf.mockResolvedValue([{ aspect: 'VERTICAL', latest: { ...made, status: 'FAILED', errorCode: 'STALLED' }, done: null }]);
       await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
       expect(document.querySelector('video')).toBeNull();
+      // A video of other frames, or of an aspect the frames do not have, is never the one shown for approval.
+      rendersOf.mockResolvedValue([
+        { aspect: 'VERTICAL', latest: { ...made, current: false }, done: { ...made, current: false } },
+        { aspect: 'WIDE', latest: { ...made, id: R.replace('8888-4', '9999-4'), aspect: 'WIDE' }, done: { ...made, id: R.replace('8888-4', '9999-4'), aspect: 'WIDE' } },
+      ]);
+      await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+      expect(document.querySelector('video')).toBeNull();
+      // Two aspects play in the frames' order, whatever order the renders were made in.
+      const both = [...frames, { n: 3, name: 'Pembuka', startSec: 0, endSec: 15, subtitle: 'Versi lebar.', motion: [], aspect: 'WIDE' }];
+      db.contentItem.findUnique.mockResolvedValue(post({ videoAsset: { shotList: 'Adegan 1: pembuka', onScreenText: '', durationSec: 15, frames: both } }));
+      const wide = { ...made, id: R.replace('8888-4', '9999-4'), aspect: 'WIDE' };
+      rendersOf.mockResolvedValue([{ aspect: 'WIDE', latest: wide, done: wide }, { aspect: 'VERTICAL', latest: made, done: made }]);
+      await show({ searchParams: q({ item: `CONTENT:${PID}` }) });
+      expect([...document.querySelectorAll('video')].map((v) => v.getAttribute('aria-label'))).toEqual(['Video 9:16', 'Video 16:9']);
     } finally {
       vi.unstubAllEnvs();
       rendersOf.mockResolvedValue([]);

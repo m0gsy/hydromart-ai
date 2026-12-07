@@ -83,8 +83,13 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
     const video = item.videoAsset;
     const frames = video ? parseFrames(video.frames, video.durationSec) : null;
     const stpw = frames ? await stpwText(prisma, item.scheduledOn) : null;
-    // AI-18d: the approver watches the made video of each aspect (the submit gate let it through as the newest finished one).
-    const made = renderEnabled() && frames ? (await rendersOf(prisma, item.id)).flatMap((v) => (v.done ? [v.done] : [])) : [];
+    // AI-18d: the approver watches the made video of each aspect of the frames (the submit gate let it through as the newest
+    // finished one); a video of other frames is never shown as the one to approve.
+    const views = renderEnabled() && frames ? await rendersOf(prisma, item.id) : [];
+    const made = [...new Set(frames?.map((f) => f.aspect))].flatMap((a) => {
+      const done = views.find((v) => v.aspect === a)?.done;
+      return done?.current ? [done] : [];
+    });
     const own = [item.createdBy, item.submittedBy, item.lastEditedBy].includes(who);
     // A Google Business post also needs its places picked: only its own screen has that.
     const here = mayAct && !own && item.channel !== 'GOOGLE_BUSINESS';
