@@ -416,11 +416,12 @@ never by a deploy started by hand on the box.
 
 The render worker (`render/`, image `:<commit>-render`) makes the MP4s of "Buat video". It holds no database
 credential and no vendor key. Its settings: `RENDER_TOKEN` (32 characters or more, the same value as the app's), `PAGE_ORIGIN`
-(the app on the private network as a bare http origin, such as `http://aiweb:3000`; Chromium loads nothing else),
-`VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT` (default 3100). It runs on the
-private network only, read-only with `/tmp` a tmpfs (Chromium's profile; its scratch is on the volume), without
-capabilities, in 1 GB. One job at a time (409 while busy), each ended at 12 minutes; the CI job `image` renders a 5 s
-video through it end to end.
+(the app on the private network as a bare http origin, such as `http://aiweb:3000`; Chromium loads nothing else and
+resolves no other host name), `VIDEO_DATA_DIR` (default `/data/video`, the volume it shares with the app) and `PORT`
+(default 3100). It runs on the private network only, its port never published, read-only with `/tmp` a tmpfs
+(Chromium's profile; its scratch is on the volume under `_work/`, cleared at each start), without capabilities, in
+1 GB, with tini as process 1. One job at a time (409 while busy), each ended at 12 minutes; the CI job `image` renders
+a 5 s video through it end to end.
 
 What HD-9 has to give the database, as the CI job `image` does:
 

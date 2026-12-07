@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import { claimProblem } from '@/lib/claims/rules';
 import { parseFrames } from '@/lib/video/frames';
 import { textHash } from '@/lib/video/narration';
 import { renderJob } from '@/lib/video/render';
 import { alignmentFor, narrationText, timeline } from '@/lib/video/timeline';
 
 import { frameCount, parseJob } from '../../render/contract.mjs';
-import { alignmentOf, framesOf, seedSql, SPEECH_SEC, textOf } from './render-seed.mjs';
+import { alignmentOf, framesOf, seedSql, SPEECH_SEC, STPW, textOf } from './render-seed.mjs';
 
 // AI-18e: the rows the render end to end seeds, held to the app's own rules, so a change on either side fails here and not
 // as a FAILED render in CI: the frames parse, the hash is the one the web looks the narration up by, the timings belong to
@@ -51,6 +52,11 @@ describe('the render end to end seed', () => {
       [false, true],
     ]);
     expect(parsed.frames.reduce((sum, f) => sum + frameCount(f.startSec, f.endSec), 0)).toBe(150);
+  });
+
+  it('seeds an STPW claim the company-fact rules take, as the database CHECK does', () => {
+    expect(claimProblem({ text: STPW, category: 'LAINNYA', sourceKind: 'DOKUMEN', sourceRef: 'Dokumen resmi', sourceSha256: null, validFrom: SEED.from, validTo: null, figureKey: 'perusahaan.stpw', prospectusVersionId: null })).toBeNull();
+    expect(seedSql(SEED)).toContain(`'${STPW}', 'LAINNYA', 'DOKUMEN', 'Dokumen resmi', '${SEED.from}', '${ID.writer}', 'perusahaan.stpw'`);
   });
 
   it('refuses a value that could break the SQL', () => {

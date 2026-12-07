@@ -4,17 +4,27 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { JOB_TIMEOUT_MS, RENDER_HEADROOM_BYTES, STALL_MS } from '@/lib/video/render';
+
 import { parseJob } from './contract.mjs';
-import { bareOrigin, makeVideo, Refusal, renderServer } from './server.mjs';
+import { MAX_BYTES } from './graph.mjs';
+import { bareOrigin, chromiumArgs, GRACE_MS, JOB_MS, MAX_JOB_BYTES, makeVideo, Refusal, renderServer, runTool, start } from './server.mjs';
 
 // AI-18e: the worker without Chromium or ffmpeg (CI's image step runs both for real). makeVideo with a stand-in browser and
 // stand-in tools: the order (clips checked, every shot, Chromium closed, one segment per frame, the join, ffprobe, the rename),
-// the page addresses and what Chromium may load, each refusal, and the scratch folder gone however it ends. The server with a
-// stand-in job: the token, one job at a time, the contract, the 12-minute end, and a job that never puts itself away.
-const FIXTURE = JSON.parse(readFileSync('render/fixtures/job.json', 'utf8'));
+// the page addresses and what Chromium may load, each refusal, and the scratch folder gone however it ends. runTool with Node
+// as the tool. The server with a stand-in job: the token, one job at a time, the contract, the 12-minute end, and a job that
+// never puts itself away. start() with its settings, and the limits the web and the worker share.
+const FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/job.json', import.meta.url), 'utf8'));
 const JOB = parseJob(FIXTURE);
 const TOKEN = 'render-token-for-the-worker-tests-0123456789';
 const ORIGIN = 'http://aiweb:3000';
+const OUT = `${FIXTURE.renderId}.mp4.tmp`;
+const failure = (p) =>
+  p.then(
+    () => null,
+    (e) => e,
+  );
 
 describe('makeVideo', () => {
   let dir = '';
@@ -23,17 +33,22 @@ describe('makeVideo', () => {
   let calls = [];
   let events = [];
   let status = 200;
+  let gotoError = null;
+  let failOn = null;
   let probe = {};
   let intercept;
   const browser = { killed: false };
   const launch = vi.fn(async () => ({
     newPage: async () => ({
-      setRequestInterception: async () => undefined,
+      setBypassServiceWorker: async (on) => void events.push(`service workers bypassed: ${on}`),
+      setRequestInterception: async (on) => void events.push(`interception: ${on}`),
       on: (event, handler) => {
         if (event === 'request') intercept = handler;
       },
       goto: async (url) => {
+        if (pages.length === 0) events.push('first page');
         pages.push(url);
+        if (gotoError) throw gotoError;
         return { status: () => status };
       },
       evaluate: async () => undefined,
@@ -51,27 +66,24 @@ describe('makeVideo', () => {
       },
     }),
   }));
-  /** ffmpeg writes its output (the last argument); ffprobe answers from `probe` by file name. */
+  /** ffmpeg writes its output (the last argument), unless it is `failOn`; ffprobe answers from `probe` by file name (a string as it is). */
   const run = vi.fn(async (cmd, args) => {
     const file = args.at(-1);
     calls.push([cmd, path.basename(file)]);
     events.push(cmd);
     if (cmd === 'ffmpeg') {
+      if (path.basename(file) === failOn) throw new Refusal('RENDER_FAILED', 'ffmpeg exited 1: Conversion failed!');
       await writeFile(file, Buffer.alloc(1234, 1));
       return '';
     }
     const answer = probe[path.basename(file)];
     if (answer instanceof Error) throw answer;
-    return JSON.stringify(answer);
+    return typeof answer === 'string' ? answer : JSON.stringify(answer);
   });
   const CLIP = path.basename(FIXTURE.frames[0].clip);
-  const make = (job = JOB, signal = new AbortController().signal) => makeVideo(job, { dataDir: dir, pageOrigin: ORIGIN, chromium: '/usr/bin/chromium', signal, launch, run });
-  const failure = (p) =>
-    p.then(
-      () => null,
-      (e) => e,
-    );
+  const make = (job = JOB, signal = new AbortController().signal, tools = run) => makeVideo(job, { dataDir: dir, pageOrigin: ORIGIN, chromium: '/usr/bin/chromium', signal, launch, run: tools });
   const workLeft = async () => (await readdir(path.join(dir, '_work')).catch(() => [])).length;
+  const noOutput = () => expect(stat(path.join(dir, FIXTURE.output))).rejects.toThrow(/ENOENT/);
 
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'render-'));
@@ -80,11 +92,15 @@ describe('makeVideo', () => {
     calls = [];
     events = [];
     status = 200;
+    gotoError = null;
+    failOn = null;
     browser.killed = false;
     launch.mockClear();
+    run.mockClear();
+    // The made video as ffmpeg leaves it: the picture exactly the job's 5 s, the sound a little longer (AAC's last frame).
     probe = {
       [CLIP]: { streams: [{ codec_type: 'video', width: 1080, height: 1920 }, { codec_type: 'audio' }], format: { duration: '12.4' } },
-      [`${FIXTURE.renderId}.mp4.tmp`]: { streams: [{ codec_type: 'video', codec_name: 'h264' }, { codec_type: 'audio', codec_name: 'aac' }], format: { duration: '5.012' } },
+      [OUT]: { streams: [{ codec_type: 'video', codec_name: 'h264', duration: '5.000000' }, { codec_type: 'audio', codec_name: 'aac', duration: '5.023220' }], format: { duration: '5.023220' } },
     };
     for (const rel of [FIXTURE.audio, FIXTURE.frames[0].clip]) {
       await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
@@ -96,7 +112,7 @@ describe('makeVideo', () => {
   });
 
   it('checks the clips, shoots every frame, closes Chromium, makes a segment per frame, joins them, probes and renames', async () => {
-    expect(await make()).toEqual({ bytes: 1234, durationMs: 5012 });
+    expect(await make()).toEqual({ bytes: 1234, durationMs: 5000 });
     expect((await stat(path.join(dir, FIXTURE.output))).size).toBe(1234);
     expect(await workLeft()).toBe(0);
     expect(calls).toEqual([
@@ -104,11 +120,12 @@ describe('makeVideo', () => {
       ['ffmpeg', 'seg-000.mp4'],
       ['ffmpeg', 'seg-001.mp4'],
       ['ffmpeg', 'seg-002.mp4'],
-      ['ffmpeg', `${FIXTURE.renderId}.mp4.tmp`],
-      ['ffprobe', `${FIXTURE.renderId}.mp4.tmp`],
+      ['ffmpeg', OUT],
+      ['ffprobe', OUT],
     ]);
-    // Chromium and ffmpeg never run at once.
-    expect(events.indexOf('chromium closed')).toBe(events.indexOf('ffmpeg') - 1);
+    // The page holds every request before it asks for the first one, and Chromium and ffmpeg never run at once.
+    expect(events).toEqual(['ffprobe', 'service workers bypassed: true', 'interception: true', 'first page', 'chromium closed', 'ffmpeg', 'ffmpeg', 'ffmpeg', 'ffmpeg', 'ffprobe']);
+    expect(launch.mock.calls).toEqual([[{ chromium: '/usr/bin/chromium', width: 1080, height: 1920, pageOrigin: ORIGIN }]]);
     // The clip frame and the closing frame move: 25 shots each; the middle one is still: one shot, without t.
     expect(pages).toHaveLength(51);
     const first = new URL(pages[0]);
@@ -134,16 +151,44 @@ describe('makeVideo', () => {
       intercept(r);
       return [r.continue.mock.calls.length, r.abort.mock.calls.length];
     };
-    expect(request(`${ORIGIN}/_next/static/css/a.css`)).toEqual([1, 0]);
-    for (const url of ['https://fonts.googleapis.com/css', 'http://aiweb:3001/x', 'http://169.254.169.254/latest', 'data:text/html,x', 'not a url']) {
+    for (const url of [`${ORIGIN}/_next/static/css/a.css`, 'HTTP://AIWEB:3000/x']) {
+      expect(request(url), url).toEqual([1, 0]);
+    }
+    for (const url of [
+      'https://fonts.googleapis.com/css',
+      'https://aiweb:3000/x',
+      'http://aiweb:3001/x',
+      'http://aiweb/x',
+      'http://aiweb:3000.evil.test/x',
+      'http://aiweb:3000@evil.test/x',
+      'http://aiweb:3000:81/x',
+      'http://169.254.169.254/latest',
+      'ws://aiweb:3000/x',
+      'data:text/html,x',
+      'not a url',
+    ]) {
       expect(request(url), url).toEqual([0, 1]);
     }
+  });
+
+  it('tells Chromium to resolve no host name but the page host and to send no WebRTC outside a proxy', () => {
+    expect(chromiumArgs(ORIGIN)).toEqual([
+      '--no-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu',
+      '--font-render-hinting=none',
+      '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE aiweb',
+      '--force-webrtc-ip-handling-policy',
+      '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    ]);
+    expect(chromiumArgs('http://127.0.0.1:3300')).toContain('--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1');
   });
 
   it('refuses a missing clip, one it cannot read, one too long or too small, before Chromium starts', async () => {
     const cases = [
       [() => rm(path.join(dir, FIXTURE.frames[0].clip)), 'CLIP_MISSING'],
-      [() => (probe[CLIP] = new Error('moov atom not found')), 'CLIP_BAD'],
+      [() => (probe[CLIP] = new Refusal('RENDER_FAILED', 'ffprobe exited 1: moov atom not found')), 'CLIP_BAD'],
+      [() => (probe[CLIP] = 'not json'), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 1080, height: 1920 }], format: { duration: '61' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'video', width: 640, height: 360 }], format: { duration: '10' } }), 'CLIP_BAD'],
       [() => (probe[CLIP] = { streams: [{ codec_type: 'audio' }], format: { duration: '10' } }), 'CLIP_BAD'],
@@ -160,28 +205,91 @@ describe('makeVideo', () => {
     expect(await make()).toMatchObject({ bytes: 1234 });
   });
 
-  it('fails when the narration is gone, a page is not the running render, or the video is not the length of the job', async () => {
+  it('does not blame the clip for ffprobe that would not start, nor for the job ending', async () => {
+    probe[CLIP] = Object.assign(new Error('spawn ffprobe ENOENT'), { code: 'ENOENT' });
+    let e = await failure(make());
+    expect([e instanceof Refusal, e?.code]).toEqual([false, 'ENOENT']);
+    const ac = new AbortController();
+    probe[CLIP] = new Refusal('RENDER_FAILED', 'ffprobe exited SIGKILL: ');
+    ac.abort();
+    e = await failure(make(JOB, ac.signal));
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'ffprobe exited SIGKILL: ']);
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it('fails when the narration is gone, Chromium will not start, or a page is not the running render', async () => {
     await rm(path.join(dir, FIXTURE.audio));
     expect((await failure(make()))?.code).toBe('RENDER_FAILED');
     await writeFile(path.join(dir, FIXTURE.audio), 'x');
+
+    launch.mockRejectedValueOnce(new Error('Failed to launch the browser process!\n/usr/bin/chromium: error while loading shared libraries\nline 3\nline 4'));
+    let e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'Chromium did not start: Failed to launch the browser process! | /usr/bin/chromium: error while loading shared libraries | line 3']);
+
     status = 404;
-    const e = await failure(make());
+    e = await failure(make());
     expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 answered 404']);
-    expect(events).toContain('chromium closed');
+    expect(events.at(-1)).toBe('chromium closed');
+
     status = 200;
-    for (const duration of ['5.034', '4.966']) {
-      probe[`${FIXTURE.renderId}.mp4.tmp`].format.duration = duration;
-      expect((await failure(make()))?.code, duration).toBe('RENDER_FAILED');
-      await expect(stat(path.join(dir, FIXTURE.output))).rejects.toThrow(/ENOENT/);
-    }
-    probe[`${FIXTURE.renderId}.mp4.tmp`] = { streams: [{ codec_type: 'video', codec_name: 'hevc' }, { codec_type: 'audio', codec_name: 'aac' }], format: { duration: '5' } };
-    expect((await failure(make()))?.code).toBe('RENDER_FAILED');
+    gotoError = Object.assign(new Error(`Navigation timeout of 60000 ms exceeded: ${ORIGIN}/render/${FIXTURE.renderId}/1?k=${FIXTURE.token}`), { name: 'TimeoutError' });
+    e = await failure(make());
+    // The page address holds the token: only the error's kind is kept.
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 did not load (TimeoutError)']);
+    expect(events.at(-1)).toBe('chromium closed');
+    expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
+    await noOutput();
     expect(await workLeft()).toBe(0);
+  });
+
+  it('fails when a segment fails, with Chromium closed and nothing left', async () => {
+    failOn = 'seg-001.mp4';
+    const e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'ffmpeg exited 1: Conversion failed!']);
+    expect(events.indexOf('chromium closed')).toBeLessThan(events.indexOf('ffmpeg'));
+    expect(calls.at(-1)).toEqual(['ffmpeg', 'seg-001.mp4']);
+    await noOutput();
+    expect(await workLeft()).toBe(0);
+  });
+
+  it('fails a video whose picture is not the length of the job, whatever the file says, or is not H.264 and AAC', async () => {
+    for (const duration of ['5.034', '4.966', undefined]) {
+      probe[OUT].streams[0].duration = duration;
+      expect((await failure(make()))?.code, String(duration)).toBe('RENDER_FAILED');
+      await noOutput();
+    }
+    // A picture cut short at 3 s under 5 s of sound: the file runs 5.02 s, the picture does not.
+    probe[OUT] = { streams: [{ codec_type: 'video', codec_name: 'h264', duration: '3.000000' }, { codec_type: 'audio', codec_name: 'aac', duration: '5.023220' }], format: { duration: '5.023220' } };
+    const e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the video runs 3 s, the job 5 s']);
+    probe[OUT] = { streams: [{ codec_type: 'video', codec_name: 'hevc', duration: '5' }, { codec_type: 'audio', codec_name: 'aac' }], format: { duration: '5' } };
+    expect((await failure(make()))?.code).toBe('RENDER_FAILED');
+    probe[OUT] = { streams: [{ codec_type: 'video', codec_name: 'h264', duration: '5' }], format: { duration: '5' } };
+    expect((await failure(make()))?.code).toBe('RENDER_FAILED');
+    await noOutput();
+    expect(await workLeft()).toBe(0);
+    for (const duration of ['5.033', '4.967']) {
+      probe[OUT] = { streams: [{ codec_type: 'video', codec_name: 'h264', duration }, { codec_type: 'audio', codec_name: 'aac' }], format: { duration } };
+      expect(await make(), duration).toMatchObject({ bytes: 1234 });
+    }
+  });
+
+  it('starts from an empty scratch folder, whatever an earlier job left in it', async () => {
+    const work = path.join(dir, '_work', FIXTURE.renderId);
+    await mkdir(work, { recursive: true });
+    await writeFile(path.join(work, 'f000-030.png'), 'stale');
+    let seen;
+    const original = launch.getMockImplementation();
+    launch.mockImplementationOnce(async (o) => {
+      seen = await readdir(work);
+      return original(o);
+    });
+    await make();
+    expect(seen).toEqual([]);
   });
 
   it('kills Chromium when the job is ended while it shoots', async () => {
     const ac = new AbortController();
-    status = 200;
     const original = launch.getMockImplementation();
     launch.mockImplementationOnce(async (o) => {
       const b = await original(o);
@@ -194,6 +302,52 @@ describe('makeVideo', () => {
     expect(browser.killed).toBe(true);
     expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
     expect(await workLeft()).toBe(0);
+  });
+
+  it('keeps no file of a job ended after the probe, and kills nothing once a job is done', async () => {
+    const tools = (ac) => async (cmd, args) => {
+      const file = args.at(-1);
+      if (cmd === 'ffmpeg') {
+        await writeFile(file, 'v');
+        return '';
+      }
+      if (ac && path.basename(file) === OUT) ac.abort();
+      return JSON.stringify(probe[path.basename(file)]);
+    };
+    const late = new AbortController();
+    expect((await failure(make(JOB, late.signal, tools(late))))?.name).toBe('AbortError');
+    await noOutput();
+    expect(await workLeft()).toBe(0);
+
+    const done = new AbortController();
+    expect(await make(JOB, done.signal, tools(null))).toEqual({ bytes: 1, durationMs: 5000 });
+    done.abort();
+    expect(browser.killed).toBe(false);
+  });
+});
+
+describe('runTool', () => {
+  const node = (code, signal = new AbortController().signal) => runTool(process.execPath, ['-e', code], signal);
+
+  it('gives the standard output of a tool that exits 0, kept to 1 MiB', async () => {
+    expect(await node("process.stdout.write('ok')")).toBe('ok');
+    expect((await node("process.stdout.write('x'.repeat(3 * 1024 * 1024))")).length).toBe(1024 * 1024);
+  });
+
+  it('turns an exit that is not 0 into RENDER_FAILED with the last three lines of its errors', async () => {
+    const e = await failure(node("console.error(['one', 'two', 'three', 'four'].join(String.fromCharCode(10))); process.exitCode = 3;"));
+    expect([e instanceof Refusal, e?.code, e?.message]).toEqual([true, 'RENDER_FAILED', `${process.execPath} exited 3: two | three | four`]);
+  });
+
+  it('kills the tool at once when the job ends', async () => {
+    const ac = new AbortController();
+    const p = failure(node('setTimeout(() => undefined, 60_000)', ac.signal));
+    await new Promise((r) => setTimeout(r, 200));
+    const at = Date.now();
+    ac.abort();
+    const e = await p;
+    expect(e?.name).toBe('AbortError');
+    expect(Date.now() - at).toBeLessThan(1000);
   });
 });
 
@@ -262,7 +416,7 @@ describe('renderServer', () => {
     expect(JSON.stringify(log.error.mock.calls)).not.toContain(FIXTURE.token);
   });
 
-  it('takes one job at a time: 409 while one runs, then the next', async () => {
+  it('takes one job at a time: 409 while one runs (401 still for a wrong token), then the next', async () => {
     let release;
     const gate = new Promise((r) => {
       release = r;
@@ -276,6 +430,7 @@ describe('renderServer', () => {
     await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
     const busy = await post(FIXTURE);
     expect([busy.status, await busy.json()]).toEqual([409, { ok: false, code: 'BUSY' }]);
+    expect((await post(FIXTURE, 'Bearer wrong')).status).toBe(401);
     expect(await (await fetch(`${base}/health`)).json()).toEqual({ ok: true, busy: true });
     release();
     expect((await first).status).toBe(200);
@@ -285,18 +440,26 @@ describe('renderServer', () => {
 
   it('ends a job at its limit: the signal goes, the answer is RENDER_FAILED, and the worker is free once the job has stopped', async () => {
     let signal;
+    let stop;
     const run = vi.fn(
-      (_job, s) =>
-        new Promise((_resolve, reject) => {
+      (job, s) =>
+        new Promise((resolve, reject) => {
           signal = s;
-          s.addEventListener('abort', () => setTimeout(() => reject(s.reason), 20));
+          s.addEventListener('abort', () => {
+            stop = () => reject(s.reason);
+          });
         }),
     );
     await listen({ run, jobMs: 50, graceMs: 5_000 });
     const res = await post(FIXTURE);
     expect([res.status, await res.json()]).toEqual([422, { ok: false, code: 'RENDER_FAILED' }]);
     expect(signal.aborted).toBe(true);
+    // Answered, but not free before the job has put itself away.
+    expect((await post(FIXTURE)).status).toBe(409);
+    stop();
     await vi.waitFor(async () => expect(await (await fetch(`${base}/health`)).json()).toEqual({ ok: true, busy: false }));
+    expect(log.error.mock.calls.at(-1)[0]).toMatch(/RENDER_FAILED after .* \(the job ran out of time\)$/);
+    expect(run).toHaveBeenCalledTimes(1);
     expect(exit).not.toHaveBeenCalled();
   });
 
@@ -313,6 +476,75 @@ describe('renderServer', () => {
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
     expect((await post(FIXTURE)).status).toBe(409);
     stop({ bytes: 1, durationMs: 1 });
+  });
+});
+
+describe('start', () => {
+  const ENV = { RENDER_TOKEN: TOKEN, PAGE_ORIGIN: ORIGIN, CHROMIUM_PATH: '/usr/bin/chromium', PORT: '0' };
+  let exit;
+  let said;
+  beforeEach(() => {
+    exit = vi.spyOn(process, 'exit').mockImplementation(() => undefined);
+    said = [vi.spyOn(console, 'error').mockImplementation(() => undefined), vi.spyOn(console, 'info').mockImplementation(() => undefined)];
+  });
+  afterEach(() => {
+    exit.mockRestore();
+    for (const s of said) s.mockRestore();
+  });
+
+  it('will not start without its settings, and says which', async () => {
+    for (const bad of [
+      { RENDER_TOKEN: undefined },
+      { RENDER_TOKEN: TOKEN.slice(0, 31) },
+      { RENDER_TOKEN: `   ${TOKEN.slice(0, 31)}   ` },
+      { PAGE_ORIGIN: undefined },
+      { PAGE_ORIGIN: `${ORIGIN}/render` },
+      { PAGE_ORIGIN: 'https://aiweb:3000' },
+      { CHROMIUM_PATH: '' },
+      { PORT: 'web' },
+      { PORT: '70000' },
+      { PORT: '3100.5' },
+    ]) {
+      exit.mockClear();
+      expect(await start({ ...ENV, ...bad }), JSON.stringify(bad)).toBeNull();
+      expect(exit, JSON.stringify(bad)).toHaveBeenCalledWith(1);
+    }
+    expect(said[0].mock.calls.at(-1)[0]).toMatch(/RENDER_TOKEN .* PAGE_ORIGIN .* CHROMIUM_PATH/);
+  });
+
+  it('clears what a job the last process did not put away left, keeps the videos, and serves', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'render-start-'));
+    const kept = path.join(dir, FIXTURE.output);
+    try {
+      await mkdir(path.join(dir, '_work', FIXTURE.renderId), { recursive: true });
+      await writeFile(path.join(dir, '_work', FIXTURE.renderId, 'f000-000.png'), 'stale');
+      await mkdir(path.dirname(kept), { recursive: true });
+      await writeFile(kept, 'video');
+      const server = await start({ ...ENV, VIDEO_DATA_DIR: dir });
+      try {
+        expect(exit).not.toHaveBeenCalled();
+        await expect(stat(path.join(dir, '_work'))).rejects.toThrow(/ENOENT/);
+        expect((await stat(kept)).size).toBe(5);
+        const health = await fetch(`http://127.0.0.1:${server.address().port}/health`);
+        expect([health.status, await health.json()]).toEqual([200, { ok: true, busy: false }]);
+      } finally {
+        server.closeAllConnections();
+        await new Promise((r) => server.close(r));
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('the limits the web and the worker share', () => {
+  it('ends a job, grace and all, before the web stops waiting, and the web before its reaper; caps a file at the room the web keeps', () => {
+    expect(JOB_MS).toBe(12 * 60_000);
+    expect(JOB_MS + GRACE_MS).toBeLessThan(JOB_TIMEOUT_MS);
+    expect(JOB_TIMEOUT_MS).toBeLessThan(STALL_MS);
+    expect(MAX_BYTES).toBe(RENDER_HEADROOM_BYTES);
+    expect(MAX_BYTES).toBe(300 * 1024 ** 2);
+    expect(MAX_JOB_BYTES).toBe(64 * 1024);
   });
 });
 

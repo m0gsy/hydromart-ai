@@ -5,7 +5,7 @@ import { frameCount, parseJob } from './contract.mjs';
 
 // AI-18e: the job the worker takes. render/fixtures/job.json is the web's own (src/lib/video/render.test.ts builds the same
 // job), so the two sides agree on it; everything else a job may not be is refused here, one way at a time.
-const FIXTURE = JSON.parse(readFileSync('render/fixtures/job.json', 'utf8'));
+const FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/job.json', import.meta.url), 'utf8'));
 const POST = '22222222-2222-4222-8222-222222222222';
 const OTHER = '99999999-9999-4999-8999-999999999999';
 const LETTERS = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -18,7 +18,18 @@ describe('parseJob', () => {
     expect(parseJob(job({ width: 1920, height: 1080 }))).not.toBeNull();
     expect(parseJob(job({ width: 1080, height: 1080 }))).not.toBeNull();
     expect(parseJob(job({ tempo: 1.1 }))).not.toBeNull();
+    // The web's own float noise past 1.1 (src/lib/video/timeline.ts TEMPO_EPSILON).
+    expect(parseJob(job({ tempo: 1.1 + 1e-9 }))).not.toBeNull();
     expect(parseJob(job({ renderId: LETTERS, output: `${POST}/renders/${LETTERS}.mp4` }))).not.toBeNull();
+    expect(parseJob(job({ audio: `${POST}/audio/${LETTERS}.mp3` }))).not.toBeNull();
+    expect(parseJob(job({ frames: frames({ clip: `${POST}/clips/${LETTERS}.mp4` }) }))).not.toBeNull();
+    expect(parseJob(job({ frames: frames({ clip: `${POST}/clips/44444444-4444-4444-8444-444444444444.mov` }) }))).not.toBeNull();
+  });
+
+  it('takes the longest job: 60 frames and 610 s, numbered up to 999', () => {
+    const longest = Array.from({ length: 60 }, (_, i) => ({ n: i === 59 ? 999 : i + 1, startSec: i * 10, endSec: i === 59 ? 610 : (i + 1) * 10, clip: null, animated: false }));
+    expect(parseJob(job({ lengthSec: 610, frames: longest }))?.frames).toHaveLength(60);
+    expect(parseJob(job({ lengthSec: 610, frames: longest.map((f, i) => (i === 59 ? { ...f, n: 1000 } : f)) }))).toBeNull();
   });
 
   it('refuses a path out of its post folder: traversal, an absolute path, another post, a name that is not the render', () => {
@@ -34,6 +45,8 @@ describe('parseJob', () => {
       { frames: frames({ clip: `${POST}/clips/44444444-4444-4444-8444-444444444444.mp3` }) },
       { frames: frames({ clip: `${POST}/clips/44444444-4444-4444-8444-44444444444.mp4` }) },
       { renderId: LETTERS.toUpperCase(), output: `${POST}/renders/${LETTERS.toUpperCase()}.mp4` },
+      { audio: `${POST}/audio/${LETTERS.toUpperCase()}.mp3` },
+      { frames: frames({ clip: `${POST}/clips/${LETTERS.toUpperCase()}.mp4` }) },
     ]) {
       expect(parseJob(job(bad)), JSON.stringify(bad)).toBeNull();
     }
@@ -63,6 +76,7 @@ describe('parseJob', () => {
       { fps: 25 },
       { tempo: 0.9 },
       { tempo: 1.11 },
+      { tempo: 1.1 + 1e-5 },
       { tempo: Number.NaN },
       { lengthSec: 0 },
       { lengthSec: 611, frames: frames({}, {}, { endSec: 611 }) },

@@ -42,10 +42,11 @@ CMD ["npx", "--no-install", "prisma", "migrate", "deploy"]
 # build without a target builds the last stage, and that must stay the app (CI's Build step names its target as well).
 # Chromium and ffmpeg come from Alpine at build time (CI keeps no layer cache of this stage, so each build takes the
 # repository's fixes); puppeteer-core from render/'s own lockfile, without install scripts. The server runs it read-only
-# with /tmp a tmpfs, so HOME is there for Chromium's profile; its scratch is on the video volume (plan section 2.3).
+# with /tmp a tmpfs, so HOME is there for Chromium's profile; its scratch is on the video volume (plan section 2.3). tini is
+# process 1, so the processes Chromium leaves behind are reaped and Docker's stop signal reaches node.
 FROM ${NODE_IMAGE} AS render
 ENV NODE_ENV=production NPM_CONFIG_UPDATE_NOTIFIER=false CHROMIUM_PATH=/usr/bin/chromium PORT=3100
-RUN apk add --no-cache chromium ffmpeg font-liberation
+RUN apk add --no-cache chromium ffmpeg font-liberation tini
 WORKDIR /render
 COPY render/package.json render/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm,sharing=locked npm ci --omit=dev --ignore-scripts --no-audit --no-fund
@@ -55,6 +56,7 @@ RUN mkdir -p /data/video && chown node:node /data/video
 ENV HOME=/tmp
 USER node
 EXPOSE 3100
+ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["node", "server.mjs"]
 
 FROM ${NODE_IMAGE} AS runtime

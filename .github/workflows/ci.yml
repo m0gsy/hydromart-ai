@@ -371,6 +371,8 @@ jobs:
           done
           if [ -z "$ok" ]; then docker logs ai-render-web; docker logs ai-render; exit 1; fi
           test "$(docker exec ai-render id -u)" != 0
+          # tini is process 1: it reaps what Chromium leaves behind and hands Docker's stop signal on.
+          test "$(docker exec ai-render cat /proc/1/comm)" = tini
           # The worker answers only its token.
           test "$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'authorization: Bearer wrong' -d '{}' http://127.0.0.1:3400/render)" = 401
           code="$(curl -sS -o /tmp/tick.json -w '%{http_code}' -X POST http://localhost:3300/api/internal/n8n/video-render-tick \
@@ -380,8 +382,9 @@ jobs:
           test "$code" = 202
           sql() { docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -tA -c "$1"; }
           state=''
-          for _ in $(seq 1 100); do
-            state="$(sql "SELECT status || ' ' || coalesce(error_code, '-') FROM video_renders WHERE content_id = '$post'")"
+          # Up to 12 minutes, the worker's own limit for a job.
+          for _ in $(seq 1 240); do
+            state="$(sql "SELECT status || ' ' || coalesce(error_code, '-') FROM video_renders WHERE content_id = '$post'")" || true
             case "$state" in DONE*|FAILED*) break ;; esac
             sleep 3
           done
@@ -392,7 +395,7 @@ jobs:
           docker run --rm -v ai-render-ci:/data/video:ro -v "$PWD/scripts/video-e2e:/e2e:ro" --entrypoint node "$render_image" \
             /e2e/render-check.mjs "/data/video/$post/renders/$render.mp4" 1080 1920 150 5 "$bytes"
           # The scratch went with the job, and nothing half written is left.
-          test -z "$(docker run --rm -v ai-render-ci:/data/video:ro --entrypoint sh "$render_image" -c 'ls -A /data/video/_work; find /data/video -name "*.tmp"')"
+          test -z "$(docker run --rm -v ai-render-ci:/data/video:ro --entrypoint sh "$render_image" -c 'ls -A /data/video/_work 2>/dev/null; find /data/video -name "*.tmp"')"
       - name: Log in to GHCR
         if: github.event_name == 'push'
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

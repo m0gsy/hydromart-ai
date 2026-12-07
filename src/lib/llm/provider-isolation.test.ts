@@ -91,8 +91,9 @@ describe('the guard is the only way to a vendor', () => {
     expect(sources.filter((s) => !allowed.has(s.path) && named(s.text).some(clients)).map((s) => s.path)).toEqual([]);
     // The worker's transport may never grow another way out (TLS, undici): node:http and the stream adapter only.
     expect(named(sources.find((s) => s.path === 'src/lib/video/worker-http.ts')?.text ?? '').sort()).toEqual(['node:http', 'node:stream']);
-    // The worker serves and never calls out: node:http is its one client module (its other files are not on the list).
-    expect(named(sources.find((s) => s.path === 'render/server.mjs')?.text ?? '').filter(clients)).toEqual(['node:http']);
+    // The worker serves and never calls out: every module it loads, word for word, node:http (its server) the one client
+    // among them and puppeteer-core the browser it drives (its other files are not on the list).
+    expect(named(sources.find((s) => s.path === 'render/server.mjs')?.text ?? '').sort()).toEqual(['./contract.mjs', './graph.mjs', 'node:child_process', 'node:crypto', 'node:fs/promises', 'node:http', 'node:path', 'node:url', 'puppeteer-core']);
   });
 
   it('lets only call.ts, the live evaluation and tests use runLlm, budgetLedger and guardLedger', () => {

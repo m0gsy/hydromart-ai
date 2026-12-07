@@ -15,6 +15,12 @@ const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
 /** The same for every segment: what lets -c copy join them. */
 const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', `${FPS}`, '-bf', '0', '-g', `${FPS}`, '-keyint_min', `${FPS}`, '-sc_threshold', '0', '-video_track_timescale', '15360'];
 const HOLD = 'tpad=stop_mode=clone:stop=-1';
+/**
+ * What a file from outside may make ffmpeg open: the file itself, read by the one demuxer its kind needs, never one ffmpeg
+ * guesses from its bytes (a playlist or a concat list in a clip's clothes would open other files or the network).
+ */
+const LOCAL = ['-protocol_whitelist', 'file'];
+const MOV = ['-f', 'mov', ...LOCAL];
 
 /** A time for a filter, without float noise (5 rather than 5.000000000000001). */
 const sec = (v) => `${Math.round(v * 1e6) / 1e6}`;
@@ -36,7 +42,7 @@ export function segmentArgs({ width, height, count, first, last, shot, animated,
   const graph = clip
     ? `[0:v]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
     : `${kit},${finish}[v]`;
-  return [...QUIET, ...(clip ? ['-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+  return [...QUIET, ...(clip ? [...MOV, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
 
 /** The concat list of the segments, in order (the paths are built from UUIDs and fixed names: no quote can be in one). */
@@ -52,8 +58,8 @@ export function concatList(files) {
  */
 export function finalArgs({ list, audio, tempo, lengthSec, out }) {
   const sound = [...(tempo > 1 ? [`atempo=${sec(tempo)}`] : []), 'apad', `atrim=end=${sec(lengthSec)}`, `afade=t=out:st=${sec(lengthSec - FADE_OUT_SEC)}:d=${FADE_OUT_SEC}`].join(',');
-  return [...QUIET, '-f', 'concat', '-safe', '0', '-i', list, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-af', sound, '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart', '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+  return [...QUIET, '-f', 'concat', '-safe', '0', ...LOCAL, '-i', list, '-f', 'mp3', ...LOCAL, '-i', audio, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-af', sound, '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart', '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
 
-/** What ffprobe says about a file, as JSON: its container and its streams. */
-export const probeArgs = (file) => ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', file];
+/** What ffprobe says about an MP4 or a MOV (a clip, or the video made), as JSON: its container and its streams. */
+export const probeArgs = (file) => ['-v', 'error', ...MOV, '-print_format', 'json', '-show_format', '-show_streams', file];

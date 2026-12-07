@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { topBoxes, yavgOf } from './render-check.mjs';
+import { meanVolumeOf, topBoxes, verdict, yavgOf } from './render-check.mjs';
 
-// AI-18e: the two readings of render-check.mjs that are not ffprobe's own: the order of the MP4's top-level boxes (a
-// +faststart file has moov before mdat) and the mean luma line of ffmpeg's signalstats.
+// AI-18e: the readings of render-check.mjs that are not ffprobe's own (the order of the MP4's top-level boxes, as a
+// +faststart file has moov before mdat; the mean luma line of ffmpeg's signalstats; the mean volume of its volumedetect),
+// and the verdict on all of them.
 const box = (type, body = 0) => {
   const b = Buffer.alloc(8 + body);
   b.writeUInt32BE(8 + body, 0);
@@ -37,5 +38,44 @@ describe('yavgOf', () => {
   it('reads the mean luma signalstats printed, and nothing when it printed none', () => {
     expect(yavgOf('[Parsed_metadata_1 @ 0x7f] frame:0 pts:30\n[Parsed_metadata_1 @ 0x7f] lavfi.signalstats.YAVG=117.25\n')).toBe(117.25);
     expect(yavgOf('Output file is empty, nothing was encoded')).toBeNull();
+  });
+});
+
+describe('meanVolumeOf', () => {
+  it('reads the mean volume volumedetect printed, silence as -Infinity, and nothing when it printed none', () => {
+    const log = ['[Parsed_volumedetect_0 @ 0x7f] n_samples: 441000', '[Parsed_volumedetect_0 @ 0x7f] mean_volume: -23.4 dB', '[Parsed_volumedetect_0 @ 0x7f] max_volume: -18.1 dB', ''].join(String.fromCharCode(10));
+    expect(meanVolumeOf(log)).toBe(-23.4);
+    expect(meanVolumeOf('[Parsed_volumedetect_0 @ 0x7f] mean_volume: -inf dB')).toBe(Number.NEGATIVE_INFINITY);
+    expect(meanVolumeOf('Stream map 0:a:0 matches no streams.')).toBeNull();
+  });
+});
+
+describe('verdict', () => {
+  const WANT = { width: 1080, height: 1920, pictures: 150, seconds: 5, bytes: 98_765 };
+  const GOOD = { streams: '1 video, 1 audio', codec: 'h264 High', size: '1080x1920', rate: '30/1', pictures: 150, pictureSec: 5, audio: 'aac 44100', duration: 5.023, bytes: 98_765, boxes: ['ftyp', 'moov', 'mdat'], luma: { 1: 120.5, 4: 201 }, meanVolume: -23.4 };
+
+  it('finds nothing wrong with the video the job wants', () => {
+    expect(verdict(GOOD, WANT)).toEqual([]);
+    expect(verdict({ ...GOOD, pictureSec: 5.033, duration: 4.965 }, WANT)).toEqual([]);
+  });
+
+  it('names each difference', () => {
+    const one = (over) => verdict({ ...GOOD, ...over }, WANT);
+    expect(one({ streams: '1 video, 0 audio' })).toEqual(['one picture and one sound stream, not 1 video, 0 audio']);
+    expect(one({ codec: 'h264 Main' })).toEqual(['H.264 High, not h264 Main']);
+    expect(one({ size: '1920x1080' })).toEqual(['1080x1920, not 1920x1080']);
+    expect(one({ rate: '25/1' })).toEqual(['30 fps, not 25/1']);
+    expect(one({ pictures: 149 })).toEqual(['150 pictures, not 149']);
+    expect(one({ pictureSec: 3 })).toEqual(['a picture of 5 s within one frame, not 3']);
+    expect(one({ pictureSec: Number.NaN })).toHaveLength(1);
+    expect(one({ audio: 'mp3 44100' })).toEqual(['AAC at 44100 Hz, not mp3 44100']);
+    expect(one({ duration: 5.05 })).toEqual(['5 s within 0.04, not 5.05']);
+    expect(one({ bytes: 1 })).toEqual(['98765 bytes as the database says, not 1']);
+    expect(one({ boxes: ['ftyp', 'mdat', 'moov'] })).toEqual(['the index before the data, not ftyp mdat moov']);
+    expect(one({ boxes: ['ftyp', 'moov'] })).toHaveLength(1);
+    expect(one({ luma: { 1: 120, 4: 16 } })).toEqual(['a picture at 4 s that is not black, mean luma 16']);
+    expect(one({ luma: { 1: null, 4: 200 } })).toEqual(['a picture at 1 s that is not black, mean luma null']);
+    expect(one({ meanVolume: Number.NEGATIVE_INFINITY })).toEqual(['sound that is not silence, mean volume -Infinity dB']);
+    expect(one({ meanVolume: null })).toHaveLength(1);
   });
 });

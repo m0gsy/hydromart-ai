@@ -1,7 +1,9 @@
 // AI-18e (CI only): the MP4 the render end to end made, checked as a phone gets it. Runs in the render image, which has
-// ffprobe and ffmpeg: one H.264 High picture stream of the size at 30 fps with every picture counted, one AAC stream at
-// 44.1 kHz, the length within one frame, the index (moov) before the data (mdat) so a phone plays it while it loads, the
-// size the database holds, and a picture at 1 s that is not black. Exits 1 at the first difference.
+// ffprobe and ffmpeg: one H.264 High picture stream of the size at 30 fps with every picture counted and the picture as
+// long as the video, one AAC stream at 44.1 kHz, the file within 0.04 s of the length, the index (moov) before the data
+// (mdat) so a phone plays it while it loads, the size the database holds, a picture at 1 s (the clip under the opening
+// frame) and at 4 s (the closing frame) that is not black, and sound that is not silence. Names every difference, then
+// exits 1.
 // Usage: node render-check.mjs <file> <width> <height> <pictures> <seconds> <bytes>
 import { execFileSync, spawnSync } from 'node:child_process';
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
@@ -29,26 +31,47 @@ export const yavgOf = (log) => {
   return m ? Number(m[1]) : null;
 };
 
-function check([file, width, height, pictures, seconds, bytes]) {
+/** The mean volume ffmpeg's volumedetect printed, in dB (-Infinity for pure silence), or null. */
+export const meanVolumeOf = (log) => {
+  const m = /mean_volume: (-?[0-9.]+|-inf) dB/.exec(log);
+  if (!m) return null;
+  return m[1] === '-inf' ? Number.NEGATIVE_INFINITY : Number(m[1]);
+};
+
+/** What differs between what was read off the file (`seen`) and what the job wants, one line each; empty when nothing does. */
+export function verdict(seen, want) {
   const wrong = [];
-  const want = (ok, why) => void (ok || wrong.push(why));
+  const need = (ok, why) => void (ok || wrong.push(why));
+  need(seen.streams === '1 video, 1 audio', `one picture and one sound stream, not ${seen.streams}`);
+  need(seen.codec === 'h264 High', `H.264 High, not ${seen.codec}`);
+  need(seen.size === `${want.width}x${want.height}`, `${want.width}x${want.height}, not ${seen.size}`);
+  need(seen.rate === '30/1', `30 fps, not ${seen.rate}`);
+  need(seen.pictures === want.pictures, `${want.pictures} pictures, not ${seen.pictures}`);
+  need(Math.abs(seen.pictureSec - want.seconds) <= 1 / 30 + 1e-6, `a picture of ${want.seconds} s within one frame, not ${seen.pictureSec}`);
+  need(seen.audio === 'aac 44100', `AAC at 44100 Hz, not ${seen.audio}`);
+  need(Math.abs(seen.duration - want.seconds) <= 0.04, `${want.seconds} s within 0.04, not ${seen.duration}`);
+  need(seen.bytes === want.bytes, `${want.bytes} bytes as the database says, not ${seen.bytes}`);
+  need(seen.boxes.includes('moov') && seen.boxes.includes('mdat') && seen.boxes.indexOf('moov') < seen.boxes.indexOf('mdat'), `the index before the data, not ${seen.boxes.join(' ')}`);
+  for (const [at, yavg] of Object.entries(seen.luma)) need(yavg !== null && yavg > 16, `a picture at ${at} s that is not black, mean luma ${yavg}`);
+  need(seen.meanVolume !== null && seen.meanVolume > -60, `sound that is not silence, mean volume ${seen.meanVolume} dB`);
+  return wrong;
+}
+
+const lumaAt = (file, at) => {
+  const shot = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-ss', `${at}`, '-i', file, '-frames:v', '1', '-vf', 'signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-'], { encoding: 'utf8' });
+  return yavgOf(`${shot.stdout}${shot.stderr}`);
+};
+
+/** Everything verdict() looks at, read off the file with ffprobe, ffmpeg and its own bytes. */
+function read(file) {
   const probe = JSON.parse(
-    execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,profile,width,height,r_frame_rate,nb_read_frames,sample_rate:format=duration', '-of', 'json', file], { encoding: 'utf8' }),
+    execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,profile,width,height,r_frame_rate,nb_read_frames,sample_rate,duration:format=duration', '-of', 'json', file], { encoding: 'utf8' }),
   );
   const video = probe.streams.filter((s) => s.codec_type === 'video');
   const audio = probe.streams.filter((s) => s.codec_type === 'audio');
-  want(video.length === 1 && audio.length === 1, `one picture and one sound stream, not ${video.length} and ${audio.length}`);
   const [v = {}] = video;
   const [a = {}] = audio;
-  want(v.codec_name === 'h264' && v.profile === 'High', `H.264 High, not ${v.codec_name} ${v.profile}`);
-  want(v.width === Number(width) && v.height === Number(height), `${width}x${height}, not ${v.width}x${v.height}`);
-  want(v.r_frame_rate === '30/1', `30 fps, not ${v.r_frame_rate}`);
-  want(Number(v.nb_read_frames) === Number(pictures), `${pictures} pictures, not ${v.nb_read_frames}`);
-  want(a.codec_name === 'aac' && a.sample_rate === '44100', `AAC at 44100 Hz, not ${a.codec_name} at ${a.sample_rate}`);
-  const duration = Number(probe.format?.duration);
-  want(Math.abs(duration - Number(seconds)) <= 0.04, `${seconds} s within 0.04, not ${duration}`);
   const size = statSync(file).size;
-  want(size === Number(bytes), `${bytes} bytes as the database says, not ${size}`);
   const fd = openSync(file, 'r');
   let boxes;
   try {
@@ -60,18 +83,28 @@ function check([file, width, height, pictures, seconds, bytes]) {
   } finally {
     closeSync(fd);
   }
-  want(boxes.includes('moov') && boxes.indexOf('moov') < boxes.indexOf('mdat'), `the index before the data, not ${boxes.join(' ')}`);
-  const shot = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-ss', '1', '-i', file, '-frames:v', '1', '-vf', 'signalstats,metadata=mode=print:key=lavfi.signalstats.YAVG', '-f', 'null', '-'], { encoding: 'utf8' });
-  const yavg = yavgOf(`${shot.stdout}${shot.stderr}`);
-  want(yavg !== null && yavg > 16, `a picture at 1 s that is not black, mean luma ${yavg}`);
-  return { wrong, seen: { codec: `${v.codec_name} ${v.profile}`, size: `${v.width}x${v.height}`, rate: v.r_frame_rate, pictures: v.nb_read_frames, audio: `${a.codec_name} ${a.sample_rate}`, duration, bytes: size, boxes, yavg } };
+  const volume = spawnSync('ffmpeg', ['-hide_banner', '-nostdin', '-i', file, '-map', '0:a:0', '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' });
+  return {
+    streams: `${video.length} video, ${audio.length} audio`,
+    codec: `${v.codec_name} ${v.profile}`,
+    size: `${v.width}x${v.height}`,
+    rate: v.r_frame_rate,
+    pictures: Number(v.nb_read_frames),
+    pictureSec: Number(v.duration),
+    audio: `${a.codec_name} ${a.sample_rate}`,
+    duration: Number(probe.format?.duration),
+    bytes: size,
+    boxes,
+    luma: { 1: lumaAt(file, 1), 4: lumaAt(file, 4) },
+    meanVolume: meanVolumeOf(`${volume.stdout}${volume.stderr}`),
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { wrong, seen } = check(process.argv.slice(2));
-  console.log(JSON.stringify(seen));
-  if (wrong.length > 0) {
-    for (const why of wrong) console.error(`render check: wants ${why}`);
-    process.exit(1);
-  }
+  const [file, width, height, pictures, seconds, bytes] = process.argv.slice(2);
+  const seen = read(file);
+  console.log(JSON.stringify({ ...seen, meanVolume: `${seen.meanVolume}` }));
+  const wrong = verdict(seen, { width: Number(width), height: Number(height), pictures: Number(pictures), seconds: Number(seconds), bytes: Number(bytes) });
+  for (const why of wrong) console.error(`render check: wants ${why}`);
+  if (wrong.length > 0) process.exitCode = 1;
 }

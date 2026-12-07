@@ -9,18 +9,33 @@ const W = 1080;
 const H = 1920;
 const ENCODE = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', '30', '-bf', '0', '-g', '30', '-keyint_min', '30', '-sc_threshold', '0', '-video_track_timescale', '15360'];
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+/** A file from outside is read as a file, by the demuxer its kind needs. */
+const LOCAL = ['-protocol_whitelist', 'file'];
 
 describe('segmentArgs', () => {
   it('lays an animated kit over a clip that covers the frame, held when short, fading in on the first frame', () => {
     expect(segmentArgs({ width: W, height: H, count: 45, first: true, last: false, shot: '/w/f000-%03d.png', animated: true, clip: '/v/c.mov', out: '/w/seg-000.mp4' })).toEqual([
       ...QUIET,
-      '-i', '/v/c.mov',
+      '-f', 'mov', ...LOCAL, '-i', '/v/c.mov',
       '-framerate', '30', '-i', '/w/f000-%03d.png',
       '-filter_complex',
       '[0:v]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
         '[1:v]tpad=stop_mode=clone:stop=-1,scale=1080:1920,setsar=1[kit];' +
         '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=in:st=0:d=0.3[v]',
       '-map', '[v]', '-an', ...ENCODE, '-frames:v', '45', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-000.mp4',
+    ]);
+  });
+
+  it('loops one still shot over a clip as the second input, fading out when it is the last frame', () => {
+    expect(segmentArgs({ width: W, height: H, count: 90, first: false, last: true, shot: '/w/f003-000.png', animated: false, clip: '/v/c.mp4', out: '/w/seg-003.mp4' })).toEqual([
+      ...QUIET,
+      '-f', 'mov', ...LOCAL, '-i', '/v/c.mp4',
+      '-loop', '1', '-framerate', '30', '-i', '/w/f003-000.png',
+      '-filter_complex',
+      '[0:v]setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,tpad=stop_mode=clone:stop=-1[base];' +
+        '[1:v]scale=1080:1920,setsar=1[kit];' +
+        '[base][kit]overlay=0:0:format=auto,format=yuv420p,fade=t=out:st=2.5:d=0.5[v]',
+      '-map', '[v]', '-an', ...ENCODE, '-frames:v', '90', '-fs', `${MAX_BYTES}`, '-f', 'mp4', '/w/seg-003.mp4',
     ]);
   });
 
@@ -49,6 +64,8 @@ describe('segmentArgs', () => {
     };
     expect(graph(60)).toBe('[0:v]scale=1080:1920,setsar=1,format=yuv420p,fade=t=in:st=0:d=0.3,fade=t=out:st=1.5:d=0.5[v]');
     expect(graph(10)).toContain('fade=t=out:st=0:d=0.5');
+    // One picture, shorter than either fade: both start at 0, and ffmpeg's fade simply does not finish.
+    expect(graph(1)).toBe('[0:v]scale=1080:1920,setsar=1,format=yuv420p,fade=t=in:st=0:d=0.3,fade=t=out:st=0:d=0.5[v]');
   });
 });
 
@@ -56,8 +73,8 @@ describe('finalArgs', () => {
   it('joins the segments without encoding again and lays the narration under them, sped up, padded, cut and faded', () => {
     expect(finalArgs({ list: '/w/list.txt', audio: '/v/a.mp3', tempo: 1.05, lengthSec: 5, out: '/w/r.mp4.tmp' })).toEqual([
       ...QUIET,
-      '-f', 'concat', '-safe', '0', '-i', '/w/list.txt',
-      '-i', '/v/a.mp3',
+      '-f', 'concat', '-safe', '0', ...LOCAL, '-i', '/w/list.txt',
+      '-f', 'mp3', ...LOCAL, '-i', '/v/a.mp3',
       '-map', '0:v:0', '-map', '1:a:0',
       '-c:v', 'copy',
       '-af', 'atempo=1.05,apad,atrim=end=5,afade=t=out:st=4.5:d=0.5',
@@ -91,7 +108,7 @@ describe('the rest', () => {
     expect(shotTimes(false)).toEqual([null]);
   });
 
-  it('asks ffprobe for the container and the streams as JSON', () => {
-    expect(probeArgs('/w/x.mp4')).toEqual(['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '/w/x.mp4']);
+  it('asks ffprobe, reading an MP4 or a MOV as a file and nothing else, for the container and the streams as JSON', () => {
+    expect(probeArgs('/w/x.mp4.tmp')).toEqual(['-v', 'error', '-f', 'mov', ...LOCAL, '-print_format', 'json', '-show_format', '-show_streams', '/w/x.mp4.tmp']);
   });
 });

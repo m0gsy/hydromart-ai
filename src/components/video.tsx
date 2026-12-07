@@ -159,8 +159,9 @@ export function VideoFrame({
 
 /**
  * The closing frame: the logo, depothydromart.id, one button, "atau Lanjut di WhatsApp", and the legal
- * line with the STPW number from the first frame on. Without a number the line says so, and the
- * frame does not pass. AI-18d: with `t` the button rises into place from 0.2 to 0.8 s; the rest stands from the start.
+ * line with the STPW number from the first frame on: the approved claim's text as it is, which starts with "STPW "
+ * (the claims CHECK). Without a number the line says so, and the frame does not pass. AI-18d: with `t` the button
+ * rises into place from 0.2 to 0.8 s; the rest stands from the start.
  */
 export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id', t, transparent }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string; t?: number; transparent?: boolean }) {
   const portrait = orientation === 'portrait';
@@ -180,8 +181,14 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
         </p>
         <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
         <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
-          PT Indowater Air Minum. STPW:{' '}
-          {stpw ? stpw : <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>}
+          PT Indowater Air Minum.{' '}
+          {stpw ? (
+            stpw
+          ) : (
+            <>
+              STPW: <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>
+            </>
+          )}
         </p>
       </div>
       <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[3%] px-[2em]'}>

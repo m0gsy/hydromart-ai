@@ -6,7 +6,8 @@ export const FPS = 30;
 /** The longest video: 600 s (video_assets' CHECK) and the 2 s hold, with room for the tempo's rounding. */
 export const MAX_SEC = 610;
 const MAX_FRAMES = 60;
-const MAX_TEMPO = 1.1;
+/** src/lib/video/timeline.ts MAX_TEMPO, which lets a hair over it through (float noise); so does this. */
+const MAX_TEMPO = 1.1 + 1e-6;
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const AUDIO = new RegExp(`^(${UUID})/audio/${UUID}\\.mp3$`);
 const RENDER_ID = new RegExp(`^${UUID}$`);

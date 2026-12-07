@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const SPEECH_SEC = 3;
-export const STPW = 'PB-UMKU 000000000000000000000 (data uji CI)';
+/** A company fact as the claims CHECK takes it (claims_figure_shape: "STPW " first, no amount, no money word). */
+export const STPW = 'STPW 000000000000 (data uji CI)';
 
 /** The storyboard of the post: three frames of one timeline, the first over the clip. */
 export const framesOf = (clip) => [
