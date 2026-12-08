@@ -1,8 +1,8 @@
 // AI-30: the words of the claim screens. A result travels in the query string as one of these codes.
 import type { ClaimProblem } from './rules';
 
-export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED' | 'STALE' | 'BAD_VERSION' | 'LABEL_TAKEN' | 'BAD_REVIEW' | 'EXPIRED' | 'VERSION_BUSY';
-export type ClaimDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'WITHDRAWN' | 'END_DAY' | 'REVIEWED' | 'REPLACED' | 'VERSION_ADDED';
+export type ClaimError = ClaimProblem | 'NOT_ALLOWED' | 'NO_CLAIM' | 'WRONG_STATE' | 'SAME_PERSON' | 'REASON_REQUIRED' | 'STALE' | 'BAD_VERSION' | 'LABEL_TAKEN' | 'BAD_REVIEW' | 'EXPIRED' | 'VERSION_BUSY' | 'RISK_AGREE' | 'RISK_ALREADY' | 'RISK_KIND' | 'RISK_REVIEWED' | 'RISK_NONE';
+export type ClaimDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'WITHDRAWN' | 'END_DAY' | 'REVIEWED' | 'REPLACED' | 'VERSION_ADDED' | 'RISK_ACCEPTED' | 'RISK_REVOKED';
 
 export const CLAIM_ERROR: Record<ClaimError, string> = {
   BAD_TEXT: 'Teks klaim 4 sampai 280 karakter, tanpa kata terlarang (janji pasti, testimoni), tanpa emoji dan tanda pisah panjang, dan pakai "calon mitra".',
@@ -19,6 +19,11 @@ export const CLAIM_ERROR: Record<ClaimError, string> = {
   BAD_REVIEW: 'Tinjauan hukum: nama peninjau, rujukan dokumen, hari tinjauan (bukan hari depan), lingkup, dan setidaknya satu klaim yang sudah disetujui.',
   EXPIRED: 'Klaim ini sudah berakhir. Klaim yang berakhir hanya kembali lewat klaim pengganti yang disetujui orang lain.',
   VERSION_BUSY: 'Versi prospektus lain baru saja didaftarkan. Muat ulang halaman, lalu coba lagi.',
+  RISK_AGREE: 'Centang "Saya setuju" dulu sebelum mencatat risiko diterima.',
+  RISK_ALREADY: 'Risiko diterima sudah tercatat untuk klaim ini. Cabut dulu bila ingin mencatat ulang.',
+  RISK_KIND: 'Risiko hanya bisa diterima untuk klaim harga atau kemitraan yang disetujui, masih berlaku, dan bukan asumsi HQ. Klaim keuangan tidak pernah.',
+  RISK_REVIEWED: 'Klaim ini sudah punya tinjauan hukum. Risiko tidak menggantikan hasil tinjauan.',
+  RISK_NONE: 'Tidak ada risiko diterima yang masih berlaku untuk dicabut.',
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
   NO_CLAIM: 'Klaim tidak ditemukan.',
   WRONG_STATE: 'Klaim ini tidak dalam keadaan yang memungkinkan langkah itu.',
@@ -37,6 +42,8 @@ export const CLAIM_DONE: Record<ClaimDone, string> = {
   REVIEWED: 'Tinjauan hukum dicatat.',
   REPLACED: 'Klaim pengganti disetujui; klaim lama diakhiri.',
   VERSION_ADDED: 'Versi prospektus didaftarkan.',
+  RISK_ACCEPTED: 'Risiko diterima dicatat. Klaim ini kini bisa ditayangkan di situs publik tanpa opini pengacara.',
+  RISK_REVOKED: 'Risiko diterima dicabut. Halaman situs yang sudah tayang tetap tayang sampai ditarik dengan "Tarik".',
 };
 
 export const CATEGORY_LABEL: Record<string, string> = {

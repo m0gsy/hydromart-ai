@@ -25,7 +25,7 @@ export async function pageStates(db: PrismaClient, day: string): Promise<PageSta
       const newest = versions[0] ?? null;
       const live = versions.find((v) => v.status === 'LIVE') ?? null;
       const ids = live?.claims.map((c) => c.claimId) ?? [];
-      const ok = ids.length === 0 ? [] : await liveClaims(db, { day, legal: 'CLEARED', ids });
+      const ok = ids.length === 0 ? [] : await liveClaims(db, { day, legal: 'SITE', ids });
       return {
         slug: p.slug,
         nav: p.nav,

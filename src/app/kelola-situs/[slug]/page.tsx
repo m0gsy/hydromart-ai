@@ -73,7 +73,7 @@ export default async function KelolaSitusSlugPage({ params, searchParams }: { pa
   const hidden = { versionId: v.id, slug };
   const notCleared = cited.filter((c) => {
     const known = claims.find((x) => x.id === c.id);
-    return known !== undefined && known.legal !== 'CLEARED';
+    return known !== undefined && !known.siteCleared;
   });
   const awaiting = v.status === 'DRAFT' || v.status === 'REJECTED' || v.status === 'PENDING' || v.status === 'APPROVED';
   return (

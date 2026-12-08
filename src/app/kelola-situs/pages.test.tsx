@@ -55,6 +55,8 @@ const claimRow = (over: Record<string, unknown> = {}) => ({
   sourceRef: 'SOP',
   prospectusVersion: null,
   legalItems: [],
+  siteRisk: [],
+  approvedAt: new Date('2026-12-01T00:00:00Z'),
   ...over,
 });
 const version = (over: Record<string, unknown> = {}) => ({

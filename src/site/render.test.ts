@@ -63,6 +63,14 @@ describe('claims and figures', () => {
     expect(resolveClaim({ type: 'CLAIM', claimId: plain.id }, { claims: [plain], today: '2026-12-05', mode: 'live' })?.note).toBe(false);
   });
 
+  it('shows a legal-required claim the owner accepted the risk of (SITE_RISK) on the live site, without the preview note', () => {
+    const c = claim({ legalState: 'SITE_RISK' });
+    expect(renderPage(ctx([FIG], { claims: [c] }), '/peluang')).toContain('Rp100');
+    const preview = renderPage(ctx([FIG], { claims: [c], mode: 'preview' }), '/peluang');
+    expect(preview).toContain('Rp100');
+    expect(preview).not.toContain('Belum ditinjau hukum');
+  });
+
   it('shows the assumption label as the claim says it', () => {
     const c = claim({ text: 'Asumsi HQ: balik modal dalam 30 bulan.', category: 'KEUANGAN' });
     expect(claimBlock(c, false)).toContain('Asumsi HQ: balik modal');

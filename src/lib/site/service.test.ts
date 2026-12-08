@@ -26,6 +26,8 @@ const claimRow = (over: Row = {}) => ({
   sourceRef: 'SOP',
   prospectusVersion: null,
   legalItems: [],
+  approvedAt: new Date('2026-12-01T00:00:00Z'),
+  siteRisk: [] as Row[],
   ...over,
 });
 const figureClaim = (cleared = false) =>
@@ -225,6 +227,19 @@ describe('publishing and retiring', () => {
     const gone = fakeDb([approved({ claims: [cited(claimRow({ validTo: '2026-12-09' }))] })]);
     expect(await publishVersion(gone.db, BOSS, direksi, ID(5), NOW)).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
     expect(await publishVersion(fakeDb([version()]).db, BOSS, direksi, ID(5), NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+  });
+
+  it('publishes a price claim with no legal review on the current owner site risk, and not after a revoke, a re-approval or a review', async () => {
+    const price = (over: Row = {}) => claimRow({ id: C_FIGURE, category: 'HARGA', figureKey: 'paket.owner.harga', ...over });
+    const risk = (over: Row = {}) => ({ statementVersion: '2026-12-08', claimApprovedAt: new Date('2026-12-01T00:00:00Z'), revokedAt: null, ...over });
+    const run = (c: Row) => publishVersion(fakeDb([approved({ blocks: [{ type: 'FIGURE', figureKey: 'paket.owner.harga' }], claims: [cited(c)] })], [c]).db, BOSS, direksi, ID(5), NOW);
+    expect(await run(price({ siteRisk: [risk()] }))).toEqual({ ok: true, done: 'LIVE', id: ID(5) });
+    expect(await run(price())).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    // Revoked rows are not read at all (the query asks for unrevoked ones); a stale version or another approval does not count.
+    expect(await run(price({ siteRisk: [risk({ statementVersion: '2026-11-01' })] }))).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    expect(await run(price({ siteRisk: [risk()], approvedAt: new Date('2026-12-05T00:00:00Z') }))).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    const reviewed = { outcome: 'NOT_CLEARED', review: { reviewedOn: '2026-12-02', recordedAt: new Date('2026-12-02T00:00:00Z'), validUntil: null } };
+    expect(await run(price({ siteRisk: [risk()], legalItems: [reviewed] }))).toEqual({ ok: false, error: 'NOT_CLEARED' });
   });
 
   it('retires a LIVE version with a reason, and only a LIVE one', async () => {

@@ -1164,6 +1164,7 @@ model Claim {
   siteVersions      SiteVersionClaim[]
   quoteTemplates    QuoteTemplateClaim[]
   invoiceLines      InvoiceLine[]
+  siteRisk          ClaimSiteRisk[]
 
   @@index([status, category])
   @@map("claims")
@@ -1182,6 +1183,23 @@ model ClaimEvent {
 
   @@index([claimId, at])
   @@map("claim_events")
+}
+
+/// The owner's "risiko diterima" for ONE claim on the public site only (see 20261223100000_site_claim_owner_risk). Never deleted; only the revoke fields are set, once.
+model ClaimSiteRisk {
+  id               String    @id @default(uuid()) @db.Uuid
+  claimId          String    @map("claim_id") @db.Uuid
+  acceptedBy       String    @map("accepted_by") @db.Uuid
+  acceptedAt       DateTime  @default(now()) @map("accepted_at") @db.Timestamptz(3)
+  statementVersion String    @map("statement_version")
+  /// The claim's approved_at when accepted: any other approval voids it.
+  claimApprovedAt  DateTime  @map("claim_approved_at") @db.Timestamptz(3)
+  revokedBy        String?   @map("revoked_by") @db.Uuid
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  claim Claim @relation(fields: [claimId], references: [id])
+
+  @@map("claim_site_risk")
 }
 
 /// AI-15: a registered prospectus version (label + sha256 of the PDF); at most one is current. Brand data.

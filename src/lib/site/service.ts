@@ -170,8 +170,8 @@ export async function publishVersion(db: PrismaClient, who: Who, access: TeamAcc
       const cited = citedOf(v);
       const parsed = parseBlocks(v.blocks);
       if (!parsed.ok || !siteChecks({ ...v, blocks: parsed.blocks }, cited, day).claims) return fail('CLAIM_NOT_VALID');
-      // A cited claim that needs a legal review (finance, partnership, any official figure) must be CLEARED today.
-      if (cited.length > 0 && (await liveClaims(tx, { day, legal: 'CLEARED', ids: cited.map((c) => c.id) })).length !== cited.length) return fail('NOT_CLEARED');
+      // A cited claim that needs a legal review (finance, partnership, any official figure) must be CLEARED today, or have no review and the owner's current site risk acceptance (claim_site_cleared).
+      if (cited.length > 0 && (await liveClaims(tx, { day, legal: 'SITE', ids: cited.map((c) => c.id) })).length !== cited.length) return fail('NOT_CLEARED');
       const old = await tx.sitePageVersion.findFirst({ where: { pageId, status: 'LIVE' }, select: { id: true } });
       if (old) await tx.sitePageVersion.update({ where: { id: old.id }, data: { status: 'RETIRED', retiredBy: who.sub, retiredAt: now, retiredNote: `Diganti oleh versi ${v.number}.` } });
       await tx.sitePageVersion.update({ where: { id }, data: { status: 'LIVE', liveFrom: now } });

@@ -29,7 +29,7 @@ export const SITE_ERROR: Record<SiteError, string> = {
   STRAY_NUMBER: 'Ada angka di teks yang tidak berasal dari klaim atau angka resmi yang dikutip. Angka hanya lewat blok Klaim atau Angka.',
   CLAIM_NOT_VALID: 'Ada klaim yang dikutip yang belum disetujui, sudah ditarik, atau tidak berlaku hari ini.',
   FIGURE_UNRESOLVED: 'Ada blok Angka yang kuncinya belum punya klaim yang disetujui dan berlaku hari ini. Daftarkan atau setujui klaimnya di Klaim, atau pilih kunci lain.',
-  NOT_CLEARED: 'Ada klaim wajib tinjauan hukum yang belum lolos. Versi ini baru bisa ditayangkan setelah tinjauan hukum dicatat di Klaim.',
+  NOT_CLEARED: 'Ada klaim wajib tinjauan hukum yang belum lolos. Versi ini baru bisa ditayangkan setelah tinjauan hukum dicatat di Klaim. Klaim harga atau kemitraan juga bisa tayang setelah pemilik menerima risikonya di halaman klaim itu.',
   SAME_PERSON: 'Versi disetujui orang lain, bukan penulis, pengaju, atau penyunting terakhirnya.',
   STALE: 'Versi atau klaim yang dikutipnya berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
   NOTE_REQUIRED: 'Tulis catatan (1 sampai 300 karakter).',

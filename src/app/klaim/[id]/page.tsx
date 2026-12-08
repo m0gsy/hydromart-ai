@@ -5,14 +5,14 @@ import { DenseTable } from '@/components/cards';
 import { Link } from '@/components/ui';
 import { CATEGORY_LABEL, CLAIM_DONE, CLAIM_ERROR, EVENT_LABEL, OUTCOME_LABEL, SOURCE_LABEL, STATUS_LABEL } from '@/lib/claims/labels';
 import { legalOf } from '@/lib/claims/read';
-import { claimVersion, LEGAL_REQUIRED, mayDecideClaim, mayWriteClaim } from '@/lib/claims/rules';
+import { claimVersion, LEGAL_REQUIRED, mayDecideClaim, mayWriteClaim, siteRiskCurrent, siteRiskEligible, SITE_RISK_STATEMENT, SITE_RISK_VERSION } from '@/lib/claims/rules';
 import { claimUsage } from '@/lib/claims/usage';
 import { prisma } from '@/lib/db';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 
 import { Act, Area, Field, one, shortId, Submit } from '../../calon-mitra/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
-import { approveClaimAction, setEndDayAction, submitClaimAction, updateClaimAction, withdrawClaimAction } from '../actions';
+import { acceptSiteRiskAction, approveClaimAction, revokeSiteRiskAction, setEndDayAction, submitClaimAction, updateClaimAction, withdrawClaimAction } from '../actions';
 import { ClaimFields, LegalChip, Notice, StatusChip } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -35,13 +35,15 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
     );
   }
   if (!UUID.test(id)) notFound();
-  const claim = await prisma.claim.findUnique({ where: { id }, include: { events: { orderBy: { at: 'asc' } }, prospectusVersion: { select: { label: true } }, replacedBy: { select: { id: true, status: true } }, legalItems: { include: { review: true } } } });
+  const claim = await prisma.claim.findUnique({ where: { id }, include: { events: { orderBy: { at: 'asc' } }, prospectusVersion: { select: { label: true } }, replacedBy: { select: { id: true, status: true } }, legalItems: { include: { review: true } }, siteRisk: { where: { revokedAt: null } } } });
   if (!claim) notFound();
   const usage = await claimUsage(prisma, id);
   const versions = Object.fromEntries((await prisma.prospectusVersion.findMany({ orderBy: { issuedOn: 'desc' }, select: { id: true, label: true } })).map((v) => [v.id, v.label]));
   const successor = claim.replacedBy.find((r) => r.status === 'APPROVED');
   const own = claim.createdBy === session.sub;
   const legal = legalOf(claim, wibDate(Date.now()));
+  const risk = claim.siteRisk.find((r) => siteRiskCurrent(r, claim.approvedAt)) ?? null;
+  const owner = access.role === 'SUPER_ADMIN';
   const reviews = [...claim.legalItems].sort((a, b) => b.review.reviewedOn.localeCompare(a.review.reviewedOn) || b.review.recordedAt.getTime() - a.review.recordedAt.getTime());
   return (
     <TimFrame section="Klaim">
@@ -191,6 +193,33 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
               Catat atau lihat tinjauan hukum
             </Link>
           </div>
+        </>
+      ) : null}
+
+      {claim.status === 'APPROVED' && owner && siteRiskEligible(claim) && (legal === 'NONE' || risk) ? (
+        <>
+          <h2 className={H2}>Risiko diterima untuk situs</h2>
+          <p className="mt-2 max-w-3xl text-text-2">Pengganti tinjauan hukum, hanya untuk halaman situs publik dan hanya untuk klaim ini. Ini bukan tinjauan hukum dan tidak dicatat sebagai tinjauan hukum.</p>
+          <blockquote className="mt-2 max-w-3xl border-l-2 border-ink pl-4">{SITE_RISK_STATEMENT}</blockquote>
+          {risk ? (
+            <>
+              <p className="mt-2">{`Risiko diterima oleh ${risk.acceptedBy === session.sub ? 'Anda' : shortId(risk.acceptedBy)} pada ${longDate(wibDate(risk.acceptedAt))} ${wibClock(risk.acceptedAt)}.`}</p>
+              <Act action={revokeSiteRiskAction} hidden={{ id }}>
+                <p className="max-w-3xl text-text-2">Mencabut hanya menutup penayangan yang baru. Halaman yang sudah tayang tetap tayang; untuk menurunkannya dari situs, pakai &quot;Tarik&quot; di Kelola situs.</p>
+                <Submit tone="secondary">Cabut</Submit>
+              </Act>
+            </>
+          ) : claim.approvedBy === session.sub ? (
+            <p className="mt-2 text-text-2">Anda yang menyetujui klaim ini, jadi orang lain yang menerima risikonya.</p>
+          ) : (
+            <Act action={acceptSiteRiskAction} hidden={{ id }}>
+              <label className="flex items-start gap-2">
+                <input type="checkbox" name="setuju" value="ya" required className="mt-1" />
+                <span>Saya setuju (pernyataan versi {SITE_RISK_VERSION})</span>
+              </label>
+              <Submit>Terima risiko untuk situs</Submit>
+            </Act>
+          )}
         </>
       ) : null}
 

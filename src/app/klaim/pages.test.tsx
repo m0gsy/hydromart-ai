@@ -74,6 +74,7 @@ const claim = (over: Record<string, unknown> = {}) => ({
   prospectusVersion: null,
   replacedBy: [],
   legalItems: [],
+  siteRisk: [],
   content: [],
   _count: { content: 0 },
   events: [{ id: 'e1', kind: 'CREATED', by: OTHER, at: new Date('2026-12-01T00:00:00Z'), note: null }],

@@ -19,7 +19,7 @@ export type SiteClaim = {
   figureKey: string | null;
   validFrom: string;
   validTo: string | null;
-  /** claim_legal_state on the day: NONE, CLEARED, CHANGES, NOT_CLEARED, EXPIRED. */
+  /** claim_legal_state on the day: NONE, CLEARED, CHANGES, NOT_CLEARED, EXPIRED; or SITE_RISK (no review, the owner's current site risk acceptance: counts as cleared). */
   legalState: string;
   prospectusLabel: string | null;
   prospectusIssuedOn: string | null;
@@ -61,7 +61,7 @@ export function resolveClaim(b: Block, ctx: Pick<RenderCtx, 'claims' | 'today' |
   if (b.type !== 'CLAIM' && b.type !== 'FIGURE') return null;
   const claim = ctx.claims.find((c) => (b.type === 'CLAIM' ? c.id === b.claimId : c.figureKey === b.figureKey));
   if (!claim || claim.validFrom > ctx.today || (claim.validTo !== null && claim.validTo < ctx.today)) return null;
-  const uncleared = LEGAL_REQUIRED({ category: claim.category, figureKey: claim.figureKey }) && claim.legalState !== 'CLEARED';
+  const uncleared = LEGAL_REQUIRED({ category: claim.category, figureKey: claim.figureKey }) && claim.legalState !== 'CLEARED' && claim.legalState !== 'SITE_RISK';
   // A missing number is safer than a wrong one: the live site omits it; the preview shows it with a note.
   return uncleared && ctx.mode === 'live' ? null : { claim, note: uncleared };
 }

@@ -5,7 +5,7 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { addDays } from '@/lib/read/format';
 
 import { SOURCE_LABEL } from './labels';
-import { expiryWindow, LEGAL_REQUIRED, legalState, type LegalState } from './rules';
+import { claimSiteCleared, expiryWindow, LEGAL_REQUIRED, legalState, type LegalState } from './rules';
 
 export type LiveClaim = {
   id: string;
@@ -17,8 +17,10 @@ export type LiveClaim = {
   sourceLabel: string;
   prospectusLabel: string | null;
   legal: LegalState;
+  /** The public site's rule: CLEARED, or no review and the owner's current site risk acceptance. */
+  siteCleared: boolean;
 };
-export type LiveQuery = { day: string; legal: 'CLEARED' | 'ANY'; ids?: string[]; figureKeys?: string[]; categories?: string[] };
+export type LiveQuery = { day: string; /** SITE: CLEARED, or no review and the owner's current site risk acceptance (the public site's rule). */ legal: 'CLEARED' | 'ANY' | 'SITE'; ids?: string[]; figureKeys?: string[]; categories?: string[] };
 
 export async function liveClaims(db: Pick<PrismaClient, 'claim'>, q: LiveQuery): Promise<LiveClaim[]> {
   const rows = await db.claim.findMany({
@@ -32,24 +34,29 @@ export async function liveClaims(db: Pick<PrismaClient, 'claim'>, q: LiveQuery):
     },
     orderBy: [{ validFrom: 'asc' }, { id: 'asc' }],
     select: {
-      id: true, text: true, category: true, figureKey: true, validFrom: true, validTo: true, sourceKind: true, sourceRef: true,
+      id: true, text: true, approvedAt: true,
+      siteRisk: { where: { revokedAt: null }, select: { statementVersion: true, claimApprovedAt: true, revokedAt: true } }, category: true, figureKey: true, validFrom: true, validTo: true, sourceKind: true, sourceRef: true,
       prospectusVersion: { select: { label: true } },
       legalItems: { select: { outcome: true, review: { select: { reviewedOn: true, recordedAt: true, validUntil: true } } } },
     },
   });
   return rows
-    .map((c) => ({
-      id: c.id,
-      text: c.text,
-      category: c.category as string,
-      figureKey: c.figureKey,
-      validFrom: c.validFrom,
-      validTo: c.validTo,
-      sourceLabel: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}`,
-      prospectusLabel: c.prospectusVersion?.label ?? null,
-      legal: legalOf(c, q.day),
-    }))
-    .filter((c) => q.legal === 'ANY' || !LEGAL_REQUIRED(c) || c.legal === 'CLEARED');
+    .map((c): LiveClaim => {
+      const legal = legalOf(c, q.day);
+      return {
+        id: c.id,
+        text: c.text,
+        category: c.category as string,
+        figureKey: c.figureKey,
+        validFrom: c.validFrom,
+        validTo: c.validTo,
+        sourceLabel: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}`,
+        prospectusLabel: c.prospectusVersion?.label ?? null,
+        legal,
+        siteCleared: claimSiteCleared(legal, c.siteRisk, c.approvedAt),
+      };
+    })
+    .filter((c) => q.legal === 'ANY' || !LEGAL_REQUIRED(c) || (q.legal === 'SITE' ? c.siteCleared : c.legal === 'CLEARED'));
 }
 
 /** The one valid claim holding a figure on a day, or null (the database allows at most one). Legal-cleared unless asked otherwise. */

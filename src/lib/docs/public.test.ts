@@ -16,7 +16,7 @@ const quote = (over: Record<string, unknown> = {}) => ({
   claimIds: [CLAIM], linkVersion: 1, validUntil: '2026-12-20', lockedAt: null, wrongTries: 0, openCount: 0, firstOpenedAt: null, acceptedAt: null,
   snapshotSha256: 'a'.repeat(64), ...over,
 });
-const claimRow = { id: CLAIM, text: 'x', category: 'LAYANAN', figureKey: null, validFrom: '2026-01-01', validTo: null, sourceKind: 'PROSPEKTUS', sourceRef: 'v1', prospectusVersion: null, legalItems: [] };
+const claimRow = { id: CLAIM, text: 'x', category: 'LAYANAN', figureKey: null, validFrom: '2026-01-01', validTo: null, sourceKind: 'PROSPEKTUS', sourceRef: 'v1', prospectusVersion: null, legalItems: [], siteRisk: [], approvedAt: null };
 
 function fake(row: ReturnType<typeof quote> | null, o: { claims?: unknown[]; phones?: string[]; entity?: string | null } = {}) {
   const update = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...row, ...data }));

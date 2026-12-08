@@ -113,6 +113,27 @@ export function legalState(items: readonly LegalItem[], day: string): LegalState
   return latest.outcome === 'CLEARED_WITH_CHANGES' ? 'CHANGES' : 'NOT_CLEARED';
 }
 
+/**
+ * The owner's "risiko diterima" for the public site, per claim (migration 20261223100000): the statement and its version, pinned here and in
+ * claim_site_cleared() / the guard trigger. A new wording means a new version in both places; older acceptances then stop counting.
+ */
+export const SITE_RISK_VERSION = '2026-12-08';
+export const SITE_RISK_STATEMENT =
+  'Saya, pemilik, menerima risiko menayangkan klaim ini di situs publik tanpa opini pengacara. Klaim ini hanya harga atau ketentuan paket kemitraan, bukan janji hasil usaha. Saya bisa mencabutnya kapan saja.';
+export type SiteRisk = { statementVersion: string; claimApprovedAt: Date; revokedAt: Date | null };
+
+/** An acceptance counts now: not revoked, the current statement, recorded against the claim's present approval. */
+export const siteRiskCurrent = (r: SiteRisk, approvedAt: Date | null): boolean =>
+  r.revokedAt === null && r.statementVersion === SITE_RISK_VERSION && approvedAt !== null && r.claimApprovedAt.getTime() === approvedAt.getTime();
+
+/** The twin of the SQL function claim_site_cleared: cleared by a lawyer, or no review at all and a current owner acceptance. */
+export const claimSiteCleared = (state: LegalState, risks: readonly SiteRisk[], approvedAt: Date | null): boolean =>
+  state === 'CLEARED' || (state === 'NONE' && risks.some((r) => siteRiskCurrent(r, approvedAt)));
+
+/** What the owner may accept: a legal-required KEMITRAAN or HARGA claim that is not an HQ assumption (KEUANGAN never). */
+export const siteRiskEligible = (c: { category: string; sourceKind: string; figureKey?: string | null }): boolean =>
+  LEGAL_REQUIRED(c) && (c.category === 'KEMITRAAN' || c.category === 'HARGA') && c.sourceKind !== 'ASUMSI_HQ';
+
 /** Days left (0 to the window) when the end day falls inside the window, else null: 14 days, 30 for a figure or a legal-required claim. */
 export function expiryWindow(c: { category: string; figureKey?: string | null; validTo: string | null }, day: string): number | null {
   if (c.validTo === null) return null;
