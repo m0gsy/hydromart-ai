@@ -5,7 +5,7 @@ import { NO_AI_PEOPLE, contentVersion } from '../content/rules';
 import { decideContent } from '../content/service';
 import { videoTemplateDraft } from './copy';
 import { chunkSubtitle, clipIdsOf, framesFromBody, framesText, keepClips, lineCount, MOTION_BODY, MOTION_CLOSE, MOTION_OPEN, parseFrames, SUBTITLE_MAX, templateFrames, withoutClips, type Frame } from './frames';
-import { ruleLabel, ruleLegal, ruleNoAiPeople, ruleNumbers, rulePromise, ruleReadable, ruleSubtitle, ruleWording, videoRuleChecks, videoRuleInput, videoRulesPass, type VideoRuleInput } from './rules';
+import { AI_LABEL_CHECK, ruleLabel, ruleLegal, ruleNoAiPeople, ruleNumbers, rulePromise, ruleReadable, ruleSubtitle, ruleWording, videoRuleChecks, videoRuleInput, videoRulesPass, type VideoRuleInput } from './rules';
 
 const frame = (over: Partial<Frame> = {}): Frame => ({ n: 1, name: 'Pembuka', startSec: 0, endSec: 5, subtitle: 'Halo.', motion: [], aspect: 'VERTICAL', ...over });
 const base = (over: Partial<VideoRuleInput> = {}): VideoRuleInput => ({ ...SAMPLE_INPUT, stpw: 'STPW terdaftar.', ...over });
@@ -79,9 +79,9 @@ describe('the template writes frames', () => {
 });
 
 describe('the 8 video rules', () => {
-  it('reads 6 lolos, 1 cek manual, 1 belum lolos on the PDF sample, in the PDF order', () => {
-    expect(SAMPLE_CHECKS.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'pass', 'pass', 'pass', 'manual', 'fail']);
-    expect(SAMPLE_CHECKS[4]!.text).toBe('Label "Dibuat dengan AI" ada di 4 dari 4 frame');
+  it('reads 5 lolos, 2 cek manual, 1 belum lolos on the PDF sample, in the PDF order', () => {
+    expect(SAMPLE_CHECKS.map((c) => c.result)).toEqual(['pass', 'pass', 'pass', 'pass', 'manual', 'pass', 'manual', 'fail']);
+    expect(SAMPLE_CHECKS[4]!.text).toBe(AI_LABEL_CHECK);
     expect(SAMPLE_CHECKS[7]!.text).toBe('Nama PT Indowater Air Minum dan nomor STPW di frame penutup: nomor STPW masih kosong');
     expect(videoRulesPass(SAMPLE_CHECKS)).toBe(false);
     expect(videoRulesPass(videoRuleChecks(base()))).toBe(true);
@@ -110,9 +110,9 @@ describe('the 8 video rules', () => {
     expect(ruleNumbers(base({ cited: [{ ...SAMPLE_INPUT.cited[0]!, status: 'WITHDRAWN' }] }))).toMatchObject({ result: 'fail', code: 'claims' });
     expect(ruleNumbers(base({ scheduledOn: '2025-01-01' }))).toMatchObject({ result: 'fail', code: 'claims' });
   });
-  it('label: counts every frame', () => {
-    expect(ruleLabel(base()).text).toBe('Label "Dibuat dengan AI" ada di 4 dari 4 frame');
-    expect(ruleLabel(base({ frames: [] }))).toMatchObject({ result: 'fail', code: 'label' });
+  it('label: a check the approver ticks, to switch the platform AI label on at upload (nothing is drawn on the frames)', () => {
+    expect(ruleLabel()).toEqual({ result: 'manual', text: AI_LABEL_CHECK });
+    expect(AI_LABEL_CHECK).toMatch(/Instagram dan Facebook: label AI; TikTok: konten buatan AI/);
   });
   it('subtitle: at most 2 lines at the aspect', () => {
     expect(ruleSubtitle(base()).result).toBe('pass');

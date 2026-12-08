@@ -97,7 +97,7 @@ export const RULE_TEXT: Record<string, string> = {
   numbers: 'Angka dari klaim',
   fits: 'Narasi muat dalam durasi',
   promise: 'Janji imbal hasil',
-  label: 'Label Dibuat dengan AI',
+  label: 'Label AI di platform',
   subtitle: 'Subtitle di zona aman',
   legal: 'Nama badan usaha dan nomor STPW',
   limits: 'Batas panjang teks',

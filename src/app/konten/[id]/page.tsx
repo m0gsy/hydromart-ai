@@ -12,7 +12,7 @@ import { GBP_DONE, GBP_ERROR, PUBLICATION_TEXT } from '@/lib/gbp/labels';
 import { gbpPostOk } from '@/lib/gbp/publish';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
 import { ASPECT_TEXT, videoLinks } from '@/lib/video/config';
-import { stpwText, videoRuleChecks, videoRuleInput, videoRulesPass } from '@/lib/video/rules';
+import { AI_LABEL_CHECK, stpwText, videoRuleChecks, videoRuleInput, videoRulesPass } from '@/lib/video/rules';
 
 import { Act, Area, Field, Pick, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
@@ -264,7 +264,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
       {item.status === 'APPROVED' && google ? <p>Tayang otomatis ke lokasi yang dicentang saat jadwalnya tiba, bila posting tidak sedang dijeda.</p> : null}
       {item.status === 'APPROVED' && !google && mayWriteClaim(access) ? (
         <Act action={tayangContentAction} hidden={{ id }}>
-          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.{asset ? ' Video wajib punya alamat publik (YouTube, TikTok, Instagram, atau Facebook), dan klaim yang wajib tinjauan hukum harus sudah lolos.' : ''}</p>
+          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.{asset ? ` Video wajib punya alamat publik (YouTube, TikTok, Instagram, atau Facebook), dan klaim yang wajib tinjauan hukum harus sudah lolos. ${AI_LABEL_CHECK}.` : ''}</p>
           <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={item.scheduledOn} />
           <Field label={asset ? 'Alamat publik video (https)' : 'Tautan postingan (opsional, https)'} name="tautan" required={Boolean(asset)} maxLength={300} />
           <Submit>{asset ? 'Tandai sudah diunggah' : 'Tandai sudah tayang'}</Submit>
