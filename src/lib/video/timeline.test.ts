@@ -271,6 +271,29 @@ describe('frameShots', () => {
     ]);
   });
 
+  it('finds the words of a later frame on their own characters after an emoji and a double space in an earlier one', () => {
+    const smile = String.fromCodePoint(0x1f642);
+    const two = frames(`Halo  ${smile} dunia`, 'Satu dua');
+    // One character every 0.1 s: "Halo" from 0, the emoji (one character) at 0.6, "dunia" at 0.8, the joining space at
+    // 1.3, "Satu" at 1.4, "dua" at 1.9 to 2.2.
+    const text = narrationText(two);
+    const a = timed(text, each(0, Array.from(text).length, 0.1));
+    const [first, second] = frameShots(two, [false, false], a, 2.2, { tempo: 1, starts: [0, 1.2], lengthSec: 3 });
+    // Frame 1 (pictures 0 to 35): "dunia" is still being said when frame 2 comes in, so it stays lit to the end.
+    expect(first).toEqual([
+      [0, 0],
+      [18, 1],
+      [24, 2],
+    ]);
+    // Frame 2 starts at picture 36: "Satu" at 42 (its 6th), "dua" at 57 (21st), out at 66 (30th).
+    expect(second).toEqual([
+      [0, -1],
+      [6, 0],
+      [21, 1],
+      [30, -1],
+    ]);
+  });
+
   it('keeps every shot inside its frame, the first at picture 0 and the pictures rising, for any frame', () => {
     const t = timeline(THREE, speech(THREE, [0.2, 2.0, 3.6], 4.6), 4.6, 6);
     if (!t.ok) throw new Error('no timeline');

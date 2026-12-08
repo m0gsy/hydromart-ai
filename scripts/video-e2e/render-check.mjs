@@ -84,8 +84,9 @@ export const lumaAt = (file, at, crop = null) => statAt(file, at, crop, 'YAVG');
  * only paper around it on a frame without a headline) is than its right half at `at` s; null when it cannot be read.
  */
 export function blueLeftAt(file, at, width, height) {
-  const band = (x) => `${width / 2}:${Math.round(height * 0.36)}:${x}:${Math.round(height * 0.47)}`;
-  const [left, right] = [statAt(file, at, band(0), 'UAVG'), statAt(file, at, band(width / 2), 'UAVG')];
+  const half = Math.floor(width / 2);
+  const band = (x) => `${half}:${Math.round(height * 0.36)}:${x}:${Math.round(height * 0.47)}`;
+  const [left, right] = [statAt(file, at, band(0), 'UAVG'), statAt(file, at, band(width - half), 'UAVG')];
   return left === null || right === null ? null : Math.round((left - right) * 1000) / 1000;
 }
 

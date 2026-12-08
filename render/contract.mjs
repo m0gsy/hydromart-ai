@@ -16,8 +16,8 @@ const SIZES = ['1080x1920', '1920x1080', '1080x1080'];
 const KEYS = ['renderId', 'width', 'height', 'fps', 'token', 'audio', 'tempo', 'lengthSec', 'output', 'frames'].sort().join();
 const FRAME_KEYS = ['n', 'startSec', 'endSec', 'clip', 'shots'].sort().join();
 /**
- * A frame's shots (src/lib/video/timeline.ts frameShots): 25 of its motion and two a word at most. A subtitle holds 96
- * characters, so 48 words; this leaves room.
+ * A frame's shots (src/lib/video/timeline.ts frameShots): 25 of its motion, one where each word starts and one where the
+ * last word goes dark. A subtitle holds 96 characters, so 48 words: 74 shots at most (contract.test.mjs builds that frame).
  */
 export const MAX_SHOTS = 120;
 const MAX_WORD = 99;

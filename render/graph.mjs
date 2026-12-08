@@ -36,7 +36,7 @@ export const pictureMs = (p) => Math.round((p * 1000) / FPS);
 
 /** A path ffconcat can list (the paths are built from UUIDs and fixed names: no quote can be in one). */
 const listable = (files) => {
-  if (files.some((f) => f.includes("'") || f.includes('\n'))) throw new Error('a path that cannot be listed');
+  if (files.some((f) => /['\n\r]/.test(f))) throw new Error('a path that cannot be listed');
   return files;
 };
 

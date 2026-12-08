@@ -197,7 +197,7 @@ async function shootFrames(job, work, { pageOrigin, chromium, signal, launch }) 
         signal.throwIfAborted();
         await page.evaluate((t, word) => window.__hmSeek(t, word).then(() => undefined), pictureMs(p), w).catch(failed(`refused shot ${i}`));
         const file = path.join(work, `f${pad(k)}-${pad(i)}.png`);
-        await page.screenshot({ path: file, type: 'png', omitBackground: f.clip !== null, optimizeForSpeed: true });
+        await page.screenshot({ path: file, type: 'png', omitBackground: f.clip !== null, optimizeForSpeed: true }).catch(failed(`could not shoot shot ${i}`));
         files.push(file);
       }
       const list = path.join(work, `f${pad(k)}.txt`);

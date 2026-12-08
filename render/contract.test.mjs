@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { SUBTITLE_MAX } from '@/lib/video/frames';
+import { frameShots, MOTION_PICTURES } from '@/lib/video/timeline';
+
 import { frameCount, MAX_SHOTS, parseJob } from './contract.mjs';
 
 // AI-18e: the job the worker takes. render/fixtures/job.json is the web's own (src/lib/video/render.test.ts builds the same
@@ -107,6 +110,18 @@ describe('parseJob: shots', () => {
     const long = Array.from({ length: MAX_SHOTS }, (_, p) => [p, -1]);
     expect(parseJob(job({ lengthSec: 10, frames: frames({}, {}, { endSec: 10, shots: long }) }))).not.toBeNull();
     expect(parseJob(job({ lengthSec: 10, frames: frames({}, {}, { endSec: 10, shots: [...long, [MAX_SHOTS, -1]] }) }))).toBeNull();
+  });
+
+  it('takes the most shots the web can ask of one frame: a moving frame of the longest subtitle, 48 one-letter words', () => {
+    const subtitle = Array.from({ length: 48 }, () => 'a').join(' ');
+    expect(subtitle.length).toBeLessThanOrEqual(Math.max(...Object.values(SUBTITLE_MAX)));
+    // Word j starts on picture 25 + j, after the motion, each on its own picture; the last one ends at picture 74.
+    const starts = Array.from(subtitle, (_, i) => (25 + i / 2) / 30);
+    const alignment = { characters: Array.from(subtitle), character_start_times_seconds: starts, character_end_times_seconds: starts.map((s) => s + 2 / 30) };
+    const [shots] = frameShots([{ subtitle }], [true], alignment, 3, { tempo: 1, starts: [0], lengthSec: 10 });
+    expect(shots).toHaveLength(MOTION_PICTURES + 1 + 48 + 1);
+    expect(shots.length).toBeLessThanOrEqual(MAX_SHOTS);
+    expect(parseJob(job({ lengthSec: 10, frames: frames({}, {}, { endSec: 10, shots }) }))).not.toBeNull();
   });
 
   it('refuses shots that are missing, do not start at 0, go back, repeat, run past the frame, or are not two whole numbers', () => {

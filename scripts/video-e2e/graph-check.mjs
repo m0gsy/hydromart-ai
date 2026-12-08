@@ -72,7 +72,7 @@ const JOBS = [
   { name: 'square', size: '1080x1080', tempo: 1, frames: [[1.5, CLIP.wide4k, true]], looks: [] },
   {
     // Tahap 1: a clip grows from 100 % to 106 % over its frame. Its 24 px white border around a dark grey inside shows on the
-    // left edge as the frame starts and has gone past it (30 px a side at 106 % of 1080) as it ends; a clip left at 100 %
+    // left edge as the frame starts and has gone past it (about 32 px a side at 106 % of 1080) as it ends; a clip left at 100 %
     // keeps it white.
     name: 'zoom',
     size: '1080x1920',
