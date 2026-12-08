@@ -139,7 +139,7 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
       if (!was?.frames || item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText) {
         const old = was?.frames ? parseFrames(was.frames, was.durationSec) : null;
         const rebuilt = framesFromBody(input.body, v.durationSec, v.aspect as Frame['aspect'], old?.[0]?.screen);
-        await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
+        if (rebuilt || was?.frames) await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
       }
     }
     else if (item.format === 'VIDEO') await tx.videoAsset.deleteMany({ where: { contentId: id } });

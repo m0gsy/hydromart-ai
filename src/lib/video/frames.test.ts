@@ -243,6 +243,20 @@ describe('AI-18b: framesFromBody rebuilds the storyboard of an edited script', (
     expect(fs.every((f) => !('clipId' in f))).toBe(true);
     expect(parseFrames(fs, 20)).toEqual(fs);
   });
+  it('closes a closing sentence longer than one subtitle on its last piece, so the closing frame ends the video', () => {
+    const close = 'Mau pesan galon bersih tanpa repot keluar rumah, cukup buka aplikasi Hydromart di ponsel Anda, pilih jumlah galon, lalu tunggu kurir kami mengantarnya sampai depan pintu rumah.';
+    for (const fs of [framesFromBody(`Air minum yang aman dimulai dari galon yang bersih. ${close}`, 30, 'VERTICAL')!, framesFromBody(close, 30, 'WIDE')!]) {
+      const pieces = fs.filter((f) => f.name === 'Penutup');
+      expect(pieces.length).toBeGreaterThan(1);
+      expect(fs.at(-1)!.closing).toBe(true);
+      expect(fs.at(-1)!.motion).toEqual(MOTION_CLOSE);
+      expect(fs.filter((f) => f.closing)).toHaveLength(1);
+      expect(pieces.slice(0, -1).every((f) => !('closing' in f) && f.motion.length === 0)).toBe(true);
+      expect(parseFrames(fs, 30)).toEqual(fs);
+    }
+    // A short closing sentence is one piece, as the template's always is: the same frame as before.
+    expect(framesFromBody('Tahukah Anda? Jadwalkan konsultasi.', 10, 'VERTICAL')!.at(-1)).toMatchObject({ name: 'Penutup', closing: true, motion: MOTION_CLOSE });
+  });
   it('does not cut inside a number like 07.00 and ignores extra spaces and line breaks', () => {
     const fs = framesFromBody('  Depot buka pukul 07.00 setiap hari.\n\nJadwalkan konsultasi.  ', 10, 'VERTICAL')!;
     expect(fs.map((f) => f.name)).toEqual(['Pembuka', 'Penutup']);

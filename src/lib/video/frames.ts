@@ -137,9 +137,13 @@ export function templateFrames(segments: readonly Segment[], durationSec: number
   const frames = pieces.map((p, i): Frame => {
     cum += p.subtitle.length;
     const first = i === 0 || pieces[i - 1]!.s !== p.s;
+    const last = i === pieces.length - 1 || pieces[i + 1]!.s !== p.s;
+    // A closing sentence longer than one subtitle closes on its LAST piece, with the closing motion notes: the kit's closing
+    // frame ends the video and holds, after the pieces before it (the closing mark on the first piece put them after it).
+    const notes = p.s.closing ? last : first;
     // Each frame ends at its share of the total, but leaves a tenth for every frame still to come.
     const end = i === pieces.length - 1 ? total : Math.min(Math.max(Math.round((total * cum) / sum), prev + 1), total - (pieces.length - 1 - i));
-    const f: Frame = { n: i + 1, name: p.s.name, startSec: prev / 10, endSec: end / 10, subtitle: p.subtitle, motion: first ? p.s.motion : [], aspect, ...(first && p.s.screen ? { screen: p.s.screen } : {}), ...(first && p.s.closing ? { closing: true as const } : {}) };
+    const f: Frame = { n: i + 1, name: p.s.name, startSec: prev / 10, endSec: end / 10, subtitle: p.subtitle, motion: notes ? p.s.motion : [], aspect, ...(first && p.s.screen ? { screen: p.s.screen } : {}), ...(last && p.s.closing ? { closing: true as const } : {}) };
     prev = end;
     return f;
   });
