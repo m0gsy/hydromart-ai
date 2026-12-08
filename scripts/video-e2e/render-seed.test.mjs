@@ -12,7 +12,7 @@ import { alignmentOf, framesOf, seedSql, SPEECH_SEC, STPW, textOf } from './rend
 // AI-18e: the rows the render end to end seeds, held to the app's own rules, so a change on either side fails here and not
 // as a FAILED render in CI: the frames parse, the hash is the one the web looks the narration up by, the timings belong to
 // the text, the timeline is 3 s of speech plus the 2 s hold, and the job the web builds from it passes the worker's contract
-// with the clip frame animated and three segments of 150 pictures in all.
+// with the clip frame and the closing frame moving, every word lit in turn, and three segments of 150 pictures in all.
 const ID = {
   post: 'aaaaaaaa-0000-4000-8000-000000000001',
   clip: 'aaaaaaaa-0000-4000-8000-000000000002',
@@ -43,14 +43,19 @@ describe('the render end to end seed', () => {
     const t = timeline(frames, alignmentOf(text), SPEECH_SEC, Math.max(...frames.map((f) => f.endSec)));
     expect(t).toMatchObject({ ok: true, tempo: 1, lengthSec: 5 });
     const clips = new Map([[ID.clip, `${ID.post}/clips/${ID.clip}.mp4`]]);
-    const job = renderJob({ renderId: RENDER, contentId: ID.post, aspect: 'VERTICAL', token: 'a'.repeat(43), audioId: ID.audio, frames, clips, tempo: t.tempo, starts: t.starts, lengthSec: t.lengthSec });
+    const job = renderJob({ renderId: RENDER, contentId: ID.post, aspect: 'VERTICAL', token: 'a'.repeat(43), audioId: ID.audio, frames, clips, alignment: alignmentOf(text), audioSec: SPEECH_SEC, tempo: t.tempo, starts: t.starts, lengthSec: t.lengthSec });
     const parsed = parseJob(JSON.parse(JSON.stringify(job)));
     expect(parsed).not.toBeNull();
-    expect(parsed.frames.map((f) => [f.clip !== null, f.animated])).toEqual([
+    // The clip frame and the closing frame move (their first 25 pictures all shot); each word of every frame is lit in turn.
+    const moving = (f) => f.shots.length >= 25 && f.shots.slice(0, 25).every(([p], i) => p === i);
+    expect(parsed.frames.map((f) => [f.clip !== null, moving(f)])).toEqual([
       [true, true],
       [false, false],
       [false, true],
     ]);
+    // The still frame from picture 37 (1.233 s): "Air" lit at pictures 41 to 45, "depan" at 57 to 63, the times
+    // render-check.mjs reads the lit word's side at in CI (1.45 s, 1.95 s).
+    expect([Math.round(parsed.frames[1].startSec * 30), parsed.frames[1].shots]).toEqual([37, [[0, -1], [4, 0], [9, 1], [16, 2], [20, 3], [27, 4]]]);
     expect(parsed.frames.reduce((sum, f) => sum + frameCount(f.startSec, f.endSec), 0)).toBe(150);
   });
 

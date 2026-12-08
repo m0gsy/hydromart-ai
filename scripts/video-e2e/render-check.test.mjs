@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { meanVolumeOf, topBoxes, verdict, yavgOf } from './render-check.mjs';
+import { meanVolumeOf, parseLit, statOf, topBoxes, verdict, yavgOf } from './render-check.mjs';
 
 // AI-18e: the readings of render-check.mjs that are not ffprobe's own (the order of the MP4's top-level boxes, as a
 // +faststart file has moov before mdat; the mean luma line of ffmpeg's signalstats; the mean volume of its volumedetect),
@@ -41,6 +41,20 @@ describe('yavgOf', () => {
   });
 });
 
+describe('statOf and parseLit', () => {
+  it('reads the signalstats value asked for, and the times and sides of the lit word', () => {
+    const log = '[Parsed_metadata_2 @ 0x7f] lavfi.signalstats.UAVG=131.5\n';
+    expect(statOf(log, 'UAVG')).toBe(131.5);
+    expect(statOf(log, 'YAVG')).toBeNull();
+    expect(parseLit('1.45:left,1.95:right')).toEqual([
+      [1.45, 'left'],
+      [1.95, 'right'],
+    ]);
+    expect(parseLit('2:left')).toEqual([[2, 'left']]);
+    for (const bad of ['', '1.45', 'x:left', '1.45:up', '1.45:left,']) expect(parseLit(bad), bad).toBeNull();
+  });
+});
+
 describe('meanVolumeOf', () => {
   it('reads the mean volume volumedetect printed, silence as -Infinity, and nothing when it printed none', () => {
     const log = ['[Parsed_volumedetect_0 @ 0x7f] n_samples: 441000', '[Parsed_volumedetect_0 @ 0x7f] mean_volume: -23.4 dB', '[Parsed_volumedetect_0 @ 0x7f] max_volume: -18.1 dB', ''].join(String.fromCharCode(10));
@@ -77,5 +91,15 @@ describe('verdict', () => {
     expect(one({ luma: { 1: null, 4: 200 } })).toEqual(['a picture at 1 s that is not black, mean luma null']);
     expect(one({ meanVolume: Number.NEGATIVE_INFINITY })).toEqual(['sound that is not silence, mean volume -Infinity dB']);
     expect(one({ meanVolume: null })).toHaveLength(1);
+  });
+
+  it('wants the lit word on the side it was said on, by half a step of blue at least', () => {
+    const lit = (seen) => verdict({ ...GOOD, lit: seen }, { ...WANT, lit: [[1.45, 'left'], [1.95, 'right']] });
+    expect(lit({ 1.45: 1.7, 1.95: -1.6 })).toEqual([]);
+    expect(lit({ 1.45: 0.5, 1.95: -0.5 })).toEqual([]);
+    expect(lit({ 1.45: 0.1, 1.95: -1.6 })).toEqual(['the word lit on the left at 1.45 s, blue left minus right 0.1']);
+    expect(lit({ 1.45: 1.7, 1.95: 1.6 })).toEqual(['the word lit on the right at 1.95 s, blue left minus right 1.6']);
+    expect(lit({ 1.45: null })).toHaveLength(2);
+    expect(verdict(GOOD, WANT)).toEqual([]);
   });
 });

@@ -6,9 +6,8 @@ import { FPS } from './contract.mjs';
 
 /** The most one file may hold (src/lib/video/render.ts RENDER_HEADROOM_BYTES): over it the video comes out short and fails. */
 export const MAX_BYTES = 300 * 1024 ** 2;
-/** An animated frame moves for 0.8 s (plan section 2.2): 24 shots at 30 fps, then the shot at 800 ms, where every motion has ended, is held. */
-export const MOTION_SHOTS = 24;
-export const MOTION_END_MS = 800;
+/** A depot clip grows from 100 % to 106 % over its frame (Tahap 1, owner 8 Dec 2026). */
+export const CLIP_ZOOM = 0.06;
 const FADE_IN_SEC = 0.3;
 const FADE_OUT_SEC = 0.5;
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
@@ -32,32 +31,58 @@ const MOV = ['-f', 'mov', ...LOCAL];
 /** A time for a filter, without float noise (5 rather than 5.000000000000001). */
 const sec = (v) => `${Math.round(v * 1e6) / 1e6}`;
 
-/** The `t` (ms) of each shot of a frame; a still frame has one shot without `t` (the page draws it as its motion ends). */
-export const shotTimes = (animated) => (animated ? [...Array.from({ length: MOTION_SHOTS }, (_, i) => Math.round((i * 1000) / FPS)), MOTION_END_MS] : [null]);
+/** The `t` (ms) the page draws picture `p` of a frame at: the motion's own clock, on the video's pictures. */
+export const pictureMs = (p) => Math.round((p * 1000) / FPS);
+
+/** A path ffconcat can list (the paths are built from UUIDs and fixed names: no quote can be in one). */
+const listable = (files) => {
+  if (files.some((f) => /['\n\r]/.test(f))) throw new Error('a path that cannot be listed');
+  return files;
+};
+
+/** The concat list of the segments, in order. */
+export const concatList = (files) => `ffconcat version 1.0\n${listable(files).map((f) => `file '${f}'\n`).join('')}`;
 
 /**
- * One frame's segment: `count` pictures of `width` x `height`. The kit layer is `shot` (one PNG, or an image sequence pattern
- * for an animated frame, its last picture held). With `clip`, the clip fills the frame (scaled to cover, centred, cut), from
- * its first second, without its sound, its last picture held when it is shorter, and the kit layer (shot without a
- * background) on top: the clip's stream number `stream`, the one checkClip measured, so the picture decoded is the picture
- * measured whatever stream ffmpeg would pick itself. The first segment fades in from black, the last one fades out.
+ * The concat list of one frame's shots (Tahap 1): shot i shows from its picture `pictures[i]` until the next one's, the last
+ * until the frame's `count` pictures end. The durations are whole pictures, so the kit layer changes on the video's own
+ * pictures.
  */
-export function segmentArgs({ width, height, count, first, last, shot, animated, clip, stream, out }) {
-  if (clip && !(Number.isInteger(stream) && stream >= 0)) throw new Error('a clip without the number of its video stream');
-  const kitInput = animated ? [...THREADS, '-framerate', `${FPS}`, '-i', shot] : [...THREADS, '-loop', '1', '-framerate', `${FPS}`, '-i', shot];
-  const kitAt = clip ? 1 : 0;
-  const kit = `[${kitAt}:v]${animated ? `${HOLD},` : ''}scale=${width}:${height},setsar=1`;
-  const finish = ['format=yuv420p', ...(first ? [`fade=t=in:st=0:d=${FADE_IN_SEC}`] : []), ...(last ? [`fade=t=out:st=${sec(Math.max(0, count / FPS - FADE_OUT_SEC))}:d=${FADE_OUT_SEC}`] : [])].join(',');
-  const graph = clip
-    ? `[0:${stream}]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
-    : `${kit},${finish}[v]`;
-  return [...QUIET, ...GRAPH_THREADS, ...(clip ? [...MOV, ...THREADS, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
+export function shotList(files, pictures, count) {
+  if (files.length !== pictures.length || files.length === 0) throw new Error('a shot list needs one picture per shot');
+  return `ffconcat version 1.0\n${listable(files)
+    .map((f, i) => `file '${f}'\nduration ${sec(((pictures[i + 1] ?? count) - pictures[i]) / FPS)}\n`)
+    .join('')}`;
 }
 
-/** The concat list of the segments, in order (the paths are built from UUIDs and fixed names: no quote can be in one). */
-export function concatList(files) {
-  if (files.some((f) => f.includes("'") || f.includes('\n'))) throw new Error('a segment path that cannot be listed');
-  return `ffconcat version 1.0\n${files.map((f) => `file '${f}'\n`).join('')}`;
+/**
+ * The clip seen through a window that shrinks about its centre to 1 / (1 + CLIP_ZOOM) of the frame over pictures 0 to `n`
+ * (`in`, the picture's number), stretched back over the whole frame: a zoom sampled between pixels.
+ */
+const zoomWindow = (n) => {
+  const d = `(1-1/(1+${CLIP_ZOOM}*in/${n}))/2`;
+  const [left, top, right, bottom] = [`W*${d}`, `H*${d}`, `W-W*${d}`, `H-H*${d}`];
+  return `perspective=x0=${left}:y0=${top}:x1=${right}:y1=${top}:x2=${left}:y2=${bottom}:x3=${right}:y3=${bottom}:interpolation=linear:eval=frame`;
+};
+
+/**
+ * One frame's segment: `count` pictures of `width` x `height`. The kit layer is `shots`, the frame's shot list (shotList), its
+ * last picture held. With `clip`, the clip fills the frame (scaled to cover, centred, cut), from its first second, without
+ * its sound, its last picture held when it is shorter, growing from 100 % to 106 % about its centre over the frame (the
+ * perspective filter samples between pixels, so the zoom never steps a whole pixel at a time), and the kit layer (shot
+ * without a background) on top: the clip's stream number `stream`, the one checkClip measured, so the picture decoded is the
+ * picture measured whatever stream ffmpeg would pick itself. The first segment fades in from black, the last one fades out.
+ */
+export function segmentArgs({ width, height, count, first, last, shots, clip, stream, out }) {
+  if (clip && !(Number.isInteger(stream) && stream >= 0)) throw new Error('a clip without the number of its video stream');
+  const kitInput = [...THREADS, '-f', 'concat', '-safe', '0', ...LOCAL, '-i', shots];
+  const kitAt = clip ? 1 : 0;
+  const kit = `[${kitAt}:v]fps=${FPS},${HOLD},scale=${width}:${height},setsar=1`;
+  const finish = ['format=yuv420p', ...(first ? [`fade=t=in:st=0:d=${FADE_IN_SEC}`] : []), ...(last ? [`fade=t=out:st=${sec(Math.max(0, count / FPS - FADE_OUT_SEC))}:d=${FADE_OUT_SEC}`] : [])].join(',');
+  const graph = clip
+    ? `[0:${stream}]setpts=PTS-STARTPTS,fps=${FPS},scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,${HOLD},${zoomWindow(Math.max(1, count - 1))}[base];${kit}[kit];[base][kit]overlay=0:0:format=auto,${finish}[v]`
+    : `${kit},${finish}[v]`;
+  return [...QUIET, ...GRAPH_THREADS, ...(clip ? [...MOV, ...THREADS, '-i', clip] : []), ...kitInput, '-filter_complex', graph, '-map', '[v]', '-an', ...ENCODE, '-frames:v', `${count}`, '-fs', `${MAX_BYTES}`, '-f', 'mp4', out];
 }
 
 /**

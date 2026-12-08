@@ -4,7 +4,8 @@
 // graph.test.mjs's, the stand-in's shots being alike), a .mov clip shorter than its frame (its last picture held), a clip
 // of one picture, and 10-bit HEVC clips as phones film them, a 4K one stored on its side (the rotation in its metadata must
 // stand it up) and the largest the worker takes (4096 x 2304), the costliest to fit in a vertical video, all under the
-// worker's memory limit (CI runs it with the staging worker's 1024m and no swap). Four clips must be refused as CLIP_BAD,
+// worker's memory limit (CI runs it with the staging worker's 1024m and no swap), and a clip that must grow by 6 % over its
+// frame (Tahap 1). Four clips must be refused as CLIP_BAD,
 // the refusal naming the size measured, and make nothing: 8K, 4096 x 3072 (past the 4096 x 2304 box), and two that code
 // 8K and crop themselves to 1280 x 720, the size plain ffprobe gives: an H.264 in a .mov and an HEVC. Each video is checked
 // as render-check.mjs checks the end to end's, then the pictures that show the hold and the rotation are read. Names every
@@ -29,6 +30,7 @@ const CLIP = {
   box: `${POST}/clips/${uuid(6)}.mp4`,
   cropped: `${POST}/clips/${uuid(7)}.mov`,
   cropped265: `${POST}/clips/${uuid(8)}.mp4`,
+  edge: `${POST}/clips/${uuid(9)}.mp4`,
 };
 const SIZES = ['1920x1080', '1080x1920', '1080x1080'];
 const QUIET = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
@@ -68,6 +70,23 @@ const JOBS = [
     ],
   },
   { name: 'square', size: '1080x1080', tempo: 1, frames: [[1.5, CLIP.wide4k, true]], looks: [] },
+  {
+    // Tahap 1: a clip grows from 100 % to 106 % over its frame. Its 24 px white border around a dark grey inside shows on the
+    // left edge as the frame starts and has gone past it (about 32 px a side at 106 % of 1080) as it ends; a clip left at 100 %
+    // keeps it white.
+    name: 'zoom',
+    size: '1080x1920',
+    tempo: 1,
+    frames: [
+      [0.5, null, false],
+      [2, CLIP.edge, false],
+      [0.5, null, false],
+    ],
+    looks: [
+      [0.55, '12:400:0:760', 200, 255, "the clip's white border at its frame's start"],
+      [2.45, '12:400:0:760', 50, 90, "the clip grown past its border at its frame's end: its dark grey inside on the edge"],
+    ],
+  },
   { name: '8K', size: '1080x1080', tempo: 1, frames: [[1, CLIP.huge, false]], looks: [], refused: 'CLIP_BAD', says: '7680x4320' },
   { name: 'past the box', size: '1080x1920', tempo: 1, frames: [[1, CLIP.box, false]], looks: [], refused: 'CLIP_BAD', says: '4096x3072' },
   { name: 'cropped 8K', size: '1920x1080', tempo: 1, frames: [[1, CLIP.cropped, false]], looks: [], refused: 'CLIP_BAD', says: '8192x4320' },
@@ -95,6 +114,7 @@ async function make(dir) {
   const h264 = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'];
   ff(['-f', 'lavfi', '-i', 'color=c=white:s=1280x720:r=25:d=0.9', ...h264, '-f', 'mov', path.join(dir, CLIP.short)]);
   ff(['-f', 'lavfi', '-i', 'color=c=0x404040:s=1920x1080:r=30', '-frames:v', '1', ...h264, path.join(dir, CLIP.still)]);
+  ff(['-f', 'lavfi', '-i', 'color=c=white:s=1080x1920:r=30:d=2.5,drawbox=x=24:y=24:w=1032:h=1872:color=0x404040:t=fill', ...h264, path.join(dir, CLIP.edge)]);
   // As a phone films: HEVC at 10 bit (twice the memory of 8 bit per picture).
   const phone = ['-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'log-level=error', '-tag:v', 'hvc1', '-pix_fmt', 'yuv420p10le'];
   // A phone held upright stores a landscape picture and the turn in its metadata: left half white, right half black, which
@@ -142,6 +162,7 @@ const standIn =
       setRequestInterception: async () => undefined,
       on: () => undefined,
       goto: async () => ({ status: () => 200 }),
+      waitForFunction: async () => undefined,
       evaluate: async () => undefined,
       screenshot: ({ path: to, omitBackground }) => copyFile(path.join(dir, 'png', `${omitBackground ? 'clear' : 'kit'}-${width}x${height}.png`), to),
     };
@@ -168,7 +189,9 @@ async function run(dir, server) {
     const renderId = uuid(20 + k);
     let at = 0;
     const frames = j.frames.map(([sec, clip, animated], i) => {
-      const f = { n: i + 1, startSec: at, endSec: at + sec, clip, animated };
+      // A moving frame is shot on each picture of its motion that it has (25 at most); a still one once.
+      const shots = Array.from({ length: animated ? Math.min(25, Math.round(sec * 30)) : 1 }, (_, p) => [p, -1]);
+      const f = { n: i + 1, startSec: at, endSec: at + sec, clip, shots };
       at += sec;
       return f;
     });

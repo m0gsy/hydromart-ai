@@ -14,14 +14,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { FPS, frameCount, parseJob } from './contract.mjs';
-import { concatList, finalArgs, probeArgs, segmentArgs, shotTimes } from './graph.mjs';
+import { concatList, finalArgs, pictureMs, probeArgs, segmentArgs, shotList } from './graph.mjs';
 
 /** A job's own limit; the web gives up at 13 minutes and reaps at 15 (src/lib/video/render.ts). */
 export const JOB_MS = 12 * 60_000;
 /** After the limit, how long a job may take to put itself away; past it the process exits and Docker starts it again. */
 export const GRACE_MS = 30_000;
-/** A job is a few KiB (60 frames at most). */
-export const MAX_JOB_BYTES = 64 * 1024;
+/** A job is a few KiB: 60 frames at most, 120 shots each at most (contract.mjs). */
+export const MAX_JOB_BYTES = 256 * 1024;
 /** A clip may run 60 s (plan section 3, CLIP_BAD); a phone's "1:00" is often a few frames over. */
 const CLIP_MAX_SEC = 60.5;
 const CLIP_MIN_SIDE = 480;
@@ -161,8 +161,10 @@ async function checkClip(file, signal, run) {
 
 /**
  * Every shot of the job, frame by frame, with one Chromium that is closed before ffmpeg starts (the two never hold memory at
- * once). Each frame's page must answer 200 (a render that is no longer running answers 404); the fonts are loaded before each
- * shot; a frame with a clip is shot without a background. Returns, per frame, the PNG or the pattern of its sequence.
+ * once). Tahap 1: each frame's page is loaded once and must answer 200 (a render that is no longer running answers 404) and
+ * start its clock (window.__hmSeek, the page's stage.tsx); with its fonts loaded, each shot moves the page to the shot's
+ * picture and word and takes it. A frame with a clip is shot without a background. Returns, per frame, its shot list
+ * (graph.mjs shotList).
  */
 async function shootFrames(job, work, { pageOrigin, chromium, signal, launch }) {
   let browser;
@@ -177,25 +179,30 @@ async function shootFrames(job, work, { pageOrigin, chromium, signal, launch }) 
     const page = await guardPage(await browser.newPage(), pageOrigin);
     const shots = [];
     for (const [k, f] of job.frames.entries()) {
-      for (const [i, t] of shotTimes(f.animated).entries()) {
+      signal.throwIfAborted();
+      const url = new URL(`/render/${job.renderId}/${f.n}`, pageOrigin);
+      url.searchParams.set('k', job.token);
+      url.searchParams.set('clip', f.clip ? '1' : '0');
+      // Its errors name the address, token and all, or the page's own words: only their kind goes on.
+      const failed = (what) => (e) => {
         signal.throwIfAborted();
-        const url = new URL(`/render/${job.renderId}/${f.n}`, pageOrigin);
-        url.searchParams.set('k', job.token);
-        if (t !== null) url.searchParams.set('t', `${t}`);
-        url.searchParams.set('clip', f.clip ? '1' : '0');
-        let res;
-        try {
-          res = await page.goto(url.href, { waitUntil: 'load', timeout: PAGE_MS });
-        } catch (e) {
-          signal.throwIfAborted();
-          // Its message names the address, token and all: only its kind goes on.
-          throw new Refusal('RENDER_FAILED', `the page of frame ${f.n} did not load (${e?.name ?? 'error'})`);
-        }
-        if (res?.status() !== 200) throw new Refusal('RENDER_FAILED', `the page of frame ${f.n} answered ${res?.status() ?? 'nothing'}`);
-        await page.evaluate(() => document.fonts.ready.then(() => undefined));
-        await page.screenshot({ path: path.join(work, `f${pad(k)}-${pad(i)}.png`), type: 'png', omitBackground: f.clip !== null });
+        throw new Refusal('RENDER_FAILED', `the page of frame ${f.n} ${what} (${e?.name ?? 'error'})`);
+      };
+      const res = await page.goto(url.href, { waitUntil: 'load', timeout: PAGE_MS }).catch(failed('did not load'));
+      if (res?.status() !== 200) throw new Refusal('RENDER_FAILED', `the page of frame ${f.n} answered ${res?.status() ?? 'nothing'}`);
+      await page.waitForFunction(() => typeof window.__hmSeek === 'function', { timeout: PAGE_MS }).catch(failed('did not start'));
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      const files = [];
+      for (const [i, [p, w]] of f.shots.entries()) {
+        signal.throwIfAborted();
+        await page.evaluate((t, word) => window.__hmSeek(t, word).then(() => undefined), pictureMs(p), w).catch(failed(`refused shot ${i}`));
+        const file = path.join(work, `f${pad(k)}-${pad(i)}.png`);
+        await page.screenshot({ path: file, type: 'png', omitBackground: f.clip !== null, optimizeForSpeed: true }).catch(failed(`could not shoot shot ${i}`));
+        files.push(file);
       }
-      shots.push(path.join(work, f.animated ? `f${pad(k)}-%03d.png` : `f${pad(k)}-000.png`));
+      const list = path.join(work, `f${pad(k)}.txt`);
+      await writeFile(list, shotList(files, f.shots.map(([p]) => p), frameCount(f.startSec, f.endSec)));
+      shots.push(list);
     }
     return shots;
   } finally {
@@ -247,7 +254,7 @@ export async function makeVideo(job, { dataDir, pageOrigin, chromium, signal, la
     for (const [k, f] of job.frames.entries()) {
       const out = path.join(work, `seg-${pad(k)}.mp4`);
       const count = frameCount(f.startSec, f.endSec);
-      await run('ffmpeg', segmentArgs({ width: job.width, height: job.height, count, first: k === 0, last: k === job.frames.length - 1, shot: shots[k], animated: f.animated, clip: f.clip ? abs(f.clip) : null, stream: f.clip ? streams.get(f.clip) : null, out }), signal);
+      await run('ffmpeg', segmentArgs({ width: job.width, height: job.height, count, first: k === 0, last: k === job.frames.length - 1, shots: shots[k], clip: f.clip ? abs(f.clip) : null, stream: f.clip ? streams.get(f.clip) : null, out }), signal);
       segments.push(out);
     }
     const list = path.join(work, 'list.txt');

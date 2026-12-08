@@ -20,11 +20,11 @@ export const ASPECT_TITLE: Record<Frame['aspect'], string> = { VERTICAL: 'Frame 
  * the frame, so the text grows and shrinks with it. `stpw` is the registry's STPW text, or null while it is missing.
  * AI-18d: the render page passes `t` (ms), `opening` and `transparent` (plan section 2.2): the opening frame's waves slide in,
  * its headline fades up from 0.15 to 0.75 s and its steps come in one by one; the closing frame's button rises; any other
- * frame stands still (its subtitle whole from the start).
+ * frame stands still (its subtitle whole from the start). Tahap 1: `lit` lights one word of the subtitle (Subtitle).
  */
-export function StoryFrame({ frame, zones = false, stpw = null, t, opening = false, transparent }: { frame: Frame; zones?: boolean; stpw?: string | null; t?: number; opening?: boolean; transparent?: boolean }) {
+export function StoryFrame({ frame, zones = false, stpw = null, t, opening = false, transparent, lit }: { frame: Frame; zones?: boolean; stpw?: string | null; t?: number; opening?: boolean; transparent?: boolean; lit?: number }) {
   const orientation = ORIENTATION[frame.aspect];
-  if (frame.closing) return <ClosingFrame orientation={orientation} zones={zones} stpw={stpw ?? undefined} subtitle={frame.subtitle} t={t} transparent={transparent} />;
+  if (frame.closing) return <ClosingFrame orientation={orientation} zones={zones} stpw={stpw ?? undefined} subtitle={frame.subtitle} t={t} transparent={transparent} lit={lit} />;
   const at = t === undefined || opening ? t : MOTION_END;
   const s = frame.screen;
   const wide = frame.aspect === 'WIDE';
@@ -42,7 +42,7 @@ export function StoryFrame({ frame, zones = false, stpw = null, t, opening = fal
         {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[2.6cqw]' : 'text-[4.5cqw]'}`}>{s.note}</p> : null}
       </div>
       <div className={wide ? 'mb-[7.5%] flex justify-start px-[6cqw] text-[3cqw] [&>p]:mx-0 [&>p]:max-w-[28em]! [&>p]:text-left' : `${SUBTITLE_AT[frame.aspect]} mt-[2cqw] text-[6cqw]`}>
-        <Subtitle>{frame.subtitle}</Subtitle>
+        <Subtitle lit={lit}>{frame.subtitle}</Subtitle>
       </div>
     </VideoFrame>
   );

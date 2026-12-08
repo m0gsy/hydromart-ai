@@ -21,7 +21,7 @@ import { absPath, quotaFits, relPath } from './files';
 import { type Frame, parseFrames } from './frames';
 import { keptNarration, narrate } from './narration';
 import { stpwText } from './rules';
-import { FPS, narrationText, timeline } from './timeline';
+import { type Alignment, FPS, frameShots, narrationText, type Shot, timeline } from './timeline';
 import { workerFetch } from './worker-http';
 
 type Env = Record<string, string | undefined>;
@@ -202,13 +202,18 @@ export type RenderJob = {
   lengthSec: number;
   /** Where the MP4 goes under /data/video. */
   output: string;
-  /** In order, back to back from 0 to lengthSec; `clip` under /data/video or null (the kit design fills the frame). */
-  frames: { n: number; startSec: number; endSec: number; clip: string | null; animated: boolean }[];
+  /**
+   * In order, back to back from 0 to lengthSec; `clip` under /data/video or null (the kit design fills the frame). `shots`:
+   * the pictures of the frame where its picture changes (timeline.ts frameShots), each with the word of its subtitle lit.
+   */
+  frames: { n: number; startSec: number; endSec: number; clip: string | null; shots: Shot[] }[];
 };
 
-/** The job of one render from its frames, their clips' files, the narration and the timeline. Pure. */
-export function renderJob(i: { renderId: string; contentId: string; aspect: Aspect; token: string; audioId: string; frames: readonly Frame[]; clips: ReadonlyMap<string, string>; tempo: number; starts: readonly number[]; lengthSec: number }): RenderJob {
+/** The job of one render from its frames, their clips' files, the narration (its timings and length) and the timeline. Pure. */
+export function renderJob(i: { renderId: string; contentId: string; aspect: Aspect; token: string; audioId: string; frames: readonly Frame[]; clips: ReadonlyMap<string, string>; alignment: Alignment | null; audioSec: number; tempo: number; starts: readonly number[]; lengthSec: number }): RenderJob {
   const opening = openingOf(i.frames);
+  // The opening and the closing frame move (plan section 2.2).
+  const shots = frameShots(i.frames, i.frames.map((f) => f === opening || f.closing === true), i.alignment, i.audioSec, i);
   return {
     renderId: i.renderId,
     ...SIZES[i.aspect],
@@ -223,7 +228,7 @@ export function renderJob(i: { renderId: string; contentId: string; aspect: Aspe
       startSec: i.starts[k]!,
       endSec: i.starts[k + 1] ?? i.lengthSec,
       clip: f.clipId ? (i.clips.get(f.clipId) ?? null) : null,
-      animated: f === opening || f.closing === true,
+      shots: shots[k]!,
     })),
   };
 }
@@ -378,7 +383,7 @@ async function runRender(db: PrismaClient, job: Claimed, deps: Deps): Promise<'n
     // The timeline runs to the end of the snapshot's own last frame: the length its frames were made for.
     const t = timeline(frames, kept.alignment, kept.durationMs / 1000, Math.max(...frames.map((f) => f.endSec)));
     if (!t.ok) return await fail(t.code);
-    const body = renderJob({ renderId: job.id, contentId: job.contentId, aspect: job.aspect, token: job.token, audioId: kept.id, frames, clips, tempo: t.tempo, starts: t.starts, lengthSec: t.lengthSec });
+    const body = renderJob({ renderId: job.id, contentId: job.contentId, aspect: job.aspect, token: job.token, audioId: kept.id, frames, clips, alignment: kept.alignment, audioSec: kept.durationMs / 1000, tempo: t.tempo, starts: t.starts, lengthSec: t.lengthSec });
     // The reaper's clock starts again with the job, so the worker has its whole time whatever the narration took. A render
     // reaped meanwhile is not sent: its page token is gone.
     if ((await db.videoRender.updateMany({ where: { id: job.id, status: 'RUNNING' }, data: { startedAt: now() } })).count === 0) return 'next';

@@ -7,6 +7,8 @@
 
 import { useId } from 'react';
 
+import { subtitleParts } from '@/lib/video/timeline';
+
 /** When every motion of a frame has ended, in ms: an animated frame is shot from 0 to here, then held. */
 export const MOTION_END = 800;
 
@@ -45,12 +47,25 @@ const SUBTITLE_PORTRAIT = 'mb-[40%] px-[1.1em]';
 
 /**
  * The subtitle box: Plus Jakarta Sans 800, sentence case, white on ink at 86 %, radius 24 px,
- * at most two lines of about 32 characters, centred.
+ * at most two lines of about 32 characters, centred. Tahap 1: with `lit` (the render page) every word is its own span and
+ * word `lit` (timeline.ts subtitleParts; -1 none) sits on the data blue, the word being spoken. The sentence stays whole and
+ * nothing types in; the lit word's padding is taken back by its margin, so the lines break exactly as without it.
  */
-export function Subtitle({ children }: { children: React.ReactNode }) {
+export function Subtitle({ children, lit }: { children: React.ReactNode; lit?: number }) {
+  let w = -1;
   return (
     <p className="mx-auto max-w-[18em] rounded-[0.4em] bg-ink/86 px-[0.47em] py-[0.33em] text-center leading-tight font-extrabold text-paper">
-      {children}
+      {lit === undefined || typeof children !== 'string'
+        ? children
+        : subtitleParts(children).map((part, i) => {
+            if (!part.word) return part.text;
+            w += 1;
+            return (
+              <span key={i} data-word={w} className={w === lit ? '-mx-[0.12em] rounded-[0.2em] bg-data px-[0.12em]' : undefined}>
+                {part.text}
+              </span>
+            );
+          })}
     </p>
   );
 }
@@ -153,7 +168,7 @@ export function VideoFrame({
  * (the claims CHECK). Without a number the line says so, and the frame does not pass. AI-18d: with `t` the button
  * rises into place from 0.2 to 0.8 s; the rest stands from the start.
  */
-export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id', t, transparent }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string; t?: number; transparent?: boolean }) {
+export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id', t, transparent, lit }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string; t?: number; transparent?: boolean; lit?: number }) {
   const portrait = orientation === 'portrait';
   return (
     <VideoFrame
@@ -182,7 +197,7 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
         </p>
       </div>
       <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[3%] px-[2em]'}>
-        <Subtitle>{subtitle}</Subtitle>
+        <Subtitle lit={lit}>{subtitle}</Subtitle>
       </div>
     </VideoFrame>
   );

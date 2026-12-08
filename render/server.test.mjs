@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -33,6 +33,11 @@ describe('makeVideo', () => {
   let dir = '';
   let pages = [];
   let shots = [];
+  let seeks = [];
+  let lists = {};
+  let startError = null;
+  let seekError = null;
+  let shotError = null;
   let calls = [];
   let events = [];
   let status = 200;
@@ -54,8 +59,19 @@ describe('makeVideo', () => {
         if (gotoError) throw gotoError;
         return { status: () => status };
       },
-      evaluate: async () => undefined,
+      // The page's clock (stage.tsx) is up once it has hydrated.
+      waitForFunction: async () => {
+        if (startError) throw startError;
+      },
+      // The fonts (no argument), or a seek to a shot's time and word.
+      evaluate: async (_fn, ...args) => {
+        if (args.length === 0) return undefined;
+        seeks.push([pages.length, ...args]);
+        if (seekError) throw seekError;
+        return undefined;
+      },
       screenshot: async (o) => {
+        if (shotError) throw shotError;
         shots.push(o);
         await writeFile(o.path, 'png');
       },
@@ -75,6 +91,9 @@ describe('makeVideo', () => {
     calls.push([cmd, path.basename(file)]);
     events.push(cmd);
     if (cmd === 'ffmpeg') {
+      // A segment's shot list, as it was when ffmpeg read it (the scratch folder goes with the job).
+      const kit = args.indexOf('concat') === -1 ? -1 : args.indexOf('-i', args.indexOf('concat'));
+      if (kit !== -1 && path.basename(file).startsWith('seg-')) lists[path.basename(file)] = await readFile(args[kit + 1], 'utf8');
       if (path.basename(file) === failOn) throw new Refusal('RENDER_FAILED', 'ffmpeg exited 1: Conversion failed!');
       await writeFile(file, Buffer.alloc(1234, 1));
       return '';
@@ -93,6 +112,11 @@ describe('makeVideo', () => {
     dir = await mkdtemp(path.join(tmpdir(), 'render-'));
     pages = [];
     shots = [];
+    seeks = [];
+    lists = {};
+    startError = null;
+    seekError = null;
+    shotError = null;
     calls = [];
     events = [];
     status = 200;
@@ -130,20 +154,28 @@ describe('makeVideo', () => {
     // The page holds every request before it asks for the first one, and Chromium and ffmpeg never run at once.
     expect(events).toEqual(['ffprobe', 'service workers bypassed: true', 'interception: true', 'first page', 'chromium closed', 'ffmpeg', 'ffmpeg', 'ffmpeg', 'ffmpeg', 'ffprobe']);
     expect(launch.mock.calls).toEqual([[{ chromium: '/usr/bin/chromium', width: 1080, height: 1920, pageOrigin: ORIGIN }]]);
-    // The clip frame and the closing frame move: 25 shots each; the middle one is still: one shot, without t.
-    expect(pages).toHaveLength(51);
-    const first = new URL(pages[0]);
-    expect([first.origin, first.pathname, first.searchParams.get('k'), first.searchParams.get('t'), first.searchParams.get('clip')]).toEqual([ORIGIN, `/render/${FIXTURE.renderId}/1`, FIXTURE.token, '0', '1']);
-    expect(new URL(pages[24]).searchParams.get('t')).toBe('800');
-    const still = new URL(pages[25]);
-    expect([still.pathname, still.searchParams.has('t'), still.searchParams.get('clip')]).toEqual([`/render/${FIXTURE.renderId}/2`, false, '0']);
-    expect(shots.map((s) => s.omitBackground)).toEqual([...Array(25).fill(true), ...Array(26).fill(false)]);
+    // Each frame's page is loaded once (Tahap 1), without a time: the shots move it.
+    expect(pages.map((u) => new URL(u)).map((u) => [u.origin, u.pathname, u.searchParams.get('k'), u.searchParams.has('t'), u.searchParams.get('clip')])).toEqual([
+      [ORIGIN, `/render/${FIXTURE.renderId}/1`, FIXTURE.token, false, '1'],
+      [ORIGIN, `/render/${FIXTURE.renderId}/2`, FIXTURE.token, false, '0'],
+      [ORIGIN, `/render/${FIXTURE.renderId}/3`, FIXTURE.token, false, '0'],
+    ]);
+    // Every shot of the job, on the page of its frame, at its picture's ms with its word: 26, 3 and 25 of them.
+    const want = FIXTURE.frames.flatMap((f, k) => f.shots.map(([p, w]) => [k + 1, Math.round((p * 1000) / 30), w]));
+    expect(seeks).toEqual(want);
+    expect(seeks.slice(22, 26)).toEqual([[1, 733, 0], [1, 767, 1], [1, 800, 1], [1, 933, -1]]);
+    expect(shots.map((s) => [s.omitBackground, s.optimizeForSpeed])).toEqual([...Array(26).fill([true, true]), ...Array(28).fill([false, true])]);
+    expect(path.basename(shots[26].path)).toBe('f001-000.png');
     // Each segment gets its frame's shots, its picture count and its clip, decoding the stream the clip was measured on.
     const seg = (n) => run.mock.calls.filter(([cmd]) => cmd === 'ffmpeg')[n][1];
     expect(seg(0)).toContain(path.join(dir, FIXTURE.frames[0].clip));
     expect(seg(0)[seg(0).indexOf('-filter_complex') + 1]).toMatch(/^\[0:0\]setpts=/);
-    expect(seg(0)).toContain(path.join(dir, '_work', FIXTURE.renderId, 'f000-%03d.png'));
-    expect(seg(1)).toContain(path.join(dir, '_work', FIXTURE.renderId, 'f001-000.png'));
+    expect(seg(0)).toContain(path.join(dir, '_work', FIXTURE.renderId, 'f000.txt'));
+    expect(seg(1)).toContain(path.join(dir, '_work', FIXTURE.renderId, 'f001.txt'));
+    // Frame 2's shots: picture 0 to 8, 8 to 14, 14 to its 51st.
+    const shot = (name) => path.join(dir, '_work', FIXTURE.renderId, name);
+    expect(lists['seg-001.mp4']).toBe(`ffconcat version 1.0\nfile '${shot('f001-000.png')}'\nduration 0.266667\nfile '${shot('f001-001.png')}'\nduration 0.2\nfile '${shot('f001-002.png')}'\nduration 1.233333\n`);
+    expect(lists['seg-000.mp4'].split('\n').filter((l) => l.startsWith('file'))).toHaveLength(26);
     expect(seg(0)[seg(0).indexOf('-frames:v') + 1]).toBe('45');
     expect(seg(2)[seg(2).indexOf('-frames:v') + 1]).toBe('54');
     expect(seg(3)).toContain(path.join(dir, FIXTURE.audio));
@@ -335,6 +367,33 @@ describe('makeVideo', () => {
     e = await failure(make());
     // The page address holds the token: only the error's kind is kept.
     expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 did not load (TimeoutError)']);
+    expect(events.at(-1)).toBe('chromium closed');
+    expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
+    await noOutput();
+    expect(await workLeft()).toBe(0);
+  });
+
+  it('fails a shot Chromium cannot take, keeping only the kind of error, with Chromium closed and nothing left', async () => {
+    shotError = Object.assign(new Error(`Protocol error (Page.captureScreenshot): Target closed ${ORIGIN}/render/${FIXTURE.renderId}/1?k=${FIXTURE.token}`), { name: 'TargetCloseError' });
+    const e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 could not shoot shot 0 (TargetCloseError)']);
+    expect(seeks).toHaveLength(1);
+    expect(events.at(-1)).toBe('chromium closed');
+    expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
+    await noOutput();
+    expect(await workLeft()).toBe(0);
+  });
+
+  it('fails a page that never starts its clock, or refuses a shot, keeping only the kind of error, with Chromium closed and nothing left', async () => {
+    startError = Object.assign(new Error(`Waiting failed: 60000ms exceeded on ${ORIGIN}/render/${FIXTURE.renderId}/1?k=${FIXTURE.token}`), { name: 'TimeoutError' });
+    let e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 did not start (TimeoutError)']);
+    expect(seeks).toEqual([]);
+    startError = null;
+    seekError = new Error('not a time and a word of this frame');
+    e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 refused shot 0 (Error)']);
+    expect(shots).toEqual([]);
     expect(events.at(-1)).toBe('chromium closed');
     expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
     await noOutput();
@@ -687,7 +746,7 @@ describe('the limits the web and the worker share', () => {
     expect(JOB_TIMEOUT_MS).toBeLessThan(STALL_MS);
     expect(MAX_BYTES).toBe(RENDER_HEADROOM_BYTES);
     expect(MAX_BYTES).toBe(300 * 1024 ** 2);
-    expect(MAX_JOB_BYTES).toBe(64 * 1024);
+    expect(MAX_JOB_BYTES).toBe(256 * 1024);
   });
 });
 
