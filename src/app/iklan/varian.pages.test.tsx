@@ -179,6 +179,38 @@ describe('/iklan/[id]/varian/[vid]', () => {
   });
 });
 
+describe('/iklan/gerbang risiko diterima', () => {
+  const OWNER = { ...DIREKSI, role: 'SUPER_ADMIN' };
+  it('shows the exact statement, the checkbox and the button to SUPER_ADMIN only', async () => {
+    team.mockResolvedValue(OWNER);
+    const text = await show(GerbangPage({ searchParams: q() }));
+    expect(text).toContain('Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.');
+    expect(text).toContain('Saya setuju');
+    expect(text).toContain('Catat risiko diterima');
+    expect(document.querySelector('input[type=checkbox][name=setuju][required]')).not.toBeNull();
+    expect(text).not.toContain('Cabut');
+    expect((await axe.run(document.body, AXE)).violations).toEqual([]);
+    team.mockResolvedValue(DIREKSI);
+    const manager = await show(GerbangPage({ searchParams: q() }));
+    expect(manager).toContain('Hanya SUPER_ADMIN');
+    expect(manager).not.toContain('Catat risiko diterima');
+  });
+
+  it('shows who and when once recorded, with Cabut for the owner and read-only for others', async () => {
+    db.adGate.findUnique.mockResolvedValue({ ...GATE_OPEN, riskAcceptedBy: OTHER, riskAcceptedAt: new Date('2026-12-08T03:00:00Z'), riskStatementVersion: '2026-12-08' });
+    team.mockResolvedValue(OWNER);
+    const text = await show(GerbangPage({ searchParams: q() }));
+    expect(text).toContain('Tercatat: oleh 22222222');
+    expect(text).toContain('10.00 WIB');
+    expect(text).toContain('Cabut');
+    expect(text).not.toContain('Catat risiko diterima');
+    team.mockResolvedValue(MARKETING);
+    const read = await show(GerbangPage({ searchParams: q() }));
+    expect(read).toContain('Tercatat: oleh');
+    expect(read).not.toContain('Cabut');
+  });
+});
+
 describe('/iklan/gerbang', () => {
   it('shows an empty gate to a reader and the forms to a manager', async () => {
     const read = await show(GerbangPage({ searchParams: q() }));

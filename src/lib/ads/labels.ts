@@ -26,7 +26,8 @@ export type AdError =
   | 'AGENT_STOPPED'
   | 'REVISION_NOTE'
   | 'BAD_RULE'
-  | 'HAS_NEXT';
+  | 'HAS_NEXT'
+  | 'RISK_AGREE';
 export type AdDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'LIVE' | 'ENDED' | 'GATE_SAVED' | 'GENERATED' | 'REVISION' | 'NEXT_VERSION';
 
 export const AD_ERROR: Record<AdError, string> = {
@@ -46,7 +47,7 @@ export const AD_ERROR: Record<AdError, string> = {
   STALE: 'Iklan atau klaim yang dikutipnya berubah sejak Anda membukanya. Buka lagi, baca ulang, lalu putuskan.',
   DUPLICATE: 'Kampanye ini sudah punya variasi dengan judul dan teks utama yang sama.',
   TOO_MANY: 'Satu kampanye paling banyak 20 variasi, termasuk yang diminta revisi. Akhiri variasi lama dulu.',
-  GATE_CLOSED: 'Gerbang iklan belum terbuka: pendapat hukum yang masih berlaku dan akun bisnis Meta harus dicatat dulu di Gerbang iklan.',
+  GATE_CLOSED: 'Gerbang iklan belum terbuka: pendapat hukum yang masih berlaku (atau risiko diterima pemilik) dan akun bisnis Meta harus dicatat dulu di Gerbang iklan.',
   NOT_CLEARED: 'Ada klaim yang dikutip yang belum lolos tinjauan hukum pada hari itu. Setiap klaim di iklan harus lolos.',
   BAD_META_ID: 'ID iklan Meta berupa 5 sampai 30 angka (boleh dikosongkan).',
   NO_REVIEW: 'Tinjauan hukum itu tidak ditemukan.',
@@ -56,6 +57,7 @@ export const AD_ERROR: Record<AdError, string> = {
   REVISION_NOTE: 'Tulis catatan revisi 1 sampai 500 karakter, tanpa kata terlarang, tautan, @, atau deretan 7 angka.',
   BAD_RULE: 'Aturan yang dipilih tidak dikenal.',
   HAS_NEXT: 'Versi berikutnya dari variasi ini sudah dibuat.',
+  RISK_AGREE: 'Centang "Saya setuju" dulu sebelum mencatat risiko diterima.',
   BAD_ACCOUNT: 'ID akun bisnis Meta berupa 5 sampai 30 angka, dan hari verifikasinya tanggal yang nyata dan bukan hari yang akan datang.',
 };
 

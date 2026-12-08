@@ -13,7 +13,7 @@ import { revisionNoteOk } from '@/lib/content/rules';
 import { wibDate } from '@/lib/read/format';
 
 import type { AdDone, AdError } from './labels';
-import { AD_RULE_CODES, adChecks, breaksAdRules, adChecksPass, adVersion, CTAS, DESTINATIONS, destinationUsable, FORMATS, gateLegalOpen, LIMITS, withBriefRule, type AdChecks } from './rules';
+import { AD_RULE_CODES, adChecks, breaksAdRules, adChecksPass, adVersion, CTAS, DESTINATIONS, destinationUsable, FORMATS, gateLegalOpen, LIMITS, RISK_STATEMENT_VERSION, withBriefRule, type AdChecks } from './rules';
 
 export type AdResult = { ok: true; done: AdDone; id: string } | { ok: false; error: AdError };
 const fail = (error: AdError): AdResult => ({ ok: false, error });
@@ -236,7 +236,7 @@ export async function createNextVariantVersion(db: PrismaClient, who: Who, acces
   throw new Error('no free ad variant code after 5 tries');
 }
 
-/** What the gate says on a day: both facts entered, and the opinion not expired. */
+/** What the gate says on a day: the Meta account entered, and the legal half open (an unexpired opinion, or the owner's risk accepted under the current version). */
 export async function gateOpen(db: Pick<PrismaClient, 'adGate'>, day: string): Promise<boolean> {
   const g = await db.adGate.findUnique({ where: { id: 1 }, include: { legalReview: { select: { validUntil: true } } } });
   return !!g && g.metaAccountRef !== null && gateLegalOpen(g, g.legalReview?.validUntil ?? null, day);
@@ -292,11 +292,17 @@ export type GateInput =
   | { kind: 'LEGAL_SET'; reviewId: string }
   | { kind: 'LEGAL_CLEARED' }
   | { kind: 'META_SET'; accountRef: string; verifiedOn: string }
-  | { kind: 'META_CLEARED' };
+  | { kind: 'META_CLEARED' }
+  | { kind: 'RISK_ACCEPTED'; agreed: boolean }
+  | { kind: 'RISK_REVOKED' };
 
 /** The gate is written by whoever holds aiTeamManage (Direksi, SUPER_ADMIN), two different people for its two halves; the trigger on ad_gate writes the append-only history. */
 export async function saveGate(db: PrismaClient, who: Who, access: TeamAccess, input: GateInput, now: Date = new Date()): Promise<AdResult> {
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  // The owner's risk is recorded and revoked by a SUPER_ADMIN session only (the role the access was just re-read for), not by every manager.
+  const risk = input.kind === 'RISK_ACCEPTED' || input.kind === 'RISK_REVOKED';
+  if (risk && access.role !== 'SUPER_ADMIN') return fail('NOT_ALLOWED');
+  if (input.kind === 'RISK_ACCEPTED' && input.agreed !== true) return fail('RISK_AGREE');
   return db.$transaction(async (tx) => {
     // The history row is written by the trigger on ad_gate; this names who cleared (a set names its own confirmer).
     await tx.$queryRaw`SELECT set_config('app.actor', ${who.sub}, true)`;
@@ -314,6 +320,10 @@ export async function saveGate(db: PrismaClient, who: Who, access: TeamAccess, i
     } else if (input.kind === 'META_SET') {
       if (!META_ID.test(input.accountRef) || !isDay(input.verifiedOn) || input.verifiedOn > wibDate(now)) return fail('BAD_ACCOUNT');
       await tx.adGate.update({ where: { id: 1 }, data: { metaAccountRef: input.accountRef, metaVerifiedOn: input.verifiedOn, metaConfirmedBy: who.sub, metaConfirmedAt: now } });
+    } else if (input.kind === 'RISK_ACCEPTED') {
+      await tx.adGate.update({ where: { id: 1 }, data: { riskAcceptedBy: who.sub, riskAcceptedAt: now, riskStatementVersion: RISK_STATEMENT_VERSION } });
+    } else if (input.kind === 'RISK_REVOKED') {
+      await tx.adGate.update({ where: { id: 1 }, data: { riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null } });
     } else {
       await tx.adGate.update({ where: { id: 1 }, data: { metaAccountRef: null, metaVerifiedOn: null, metaConfirmedBy: null, metaConfirmedAt: null } });
     }

@@ -92,6 +92,16 @@ export function destinationUsable(destination: string, metaFormId: string | null
   return false;
 }
 
-/** The opinion in the gate is usable on a day: recorded, and its valid-until day (if any) not passed. */
-export const gateLegalOpen = (g: { legalReviewId: string | null }, validUntil: string | null, day: string): boolean => g.legalReviewId !== null && (validUntil === null || validUntil >= day);
+/**
+ * The owner's "risiko diterima": the statement and its version, pinned here and in ad_variant_go_live (the migration). Changing the
+ * words means a new version in both places; an acceptance of an older version then stops counting until it is recorded again.
+ */
+export const RISK_STATEMENT_VERSION = '2026-12-08';
+export const RISK_STATEMENT = 'Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.';
+/** Risk accepted by the owner under the CURRENT statement version (a different version does not count). */
+export const gateRiskOpen = (g: { riskAcceptedBy?: string | null; riskStatementVersion?: string | null }): boolean => !!g.riskAcceptedBy && g.riskStatementVersion === RISK_STATEMENT_VERSION;
+
+/** The legal half of the gate is open on a day: the owner's risk accepted (current version), or an opinion recorded and its valid-until day (if any) not passed. */
+export const gateLegalOpen = (g: { legalReviewId: string | null; riskAcceptedBy?: string | null; riskStatementVersion?: string | null }, validUntil: string | null, day: string): boolean =>
+  gateRiskOpen(g) || (g.legalReviewId !== null && (validUntil === null || validUntil >= day));
 export const gateMetaOpen = (g: { metaAccountRef: string | null }): boolean => g.metaAccountRef !== null;

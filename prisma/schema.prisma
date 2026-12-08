@@ -2687,6 +2687,10 @@ model AdGate {
   metaVerifiedOn   String?      @map("meta_verified_on") @db.Char(10)
   metaConfirmedBy  String?      @map("meta_confirmed_by") @db.Uuid
   metaConfirmedAt  DateTime?    @map("meta_confirmed_at") @db.Timestamptz(3)
+  /// The owner's "risiko diterima" (SUPER_ADMIN), an alternative to the legal opinion; all three set or none (see 20261222100000_ads_owner_risk).
+  riskAcceptedBy       String?   @map("risk_accepted_by") @db.Uuid
+  riskAcceptedAt       DateTime? @map("risk_accepted_at") @db.Timestamptz(3)
+  riskStatementVersion String?   @map("risk_statement_version")
 
   legalReview LegalReview? @relation(fields: [legalReviewId], references: [id])
 

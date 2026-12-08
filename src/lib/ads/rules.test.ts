@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NO_AI_PEOPLE } from '@/lib/content/rules';
 import { LEADADS_CONSENT_VERSION } from '@/lib/leads/consent-text';
 
-import { adChecks, adChecksPass, adsOn, adVersion, breaksAdRules, destinationUsable, gateLegalOpen, withBriefRule } from './rules';
+import { RISK_STATEMENT, RISK_STATEMENT_VERSION, adChecks, adChecksPass, adsOn, adVersion, breaksAdRules, destinationUsable, gateLegalOpen, withBriefRule } from './rules';
 
 const claim = (over: Record<string, unknown> = {}) => ({ id: 'c1', text: 'Depot buka setiap hari pukul 07.00.', status: 'APPROVED' as const, validFrom: '2026-12-01', validTo: null, ...over });
 const ad = (over: Record<string, unknown> = {}) => ({
@@ -139,6 +139,19 @@ describe('destinationUsable', () => {
     expect(destinationUsable('FORMULIR_META', '12345', { ...env, META_LEADS_FORM_IDS: '12345=2020-01-01' })).toBe(false);
     expect(destinationUsable('FORMULIR_META', '99999', { ...env, META_LEADS_FORM_IDS: `12345=${LEADADS_CONSENT_VERSION}` })).toBe(false);
     expect(destinationUsable('FORMULIR_META', null, { ...env, META_LEADS_FORM_IDS: `12345=${LEADADS_CONSENT_VERSION}` })).toBe(false);
+  });
+});
+
+describe('owner risk accepted', () => {
+  it('pins the statement and counts as the legal half only under the current version', () => {
+    expect(RISK_STATEMENT_VERSION).toBe('2026-12-08');
+    expect(RISK_STATEMENT).toMatch(/^Saya, pemilik HYDROMART, menerima risiko hukum/);
+    expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-12-08' }, null, '2026-12-10')).toBe(true);
+    expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-11-01' }, null, '2026-12-10')).toBe(false);
+    expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: null, riskStatementVersion: null }, null, '2026-12-10')).toBe(false);
+    // An expired opinion does not matter while the risk is accepted; an old risk version leaves the opinion to decide.
+    expect(gateLegalOpen({ legalReviewId: 'r', riskAcceptedBy: 'u', riskStatementVersion: '2026-12-08' }, '2026-12-09', '2026-12-10')).toBe(true);
+    expect(gateLegalOpen({ legalReviewId: 'r', riskAcceptedBy: 'u', riskStatementVersion: 'old' }, '2026-12-09', '2026-12-10')).toBe(false);
   });
 });
 

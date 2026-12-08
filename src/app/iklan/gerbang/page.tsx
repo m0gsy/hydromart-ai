@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 
 import { AD_DONE, AD_ERROR } from '@/lib/ads/labels';
-import { adsOn, gateLegalOpen } from '@/lib/ads/rules';
+import { adsOn, gateLegalOpen, gateRiskOpen, RISK_STATEMENT, RISK_STATEMENT_VERSION } from '@/lib/ads/rules';
 import { mayDecideClaim } from '@/lib/claims/rules';
 import { prisma } from '@/lib/db';
 import { longDate, wibClock, wibDate } from '@/lib/read/format';
@@ -21,6 +21,8 @@ const KIND_TEXT: Record<string, string> = {
   LEGAL_CLEARED: 'Pendapat hukum dicabut',
   META_SET: 'Akun bisnis Meta dicatat',
   META_CLEARED: 'Akun bisnis Meta dicabut',
+  RISK_ACCEPTED: 'Risiko diterima pemilik dicatat',
+  RISK_REVOKED: 'Risiko diterima pemilik dicabut',
 };
 
 /** AI-30c: the two facts that must hold before any ad is marked live: a recorded legal opinion that covers ads, and a verified Meta business account. Off until ADS_ENABLED. */
@@ -43,11 +45,14 @@ export default async function GerbangPage({ searchParams }: { searchParams?: Pro
   const reviews = manage ? await prisma.legalReview.findMany({ orderBy: [{ reviewedOn: 'desc' }, { recordedAt: 'desc' }], take: 50 }) : [];
   const legalOpen = !!g && gateLegalOpen(g, g.legalReview?.validUntil ?? null, today);
   const metaOpen = !!g && g.metaAccountRef !== null;
+  const riskRecorded = !!g?.riskAcceptedBy && !!g.riskAcceptedAt;
+  const riskCurrent = !!g && gateRiskOpen(g);
+  const owner = access.role === 'SUPER_ADMIN';
   return (
     <TimFrame section="Iklan">
       <h1 className="type-display mt-4">Gerbang iklan</h1>
       <p className="mt-2 max-w-3xl text-text-2">
-        Iklan boleh disiapkan dan disetujui kapan saja, tetapi hanya bisa ditandai sudah tayang bila pendapat hukum yang masih berlaku dan akun bisnis Meta yang terverifikasi sudah dicatat di sini, dan setiap klaim yang dikutip lolos tinjauan hukum. Halaman ini tidak menayangkan apa pun.
+        Iklan boleh disiapkan dan disetujui kapan saja, tetapi hanya bisa ditandai sudah tayang bila pendapat hukum yang masih berlaku (atau risiko diterima pemilik) dan akun bisnis Meta yang terverifikasi sudah dicatat di sini, dan setiap klaim yang dikutip lolos tinjauan hukum. Halaman ini tidak menayangkan apa pun.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={AD_ERROR} done={AD_DONE} />
 
@@ -82,6 +87,35 @@ export default async function GerbangPage({ searchParams }: { searchParams?: Pro
           </div>
         </Act>
       ) : null}
+
+      <h2 className={H2}>Risiko diterima pemilik</h2>
+      <p className="mt-2 max-w-3xl text-text-2">Pengganti pendapat hukum, hanya bila pemilik memilihnya. Akun bisnis Meta tetap wajib. Ini bukan tinjauan hukum dan tidak dicatat sebagai tinjauan hukum.</p>
+      <blockquote className="mt-2 max-w-3xl border-l-2 border-ink pl-4">{RISK_STATEMENT}</blockquote>
+      <p className="mt-2">
+        {riskRecorded
+          ? `${riskCurrent ? 'Tercatat' : 'Tercatat untuk versi lama, tidak berlaku'}: oleh ${g!.riskAcceptedBy === session.sub ? 'Anda' : shortId(g!.riskAcceptedBy!)}, ${longDate(wibDate(g!.riskAcceptedAt!))} ${wibClock(g!.riskAcceptedAt!)}, versi pernyataan ${g!.riskStatementVersion}.`
+          : 'Belum dicatat.'}
+      </p>
+      {owner && !riskCurrent ? (
+        <Act action={saveGateAction} hidden={{ aksi: 'RISK_ACCEPTED' }}>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" name="setuju" value="ya" required className="mt-1" />
+            <span>Saya setuju (pernyataan versi {RISK_STATEMENT_VERSION})</span>
+          </label>
+          <div>
+            <Submit>Catat risiko diterima</Submit>
+          </div>
+        </Act>
+      ) : null}
+      {owner && riskRecorded ? (
+        <Act action={saveGateAction} hidden={{ aksi: 'RISK_REVOKED' }}>
+          <p className="max-w-3xl text-text-2">Mencabut hanya menutup penandaan tayang yang baru. Iklan yang sudah ditandai tayang tetap tayang.</p>
+          <div>
+            <Submit tone="secondary">Cabut</Submit>
+          </div>
+        </Act>
+      ) : null}
+      {!owner ? <p className="mt-2 text-text-2">Hanya SUPER_ADMIN yang mencatat atau mencabut risiko diterima.</p> : null}
 
       <h2 className={H2}>Akun bisnis Meta</h2>
       <p className="mt-2">{metaOpen ? `Akun ${g?.metaAccountRef}, terverifikasi ${longDate(g!.metaVerifiedOn!)}.` : 'Belum dicatat.'}</p>

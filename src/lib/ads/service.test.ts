@@ -277,6 +277,32 @@ describe('saveGate', () => {
   });
 });
 
+describe('saveGate: owner risk accepted', () => {
+  const owner = { ...direksi, role: 'SUPER_ADMIN' };
+  const ME = { sub: ID(2), role: 'SUPER_ADMIN' };
+  it('is for SUPER_ADMIN only, needs the checkbox, and writes who, when and the pinned version', async () => {
+    const f = fakeDb([]);
+    expect(await saveGate(f.db, BOSS, direksi, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await saveGate(f.db, BOSS, direksi, { kind: 'RISK_REVOKED' }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await saveGate(f.db, WRITER, marketing, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await saveGate(f.db, ME, owner, { kind: 'RISK_ACCEPTED', agreed: false }, NOW)).toEqual({ ok: false, error: 'RISK_AGREE' });
+    expect(f.tx.adGate.update).not.toHaveBeenCalled();
+    expect(await saveGate(f.db, ME, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toMatchObject({ ok: true });
+    expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: ME.sub, riskAcceptedAt: NOW, riskStatementVersion: '2026-12-08' } });
+    expect(await saveGate(f.db, ME, owner, { kind: 'RISK_REVOKED' }, NOW)).toMatchObject({ ok: true });
+    expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null } });
+  });
+
+  it('opens the gate for markLive with the Meta account and no opinion, but not with an old version', async () => {
+    vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
+    const base = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' };
+    const ok = fakeDb([variant({ status: 'APPROVED', decidedBy: BOSS.sub })], { gate: base });
+    expect(await markLive(ok.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true, done: 'LIVE' });
+    const old = fakeDb([variant({ status: 'APPROVED', decidedBy: BOSS.sub })], { gate: { ...base, riskStatementVersion: '2026-11-01' } });
+    expect(await markLive(old.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_CLOSED' });
+  });
+});
+
 describe('labels', () => {
   it('pass the repository wording rules, so the screens carry no forbidden word or long dash', () => {
     for (const text of [...Object.values(AD_ERROR), ...Object.values(AD_DONE)]) expect(scan('labels.txt', text)).toEqual([]);
