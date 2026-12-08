@@ -42,7 +42,8 @@ export async function loadClaims(mode: Exclude<SiteMode, 'off'>, ids: string[], 
     mode === 'preview'
       ? await prisma.$queryRaw<ClaimRow[]>`
     SELECT c.id::text AS id, c.text, c.category::text AS category, c.figure_key, c.valid_from, c.valid_to,
-           claim_legal_state(c.id, to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD')) AS legal_state, pv.label AS prospectus_label, pv.issued_on AS prospectus_issued_on
+           CASE WHEN claim_legal_state(c.id, to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD')) = 'NONE' AND claim_site_cleared(c.id, to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD')) THEN 'SITE_RISK'
+                ELSE claim_legal_state(c.id, to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD')) END AS legal_state, pv.label AS prospectus_label, pv.issued_on AS prospectus_issued_on
     FROM claims c LEFT JOIN prospectus_versions pv ON pv.id = c.prospectus_version_id
     WHERE c.status = 'APPROVED' AND (c.id::text = ANY(${ids}::text[]) OR c.figure_key = ANY(${figureKeys}::text[]))`
       : await prisma.$queryRaw<ClaimRow[]>`

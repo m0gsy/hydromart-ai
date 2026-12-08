@@ -88,7 +88,7 @@ describeDb('claim_site_risk: the owner accepts the risk of a price or partnershi
     await expect(app.claimSiteRisk.update({ where: { id: row.id }, data: { revokedAt: new Date() } })).rejects.toThrow(); // revoked_by too
     await app.claimSiteRisk.update({ where: { id: row.id }, data: { revokedBy: OWNER, revokedAt: new Date() } });
     await expect(app.claimSiteRisk.update({ where: { id: row.id }, data: { revokedBy: BOSS, revokedAt: new Date() } })).rejects.toThrow(/only be revoked/);
-    await expect(app.claimSiteRisk.delete({ where: { id: row.id } })).rejects.toThrow(/never deleted/);
+    await expect(app.claimSiteRisk.delete({ where: { id: row.id } })).rejects.toThrow(/never deleted|permission denied/);
     await insert(c); // after the revoke a new acceptance may be recorded
   });
 
@@ -110,6 +110,13 @@ describeDb('claim_site_risk: the owner accepts the risk of a price or partnershi
     const r = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: `Opini ${++n}`, reviewedOn: '2026-12-03', scopeNote: 'Situs', recordedBy: BOSS } });
     await app.legalReviewItem.create({ data: { reviewId: r.id, claimId: d.id, outcome: 'NOT_CLEARED' } });
     await expect(publish(await approved(d.id))).rejects.toThrow(/legal clearance/);
+  });
+
+  it('is never deleted or truncated, by any role', async () => {
+    await insert(await claim());
+    await expect(db.owner.$executeRawUnsafe('TRUNCATE claim_site_risk')).rejects.toThrow();
+    const can = async (priv: string) => (await db.superuser.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_table_privilege('ai_test_app', 'claim_site_risk', '${priv}') AS ok`))[0]!.ok;
+    expect([await can('DELETE'), await can('TRUNCATE'), await can('UPDATE')]).toEqual([false, false, true]);
   });
 
   it('a stale statement version does not open the LIVE check', async () => {

@@ -16,6 +16,8 @@ const base = (over: Row = {}): Row => ({
   sourceRef: 'Prospektus bagian 4',
   prospectusVersion: { label: '2026-12' },
   legalItems: [],
+  siteRisk: [],
+  approvedAt: new Date('2026-12-01T00:00:00Z'),
   createdBy: 'must-not-leak',
   approvedBy: 'must-not-leak',
   ...over,
@@ -73,7 +75,7 @@ describe('liveClaims', () => {
     const [one] = await liveClaims(db(rows), { day, legal: 'ANY', ids: ['a'] });
     expect(one).toEqual({
       id: 'a', text: 'Modal paket owner Rp100 juta.', category: 'KEUANGAN', figureKey: 'paket.owner.modal', validFrom: '2026-12-01', validTo: null,
-      sourceLabel: 'Prospektus: Prospektus bagian 4', prospectusLabel: '2026-12', legal: 'CLEARED',
+      sourceLabel: 'Prospektus: Prospektus bagian 4', prospectusLabel: '2026-12', legal: 'CLEARED', siteCleared: true,
     });
     expect(JSON.stringify(one)).not.toContain('must-not-leak');
   });

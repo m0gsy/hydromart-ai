@@ -17,6 +17,8 @@ export type LiveClaim = {
   sourceLabel: string;
   prospectusLabel: string | null;
   legal: LegalState;
+  /** The public site's rule: CLEARED, or no review and the owner's current site risk acceptance. */
+  siteCleared: boolean;
 };
 export type LiveQuery = { day: string; /** SITE: CLEARED, or no review and the owner's current site risk acceptance (the public site's rule). */ legal: 'CLEARED' | 'ANY' | 'SITE'; ids?: string[]; figureKeys?: string[]; categories?: string[] };
 
@@ -39,20 +41,22 @@ export async function liveClaims(db: Pick<PrismaClient, 'claim'>, q: LiveQuery):
     },
   });
   return rows
-    .map((c) => ({
-      id: c.id,
-      text: c.text,
-      category: c.category as string,
-      figureKey: c.figureKey,
-      validFrom: c.validFrom,
-      validTo: c.validTo,
-      sourceLabel: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}`,
-      prospectusLabel: c.prospectusVersion?.label ?? null,
-      legal: legalOf(c, q.day),
-      cleared: q.legal === 'SITE' ? claimSiteCleared(legalOf(c, q.day), c.siteRisk, c.approvedAt) : legalOf(c, q.day) === 'CLEARED',
-    }))
-    .filter((c) => q.legal === 'ANY' || !LEGAL_REQUIRED(c) || c.cleared)
-    .map((c) => ({ id: c.id, text: c.text, category: c.category, figureKey: c.figureKey, validFrom: c.validFrom, validTo: c.validTo, sourceLabel: c.sourceLabel, prospectusLabel: c.prospectusLabel, legal: c.legal }));
+    .map((c): LiveClaim => {
+      const legal = legalOf(c, q.day);
+      return {
+        id: c.id,
+        text: c.text,
+        category: c.category as string,
+        figureKey: c.figureKey,
+        validFrom: c.validFrom,
+        validTo: c.validTo,
+        sourceLabel: `${SOURCE_LABEL[c.sourceKind] ?? c.sourceKind}: ${c.sourceRef}`,
+        prospectusLabel: c.prospectusVersion?.label ?? null,
+        legal,
+        siteCleared: claimSiteCleared(legal, c.siteRisk, c.approvedAt),
+      };
+    })
+    .filter((c) => q.legal === 'ANY' || !LEGAL_REQUIRED(c) || (q.legal === 'SITE' ? c.siteCleared : c.legal === 'CLEARED'));
 }
 
 /** The one valid claim holding a figure on a day, or null (the database allows at most one). Legal-cleared unless asked otherwise. */

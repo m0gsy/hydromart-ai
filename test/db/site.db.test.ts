@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
+import { SITE_RISK_VERSION } from '@/lib/claims/rules';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-15 PR-S1 on real Postgres, as the app's role: the six seeded pages, the version states and the second
@@ -347,7 +348,7 @@ describeDb('AI-15: the public site on real Postgres', () => {
       await db.owner.$executeRawUnsafe(grants.replaceAll('ai_site', role));
       const can = async (table: string, priv: string) => (await db.superuser.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_table_privilege('${role}', '${table}', '${priv}') AS ok`))[0]!.ok;
       expect([await can('site_live_pages', 'SELECT'), await can('site_live_claims', 'SELECT'), await can('site_daily_hits', 'INSERT'), await can('site_daily_hits', 'UPDATE'), await can('site_daily_hits', 'SELECT')]).toEqual([true, true, true, true, true]);
-      for (const table of ['claims', 'site_page_versions', 'site_pages', 'site_version_claims', 'legal_reviews', 'prospects']) {
+      for (const table of ['claims', 'site_page_versions', 'site_pages', 'site_version_claims', 'legal_reviews', 'claim_site_risk', 'prospects']) {
         for (const priv of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
           if (await db.superuser.$queryRawUnsafe<{ n: number }[]>(`SELECT 1 AS n FROM pg_class WHERE relname = '${table}'`).then((r) => r.length > 0)) expect(await can(table, priv), `${table} ${priv}`).toBe(false);
         }
@@ -370,9 +371,12 @@ describeDb('AI-15: the public site on real Postgres', () => {
       // As on the box: the role holds the views' grants first, then this migration's grants run.
       await db.owner.$executeRawUnsafe(doBlock(read('20261129120100_ai15b_site_views')).replaceAll('ai_site', role));
       await db.owner.$executeRawUnsafe(doBlock(read('20261219100000_site_claims_definer')));
+      await db.owner.$executeRawUnsafe(read('20261223100000_site_claim_owner_risk').slice(read('20261223100000_site_claim_owner_risk').lastIndexOf('DO ' + '$$')));
       const ok = await claim();
       const turnedDown = await claim({ text: 'Klaim yang ditolak.' });
-      await publish((await approved([ok.id, turnedDown.id])).id);
+      const accepted = await claim({ category: 'KEMITRAAN', text: 'Mitra mendapat pelatihan awal.' });
+      await app.claimSiteRisk.create({ data: { claimId: accepted.id, acceptedBy: randomUUID(), statementVersion: SITE_RISK_VERSION, claimApprovedAt: accepted.approvedAt! } });
+      await publish((await approved([ok.id, turnedDown.id, accepted.id])).id);
       const review = await app.legalReview.create({ data: { reviewerName: 'Dr. Contoh', docRef: 'Opini 21/2026', reviewedOn: '2026-12-03', scopeNote: 'Situs', recordedBy: BOSS } });
       await app.legalReviewItem.create({ data: { reviewId: review.id, claimId: turnedDown.id, outcome: 'NOT_CLEARED' } });
       const asSite = <T>(sql: string) =>
@@ -381,10 +385,20 @@ describeDb('AI-15: the public site on real Postgres', () => {
           return tx.$queryRawUnsafe<T>(sql);
         });
       // Before the fix this read failed with "permission denied for table legal_review_items" and every page answered 503.
-      expect(await asSite<{ id: string; legal_state: string }[]>('SELECT id::text AS id, legal_state FROM site_live_claims')).toEqual([{ id: ok.id, legal_state: 'NONE' }]);
+      const view = async () => (await asSite<{ id: string; legal_state: string }[]>('SELECT id::text AS id, legal_state FROM site_live_claims')).sort((a, b) => a.id.localeCompare(b.id));
+      const byId = (rows: { id: string; legal_state: string }[]) => Object.fromEntries(rows.map((r) => [r.id, r.legal_state]));
+      // The accepted partnership claim reads SITE_RISK, the plain one NONE, the turned-down one is hidden; all as the site role.
+      expect(byId(await view())).toEqual({ [ok.id]: 'NONE', [accepted.id]: 'SITE_RISK' });
+      // A revoked acceptance reads NONE again (the public page then leaves the number out).
+      await app.claimSiteRisk.updateMany({ where: { claimId: accepted.id }, data: { revokedBy: randomUUID(), revokedAt: new Date() } });
+      expect(byId(await view())).toEqual({ [ok.id]: 'NONE', [accepted.id]: 'NONE' });
+      await expect(asSite('SELECT count(*) FROM claim_site_risk')).rejects.toThrow(/permission denied/);
       await expect(asSite('SELECT count(*) FROM legal_review_items')).rejects.toThrow(/permission denied/);
       const runs = async (who: string) => (await db.superuser.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_function_privilege('${who}', 'site_claim_legal_state(uuid, text)', 'EXECUTE') AS ok`))[0]!.ok;
       expect([await runs(role), await runs(stranger)]).toEqual([true, false]); // only a role that may read the view
+      const runsRisk = async (who: string) => (await db.superuser.$queryRawUnsafe<{ ok: boolean }[]>(`SELECT has_function_privilege('${who}', 'site_claim_site_cleared(uuid, text)', 'EXECUTE') AS ok`))[0]!.ok;
+      expect([await runsRisk(role), await runsRisk(stranger)]).toEqual([true, false]);
+      expect((await asSite<{ ok: boolean }[]>(`SELECT site_claim_site_cleared('${accepted.id}'::uuid, '2026-12-10') AS ok`))[0]!.ok).toBe(false); // runs as that role, and answers (revoked)
     } finally {
       for (const r of [role, stranger]) {
         await db.superuser.$executeRawUnsafe(`DROP OWNED BY ${r}`).catch(() => undefined);

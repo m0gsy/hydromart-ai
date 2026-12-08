@@ -203,7 +203,7 @@ export default async function KlaimDetailPage({ params, searchParams }: { params
           <blockquote className="mt-2 max-w-3xl border-l-2 border-ink pl-4">{SITE_RISK_STATEMENT}</blockquote>
           {risk ? (
             <>
-              <p className="mt-2">{`Risiko diterima oleh ${risk.acceptedBy === session.sub ? 'Anda' : shortId(risk.acceptedBy)} pada ${longDate(wibDate(risk.acceptedAt))} ${wibClock(risk.acceptedAt)} WIB.`}</p>
+              <p className="mt-2">{`Risiko diterima oleh ${risk.acceptedBy === session.sub ? 'Anda' : shortId(risk.acceptedBy)} pada ${longDate(wibDate(risk.acceptedAt))} ${wibClock(risk.acceptedAt)}.`}</p>
               <Act action={revokeSiteRiskAction} hidden={{ id }}>
                 <p className="max-w-3xl text-text-2">Mencabut hanya menutup penayangan yang baru. Halaman yang sudah tayang tetap tayang; untuk menurunkannya dari situs, pakai &quot;Tarik&quot; di Kelola situs.</p>
                 <Submit tone="secondary">Cabut</Submit>

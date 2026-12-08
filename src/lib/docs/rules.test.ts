@@ -7,7 +7,7 @@ import { buildSnapshot, defaultValidDays, earliestSignOn, nextNumber, quoteProbl
 const CLAIM = '00000000-0000-4000-8000-000000000001';
 const live = (over: Partial<LiveClaim> = {}): LiveClaim => ({
   id: CLAIM, text: 'Paket Owner memakai modal Rp100.000.000.', category: 'KEUANGAN', figureKey: 'paket.owner.modal', validFrom: '2026-01-01', validTo: null,
-  sourceLabel: 'Prospektus: v1', prospectusLabel: 'v1', legal: 'CLEARED', ...over,
+  sourceLabel: 'Prospektus: v1', prospectusLabel: 'v1', legal: 'CLEARED', siteCleared: true, ...over,
 });
 const figure = (over: Partial<Extract<SnapshotItem, { claimId: string }>> = {}): SnapshotItem => ({ type: 'FIGURE', claimId: CLAIM, figureKey: 'paket.owner.modal', text: 'x', sourceLabel: 'Prospektus: v1', prospectusLabel: 'v1', validTo: null, ...over });
 const base = { stage: 'PRESENTATION', handover: { versionLabel: 'v1', handedOn: '2026-12-01' }, items: [figure()], note: null, validDays: 14, today: '2026-12-10' };

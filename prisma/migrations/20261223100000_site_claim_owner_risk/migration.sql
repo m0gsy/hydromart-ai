@@ -7,11 +7,17 @@
 -- is its twin. A lawyer review that exists with any outcome other than CLEARED is never overridden (state NONE only).
 -- The version is pinned here and in src/lib/claims/rules.ts (SITE_RISK_VERSION): a new statement means a new version in both places, and the
 -- old acceptances then stop counting. This is NOT a legal review: nothing here reads or writes legal_reviews or legal_review_items.
--- claim_legal_state(), quotes, invoices, video and ads are untouched. site_live_claims is untouched: it already lets state NONE through.
--- Revoking only blocks NEW "Tayangkan": a page already LIVE stays LIVE (the trigger fires on the move into LIVE); "Tarik" takes it off.
+-- claim_legal_state(), quotes, invoices, video and ads are untouched.
+-- The public renderer (src/site/render.ts) leaves out a legal-required claim whose legal_state is not CLEARED, so site_live_claims now
+-- reports legal_state 'SITE_RISK' for a claim whose raw state is NONE and that claim_site_cleared() passes (the row filter still reads the raw
+-- state IN ('NONE','CLEARED')); the renderer treats CLEARED and SITE_RISK as cleared. The role that reads the view (ai_site) has no grant on
+-- claim_site_risk or the legal tables, so the view calls the SECURITY DEFINER wrapper site_claim_site_cleared(), as it does site_claim_legal_state().
+-- Revoking blocks NEW "Tayangkan" (the trigger fires on the move into LIVE). A page already LIVE stays LIVE as a record, but a revoked
+-- claim reports NONE again, so the public page leaves that number out at its next render; "Tarik" takes the whole page off.
 -- Trail: claim_site_risk rows are never deleted; once written only revoked_by / revoked_at may be set (once).
 -- Rollback (nothing else refers to them): restore site_cites_valid from 20261218100000_company_facts,
--- then DROP TABLE claim_site_risk; DROP FUNCTION claim_site_cleared(uuid, text), claim_site_risk_guard().
+-- and site_live_claims from 20261219100000_site_claims_definer, then DROP FUNCTION site_claim_site_cleared(uuid, text);
+-- DROP TABLE claim_site_risk; DROP FUNCTION claim_site_cleared(uuid, text), claim_site_risk_guard().
 
 CREATE TABLE "claim_site_risk" (
     "id" UUID NOT NULL DEFAULT gen_random_uuid(),
@@ -93,4 +99,51 @@ BEGIN
     IF bad > 0 THEN RAISE EXCEPTION 'a site version cites a claim without a legal clearance'; END IF;
   END IF;
   RETURN NEW;
+END $$;
+
+-- Never deleted or truncated, by any role (UPDATE stays: the revoke needs it, and the guard allows nothing else).
+CREATE TRIGGER "claim_site_risk_no_truncate" BEFORE TRUNCATE ON "claim_site_risk" FOR EACH STATEMENT EXECUTE FUNCTION "append_only"();
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT DISTINCT grantee FROM information_schema.role_table_grants
+    WHERE table_schema = 'public' AND table_name = 'claim_site_risk' AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    EXECUTE format('REVOKE DELETE, TRUNCATE ON public.%I FROM %I', 'claim_site_risk', r.grantee);
+  END LOOP;
+END $$;
+
+-- The public view's wrapper: runs claim_site_cleared() as its owner, only for a role that may read the view.
+CREATE FUNCTION "site_claim_site_cleared"(p_claim_id uuid, p_day text) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT claim_site_cleared(p_claim_id, p_day)
+$$;
+
+-- Same view as 20261219100000_site_claims_definer; legal_state is SITE_RISK for a NONE claim the owner accepted (grants kept by CREATE OR REPLACE).
+CREATE OR REPLACE VIEW "site_live_claims" AS
+SELECT c."id", c."text", c."category"::text AS "category", c."figure_key", c."valid_from", c."valid_to",
+       CASE WHEN s."raw" = 'NONE' AND site_claim_site_cleared(c."id", d."today") THEN 'SITE_RISK' ELSE s."raw" END AS "legal_state",
+       pv."label" AS "prospectus_label", pv."issued_on" AS "prospectus_issued_on"
+FROM "claims" c
+CROSS JOIN (SELECT to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD') AS "today") d
+CROSS JOIN LATERAL (SELECT site_claim_legal_state(c."id", d."today") AS "raw") s
+LEFT JOIN "prospectus_versions" pv ON pv."id" = c."prospectus_version_id"
+WHERE c."status" = 'APPROVED' AND c."valid_from" <= d."today" AND (c."valid_to" IS NULL OR c."valid_to" >= d."today")
+  AND s."raw" IN ('NONE', 'CLEARED')
+  AND ((c."figure_key" IN ('perusahaan.stpw', 'perusahaan.alamat') AND c."category" = 'LAINNYA')
+       OR EXISTS (SELECT 1 FROM "site_version_claims" vc JOIN "site_page_versions" v ON v."id" = vc."version_id"
+                  WHERE vc."claim_id" = c."id" AND v."status" = 'LIVE'));
+
+DO $$
+DECLARE r record;
+BEGIN
+  REVOKE ALL ON FUNCTION "site_claim_site_cleared"(uuid, text) FROM PUBLIC;
+  FOR r IN
+    SELECT DISTINCT grantee FROM information_schema.role_table_grants
+    WHERE table_schema = 'public' AND table_name = 'site_live_claims' AND privilege_type = 'SELECT'
+      AND grantee NOT IN (current_user, 'PUBLIC')
+  LOOP
+    EXECUTE format('GRANT EXECUTE ON FUNCTION public.site_claim_site_cleared(uuid, text) TO %I', r.grantee);
+  END LOOP;
 END $$;
