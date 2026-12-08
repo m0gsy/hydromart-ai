@@ -201,6 +201,10 @@ describe('POST on a number shared with HD (WA2_HD_FORWARD_URL)', () => {
     expect((await post(raw)).status).toBe(500);
     expect(receive).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(spy.mock.calls)).not.toMatch(/6281234567890|halo/);
+    // the first delivery's answers still run although the route said 500
+    for (const job of afterJobs) await job();
+    expect(processInbound).toHaveBeenCalledOnce();
+    afterJobs.length = 0;
     // Meta's retry: receive() dedupes (no new ids), HD is back
     receive.mockResolvedValue([]);
     fetchMock.mockReset();

@@ -13,6 +13,7 @@ export async function forwardToHd(url: string, raw: Buffer, signature: string, f
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
+    await res.body?.cancel().catch(() => undefined); // free the connection; HD's answer body is not needed
     if (!res.ok) console.error('wa forward: HD answered', res.status);
     return res.ok;
   } catch (error) {

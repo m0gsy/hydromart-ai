@@ -93,8 +93,23 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
     if (!m) {
       // A status can beat the send's own bookkeeping (deliver has not stored the wamid yet): roll the dedupe row back so Meta retries.
       // A status older than 10 minutes is for a message that is not ours: consumed.
-      // Shared number: HD sends from it too, so a status for a wamid we never stored is HD's, not a race.
-      if (cfg.hdForwardUrl === null && now.getTime() - (s.at ?? now).getTime() < 10 * 60_000) throw new Error('STATUS_BEFORE_SEND');
+      if (cfg.hdForwardUrl === null) {
+        if (now.getTime() - (s.at ?? now).getTime() < 10 * 60_000) throw new Error('STATUS_BEFORE_SEND');
+        return;
+      }
+      // Shared number: HD sends from it too, so an unknown wamid is usually HD's. It is ours only if a send to the same
+      // recipient is still in flight (queued, no wamid yet, under 10 minutes old): then roll back so Meta retries.
+      const phone = s.recipient ? normalizeWaPhone(s.recipient) : null;
+      const inFlight = await tx.waMessage.count({
+        where: {
+          direction: 'OUT',
+          metaMessageId: null,
+          status: 'QUEUED',
+          createdAt: { gte: new Date(now.getTime() - 10 * 60_000) },
+          ...(phone ? { conversation: { contact: { phone } } } : {}),
+        },
+      });
+      if (inFlight > 0) throw new Error('STATUS_BEFORE_SEND');
       return;
     }
     const next = nextState(m.status, s.status);
