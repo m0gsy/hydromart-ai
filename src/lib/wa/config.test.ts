@@ -31,6 +31,7 @@ describe('waConfig', () => {
       legalEntityId: OK.WA2_LEGAL_ENTITY_ID,
       publicE164: null,
       peerMaxAgeSeconds: 180,
+      hdForwardUrl: null,
     });
   });
   it.each(NAMES)('names %s when it is missing, and nothing else', (name) => {
@@ -57,5 +58,11 @@ describe('waConfig', () => {
   });
   it('is switched on by 1 as well, and lowercases the entity id', () => {
     expect(waConfig({ ...OK, WA2_ENABLED: '1', WA2_LEGAL_ENTITY_ID: OK.WA2_LEGAL_ENTITY_ID.toUpperCase() })).toMatchObject({ ready: true, legalEntityId: OK.WA2_LEGAL_ENTITY_ID });
+  });
+  it('reads WA2_HD_FORWARD_URL: blank is off, https is the shared mode, anything else is not ready', () => {
+    expect(waConfig(OK)).toMatchObject({ ready: true, hdForwardUrl: null });
+    expect(waConfig({ ...OK, WA2_HD_FORWARD_URL: 'https://hd.example/crm/api/v1/whatsapp/webhook' })).toMatchObject({ ready: true, hdForwardUrl: 'https://hd.example/crm/api/v1/whatsapp/webhook' });
+    for (const bad of ['http://hd.example/x', 'hd.example/x', '/relative', 'ftp://hd.example'])
+      expect(waConfig({ ...OK, WA2_HD_FORWARD_URL: bad })).toMatchObject({ ready: false, missing: ['WA2_HD_FORWARD_URL'] });
   });
 });

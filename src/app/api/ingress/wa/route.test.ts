@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { receive, processInbound, afterJobs } = vi.hoisted(() => ({ receive: vi.fn(), processInbound: vi.fn(), afterJobs: [] as (() => Promise<void>)[] }));
 vi.mock('@/lib/db', () => ({ prisma: {} }));
@@ -142,5 +142,74 @@ describe('POST', () => {
     const res = await post(envelope(textValue));
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.text()).toBe('');
+  });
+});
+
+describe('POST on a number shared with HD (WA2_HD_FORWARD_URL)', () => {
+  const HD = 'https://hd.example/crm/api/v1/whatsapp/webhook';
+  let fetchMock: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubEnv('WA2_HD_FORWARD_URL', HD);
+  });
+  afterEach(() => fetchMock.mockRestore());
+
+  it('forwards the exact raw bytes with Meta\'s own signature header, redirects refused', async () => {
+    const raw = `${envelope(textValue)}\n `; // odd whitespace: bytes must survive untouched
+    const sig = sign(raw);
+    expect((await post(raw, { 'x-hub-signature-256': sig })).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(HD);
+    expect(Buffer.from(init.body as Uint8Array).toString('utf8')).toBe(raw);
+    expect(init.headers).toEqual({ 'content-type': 'application/json', 'x-hub-signature-256': sig });
+    expect(init.redirect).toBe('error');
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+  it('forwards a template-status body (WABA-level) and a status-only body too', async () => {
+    const raw = JSON.stringify({ object: 'whatsapp_business_account', entry: [{ id: WABA, changes: [{ field: 'message_template_status_update', value: { event: 'APPROVED', message_template_name: 't', message_template_language: 'id', message_template_id: 1 } }] }] });
+    expect((await post(raw)).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+  it('forwards nothing while the env is blank', async () => {
+    vi.stubEnv('WA2_HD_FORWARD_URL', '');
+    expect((await post(envelope(textValue))).status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('does not forward a body that is not ours, not JSON, or badly signed', async () => {
+    await post(envelope(textValue, '999'));
+    await post(envelope({ ...textValue, metadata: { phone_number_id: '1' } }));
+    await post('{nope');
+    await post(JSON.stringify({ object: 'page' }));
+    expect((await post(envelope(textValue), { 'x-hub-signature-256': sign(envelope(textValue), 'x'.repeat(40)) })).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it('a bad WA2_HD_FORWARD_URL makes the line not ready: 404, nothing forwarded', async () => {
+    vi.stubEnv('WA2_HD_FORWARD_URL', 'http://hd.example/x');
+    expect((await post(envelope(textValue))).status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['non-2xx', () => fetchMock.mockResolvedValue(new Response(null, { status: 503 }))],
+    ['network error', () => fetchMock.mockRejectedValue(new TypeError('fetch failed'))],
+    ['timeout', () => fetchMock.mockRejectedValue(new DOMException('timed out', 'TimeoutError'))],
+  ])('answers 500 when the forward fails (%s), logs no body or number, and the retry once HD is back is forwarded without answering twice', async (_name, fail) => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    fail();
+    const raw = envelope(textValue);
+    // first delivery: stored (new id), forward fails
+    expect((await post(raw)).status).toBe(500);
+    expect(receive).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(spy.mock.calls)).not.toMatch(/6281234567890|halo/);
+    // Meta's retry: receive() dedupes (no new ids), HD is back
+    receive.mockResolvedValue([]);
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(new Response(null, { status: 200 }));
+    expect((await post(raw)).status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    for (const job of afterJobs) await job();
+    // the message is answered exactly once across both deliveries
+    expect(processInbound).toHaveBeenCalledOnce();
+    spy.mockRestore();
   });
 });
