@@ -381,7 +381,13 @@ describe('receive', () => {
       const shared = { ...cfg, hdForwardUrl: 'https://hd.example/hook' };
       await expect(receive(db, shared, status({ at: new Date(now.getTime() - 1000), recipient: '6281234567890' }) as never, now)).resolves.toEqual([]);
       expect(tx.waMessage.count).toHaveBeenCalledWith({
-        where: { direction: 'OUT', metaMessageId: null, status: 'QUEUED', createdAt: { gte: new Date(now.getTime() - 10 * 60_000) }, conversation: { contact: { phone: '6281234567890' } } },
+        where: {
+          direction: 'OUT',
+          metaMessageId: null,
+          status: 'QUEUED',
+          OR: [{ createdAt: { gte: new Date(now.getTime() - 10 * 60_000) } }, { claimedAt: { gte: new Date(now.getTime() - 10 * 60_000), lte: now } }],
+          conversation: { contact: { phone: '6281234567890' } },
+        },
       });
     });
     it('shared number: an unknown wamid while our own send to that recipient is in flight throws, so Meta retries', async () => {

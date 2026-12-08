@@ -98,14 +98,16 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
         return;
       }
       // Shared number: HD sends from it too, so an unknown wamid is usually HD's. It is ours only if a send to the same
-      // recipient is still in flight (queued, no wamid yet, under 10 minutes old): then roll back so Meta retries.
+      // recipient is still in flight (queued, no wamid yet, made or claimed by a sweep try in the last 10 minutes):
+      // then roll back so Meta retries. A claim in the future is a row parked until sending hours, not in flight.
       const phone = s.recipient ? normalizeWaPhone(s.recipient) : null;
+      const since = new Date(now.getTime() - 10 * 60_000);
       const inFlight = await tx.waMessage.count({
         where: {
           direction: 'OUT',
           metaMessageId: null,
           status: 'QUEUED',
-          createdAt: { gte: new Date(now.getTime() - 10 * 60_000) },
+          OR: [{ createdAt: { gte: since } }, { claimedAt: { gte: since, lte: now } }],
           ...(phone ? { conversation: { contact: { phone } } } : {}),
         },
       });
