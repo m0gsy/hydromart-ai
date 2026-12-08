@@ -486,6 +486,12 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     await updateContent(app, who(WRITER), marketing, content, input);
     const frames = (await framesOf(content))!;
     expect(frames).toEqual(framesFromBody(BODY, 30, 'VERTICAL'));
+    // Each aspect is its own timeline: a storyboard closing last in each of two aspects is left as it is.
+    const two = [...early.slice(0, 2).map((f) => ({ ...f, endSec: f.n === 2 ? 30 : 10 })), ...early.slice(0, 2).map((f) => ({ ...f, n: f.n + 2, aspect: 'WIDE', endSec: f.n === 2 ? 30 : 10 }))];
+    const both = await video({}, two);
+    expect(parseFrames(await framesOf(both), 30)).not.toBeNull();
+    await updateContent(app, who(WRITER), marketing, both, input);
+    expect(await framesOf(both)).toEqual(two);
   });
 
   it('rebuilds frames it cannot read without their opening headline', async () => {

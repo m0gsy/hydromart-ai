@@ -138,7 +138,8 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
       const v = input.video;
       const old = was?.frames ? parseFrames(was.frames, was.durationSec) : null;
       // Frames stored before 8 Dec could put the closing frame on the first piece of a long closing sentence: any save rebuilds them.
-      const closesEarly = !!old?.slice(0, -1).some((f) => f.closing);
+      // (Each aspect is its own timeline: a closing frame is early when a later frame shares its aspect.)
+      const closesEarly = !!old?.some((f, i) => f.closing && old.slice(i + 1).some((g) => g.aspect === f.aspect));
       if (!was?.frames || closesEarly || item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText) {
         const rebuilt = framesFromBody(input.body, v.durationSec, v.aspect as Frame['aspect'], old?.[0]?.screen);
         if (rebuilt || was?.frames) await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
