@@ -86,9 +86,11 @@ export async function saveGateAction(form: FormData) {
       ? { kind, reviewId: text(form, 'tinjauan') }
       : kind === 'META_SET'
         ? { kind, accountRef: text(form, 'akun'), verifiedOn: text(form, 'hari') }
-        : kind === 'LEGAL_CLEARED' || kind === 'META_CLEARED'
-          ? { kind }
-          : null;
+        : kind === 'RISK_ACCEPTED'
+          ? { kind, agreed: text(form, 'setuju') === 'ya' }
+          : kind === 'LEGAL_CLEARED' || kind === 'META_CLEARED' || kind === 'RISK_REVOKED'
+            ? { kind }
+            : null;
   await act('/iklan/gerbang', '/iklan', false, (who, a) => (gate ? saveGate(prisma, who, a, gate) : Promise.resolve({ ok: false, error: 'NOT_ALLOWED' } as const)));
 }
 

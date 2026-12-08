@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
-import { adVersion } from '@/lib/ads/rules';
+import { adVersion, RISK_STATEMENT_VERSION } from '@/lib/ads/rules';
 import { createVariant, decideVariant, markEnded, markLive, saveGate, submitVariant } from '@/lib/ads/service';
 import { newRefCode } from '@/lib/attribution/rules';
 import { addDays, wibDate } from '@/lib/read/format';
@@ -38,7 +38,7 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await db.superuser.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
       for (const table of ['ad_variant_claims', 'ad_variants', 'ad_campaigns', 'ad_gate_events', 'legal_review_items', 'legal_reviews', 'claims', 'agent_work_logs']) await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
-      await tx.$executeRawUnsafe('UPDATE ad_gate SET legal_review_id = NULL, legal_confirmed_by = NULL, legal_confirmed_at = NULL, meta_account_ref = NULL, meta_verified_on = NULL, meta_confirmed_by = NULL, meta_confirmed_at = NULL');
+      await tx.$executeRawUnsafe('UPDATE ad_gate SET legal_review_id = NULL, legal_confirmed_by = NULL, legal_confirmed_at = NULL, meta_account_ref = NULL, meta_verified_on = NULL, meta_confirmed_by = NULL, meta_confirmed_at = NULL, risk_accepted_by = NULL, risk_accepted_at = NULL, risk_statement_version = NULL');
     });
     campaignId = (await app.adCampaign.create({ data: { code: `camp-${randomUUID().slice(0, 8)}`, name: 'Kampanye', objective: 'FORMULIR', createdBy: WRITER } })).id;
   });
@@ -221,6 +221,92 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await app.adGate.update({ where: { id: 1 }, data: { legalReviewId: null, legalConfirmedBy: null, legalConfirmedAt: null, metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: BOSS, metaConfirmedAt: new Date() } });
     await expect(live(id)).rejects.toThrow(/not both entered/);
     expect((await app.adVariant.findUniqueOrThrow({ where: { id } })).status).toBe('APPROVED');
+  });
+
+  it('owner risk accepted: LIVE refused with neither, allowed with risk + Meta, refused with another version or after revoke, ads already LIVE stay LIVE', async () => {
+    const c = await approved();
+    await clear(c.id);
+    const mk = async () => {
+      const id = await variant([c.id]);
+      await submit(id);
+      await approve(id);
+      return id;
+    };
+    const metaOnly = { metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: EDITOR, metaConfirmedAt: new Date() };
+    const risk = (version: string) => ({ riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: version });
+    const a = await mk();
+    await expect(live(a)).rejects.toThrow(/not both entered/);
+    await app.adGate.update({ where: { id: 1 }, data: risk(RISK_STATEMENT_VERSION) });
+    await expect(live(a)).rejects.toThrow(/not both entered/); // risk without the Meta account
+    await app.adGate.update({ where: { id: 1 }, data: { ...metaOnly, ...risk('2026-11-01') } });
+    await expect(live(a)).rejects.toThrow(/older statement/);
+    await app.adGate.update({ where: { id: 1 }, data: risk(RISK_STATEMENT_VERSION) });
+    await live(a);
+    expect((await app.adVariant.findUniqueOrThrow({ where: { id: a } })).status).toBe('LIVE');
+    // Revoke: a new ad is refused, the ad that is already LIVE stays LIVE.
+    const b = await mk();
+    await app.adGate.update({ where: { id: 1 }, data: { riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null } });
+    await expect(live(b)).rejects.toThrow(/not both entered/);
+    expect((await app.adVariant.findUniqueOrThrow({ where: { id: a } })).status).toBe('LIVE');
+  });
+
+  it('owner risk accepted: the owner who accepted it cannot mark an ad live, someone else can', async () => {
+    const c = await approved();
+    await clear(c.id);
+    const id = await variant([c.id]);
+    await submit(id);
+    await approve(id);
+    await app.adGate.update({ where: { id: 1 }, data: { metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: EDITOR, metaConfirmedAt: new Date(), riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: RISK_STATEMENT_VERSION } });
+    await expect(setStatus(id, { status: 'LIVE', liveOn: TODAY, liveBy: BOSS })).rejects.toThrow(/whoever confirmed the gate/);
+    await live(id);
+    expect((await app.adVariant.findUniqueOrThrow({ where: { id } })).status).toBe('LIVE');
+  });
+
+  it('owner risk accepted: a re-accept needs a revoke, a change of acceptor leaves a row, the two halves stay two people, live_by is required', async () => {
+    const owner = { read: true, manage: true, stop: true, role: 'SUPER_ADMIN' };
+    const as = (sub: string) => ({ sub, role: 'SUPER_ADMIN' });
+    const OWNER2 = randomUUID();
+    expect(await saveGate(app, as(BOSS), owner, { kind: 'RISK_ACCEPTED', agreed: true })).toMatchObject({ ok: true });
+    expect(await saveGate(app, as(OWNER2), owner, { kind: 'RISK_ACCEPTED', agreed: true })).toEqual({ ok: false, error: 'RISK_ALREADY' });
+    expect((await app.adGate.findUniqueOrThrow({ where: { id: 1 } })).riskAcceptedBy).toBe(BOSS);
+    // The acceptor does not enter the Meta account; someone else does, and then does not accept the risk either.
+    expect(await saveGate(app, as(BOSS), owner, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: TODAY })).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await saveGate(app, as(EDITOR), owner, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: TODAY })).toMatchObject({ ok: true });
+    expect(await saveGate(app, as(BOSS), owner, { kind: 'RISK_REVOKED' })).toMatchObject({ ok: true });
+    expect(await saveGate(app, as(EDITOR), owner, { kind: 'RISK_ACCEPTED', agreed: true })).toEqual({ ok: false, error: 'GATE_PERSON' });
+    // A direct change of acceptor at the same version still writes a RISK_ACCEPTED row.
+    await app.adGate.update({ where: { id: 1 }, data: { riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: RISK_STATEMENT_VERSION } });
+    await app.adGate.update({ where: { id: 1 }, data: { riskAcceptedBy: OWNER2 } });
+    const kinds = (await app.adGateEvent.findMany({ where: { kind: { startsWith: 'RISK' } }, orderBy: { at: 'asc' } })).map((e) => [e.kind, e.by]);
+    expect(kinds.slice(-2)).toEqual([['RISK_ACCEPTED', BOSS], ['RISK_ACCEPTED', OWNER2]]);
+    // The trigger: the risk acceptor who also entered the Meta account is refused, unless an unexpired opinion also holds.
+    const c = await approved();
+    await clear(c.id);
+    const id = await variant([c.id]);
+    await submit(id);
+    await approve(id);
+    await app.adGate.update({ where: { id: 1 }, data: { riskAcceptedBy: EDITOR } });
+    await expect(live(id)).rejects.toThrow(/also entered the Meta account/);
+    const r = await review();
+    await app.adGate.update({ where: { id: 1 }, data: { legalReviewId: r.id, legalConfirmedBy: BOSS, legalConfirmedAt: new Date() } });
+    // live_by NULL is refused by the trigger itself (a NULL would slip past the person check).
+    await expect(setStatus(id, { status: 'LIVE', liveOn: TODAY, liveBy: null })).rejects.toThrow(/live by a person/);
+    await live(id);
+    expect((await app.adVariant.findUniqueOrThrow({ where: { id } })).status).toBe('LIVE');
+  });
+
+  it('owner risk accepted: the shape is all or nothing and the history names the version', async () => {
+    const set = (data: Record<string, unknown>) => app.adGate.update({ where: { id: 1 }, data });
+    await expect(set({ riskAcceptedBy: BOSS })).rejects.toThrow();
+    await expect(set({ riskAcceptedBy: BOSS, riskAcceptedAt: new Date() })).rejects.toThrow();
+    await expect(set({ riskStatementVersion: RISK_STATEMENT_VERSION })).rejects.toThrow();
+    await expect(set({ riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: 'versi-1' })).rejects.toThrow();
+    await set({ riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: RISK_STATEMENT_VERSION });
+    await set({ riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null });
+    const events = await app.adGateEvent.findMany({ orderBy: { at: 'asc' } });
+    expect(events.map((e) => [e.kind, e.detail])).toEqual([['RISK_ACCEPTED', RISK_STATEMENT_VERSION], ['RISK_REVOKED', RISK_STATEMENT_VERSION]]);
+    expect(events[0]!.by).toBe(BOSS);
+    await expect(db.superuser.adGateEvent.create({ data: { kind: 'RISK_OTHER', by: BOSS } })).rejects.toThrow();
   });
 
   it('refuses LIVE when the opinion in the gate has expired since it was entered', async () => {

@@ -257,7 +257,7 @@ describe('saveGate', () => {
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'LEGAL_SET', reviewId: ID(3) }, NOW)).toMatchObject({ ok: true });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-01' }, NOW)).toMatchObject({ ok: true });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'LEGAL_CLEARED' }, NOW)).toMatchObject({ ok: true });
-    expect(f.tx.$queryRaw).toHaveBeenCalledTimes(3);
+    expect(f.tx.$queryRaw).toHaveBeenCalledTimes(6); // the actor and the row lock, for each of the three saves
     expect(f.tx.adGate.update).toHaveBeenCalledTimes(3);
     // The opinion's confirmer (ID(6)) cannot enter the account, nor the account's confirmer (ID(4)) the opinion.
     const g = fakeDb([]);
@@ -274,6 +274,67 @@ describe('saveGate', () => {
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'META_SET', accountRef: '12', verifiedOn: '2026-12-01' }, NOW)).toEqual({ ok: false, error: 'BAD_ACCOUNT' });
     expect(await saveGate(f.db, BOSS, direksi, { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-13' }, NOW)).toEqual({ ok: false, error: 'BAD_ACCOUNT' });
     expect(f.tx.adGate.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('saveGate: owner risk accepted', () => {
+  const owner = { ...direksi, role: 'SUPER_ADMIN' };
+  const ME = { sub: ID(2), role: 'SUPER_ADMIN' };
+  it('is for SUPER_ADMIN only, needs the checkbox, and writes who, when and the pinned version', async () => {
+    const f = fakeDb([]);
+    expect(await saveGate(f.db, BOSS, direksi, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await saveGate(f.db, BOSS, direksi, { kind: 'RISK_REVOKED' }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await saveGate(f.db, WRITER, marketing, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await saveGate(f.db, ME, owner, { kind: 'RISK_ACCEPTED', agreed: false }, NOW)).toEqual({ ok: false, error: 'RISK_AGREE' });
+    expect(f.tx.adGate.update).not.toHaveBeenCalled();
+    expect(await saveGate(f.db, ME, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toMatchObject({ ok: true });
+    expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: ME.sub, riskAcceptedAt: NOW, riskStatementVersion: '2026-12-08' } });
+    expect(await saveGate(f.db, ME, owner, { kind: 'RISK_REVOKED' }, NOW)).toMatchObject({ ok: true });
+    expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null } });
+  });
+
+  it('opens the gate for markLive with the Meta account and no opinion, but not with an old version', async () => {
+    vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
+    const base = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' };
+    const ok = fakeDb([variant({ status: 'APPROVED', decidedBy: BOSS.sub })], { gate: base });
+    expect(await markLive(ok.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true, done: 'LIVE' });
+    const old = fakeDb([variant({ status: 'APPROVED', decidedBy: BOSS.sub })], { gate: { ...base, riskStatementVersion: '2026-11-01' } });
+    expect(await markLive(old.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_CLOSED' });
+  });
+});
+
+describe('saveGate: the risk acceptor and the Meta confirmer are two people, and a re-accept needs a revoke first', () => {
+  const owner = { read: true, manage: true, stop: true, role: 'SUPER_ADMIN' };
+  const gate = (over: Record<string, unknown> = {}) => ({ id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: null, metaAccountRef: null, legalReview: null, riskAcceptedBy: null, riskStatementVersion: null, ...over });
+  const meta = { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-01' } as const;
+  it('refuses a second acceptance while one is current, but accepts over an old version', async () => {
+    const open = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-12-08' }) });
+    expect(await saveGate(open.db, { sub: ID(2), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'RISK_ALREADY' });
+    expect(await saveGate(open.db, { sub: ID(5), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'RISK_ALREADY' });
+    expect(open.tx.adGate.update).not.toHaveBeenCalled();
+    const old = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-11-01' }) });
+    expect(await saveGate(old.db, { sub: ID(2), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toMatchObject({ ok: true });
+  });
+  it('keeps the risk acceptor and whoever entered the Meta account apart, both ways', async () => {
+    const accepted = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-12-08' }) });
+    expect(await saveGate(accepted.db, { sub: ID(5), role: 'SUPER_ADMIN' }, owner, meta, NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await saveGate(accepted.db, { sub: ID(6), role: 'DIREKTUR' }, direksi, meta, NOW)).toMatchObject({ ok: true });
+    const hasMeta = fakeDb([], { gate: gate({ metaConfirmedBy: ID(5), metaAccountRef: '1234567890' }) });
+    expect(await saveGate(hasMeta.db, { sub: ID(5), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await saveGate(hasMeta.db, { sub: ID(2), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toMatchObject({ ok: true });
+    // An acceptance of an old version no longer holds anyone apart.
+    const old = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-11-01' }) });
+    expect(await saveGate(old.db, { sub: ID(5), role: 'SUPER_ADMIN' }, owner, meta, NOW)).toMatchObject({ ok: true });
+  });
+});
+
+describe('markLive: the owner who accepted the risk', () => {
+  it('does not mark an ad live (GATE_PERSON), a different user does', async () => {
+    vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
+    const gate = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' };
+    const row = () => variant({ status: 'APPROVED', decidedBy: ID(3) });
+    expect(await markLive(fakeDb([row()], { gate }).db, { sub: ID(2), role: 'SUPER_ADMIN' }, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await markLive(fakeDb([row()], { gate }).db, { sub: ID(1), role: 'MARKETING' }, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true });
   });
 });
 
