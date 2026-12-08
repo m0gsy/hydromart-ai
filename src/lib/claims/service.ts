@@ -9,7 +9,8 @@ import { logWork } from '@/lib/agents/spend';
 import { addDays, wibDate } from '@/lib/read/format';
 
 import type { ClaimDone, ClaimError } from './labels';
-import { claimProblem, claimVersion, isDay, mayDecideClaim, mayWriteClaim, type ClaimInput } from './rules';
+import { legalOf } from './read';
+import { claimProblem, claimVersion, isDay, mayDecideClaim, mayWriteClaim, siteRiskCurrent, siteRiskEligible, SITE_RISK_VERSION, type ClaimInput } from './rules';
 
 export type ClaimResult = { ok: true; done: ClaimDone; id: string } | { ok: false; error: ClaimError };
 const fail = (error: ClaimError): ClaimResult => ({ ok: false, error });
@@ -227,4 +228,37 @@ export async function recordLegalReview(db: PrismaClient, who: Who, access: Team
     }
     return { ok: true, done: 'REVIEWED', id: review.id } as const;
   });
+}
+
+/**
+ * The owner's "risiko diterima" for the public site, per claim (SUPER_ADMIN only, the role the access was just re-read for). Only an approved,
+ * still valid, legal-required KEMITRAAN or HARGA claim that is not an HQ assumption, with no legal review at all, and never by the claim's
+ * approver. The database guard trigger holds the same. Nothing is written to legal_reviews.
+ */
+export async function acceptSiteRisk(db: PrismaClient, who: Who, access: TeamAccess, id: string, agreed: boolean, now: Date = new Date()): Promise<ClaimResult> {
+  if (access.role !== 'SUPER_ADMIN' || !mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_CLAIM');
+  if (agreed !== true) return fail('RISK_AGREE');
+  const day = wibDate(now);
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM claims WHERE id = ${id}::uuid FOR UPDATE`;
+    const c = await tx.claim.findUnique({ where: { id }, include: { siteRisk: { where: { revokedAt: null } }, legalItems: { select: { outcome: true, review: { select: { reviewedOn: true, recordedAt: true, validUntil: true } } } } } });
+    if (!c) return fail('NO_CLAIM');
+    if (c.status !== 'APPROVED' || (c.validTo !== null && c.validTo < day) || !siteRiskEligible(c)) return fail('RISK_KIND');
+    if (legalOf(c, day) !== 'NONE') return fail('RISK_REVIEWED');
+    if (c.approvedBy === who.sub) return fail('SAME_PERSON');
+    if (c.siteRisk.some((r) => siteRiskCurrent(r, c.approvedAt))) return fail('RISK_ALREADY');
+    // An older statement's acceptance no longer counts but still holds the one open slot: close it first.
+    await tx.claimSiteRisk.updateMany({ where: { claimId: id, revokedAt: null }, data: { revokedBy: who.sub, revokedAt: now } });
+    await tx.claimSiteRisk.create({ data: { claimId: id, acceptedBy: who.sub, acceptedAt: now, statementVersion: SITE_RISK_VERSION, claimApprovedAt: c.approvedAt! } });
+    return { ok: true, done: 'RISK_ACCEPTED', id } as const;
+  });
+}
+
+/** Revokes the current acceptance. Only blocks new "Tayangkan": a page already LIVE stays LIVE until "Tarik". */
+export async function revokeSiteRisk(db: PrismaClient, who: Who, access: TeamAccess, id: string, now: Date = new Date()): Promise<ClaimResult> {
+  if (access.role !== 'SUPER_ADMIN' || !mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_CLAIM');
+  const r = await db.claimSiteRisk.updateMany({ where: { claimId: id, revokedAt: null }, data: { revokedBy: who.sub, revokedAt: now } });
+  return r.count === 0 ? fail('RISK_NONE') : { ok: true, done: 'RISK_REVOKED', id };
 }
