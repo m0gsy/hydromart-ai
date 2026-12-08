@@ -306,9 +306,15 @@ export async function saveGate(db: PrismaClient, who: Who, access: TeamAccess, i
   return db.$transaction(async (tx) => {
     // The history row is written by the trigger on ad_gate; this names who cleared (a set names its own confirmer).
     await tx.$queryRaw`SELECT set_config('app.actor', ${who.sub}, true)`;
-    const g = await tx.adGate.findUnique({ where: { id: 1 }, select: { legalConfirmedBy: true, metaConfirmedBy: true } });
+    // The gate row is locked, so two owners recording at once cannot both pass the checks below.
+    await tx.$queryRaw`SELECT id FROM ad_gate WHERE id = 1 FOR UPDATE`;
+    const g = await tx.adGate.findUnique({ where: { id: 1 }, select: { legalConfirmedBy: true, metaConfirmedBy: true, riskAcceptedBy: true, riskStatementVersion: true } });
     // Two people: the one who confirmed the opinion is not the one who enters the Meta account, and the other way round.
-    if ((input.kind === 'LEGAL_SET' && g?.metaConfirmedBy === who.sub) || (input.kind === 'META_SET' && g?.legalConfirmedBy === who.sub)) return fail('GATE_PERSON');
+    // The risk accepted by the owner stands in for the opinion, so its acceptor is held apart from the Meta account's confirmer the same way.
+    const acceptor = g && gateRiskOpen(g) ? g.riskAcceptedBy : null;
+    if ((input.kind === 'LEGAL_SET' && g?.metaConfirmedBy === who.sub) || (input.kind === 'META_SET' && (g?.legalConfirmedBy === who.sub || acceptor === who.sub)) || (input.kind === 'RISK_ACCEPTED' && g?.metaConfirmedBy === who.sub)) return fail('GATE_PERSON');
+    // Already accepted under the current statement: revoke first, so the acceptor on record is never replaced without a trace.
+    if (input.kind === 'RISK_ACCEPTED' && acceptor !== null) return fail('RISK_ALREADY');
     if (input.kind === 'LEGAL_SET') {
       if (!UUID.test(input.reviewId)) return fail('NO_REVIEW');
       const review = await tx.legalReview.findUnique({ where: { id: input.reviewId }, select: { validUntil: true } });

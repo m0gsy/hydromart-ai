@@ -40,7 +40,9 @@ BEGIN
       INSERT INTO "ad_gate_events" ("kind", "by") VALUES ('META_CLEARED', actor);
     END IF;
   END IF;
-  IF NEW."risk_statement_version" IS DISTINCT FROM (CASE WHEN TG_OP = 'UPDATE' THEN OLD."risk_statement_version" END) THEN
+  -- A change of the acceptor counts too, so a re-accept by someone else at the same version leaves its row.
+  IF NEW."risk_statement_version" IS DISTINCT FROM (CASE WHEN TG_OP = 'UPDATE' THEN OLD."risk_statement_version" END)
+    OR NEW."risk_accepted_by" IS DISTINCT FROM (CASE WHEN TG_OP = 'UPDATE' THEN OLD."risk_accepted_by" END) THEN
     IF NEW."risk_statement_version" IS NOT NULL THEN
       INSERT INTO "ad_gate_events" ("kind", "by", "detail") VALUES ('RISK_ACCEPTED', NEW."risk_accepted_by", NEW."risk_statement_version");
     ELSE
@@ -50,9 +52,9 @@ BEGIN
   RETURN NEW;
 END $$;
 
--- LIVE: the Meta account is always needed; then EITHER a recorded, unexpired legal opinion OR the owner's risk accepted under version '2026-12-08'.
+-- LIVE: the Meta account is always needed (entered by someone other than the risk acceptor when the risk stands in for the opinion); then EITHER a recorded, unexpired legal opinion OR the owner's risk accepted under version '2026-12-08'.
 CREATE OR REPLACE FUNCTION "ad_variant_go_live"() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
-DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); g record; last_day text; bad integer; risk_open boolean;
+DECLARE today text := to_char(timezone('Asia/Jakarta', now()), 'YYYY-MM-DD'); g record; last_day text; bad integer; risk_open boolean; legal_ok boolean := false;
 BEGIN
   IF NEW."status" <> 'LIVE' OR OLD."status" = 'LIVE' THEN RETURN NEW; END IF;
   SELECT * INTO g FROM "ad_gate" WHERE "id" = 1;
@@ -60,11 +62,18 @@ BEGIN
     RAISE EXCEPTION 'an ad cannot go live: the legal opinion (or the owner''s accepted risk) and the Meta business account are not both entered in the gate';
   END IF;
   risk_open := g."risk_accepted_by" IS NOT NULL AND g."risk_statement_version" = '2026-12-08';
-  IF NOT risk_open THEN
-    IF g."legal_review_id" IS NULL THEN RAISE EXCEPTION 'an ad cannot go live: the owner''s accepted risk is of an older statement and there is no legal opinion in the gate'; END IF;
+  IF g."legal_review_id" IS NOT NULL THEN
     SELECT "valid_until" INTO last_day FROM "legal_reviews" WHERE "id" = g."legal_review_id";
-    IF NOT FOUND OR (last_day IS NOT NULL AND last_day < today) THEN RAISE EXCEPTION 'an ad cannot go live: the legal opinion in the gate has expired'; END IF;
+    legal_ok := FOUND AND (last_day IS NULL OR last_day >= today);
   END IF;
+  IF NOT risk_open AND NOT legal_ok THEN
+    IF g."legal_review_id" IS NULL THEN RAISE EXCEPTION 'an ad cannot go live: the owner''s accepted risk is of an older statement and there is no legal opinion in the gate'; END IF;
+    RAISE EXCEPTION 'an ad cannot go live: the legal opinion in the gate has expired';
+  END IF;
+  -- The two halves need two different people also when the risk stands in for the opinion.
+  IF NOT legal_ok AND g."risk_accepted_by" = g."meta_confirmed_by" THEN RAISE EXCEPTION 'an ad cannot go live: the owner who accepted the risk also entered the Meta account'; END IF;
+  -- A NULL live_by would slip past the person check below (NULL IN (...) is not true).
+  IF NEW."live_by" IS NULL THEN RAISE EXCEPTION 'an ad is marked live by a person'; END IF;
   IF NEW."live_on" IS NULL OR NEW."live_on" <> today THEN RAISE EXCEPTION 'an ad is marked live on the day it goes live: today'; END IF;
   -- Three people: whoever confirmed either half of the gate does not also mark an ad live.
   -- The owner whose accepted risk is what opens the gate counts as a confirmer too.
