@@ -5,6 +5,7 @@ import { checksPass, contentChecks, narrationFits, withVideo, type CitedClaim } 
 import { createContent, markTayang, submitContent, type ContentInput } from '../content/service';
 import { renderEnabled, retryOnCodeClash, videoEnabled, videoLinks, videoUrlOk } from './config';
 import { HOOK, videoTemplateDraft } from './copy';
+import { framesFromBody } from './frames';
 import { createVideoDraft } from './service';
 
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -168,6 +169,19 @@ describe('creating a video post', () => {
     expect(await createContent(db, WRITER, marketing, post())).toMatchObject({ ok: true, done: 'CREATED' });
     expect(created).toHaveLength(1);
     expect(created[0]).toMatchObject({ format: 'VIDEO', videoAsset: { create: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan 1: depot dari luar.', onScreenText: 'Hydromart' } } });
+  });
+
+  it('gives a video written by a person its storyboard from its words, and none when they do not fit (owner, 8 Dec)', async () => {
+    vi.stubEnv('VIDEO_ENABLED', 'true');
+    const { db, created } = fakeDb(null);
+    const body = 'Air diisi di depan Anda. Galon dicuci dulu. Pesan lewat aplikasi.';
+    expect(await createContent(db, WRITER, marketing, post({ body, video: { ...post().video!, aspect: 'WIDE' } }))).toMatchObject({ ok: true });
+    const frames = (created[0]!.videoAsset as { create: { frames?: { name: string; aspect: string }[] } }).create.frames;
+    expect(frames).toEqual(framesFromBody(body, 30, 'WIDE'));
+    expect(frames!.map((f) => [f.name, f.aspect])).toEqual([['Pembuka', 'WIDE'], ['Isi', 'WIDE'], ['Penutup', 'WIDE']]);
+    // More sentences than a storyboard holds: the asset is saved without frames, and "Buat video" says why.
+    expect(await createContent(db, WRITER, marketing, post({ body: 'Ya. '.repeat(61).trim() }))).toMatchObject({ ok: true });
+    expect((created[1]!.videoAsset as { create: object }).create).not.toHaveProperty('frames');
   });
 
   it('does not write an asset for an ordinary post', async () => {
