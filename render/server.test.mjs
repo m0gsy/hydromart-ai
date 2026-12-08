@@ -37,6 +37,7 @@ describe('makeVideo', () => {
   let lists = {};
   let startError = null;
   let seekError = null;
+  let shotError = null;
   let calls = [];
   let events = [];
   let status = 200;
@@ -70,6 +71,7 @@ describe('makeVideo', () => {
         return undefined;
       },
       screenshot: async (o) => {
+        if (shotError) throw shotError;
         shots.push(o);
         await writeFile(o.path, 'png');
       },
@@ -114,6 +116,7 @@ describe('makeVideo', () => {
     lists = {};
     startError = null;
     seekError = null;
+    shotError = null;
     calls = [];
     events = [];
     status = 200;
@@ -364,6 +367,17 @@ describe('makeVideo', () => {
     e = await failure(make());
     // The page address holds the token: only the error's kind is kept.
     expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 did not load (TimeoutError)']);
+    expect(events.at(-1)).toBe('chromium closed');
+    expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
+    await noOutput();
+    expect(await workLeft()).toBe(0);
+  });
+
+  it('fails a shot Chromium cannot take, keeping only the kind of error, with Chromium closed and nothing left', async () => {
+    shotError = Object.assign(new Error(`Protocol error (Page.captureScreenshot): Target closed ${ORIGIN}/render/${FIXTURE.renderId}/1?k=${FIXTURE.token}`), { name: 'TargetCloseError' });
+    const e = await failure(make());
+    expect([e?.code, e?.message]).toEqual(['RENDER_FAILED', 'the page of frame 1 could not shoot shot 0 (TargetCloseError)']);
+    expect(seeks).toHaveLength(1);
     expect(events.at(-1)).toBe('chromium closed');
     expect(calls.filter(([cmd]) => cmd === 'ffmpeg')).toEqual([]);
     await noOutput();
