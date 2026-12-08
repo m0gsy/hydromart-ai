@@ -136,8 +136,10 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
       // Owner, 8 Dec 2026: a post with no frames (written by a person before that, or a format changed to VIDEO) gets them on
       // any save, so "Buat video" is open to every script that fits its length.
       const v = input.video;
-      if (!was?.frames || item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText) {
-        const old = was?.frames ? parseFrames(was.frames, was.durationSec) : null;
+      const old = was?.frames ? parseFrames(was.frames, was.durationSec) : null;
+      // Frames stored before 8 Dec could put the closing frame on the first piece of a long closing sentence: any save rebuilds them.
+      const closesEarly = !!old?.slice(0, -1).some((f) => f.closing);
+      if (!was?.frames || closesEarly || item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText) {
         const rebuilt = framesFromBody(input.body, v.durationSec, v.aspect as Frame['aspect'], old?.[0]?.screen);
         if (rebuilt || was?.frames) await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
       }

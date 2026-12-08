@@ -9,7 +9,7 @@ import { createContent, createNextContentVersion, decideContent, requestContentR
 import { addDays, wibDate } from '@/lib/read/format';
 import { appendChunk, attachClip, beginClip, cancelClip, clipStatus, MAX_OPEN_UPLOADS } from '@/lib/video/clips';
 import { QUOTA_BYTES } from '@/lib/video/files';
-import { framesFromBody, parseFrames } from '@/lib/video/frames';
+import { framesFromBody, MOTION_CLOSE, parseFrames } from '@/lib/video/frames';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18b on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR: the new tables' shapes, the
@@ -472,6 +472,20 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     expect(await framesOf(none.id)).toBeNull();
     await updateContent(app, who(WRITER), marketing, none.id, input(long, { durationSec: 20 }));
     expect(await framesOf(none.id)).toBeNull();
+  });
+
+  it('rebuilds, on a save that changes nothing, stored frames whose closing frame is not the last', async () => {
+    const early = [
+      { n: 1, name: 'Pembuka', startSec: 0, endSec: 10, subtitle: 'Halo.', motion: [], aspect: 'VERTICAL' },
+      { n: 2, name: 'Penutup', startSec: 10, endSec: 20, subtitle: 'Jadwalkan konsultasi', motion: MOTION_CLOSE, aspect: 'VERTICAL', closing: true },
+      { n: 3, name: 'Penutup', startSec: 20, endSec: 30, subtitle: 'di depothydromart.id.', motion: [], aspect: 'VERTICAL' },
+    ];
+    const content = await video({}, early);
+    expect(parseFrames(await framesOf(content), 30)).not.toBeNull();
+    const input = { scheduledOn: DAY, channel: 'TIKTOK', format: 'VIDEO', topic: 'KABAR_HYDROMART', title: 'Video depot', body: BODY, visualBrief: '', claimIds: [], video: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan satu: depot dari luar.', onScreenText: '' } };
+    await updateContent(app, who(WRITER), marketing, content, input);
+    const frames = (await framesOf(content))!;
+    expect(frames).toEqual(framesFromBody(BODY, 30, 'VERTICAL'));
   });
 
   it('rebuilds frames it cannot read without their opening headline', async () => {
