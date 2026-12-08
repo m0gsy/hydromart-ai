@@ -33,7 +33,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The five rules of PDF page 18, in words a person can check against the frames below. */
 const RULES = [
   'Gambar depot dan orang hanya rekaman asli dari depot: tanpa wajah pelanggan, staf yang tampil sudah setuju; tanpa orang, depot, atau testimoni buatan AI.',
-  'Label "Dibuat dengan AI" di setiap frame, kiri atas.',
+  'Suara narasi buatan AI: saat mengunggah, nyalakan label AI bawaan platform (Instagram dan Facebook: label AI; TikTok: konten buatan AI).',
   'Subtitle besar, maksimal 2 baris, di dalam zona aman (garis hijau putus-putus), di luar zona tombol aplikasi (arsir oranye).',
   'Angka paket hanya dari klaim prospektus yang disetujui; tanpa istilah kemitraan yang dilarang, passive income, atau janji pasti balik modal.',
   'Gerak hanya untuk memandu urutan baca; setiap teks diam cukup lama untuk dibaca.',

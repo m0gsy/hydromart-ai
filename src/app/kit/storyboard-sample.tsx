@@ -1,5 +1,5 @@
 // AI-AK7b: the storyboard screen of the Desain Akrab (PDF page 18) with its made-up data, and the checklist of pages 11 and 12
-// computed by the real rules over the same frames (so the kit shows what the pure functions say: 6 lolos, 1 cek manual, 1 belum lolos).
+// computed by the real rules over the same frames (so the kit shows what the pure functions say: 5 lolos, 2 cek manual, 1 belum lolos).
 import { Chip } from '@/components/data-state';
 import { Card } from '../ringkasan/views';
 import { Storyboard } from '@/components/storyboard';
@@ -59,7 +59,7 @@ export function StoryboardScreen({ navLabel }: { navLabel: string }) {
         <Card title="Aturan yang dipakai video ini">
           <ul className="list-disc pl-5">
           <li>Hanya grafik dan tipografi: tanpa orang, depot, atau testimoni buatan AI.</li>
-          <li>Label &quot;Dibuat dengan AI&quot; di setiap frame, kiri atas.</li>
+          <li>Suara narasi buatan AI: saat mengunggah, nyalakan label AI bawaan platform (Instagram dan Facebook: label AI; TikTok: konten buatan AI).</li>
           <li>Subtitle besar, maksimal 2 baris, di dalam zona aman (garis putus-putus), di luar zona tombol aplikasi (arsir oranye).</li>
           <li>Angka paket hanya dari klaim prospektus yang disetujui; tanpa istilah kemitraan yang dilarang, passive income, atau janji pasti balik modal.</li>
           <li>Gerak hanya untuk memandu urutan baca; setiap teks diam cukup lama untuk dibaca.</li>

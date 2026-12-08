@@ -53,9 +53,12 @@ export const ruleNumbers = (i: VideoRuleInput): RuleCheck => {
   return auto(c.claims && c.numbers, 'Semua angka paket dari prospektus versi aktif', c.claims ? 'numbers' : 'claims');
 };
 
-/** The renderer draws the label top left on every frame (components/video.tsx), so it is there on each frame that exists. */
-export const ruleLabel = (i: VideoRuleInput): RuleCheck =>
-  auto(i.frames.length > 0, `Label "Dibuat dengan AI" ada di ${i.frames.length} dari ${i.frames.length} frame`, 'label');
+/**
+ * The narration is an AI voice, so the video carries the platform's own AI label, switched on by whoever uploads it (Meta and
+ * TikTok ask for one on realistic AI audio). Nothing is drawn on the frames (owner, 8 Dec 2026): a check the approver ticks.
+ */
+export const AI_LABEL_CHECK = 'Saat mengunggah, nyalakan label AI bawaan platform: suara narasinya buatan AI (Instagram dan Facebook: label AI; TikTok: konten buatan AI)';
+export const ruleLabel = (): RuleCheck => ({ result: 'manual', text: AI_LABEL_CHECK });
 
 /** Subtitles stay at 2 lines, above the app buttons' zone (the renderer keeps them in the safe zone). */
 export const ruleSubtitle = (i: VideoRuleInput): RuleCheck =>

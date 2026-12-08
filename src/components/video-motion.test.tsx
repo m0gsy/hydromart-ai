@@ -110,7 +110,7 @@ describe('a frame on the render page', () => {
     expect(root.querySelector('[style*="opacity"]')).toBeNull();
   });
 
-  it('keeps the "Dibuat dengan AI" label on every frame', () => {
-    for (const f of [OPEN, BODY, CLOSE]) expect(draw(<StoryFrame frame={f} t={0} opening transparent />).textContent).toContain('Dibuat dengan AI');
+  it('draws no "Dibuat dengan AI" label on any frame (the platform label goes on at upload)', () => {
+    for (const f of [OPEN, BODY, CLOSE]) expect(draw(<StoryFrame frame={f} t={0} opening transparent />).textContent).not.toContain('Dibuat dengan AI');
   });
 });

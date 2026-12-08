@@ -58,9 +58,13 @@ it('draws the Tim AI list with the registry agents as the migrations seed them, 
     expect(document.querySelector('#penutup')?.textContent).toContain('PT Indowater Air Minum. STPW [NOMOR STPW]');
     expect(document.querySelector('#penutup')?.textContent).toContain('PT Indowater Air Minum. STPW: [NOMOR STPW BELUM DIISI]');
     expect(document.querySelector('#frame-169')).not.toBeNull();
-    // "Dibuat dengan AI" is on every frame: closing x3 (spec, passing, failing), subtitle preview, 16:9, plus the screens' frames.
-    for (const frame of document.querySelectorAll('[role="img"][aria-label^="Frame"]')) {
-      expect(frame.textContent, frame.getAttribute('aria-label') ?? '').toContain('Dibuat dengan AI');
+    // No frame draws an AI label (owner, 8 Dec 2026): the platform's own label goes on at upload. Closing x3 (spec, passing,
+    // failing), subtitle preview, 16:9, plus the screens' frames.
+    const frames = document.querySelectorAll('[role="img"][aria-label^="Frame"]');
+    expect(frames.length).toBeGreaterThan(5);
+    for (const frame of frames) {
+      expect(frame.textContent, frame.getAttribute('aria-label') ?? '').not.toContain('Dibuat dengan AI');
+      expect(frame.getAttribute('aria-label')).not.toContain('Dibuat dengan AI');
     }
   });
 
@@ -139,7 +143,7 @@ it('draws the Tim AI list with the registry agents as the migrations seed them, 
 
   it('draws the inbox as PDF page 11 writes it, from the components of /inbox', () => {
     const text = document.querySelector('#inbox')?.textContent ?? document.body.textContent ?? '';
-    for (const t of ['Inbox persetujuan', '3 permintaan menunggu Anda. Yang tertua dari 17 Nov 16.40.', 'Menunggu Anda, 3', 'Semua, 4', 'Setujui draft video franchise 15 detik?', 'Dari mana angka di video ini?', '6 lolos, 1 cek manual, 1 belum lolos.', 'Belum bisa disetujui: 1 butir aturan iklan belum lolos', 'Minta revisi', '4 permintaan di inbox']) {
+    for (const t of ['Inbox persetujuan', '3 permintaan menunggu Anda. Yang tertua dari 17 Nov 16.40.', 'Menunggu Anda, 3', 'Semua, 4', 'Setujui draft video franchise 15 detik?', 'Dari mana angka di video ini?', '5 lolos, 2 cek manual, 1 belum lolos.', 'Belum bisa disetujui: 1 butir aturan iklan belum lolos', 'Minta revisi', '4 permintaan di inbox']) {
       expect(text, t).toContain(t);
     }
   });

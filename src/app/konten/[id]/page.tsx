@@ -264,7 +264,7 @@ export default async function KontenDetailPage({ params, searchParams }: { param
       {item.status === 'APPROVED' && google ? <p>Tayang otomatis ke lokasi yang dicentang saat jadwalnya tiba, bila posting tidak sedang dijeda.</p> : null}
       {item.status === 'APPROVED' && !google && mayWriteClaim(access) ? (
         <Act action={tayangContentAction} hidden={{ id }}>
-          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.{asset ? ' Video wajib punya alamat publik (YouTube, TikTok, Instagram, atau Facebook), dan klaim yang wajib tinjauan hukum harus sudah lolos.' : ''}</p>
+          <p className="text-text-2">Tayangkan sendiri di kanal, lalu catat di sini. Mencatat tidak menayangkan apa pun.{asset ? ' Video wajib punya alamat publik (YouTube, TikTok, Instagram, atau Facebook), dan klaim yang wajib tinjauan hukum harus sudah lolos. Nyalakan label AI bawaan platform saat mengunggah: suara narasinya buatan AI.' : ''}</p>
           <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={item.scheduledOn} />
           <Field label={asset ? 'Alamat publik video (https)' : 'Tautan postingan (opsional, https)'} name="tautan" required={Boolean(asset)} maxLength={300} />
           <Submit>{asset ? 'Tandai sudah diunggah' : 'Tandai sudah tayang'}</Submit>

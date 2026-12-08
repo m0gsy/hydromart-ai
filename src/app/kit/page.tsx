@@ -61,7 +61,7 @@ const SUBTITLE_RULES = [
   'Maksimal 2 baris, sekitar 32 karakter per baris; rata tengah.',
   'Di dalam zona aman (garis biru): 6% dari sisi, 18% dari bawah; tidak menabrak zona tombol aplikasi (arsir oranye).',
   'Muncul utuh tanpa efek ketik; tetap di tempat selama frame.',
-  'Label “Dibuat dengan AI” di kiri atas setiap frame.',
+  'Tanpa label di frame: suara narasi buatan AI, jadi label AI bawaan platform dinyalakan saat mengunggah.',
 ];
 
 const CLOSING_RULES = [

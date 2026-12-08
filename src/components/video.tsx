@@ -55,15 +55,6 @@ export function Subtitle({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** "Dibuat dengan AI", top left on every frame. */
-function AiLabel() {
-  return (
-    <p className="absolute top-[0.6em] left-[0.6em] z-10 rounded-[0.3em] bg-ink px-[0.45em] py-[0.1em] text-[length:max(10px,0.45em)] font-bold text-paper">
-      Dibuat dengan AI
-    </p>
-  );
-}
-
 // The caller gives the whole size (height and width): a `w-auto` added here would fight a `w-[50cqw]` in the generated CSS and, where it won, left the logo at its natural 234 px, wider than a small thumbnail.
 function Logo({ className = 'h-[1.1em] w-auto' }: { className?: string }) {
   return (
@@ -149,7 +140,6 @@ export function VideoFrame({
             <Hatch label="zona kontrol pemutar" className="inset-x-0 bottom-0 h-[12%]" />
           </>
         ) : null}
-        <AiLabel />
         <Waves t={t} />
         <div className="relative flex size-full flex-col pb-[1.2em]">{children}</div>
       </div>
@@ -171,7 +161,7 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
       zones={zones}
       t={t === undefined ? undefined : MOTION_END}
       transparent={transparent}
-      label="Frame penutup: Jadwalkan konsultasi di depothydromart.id atau Lanjut di WhatsApp, dengan label Dibuat dengan AI"
+      label="Frame penutup: Jadwalkan konsultasi di depothydromart.id atau Lanjut di WhatsApp"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
         <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em] w-auto'} />
@@ -201,7 +191,7 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
 /** The opening frame of the franchise draft. */
 export function OpeningFrame() {
   return (
-    <VideoFrame orientation="portrait" label="Frame 1: Depot air minum isi ulang HYDROMART, dengan label Dibuat dengan AI">
+    <VideoFrame orientation="portrait" label="Frame 1: Depot air minum isi ulang HYDROMART">
       <div className="flex flex-1 flex-col gap-[0.6em] px-[1.1em] pt-[3em]">
         <Logo />
         <p className="mt-auto text-[1.25em] leading-tight font-extrabold text-ink">Depot air minum isi ulang HYDROMART</p>
@@ -249,7 +239,7 @@ export function StepsFrame() {
 /** The 16:9 frame (1920 x 1080): the headline on the left, the five steps on the right. */
 export function WideFrame() {
   return (
-    <VideoFrame orientation="landscape" label="Frame 16:9: Dari konsultasi sampai depot buka, lima tahap, dengan label Dibuat dengan AI">
+    <VideoFrame orientation="landscape" label="Frame 16:9: Dari konsultasi sampai depot buka, lima tahap">
       <div className="grid flex-1 grid-cols-2 items-start gap-[1em] px-[1.5em] pt-[2.4em]">
         <p className="text-[1.5em] leading-tight font-extrabold text-ink">Dari konsultasi sampai depot buka</p>
         <Steps className="text-[0.6em]" />
