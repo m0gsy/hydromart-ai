@@ -62,8 +62,8 @@ export function verdict(seen, want) {
   need(seen.boxes.includes('moov') && seen.boxes.includes('mdat') && seen.boxes.indexOf('moov') < seen.boxes.indexOf('mdat'), `the index before the data, not ${seen.boxes.join(' ')}`);
   for (const [at, yavg] of Object.entries(seen.luma)) need(yavg !== null && yavg > 16, `a picture at ${at} s that is not black, mean luma ${yavg}`);
   need(seen.meanVolume !== null && seen.meanVolume > -60, `sound that is not silence, mean volume ${seen.meanVolume} dB`);
-  // The lit word's blue: its half of the subtitle band is bluer than the other by half a step at least (a word of a few
-  // letters gives about 1.7; nothing lit, or the blue missing, gives 0).
+  // The lit word's blue: its half of the subtitle band is bluer than the other by half a step at least (CI measured 0.93 for
+  // "Air" on the left and -0.93 for "depan" on the right; nothing lit, or the blue missing, gives about 0).
   for (const [at, side] of want.lit ?? []) {
     const d = seen.lit?.[at] ?? null;
     need(d !== null && (side === 'left' ? d >= 0.5 : d <= -0.5), `the word lit on the ${side} at ${at} s, blue left minus right ${d}`);
