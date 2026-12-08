@@ -81,6 +81,12 @@ const citedOf = (item: NonNullable<Awaited<ReturnType<typeof loadItem>>>): Cited
 
 const videoData = (v: VideoInput) => ({ durationSec: v.durationSec, aspect: v.aspect as never, shotList: v.shotList, onScreenText: v.onScreenText });
 
+/** Owner, 8 Dec 2026: a video written by a person gets its storyboard from its words, like a template draft; none when they do not fit. */
+const firstFrames = (body: string, v: VideoInput) => {
+  const frames = framesFromBody(body, v.durationSec, v.aspect as Frame['aspect']);
+  return frames ? { frames: frames as never } : {};
+};
+
 /** A new post written by a person, a draft. */
 export async function createContent(db: PrismaClient, who: Who, access: TeamAccess, input: ContentInput): Promise<ContentResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
@@ -99,7 +105,7 @@ export async function createContent(db: PrismaClient, who: Who, access: TeamAcce
       createdBy: who.sub,
       lastEditedBy: who.sub,
       claims: { create: [...new Set(input.claimIds)].map((claimId) => ({ claimId })) },
-      ...(input.format === 'VIDEO' && input.video ? { videoAsset: { create: videoData(input.video) } } : {}),
+      ...(input.format === 'VIDEO' && input.video ? { videoAsset: { create: { ...videoData(input.video), ...firstFrames(input.body, input.video) } } } : {}),
     },
   }));
   return { ok: true, done: 'CREATED', id: row.id };
@@ -127,11 +133,16 @@ export async function updateContent(db: PrismaClient, who: Who, access: TeamAcce
       // AI-18b: they are then built again from the new words (the opening keeps its on-screen part; a clip stays only on a frame
       // that came out the same); words that do not fit leave none, and readers fall back to the text. Old frames that cannot
       // be read carry no clip over; the clips themselves stay on the post, in the picker of every frame.
+      // Owner, 8 Dec 2026: a post with no frames (written by a person before that, or a format changed to VIDEO) gets them on
+      // any save, so "Buat video" is open to every script that fits its length.
       const v = input.video;
-      if (was?.frames && (item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText)) {
-        const old = parseFrames(was.frames, was.durationSec);
+      const old = was?.frames ? parseFrames(was.frames, was.durationSec) : null;
+      // Frames stored before 8 Dec could put the closing frame on the first piece of a long closing sentence: any save rebuilds them.
+      // (Each aspect is its own timeline: a closing frame is early when a later frame shares its aspect.)
+      const closesEarly = !!old?.some((f, i) => f.closing && old.slice(i + 1).some((g) => g.aspect === f.aspect));
+      if (!was?.frames || closesEarly || item.body !== input.body || was.durationSec !== v.durationSec || was.aspect !== v.aspect || was.shotList !== v.shotList || was.onScreenText !== v.onScreenText) {
         const rebuilt = framesFromBody(input.body, v.durationSec, v.aspect as Frame['aspect'], old?.[0]?.screen);
-        await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
+        if (rebuilt || was?.frames) await tx.$executeRaw`UPDATE video_assets SET frames = ${rebuilt ? JSON.stringify(keepClips(rebuilt, old)) : null}::jsonb WHERE content_id = ${id}::uuid`;
       }
     }
     else if (item.format === 'VIDEO') await tx.videoAsset.deleteMany({ where: { contentId: id } });

@@ -5,11 +5,11 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 
 import type { PrismaClient } from '@/generated/prisma/client';
-import { createNextContentVersion, decideContent, requestContentRevision, updateContent } from '@/lib/content/service';
+import { createContent, createNextContentVersion, decideContent, requestContentRevision, updateContent } from '@/lib/content/service';
 import { addDays, wibDate } from '@/lib/read/format';
 import { appendChunk, attachClip, beginClip, cancelClip, clipStatus, MAX_OPEN_UPLOADS } from '@/lib/video/clips';
 import { QUOTA_BYTES } from '@/lib/video/files';
-import { framesFromBody, parseFrames } from '@/lib/video/frames';
+import { framesFromBody, MOTION_CLOSE, parseFrames } from '@/lib/video/frames';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18b on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR: the new tables' shapes, the
@@ -454,6 +454,44 @@ describeDb('AI-18b: depot clips on real Postgres', () => {
     // More sentences than a storyboard holds (60 frames): no frames, as before AI-18b.
     await updateContent(app, who(WRITER), marketing, content, input('Ya. '.repeat(61).trim(), { durationSec: 20 }));
     expect(await framesOf(content)).toBeNull();
+  });
+
+  it('builds the storyboard of a video a person wrote at once, and of a post that had none on its next save (owner, 8 Dec)', async () => {
+    const input = (body: string, video: Record<string, unknown> = {}) => ({ scheduledOn: DAY, channel: 'TIKTOK', format: 'VIDEO', topic: 'KABAR_HYDROMART', title: 'Video depot', body, visualBrief: '', claimIds: [], video: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan satu: depot dari luar.', onScreenText: '', ...video } });
+    const made = (await createContent(app, who(WRITER), marketing, input(BODY))) as { ok: true; id: string };
+    expect(made).toMatchObject({ ok: true, done: 'CREATED' });
+    expect(await framesOf(made.id)).toEqual(framesFromBody(BODY, 30, 'VERTICAL'));
+    expect(parseFrames(await framesOf(made.id), 30)).not.toBeNull();
+    // A post saved without frames (by a person before this) gets them on a save that changes nothing else.
+    const bare = await video({}, null);
+    expect(await updateContent(app, who(WRITER), marketing, bare, input(BODY))).toEqual({ ok: true, done: 'SAVED', id: bare });
+    expect(await framesOf(bare)).toEqual(framesFromBody(BODY, 30, 'VERTICAL'));
+    // Words that do not fit leave none, at creation and on a save.
+    const long = 'Ya. '.repeat(61).trim();
+    const none = (await createContent(app, who(WRITER), marketing, input(long, { durationSec: 20 }))) as { ok: true; id: string };
+    expect(await framesOf(none.id)).toBeNull();
+    await updateContent(app, who(WRITER), marketing, none.id, input(long, { durationSec: 20 }));
+    expect(await framesOf(none.id)).toBeNull();
+  });
+
+  it('rebuilds, on a save that changes nothing, stored frames whose closing frame is not the last', async () => {
+    const early = [
+      { n: 1, name: 'Pembuka', startSec: 0, endSec: 10, subtitle: 'Halo.', motion: [], aspect: 'VERTICAL' },
+      { n: 2, name: 'Penutup', startSec: 10, endSec: 20, subtitle: 'Jadwalkan konsultasi', motion: MOTION_CLOSE, aspect: 'VERTICAL', closing: true },
+      { n: 3, name: 'Penutup', startSec: 20, endSec: 30, subtitle: 'di depothydromart.id.', motion: [], aspect: 'VERTICAL' },
+    ];
+    const content = await video({}, early);
+    expect(parseFrames(await framesOf(content), 30)).not.toBeNull();
+    const input = { scheduledOn: DAY, channel: 'TIKTOK', format: 'VIDEO', topic: 'KABAR_HYDROMART', title: 'Video depot', body: BODY, visualBrief: '', claimIds: [], video: { durationSec: 30, aspect: 'VERTICAL', shotList: 'Adegan satu: depot dari luar.', onScreenText: '' } };
+    await updateContent(app, who(WRITER), marketing, content, input);
+    const frames = (await framesOf(content))!;
+    expect(frames).toEqual(framesFromBody(BODY, 30, 'VERTICAL'));
+    // Each aspect is its own timeline: a storyboard closing last in each of two aspects is left as it is.
+    const two = [...early.slice(0, 2).map((f) => ({ ...f, endSec: f.n === 2 ? 30 : 10 })), ...early.slice(0, 2).map((f) => ({ ...f, n: f.n + 2, aspect: 'WIDE', endSec: f.n === 2 ? 30 : 10 }))];
+    const both = await video({}, two);
+    expect(parseFrames(await framesOf(both), 30)).not.toBeNull();
+    await updateContent(app, who(WRITER), marketing, both, input);
+    expect(await framesOf(both)).toEqual(two);
   });
 
   it('rebuilds frames it cannot read without their opening headline', async () => {
