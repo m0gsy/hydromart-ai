@@ -31,8 +31,19 @@ describe('categories', () => {
   });
   it('a name rule outranks a source category, even a more confident one', () => {
     expect(categorize(rec('osm', 'Pondok Pesantren Nurul', ['amenity=school']), rules).category).toBe('pesantren');
+    // "Pondok" alone is a place name (Pondok Gede, Pondok Indah): a bank or a police post there is not a pesantren.
+    expect(categorize(rec('osm', 'Polsek Pondok Gede', ['amenity=police']), rules).category).toBe('unmapped');
+    expect(categorize(rec('osm', 'BRI Pondok Gede', ['amenity=bank']), rules).category).toBe('kantor_ruko');
+    expect(categorize(rec('osm', 'HKBP Pondok Gede', ['amenity=place_of_worship']), rules).category).toBe('tempat_ibadah');
     expect(categorize(rec('overture', 'Kos Melati', ['elementary_school']), rules).category).toBe('kos');
     expect(categorize(rec('osm', 'Toko Galon Jaya', ['shop=convenience']), rules).category).toBe('agen_galon');
+  });
+  it('maps the newer Overture names (owner decision 8 Dec 2026)', () => {
+    expect(categorize(rec('overture', 'Masjid Al Ikhlas', ['muslim_place_of_worship']), rules).category).toBe('tempat_ibadah');
+    expect(categorize(rec('overture', 'Kopi Senja', ['coffee_shop']), rules)).toMatchObject({ category: 'rumah_makan', categoryConfidence: 0.8 });
+    expect(categorize(rec('overture', 'Wisma Melati', ['lodging']), rules).category).toBe('penginapan');
+    expect(categorize(rec('overture', 'Kantor Kelurahan', ['government_office']), rules)).toMatchObject({ category: 'kantor_ruko', categoryConfidence: 0.7 });
+    expect(categorize(rec('overture', 'Bimbel Cerdas', ['education']), rules)).toMatchObject({ category: 'sekolah', categoryConfidence: 0.7 });
   });
   it('a source rule only applies to its own source', () => {
     expect(categorize(rec('overture', 'Rumah Doa', ['amenity=place_of_worship']), rules).category).toBe('unmapped');
