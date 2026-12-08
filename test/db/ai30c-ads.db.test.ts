@@ -250,6 +250,18 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     expect((await app.adVariant.findUniqueOrThrow({ where: { id: a } })).status).toBe('LIVE');
   });
 
+  it('owner risk accepted: the owner who accepted it cannot mark an ad live, someone else can', async () => {
+    const c = await approved();
+    await clear(c.id);
+    const id = await variant([c.id]);
+    await submit(id);
+    await approve(id);
+    await app.adGate.update({ where: { id: 1 }, data: { metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: EDITOR, metaConfirmedAt: new Date(), riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: '2026-12-08' } });
+    await expect(setStatus(id, { status: 'LIVE', liveOn: TODAY, liveBy: BOSS })).rejects.toThrow(/whoever confirmed the gate/);
+    await live(id);
+    expect((await app.adVariant.findUniqueOrThrow({ where: { id } })).status).toBe('LIVE');
+  });
+
   it('owner risk accepted: the shape is all or nothing and the history names the version', async () => {
     const set = (data: Record<string, unknown>) => app.adGate.update({ where: { id: 1 }, data });
     await expect(set({ riskAcceptedBy: BOSS })).rejects.toThrow();

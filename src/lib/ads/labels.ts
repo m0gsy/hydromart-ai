@@ -52,7 +52,7 @@ export const AD_ERROR: Record<AdError, string> = {
   BAD_META_ID: 'ID iklan Meta berupa 5 sampai 30 angka (boleh dikosongkan).',
   NO_REVIEW: 'Tinjauan hukum itu tidak ditemukan.',
   REVIEW_EXPIRED: 'Tinjauan hukum itu sudah lewat masa berlakunya.',
-  GATE_PERSON: 'Dua orang berbeda: yang mencatat pendapat hukum bukan yang mencatat akun Meta, dan keduanya tidak menandai iklan tayang.',
+  GATE_PERSON: 'Dua orang berbeda: yang mencatat pendapat hukum bukan yang mencatat akun Meta, dan keduanya, dan pemilik yang mencatat risiko diterima, tidak menandai iklan tayang.',
   AGENT_STOPPED: 'Agen Iklan sedang dihentikan. Nyalakan dulu di Tim AI.',
   REVISION_NOTE: 'Tulis catatan revisi 1 sampai 500 karakter, tanpa kata terlarang, tautan, @, atau deretan 7 angka.',
   BAD_RULE: 'Aturan yang dipilih tidak dikenal.',

@@ -303,6 +303,16 @@ describe('saveGate: owner risk accepted', () => {
   });
 });
 
+describe('markLive: the owner who accepted the risk', () => {
+  it('does not mark an ad live (GATE_PERSON), a different user does', async () => {
+    vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
+    const gate = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' };
+    const row = () => variant({ status: 'APPROVED', decidedBy: ID(3) });
+    expect(await markLive(fakeDb([row()], { gate }).db, { sub: ID(2), role: 'SUPER_ADMIN' }, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await markLive(fakeDb([row()], { gate }).db, { sub: ID(1), role: 'MARKETING' }, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true });
+  });
+});
+
 describe('labels', () => {
   it('pass the repository wording rules, so the screens carry no forbidden word or long dash', () => {
     for (const text of [...Object.values(AD_ERROR), ...Object.values(AD_DONE)]) expect(scan('labels.txt', text)).toEqual([]);

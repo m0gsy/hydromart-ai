@@ -13,7 +13,7 @@ import { revisionNoteOk } from '@/lib/content/rules';
 import { wibDate } from '@/lib/read/format';
 
 import type { AdDone, AdError } from './labels';
-import { AD_RULE_CODES, adChecks, breaksAdRules, adChecksPass, adVersion, CTAS, DESTINATIONS, destinationUsable, FORMATS, gateLegalOpen, LIMITS, RISK_STATEMENT_VERSION, withBriefRule, type AdChecks } from './rules';
+import { AD_RULE_CODES, adChecks, breaksAdRules, adChecksPass, adVersion, CTAS, DESTINATIONS, destinationUsable, FORMATS, gateLegalOpen, gateRiskOpen, LIMITS, RISK_STATEMENT_VERSION, withBriefRule, type AdChecks } from './rules';
 
 export type AdResult = { ok: true; done: AdDone; id: string } | { ok: false; error: AdError };
 const fail = (error: AdError): AdResult => ({ ok: false, error });
@@ -260,7 +260,7 @@ export async function markLive(db: PrismaClient, who: Who, access: TeamAccess, i
     const g = await tx.adGate.findUnique({ where: { id: 1 }, include: { legalReview: { select: { validUntil: true } } } });
     if (!g || g.metaAccountRef === null || !gateLegalOpen(g, g.legalReview?.validUntil ?? null, wibDate(now))) return fail('GATE_CLOSED');
     // Whoever confirmed either half of the gate does not also mark an ad live (the database holds it too).
-    if (who.sub === g.legalConfirmedBy || who.sub === g.metaConfirmedBy) return fail('GATE_PERSON');
+    if (who.sub === g.legalConfirmedBy || who.sub === g.metaConfirmedBy || (gateRiskOpen(g) && who.sub === g.riskAcceptedBy)) return fail('GATE_PERSON');
     if (!destinationUsable(v.destination, v.metaFormId)) return fail('BAD_DESTINATION');
     if (!citedOf(v).every((c) => c.status === 'APPROVED' && c.validFrom <= day && (c.validTo === null || day <= c.validTo))) return fail('CLAIM_NOT_VALID');
     const ids = v.claims.map(({ claim }) => claim.id);

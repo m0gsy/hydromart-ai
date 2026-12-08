@@ -1,7 +1,8 @@
 -- Owner decision, 8 Dec 2026: the owner (SUPER_ADMIN) may record "risiko diterima" (risk accepted) in the ad gate as an alternative to the
 -- recorded lawyer opinion. The gate is then open when: (the legal opinion is recorded and not expired) OR (the risk is accepted under the
 -- CURRENT statement version), AND the Meta business account is entered. Everything else about an ad is unchanged: the second-person
--- approval, the claims rules, the wording rules, every cited claim CLEARED, and whoever confirmed the legal or Meta half does not mark an ad live.
+-- approval, the claims rules, the wording rules, every cited claim CLEARED, and whoever confirmed the legal or Meta half, or accepted the risk
+-- that opens the gate, does not mark an ad live.
 -- This is NOT a legal review: nothing here reads or writes legal_reviews.
 -- The current version is pinned in ad_variant_go_live below and in src/lib/ads/rules.ts (RISK_STATEMENT_VERSION): changing the statement means
 -- a new version in both places, and the old acceptance then stops counting until the owner records it again.
@@ -66,7 +67,8 @@ BEGIN
   END IF;
   IF NEW."live_on" IS NULL OR NEW."live_on" <> today THEN RAISE EXCEPTION 'an ad is marked live on the day it goes live: today'; END IF;
   -- Three people: whoever confirmed either half of the gate does not also mark an ad live.
-  IF NEW."live_by" IN (g."legal_confirmed_by", g."meta_confirmed_by") THEN RAISE EXCEPTION 'whoever confirmed the gate does not also mark an ad live'; END IF;
+  -- The owner whose accepted risk is what opens the gate counts as a confirmer too.
+  IF NEW."live_by" IN (g."legal_confirmed_by", g."meta_confirmed_by") OR (risk_open AND NEW."live_by" = g."risk_accepted_by") THEN RAISE EXCEPTION 'whoever confirmed the gate does not also mark an ad live'; END IF;
   IF NEW."destination" = 'FORMULIR_META' AND NEW."meta_form_id" IS NULL THEN RAISE EXCEPTION 'a Meta form ad needs its form id'; END IF;
   SELECT count(*) INTO bad FROM "ad_variant_claims" vc JOIN "claims" c ON c."id" = vc."claim_id"
     WHERE vc."variant_id" = NEW."id" AND (c."status" <> 'APPROVED' OR c."valid_from" > NEW."live_on"
