@@ -5,6 +5,7 @@ import { n8nConfig } from '@/lib/events/config';
 import { readBody } from '@/lib/http-body';
 import { Limits, clientIp } from '@/lib/leads/limits';
 import { bearerMatches } from '@/lib/n8n-failure';
+import { forwardToHd } from '@/lib/wa/forward';
 import { waConfig } from '@/lib/wa/config';
 import { processInbound, receive } from '@/lib/wa/inbound';
 import { verifyMetaSignature } from '@/lib/wa/verify';
@@ -69,10 +70,15 @@ export async function POST(request: Request) {
     console.error('wa webhook: not stored', (error as Error)?.name);
     return status(500);
   }
+  // Shared number: store first, then forward. A failed forward is a 500 so Meta retries; the retry's receive() finds the
+  // dedupe rows and returns no ids, so nothing is answered twice, and the forward is tried again. (Forward-first would
+  // re-forward to HD whenever OUR storage failed.) Answers for this first delivery still go out below.
+  let forwarded = true;
+  if (cfg.hdForwardUrl !== null && parsed.messages.length + parsed.statuses.length + parsed.templates.length > 0) forwarded = await forwardToHd(cfg.hdForwardUrl, raw, request.headers.get('x-hub-signature-256') ?? '');
   // The 200 goes first; the answers follow, one at a time in arrival order (a crash is the backlog sweep's).
   after(async () => {
     const deps = { db: prisma, cfg, n8n: n8nConfig() };
     for (const id of ids) await processInbound(deps, id).catch((error: unknown) => console.error('wa webhook: answer failed', (error as Error)?.name));
   });
-  return status(200);
+  return status(forwarded ? 200 : 500);
 }

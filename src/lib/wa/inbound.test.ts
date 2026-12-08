@@ -375,6 +375,27 @@ describe('receive', () => {
       await expect(receive(db, cfg, status({ at: new Date(now.getTime() - 1000) }) as never, now)).rejects.toThrow('STATUS_BEFORE_SEND');
       await expect(receive(db, cfg, status({ at: new Date(now.getTime() - 11 * 60_000) }) as never, now)).resolves.toEqual([]);
     });
+    it('shared number: an unknown wamid with no send in flight to that recipient (HD sent it) is ignored, not thrown', async () => {
+      tx.waMessage.findFirst.mockResolvedValue(null);
+      tx.waMessage.count.mockResolvedValue(0);
+      const shared = { ...cfg, hdForwardUrl: 'https://hd.example/hook' };
+      await expect(receive(db, shared, status({ at: new Date(now.getTime() - 1000), recipient: '6281234567890' }) as never, now)).resolves.toEqual([]);
+      expect(tx.waMessage.count).toHaveBeenCalledWith({
+        where: {
+          direction: 'OUT',
+          metaMessageId: null,
+          status: 'QUEUED',
+          OR: [{ createdAt: { gte: new Date(now.getTime() - 10 * 60_000) } }, { claimedAt: { gte: new Date(now.getTime() - 10 * 60_000), lte: now } }],
+          conversation: { contact: { phone: '6281234567890' } },
+        },
+      });
+    });
+    it('shared number: an unknown wamid while our own send to that recipient is in flight throws, so Meta retries', async () => {
+      tx.waMessage.findFirst.mockResolvedValue(null);
+      tx.waMessage.count.mockResolvedValue(1);
+      const shared = { ...cfg, hdForwardUrl: 'https://hd.example/hook' };
+      await expect(receive(db, shared, status({ at: new Date(now.getTime() - 1000), recipient: '6281234567890' }) as never, now)).rejects.toThrow('STATUS_BEFORE_SEND');
+    });
     it('never gives the cap back twice for a failed message that is also not billable', async () => {
       await receive(db, cfg, status({ status: 'failed', errorCode: '131026', billable: false }) as never, now);
       expect(tx.$executeRaw).toHaveBeenCalledOnce();
@@ -397,5 +418,33 @@ describe('receive', () => {
     tx.waInboundEvent.createMany.mockResolvedValue({ count: 0 });
     await receive(db, cfg, { messages: [], statuses: [], templates: [{ key: 'tpl:1:APPROVED:5', name: 'cs_lanjutan', language: 'id', status: 'APPROVED', reason: null }] }, now);
     expect(tx.waTemplate.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('shared number: HD answers DAFTAR', () => {
+  const shared = { ...cfg, hdForwardUrl: 'https://hd.example/hook' };
+  it.each(['DAFTAR AB23CD45', 'daftar ab23cd45', '  Daftar   AB23CD45 ', 'DAFTAR AB23CD45.', 'DAFTAR: AB23CD45!'])('sends no bot line for %j and still marks it answered', async (text) => {
+    tx.$queryRaw.mockResolvedValue(claimed(text));
+    expect(await processInbound(deps({ cfg: shared }), MSG)).toBe('DONE');
+    expect(queueOutbound).not.toHaveBeenCalled();
+    expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
+  });
+  it('still answers ordinary text, and a code of the wrong length', async () => {
+    for (const text of ['halo', 'DAFTAR AB23CD4', 'DAFTAR AB23CD456']) {
+      queueOutbound.mockClear();
+      tx.$queryRaw.mockResolvedValue(claimed(text));
+      await processInbound(deps({ cfg: shared }), MSG);
+      expect(queueOutbound).toHaveBeenCalledOnce();
+    }
+  });
+  it('answers DAFTAR as before when the number is not shared (menu reply)', async () => {
+    tx.$queryRaw.mockResolvedValue(claimed('DAFTAR AB23CD45'));
+    await processInbound(deps(), MSG);
+    expect(queueOutbound).toHaveBeenCalledOnce();
+  });
+  it('STOP is still the AI web\'s on a shared number', async () => {
+    tx.$queryRaw.mockResolvedValue(claimed('STOP'));
+    await processInbound(deps({ cfg: shared }), MSG);
+    expect(recordStop).toHaveBeenCalledOnce();
   });
 });

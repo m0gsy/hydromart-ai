@@ -93,7 +93,25 @@ async function storeStatus(db: PrismaClient, cfg: WaConfig, s: InStatus, now: Da
     if (!m) {
       // A status can beat the send's own bookkeeping (deliver has not stored the wamid yet): roll the dedupe row back so Meta retries.
       // A status older than 10 minutes is for a message that is not ours: consumed.
-      if (now.getTime() - (s.at ?? now).getTime() < 10 * 60_000) throw new Error('STATUS_BEFORE_SEND');
+      if (cfg.hdForwardUrl === null) {
+        if (now.getTime() - (s.at ?? now).getTime() < 10 * 60_000) throw new Error('STATUS_BEFORE_SEND');
+        return;
+      }
+      // Shared number: HD sends from it too, so an unknown wamid is usually HD's. It is ours only if a send to the same
+      // recipient is still in flight (queued, no wamid yet, made or claimed by a sweep try in the last 10 minutes):
+      // then roll back so Meta retries. A claim in the future is a row parked until sending hours, not in flight.
+      const phone = s.recipient ? normalizeWaPhone(s.recipient) : null;
+      const since = new Date(now.getTime() - 10 * 60_000);
+      const inFlight = await tx.waMessage.count({
+        where: {
+          direction: 'OUT',
+          metaMessageId: null,
+          status: 'QUEUED',
+          OR: [{ createdAt: { gte: since } }, { claimedAt: { gte: since, lte: now } }],
+          ...(phone ? { conversation: { contact: { phone } } } : {}),
+        },
+      });
+      if (inFlight > 0) throw new Error('STATUS_BEFORE_SEND');
       return;
     }
     const next = nextState(m.status, s.status);
@@ -193,6 +211,9 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
     } else if (text === null) {
       const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));
       if (said === 0) reply = COPY.unsupported;
+    } else if (cfg.hdForwardUrl !== null && isHdRegistration(text)) {
+      // Shared number: "DAFTAR <code>" is HD's to answer; stored for CS to see, no bot line.
+      reply = null;
     } else {
       reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, ref, text, now, hourAgo, over }, () => {
         stopped = true;
@@ -214,6 +235,10 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   if (stopped) await pushDue({ db: deps.db, cfg, now: () => now, ...deps.hd }).catch((error: unknown) => console.error('wa bot: push failed', (error as Error)?.name));
   return 'DONE';
 }
+
+/** HD's registration matcher (crm-service wa-consent.ts parseKeyword, REGISTER): same normalisation, no NFKC. */
+export const isHdRegistration = (text: string): boolean =>
+  /^DAFTAR [A-Z0-9]{8}$/.test(text.toUpperCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim());
 
 type Step = { conversationId: string; contactId: string; phone: string; ref: string; text: string; now: Date; hourAgo: Date; over: boolean };
 

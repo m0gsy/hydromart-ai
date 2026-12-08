@@ -5,7 +5,8 @@
  *
  * WA2_ACCESS_TOKEN, WA2_APP_SECRET, WA2_APP_SECRET_NEXT (rotation, optional), WA2_VERIFY_TOKEN,
  * WA2_PHONE_NUMBER_ID, WA2_WABA_ID, WA2_GRAPH_VERSION, WA2_GRAPH_URL (optional, https unless not production),
- * WA2_LEGAL_ENTITY_ID, WA2_PUBLIC_E164 (copy only, optional), WA2_PEER_MAX_AGE_SECONDS (default 180).
+ * WA2_LEGAL_ENTITY_ID, WA2_PUBLIC_E164 (copy only, optional), WA2_PEER_MAX_AGE_SECONDS (default 180),
+ * WA2_HD_FORWARD_URL (optional https URL; set = the number is shared with HD's number 1, blank = off).
  *
  * SA-1: the same reader serves a second line. `waConfig(env, 'SALES')` (number 3) reads the same
  * names under `WA3_`; all blank is off. The SALES line also refuses to be ready while its entity
@@ -26,6 +27,8 @@ export type WaConfig = {
   legalEntityId: string;
   publicE164: string | null;
   peerMaxAgeSeconds: number;
+  /** Number 2 only: where each signed delivery is forwarded (HD shares this number). null = not shared. */
+  hdForwardUrl: string | null;
 };
 export type WaConfigResult = { ready: false; enabled: boolean; missing: string[] } | ({ ready: true } & WaConfig);
 
@@ -81,6 +84,19 @@ export function waConfig(env: Env = process.env, line: WaLine = 'CS'): WaConfigR
     else missing.push(`${prefix}GRAPH_URL`);
   }
 
+  // Shared number with HD's number 1 (CS line only): an absolute https URL, or the whole line is "not ready" (never a silent half-forward).
+  let hdForwardUrl: string | null = null;
+  const forward = line === 'CS' ? get('HD_FORWARD_URL') : '';
+  if (forward !== '') {
+    try {
+      const u = new URL(forward);
+      if (u.protocol === 'https:') hdForwardUrl = u.toString();
+      else missing.push(`${prefix}HD_FORWARD_URL`);
+    } catch {
+      missing.push(`${prefix}HD_FORWARD_URL`);
+    }
+  }
+
   if (missing.length > 0) return { ready: false, enabled: true, missing };
   const age = Number(get('PEER_MAX_AGE_SECONDS'));
   return {
@@ -96,5 +112,6 @@ export function waConfig(env: Env = process.env, line: WaLine = 'CS'): WaConfigR
     legalEntityId: legalEntityId.toLowerCase(),
     publicE164: get('PUBLIC_E164') || null,
     peerMaxAgeSeconds: Number.isInteger(age) && age > 0 ? age : 180,
+    hdForwardUrl,
   };
 }

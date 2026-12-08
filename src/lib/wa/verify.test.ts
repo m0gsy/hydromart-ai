@@ -34,3 +34,11 @@ describe('verifyMetaSignature', () => {
     expect(check({ signature: SIG_NEXT, secrets: [SECRET] })).toBe(false);
   });
 });
+
+describe('cross-repo vector (HD verifies the same bytes with the same header)', () => {
+  it('verifies the shared vector', () => {
+    const rawBody = Buffer.from('{"object":"whatsapp_business_account","entry":[{"id":"WABA1","changes":[]}]}');
+    const signature = 'sha256=ec3c53b5cf3b7cce761f59d899beb3c14056aaf34e4441e9f713b58fd7e4dede';
+    expect(verifyMetaSignature({ rawBody, signature, secrets: ['shared-app-secret-00000000000000000000'] })).toBe(true);
+  });
+});

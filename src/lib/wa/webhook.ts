@@ -24,6 +24,8 @@ export type InStatus = {
   /** `pricing.billable`; null when Meta did not say. */
   billable: boolean | null;
   errorCode: string | null;
+  /** `recipient_id` (digits as Meta writes them); only set when Meta sent one. */
+  recipient?: string;
 };
 export type InTemplate = { key: string; name: string; language: string; status: 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'PAUSED'; reason: string | null };
 export type ParsedWebhook = { messages: InMessage[]; statuses: InStatus[]; templates: InTemplate[] };
@@ -124,6 +126,7 @@ export function parseWebhook(body: unknown, ids: { wabaId: string; phoneNumberId
           at: seconds(st.timestamp),
           billable: typeof billable === 'boolean' ? billable : null,
           errorCode: first ? String(first.code ?? 'ERROR').slice(0, 40) : null,
+          ...(typeof st.recipient_id === 'string' && /^[0-9]{5,30}$/.test(st.recipient_id) ? { recipient: st.recipient_id } : {}),
         });
       }
     }
