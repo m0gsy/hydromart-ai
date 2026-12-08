@@ -7,7 +7,7 @@ import { Shell } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { withBriefRule } from '@/lib/content/rules';
 import { parseFrames } from '@/lib/video/frames';
-import { videoRuleChecks, type VideoRuleInput } from '@/lib/video/rules';
+import { AI_LABEL_CHECK, videoRuleChecks, type VideoRuleInput } from '@/lib/video/rules';
 
 import { FLAGS, KIT_NOW } from './screens';
 import { HREF } from './samples';
@@ -59,7 +59,7 @@ export function StoryboardScreen({ navLabel }: { navLabel: string }) {
         <Card title="Aturan yang dipakai video ini">
           <ul className="list-disc pl-5">
           <li>Hanya grafik dan tipografi: tanpa orang, depot, atau testimoni buatan AI.</li>
-          <li>Suara narasi buatan AI: saat mengunggah, nyalakan label AI bawaan platform (Instagram dan Facebook: label AI; TikTok: konten buatan AI).</li>
+          <li>{AI_LABEL_CHECK}.</li>
           <li>Subtitle besar, maksimal 2 baris, di dalam zona aman (garis putus-putus), di luar zona tombol aplikasi (arsir oranye).</li>
           <li>Angka paket hanya dari klaim prospektus yang disetujui; tanpa istilah kemitraan yang dilarang, passive income, atau janji pasti balik modal.</li>
           <li>Gerak hanya untuk memandu urutan baca; setiap teks diam cukup lama untuk dibaca.</li>

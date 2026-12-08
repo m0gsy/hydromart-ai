@@ -22,7 +22,7 @@ export const RULE_WORDS: Record<string, RuleWords> = {
   numbers: { fix: 'Cocokkan versi prospektus otomatis sebelum draft masuk inbox.', cause: 'versi prospektus', reason: 'angka biaya tidak diambil dari prospektus versi aktif' },
   fits: { fix: 'Pastikan narasi muat dalam durasi video sebelum diajukan.' },
   promise: { fix: 'Jangan menjanjikan hasil atau imbal hasil.' },
-  label: { fix: 'Nyalakan label AI bawaan platform saat mengunggah video bersuara AI.' },
+  label: { fix: 'Nyalakan label AI bawaan platform saat mengunggah konten bersuara AI.' },
   subtitle: { fix: 'Letakkan subtitle di zona aman layar.' },
   legal: { fix: 'Cantumkan nama badan usaha dan nomor STPW.' },
   limits: { fix: 'Patuhi batas panjang teks sebelum diajukan.' },

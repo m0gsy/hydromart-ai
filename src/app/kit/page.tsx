@@ -4,6 +4,7 @@ import { Chip, DOMAIN_CHIPS, STATES, STATUS_CHIPS } from '@/components/data-stat
 import { Shell } from '@/components/shell';
 import { Link } from '@/components/ui';
 import { ClosingFrame, Subtitle, WideFrame } from '@/components/video';
+import { AI_LABEL_CHECK } from '@/lib/video/rules';
 import tokens from '@/styles/hydromart-tokens.json';
 
 import { Identitas } from './identitas';
@@ -61,7 +62,7 @@ const SUBTITLE_RULES = [
   'Maksimal 2 baris, sekitar 32 karakter per baris; rata tengah.',
   'Di dalam zona aman (garis biru): 6% dari sisi, 18% dari bawah; tidak menabrak zona tombol aplikasi (arsir oranye).',
   'Muncul utuh tanpa efek ketik; tetap di tempat selama frame.',
-  'Tanpa label di frame: suara narasi buatan AI, jadi label AI bawaan platform dinyalakan saat mengunggah.',
+  `Tanpa label di frame. ${AI_LABEL_CHECK}.`,
 ];
 
 const CLOSING_RULES = [
