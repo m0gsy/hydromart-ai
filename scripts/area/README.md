@@ -84,10 +84,10 @@ AREA-1 enum (`B2B_CATEGORY_IDS` in `categories.mjs`).
 
 Only these licences are accepted per record: CDLA-Permissive-2.0, Apache-2.0, CC0-1.0, ODbL-1.0
 (`ALLOWED_LICENSES`). A record with any other or unknown licence is dropped as `unlicensed`.
-AllThePlaces (store-locator data) is always excluded (owner rule; it cannot be included). OpenStreetMap rows are ODbL: fine for HQ and
-owned depots; **a legal read is due before the pilot reaches a waralaba depot**. If the answer is no,
-`build --exclude-sources osm` rebuilds the files without them. `run-report.json` carries the attribution
-line for every source used.
+AllThePlaces (store-locator data) is always excluded (owner rule; it cannot be included). OpenStreetMap rows are ODbL. They are
+used for HQ, owned depots and, by the owner's decision of 8 Dec 2026, waralaba depots too: the ODbL share-alike
+risk is accepted and the OSM attribution must stay. If that decision changes, `build --exclude-sources osm`
+rebuilds the files without them. `run-report.json` carries the attribution line for every source used.
 
 ## Ported rules
 
