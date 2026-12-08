@@ -392,8 +392,10 @@ jobs:
           if [ "${state%% *}" != DONE ]; then docker logs --tail 80 ai-render-web; docker logs --tail 80 ai-render; exit 1; fi
           docker logs ai-render
           read -r render bytes <<< "$(sql "SELECT id || ' ' || bytes FROM video_renders WHERE content_id = '$post'")"
+          # Tahap 1: in the still frame "Air" is lit at 1.45 s (left of the subtitle), "depan" at 1.95 s (right of it):
+          # render-seed.test.mjs holds those times.
           docker run --rm -v ai-render-ci:/data/video:ro -v "$PWD/scripts/video-e2e:/e2e:ro" --entrypoint node "$render_image" \
-            /e2e/render-check.mjs "/data/video/$post/renders/$render.mp4" 1080 1920 150 5 "$bytes"
+            /e2e/render-check.mjs "/data/video/$post/renders/$render.mp4" 1080 1920 150 5 "$bytes" 1.45:left,1.95:right
           # The scratch went with the job, and nothing half written is left.
           test -z "$(docker run --rm -v ai-render-ci:/data/video:ro --entrypoint sh "$render_image" -c 'ls -A /data/video/_work 2>/dev/null; find /data/video -name "*.tmp"')"
       - name: Video render checks (what the page can reach; sizes, phone clips and memory)

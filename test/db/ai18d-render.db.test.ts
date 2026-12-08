@@ -15,6 +15,7 @@ import { appendChunk, attachClip, beginClip } from '@/lib/video/clips';
 import { QUOTA_BYTES } from '@/lib/video/files';
 import { type Frame, framesFromBody } from '@/lib/video/frames';
 import { advanceRenders, type RenderJob, renderPageFrame, rendersCurrent, rendersOf, requestRender, setRenderSwitch, STALL_MS } from '@/lib/video/render';
+import { MOTION_PICTURES } from '@/lib/video/timeline';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-18d on real Postgres, as the app's role, with the files in a temporary VIDEO_DATA_DIR, a stand-in for ElevenLabs and a
@@ -308,7 +309,8 @@ describeDb('AI-18d: "Buat video" on real Postgres', () => {
       // Back to back from 0 to the end; the opening and the closing frame move.
       expect(s.job.frames[0]!.startSec).toBe(0);
       s.job.frames.forEach((f, i) => expect(f.endSec).toBe(s.job.frames[i + 1]?.startSec ?? s.job.lengthSec));
-      expect(s.job.frames.map((f) => f.animated)).toEqual([true, false, true]);
+      // The opening and the closing frame move: a shot on each of their first MOTION_PICTURES + 1 pictures.
+      expect(s.job.frames.map((f) => f.shots.length > MOTION_PICTURES && f.shots.slice(0, MOTION_PICTURES + 1).every(([p], i) => p === i))).toEqual([true, false, true]);
       expect(s.job.frames[0]!.clip).toBe(r.aspect === 'VERTICAL' ? `${post}/clips/${clip}.mp4` : null);
       expect(s.job.frames.slice(1).every((f) => f.clip === null)).toBe(true);
       expect(r).toMatchObject({ bytes: BigInt(MADE), durationMs: Math.round(s.job.lengthSec * 1000), pageTokenHash: null, errorCode: null });

@@ -110,6 +110,33 @@ describe('a frame on the render page', () => {
     expect(root.querySelector('[style*="opacity"]')).toBeNull();
   });
 
+  it('lights the word being spoken (Tahap 1): the whole sentence stays, every word its own span, one on the data blue', () => {
+    const words = (root: Element) => [...root.querySelectorAll('[data-word]')].map((w) => [w.textContent, w.className.includes('bg-data')]);
+    const subtitle = (root: Element) => root.querySelector('[data-word]')?.parentElement;
+    let root = draw(<StoryFrame frame={BODY} t={0} lit={2} />);
+    expect(words(root)).toEqual([
+      ['Ingin', false],
+      ['punya', false],
+      ['depot', true],
+      ['sendiri?', false],
+    ]);
+    // The sentence reads as before, spaces and all; nothing types in.
+    expect(subtitle(root)?.textContent).toBe(BODY.subtitle);
+    // None lit, and the closing frame's subtitle the same way.
+    root = draw(<StoryFrame frame={BODY} t={0} lit={-1} />);
+    expect(words(root).filter(([, on]) => on)).toEqual([]);
+    expect(subtitle(root)?.textContent).toBe(BODY.subtitle);
+    root = draw(<StoryFrame frame={CLOSE} t={MOTION_END} stpw="STPW 1" lit={1} />);
+    expect(words(root)).toEqual([
+      ['Jadwalkan', false],
+      ['konsultasi.', true],
+    ]);
+    // The lit word's padding is given back by its margin, so the lines break as without it.
+    expect(root.querySelector('.bg-data[data-word]')?.className).toBe('-mx-[0.12em] rounded-[0.2em] bg-data px-[0.12em]');
+    // Without lit (the storyboard), the subtitle is plain text as before.
+    expect(draw(<StoryFrame frame={BODY} />).querySelector('[data-word]')).toBeNull();
+  });
+
   it('draws no "Dibuat dengan AI" label on any frame (the platform label goes on at upload)', () => {
     for (const f of [OPEN, BODY, CLOSE]) expect(draw(<StoryFrame frame={f} t={0} opening transparent />).textContent).not.toContain('Dibuat dengan AI');
   });

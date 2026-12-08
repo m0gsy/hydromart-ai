@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { type Alignment, alignmentFor, firstTimeline, MAX_TEMPO, narrationText, timeline } from './timeline';
+import { type Alignment, alignmentFor, firstTimeline, frameShots, MAX_TEMPO, narrationText, subtitleParts, timeline } from './timeline';
 
 // AI-18c: the frame timings from the narration's character timings (plan section 2.1). Boundaries are compared in whole
 // frames of 30 fps, as the video cuts them.
@@ -184,5 +184,105 @@ describe('alignmentFor', () => {
     expect(alignmentFor(OPEN, { ...a, characters: [...a.characters.slice(0, -1), 'x'] })).toBeNull();
     expect(alignmentFor(OPEN, null)).toBeNull();
     expect(alignmentFor('', { characters: [], character_start_times_seconds: [], character_end_times_seconds: [] })).toBeNull();
+  });
+});
+
+describe('subtitleParts', () => {
+  it('splits a subtitle into its words and the spaces between them, an emoji staying with its word', () => {
+    const smile = String.fromCodePoint(0x1f642);
+    expect(subtitleParts(`Halo  dunia ${smile}!`)).toEqual([
+      { text: 'Halo', word: true },
+      { text: '  ', word: false },
+      { text: 'dunia', word: true },
+      { text: ' ', word: false },
+      { text: `${smile}!`, word: true },
+    ]);
+    expect(subtitleParts('Satu')).toEqual([{ text: 'Satu', word: true }]);
+  });
+});
+
+describe('frameShots', () => {
+  /** Timings given per character as [start, end] in seconds. */
+  const timed = (text: string, times: [number, number][]): Alignment => ({
+    characters: Array.from(text),
+    character_start_times_seconds: times.map(([s]) => s),
+    character_end_times_seconds: times.map(([, e]) => e),
+  });
+  const each = (from: number, n: number, step: number): [number, number][] => Array.from({ length: n }, (_, i) => [from + i * step, from + (i + 1) * step]);
+  // "Satu" 0.30 to 0.50, a space, "dua" 0.60 to 0.90, a pause to 1.50, "Tiga" 1.50 to 1.90.
+  const TWO = frames('Satu dua', 'Tiga');
+  const SPOKEN = timed('Satu dua Tiga', [...each(0.3, 4, 0.05), [0.5, 0.6], ...each(0.6, 3, 0.1), [0.9, 1.5], ...each(1.5, 4, 0.1)]);
+  const shotsOf = (durationSec: number, animated = [false, true]) => {
+    const t = timeline(TWO, SPOKEN, 1.9, durationSec);
+    if (!t.ok) throw new Error('no timeline');
+    return { t, shots: frameShots(TWO, animated, SPOKEN, 1.9, t) };
+  };
+
+  it('lights each word from the picture its first character is spoken until the next word starts, the last one until it ends', () => {
+    const { t, shots } = shotsOf(5);
+    expect(at30(t.starts)).toEqual([0, 41]);
+    // Frame 1 (still): nothing lit before "Satu", "Satu" at 0.30 s, "dua" at 0.60 s, out at 0.90 s.
+    expect(shots[0]).toEqual([
+      [0, -1],
+      [9, 0],
+      [18, 1],
+      [27, -1],
+    ]);
+  });
+
+  it('shoots every picture of a moving frame up to 800 ms with the word lit at each, and nothing past it that does not change', () => {
+    const { shots } = shotsOf(5);
+    // Frame 2 starts at picture 41: "Tiga" from 1.50 s (picture 45, its 4th) to 1.90 s (57, its 16th), all within the motion.
+    expect(shots[1]).toEqual(Array.from({ length: 25 }, (_, p) => [p, p >= 4 && p < 16 ? 0 : -1]));
+    // The same frame still: only where the word changes.
+    expect(shotsOf(5, [false, false]).shots[1]).toEqual([
+      [0, -1],
+      [4, 0],
+      [16, -1],
+    ]);
+  });
+
+  it('counts the words on the sped-up clock of the video (tempo 1.0556)', () => {
+    const { t, shots } = shotsOf(1.3);
+    expect(t.tempo).toBeCloseTo(1.9 / 1.8, 9);
+    expect(shots[0]).toEqual([
+      [0, -1],
+      [9, 0],
+      [17, 1],
+      [26, -1],
+    ]);
+  });
+
+  it('lights the later of two words that start on the same picture, and one that started before its frame from picture 0', () => {
+    const text = 'a b c';
+    const a = timed(text, [[0.3, 0.31], [0.31, 0.315], [0.315, 0.32], [0.32, 0.5], [0.5, 0.6]]);
+    expect(frameShots(frames(text), [false], a, 0.6, { tempo: 1, starts: [0], lengthSec: 3 })[0]).toEqual([
+      [0, -1],
+      [9, 1],
+      [15, 2],
+      [18, -1],
+    ]);
+    // A frame that comes in after its first words were spoken (the 0.4 s floor pushed it) lights the word of that moment from
+    // its first picture: "b" (spoken from picture 9, the frame starts at 12), then "c" at 15, out at 18.
+    expect(frameShots(frames(text), [false], a, 0.6, { tempo: 1, starts: [0.4], lengthSec: 3 })[0]).toEqual([
+      [0, 1],
+      [3, 2],
+      [6, -1],
+    ]);
+  });
+
+  it('keeps every shot inside its frame, the first at picture 0 and the pictures rising, for any frame', () => {
+    const t = timeline(THREE, speech(THREE, [0.2, 2.0, 3.6], 4.6), 4.6, 6);
+    if (!t.ok) throw new Error('no timeline');
+    const all = frameShots(THREE, [true, false, true], speech(THREE, [0.2, 2.0, 3.6], 4.6), 4.6, t);
+    all.forEach((shots, k) => {
+      const count = Math.round((t.starts[k + 1] ?? t.lengthSec) * 30) - Math.round(t.starts[k]! * 30);
+      expect(shots[0]![0]).toBe(0);
+      expect(shots.every(([p], i) => p < count && (i === 0 || p > shots[i - 1]![0]))).toBe(true);
+      expect(shots.every(([, w]) => w >= -1 && w < subtitleParts(THREE[k]!.subtitle).filter((x) => x.word).length)).toBe(true);
+    });
+    // Every word of the middle (still) frame is lit once, in order; its last word is still being said when the next frame
+    // comes in, so it stays lit to the frame's end.
+    expect(all[1]!.map(([, w]) => w)).toEqual([-1, 0, 1, 2, 3, 4]);
   });
 });

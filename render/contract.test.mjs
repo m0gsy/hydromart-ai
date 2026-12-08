@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { frameCount, parseJob } from './contract.mjs';
+import { frameCount, MAX_SHOTS, parseJob } from './contract.mjs';
 
 // AI-18e: the job the worker takes. render/fixtures/job.json is the web's own (src/lib/video/render.test.ts builds the same
 // job), so the two sides agree on it; everything else a job may not be is refused here, one way at a time.
@@ -27,7 +27,7 @@ describe('parseJob', () => {
   });
 
   it('takes the longest job: 60 frames and 610 s, numbered up to 999', () => {
-    const longest = Array.from({ length: 60 }, (_, i) => ({ n: i === 59 ? 999 : i + 1, startSec: i * 10, endSec: i === 59 ? 610 : (i + 1) * 10, clip: null, animated: false }));
+    const longest = Array.from({ length: 60 }, (_, i) => ({ n: i === 59 ? 999 : i + 1, startSec: i * 10, endSec: i === 59 ? 610 : (i + 1) * 10, clip: null, shots: [[0, -1]] }));
     expect(parseJob(job({ lengthSec: 610, frames: longest }))?.frames).toHaveLength(60);
     expect(parseJob(job({ lengthSec: 610, frames: longest.map((f, i) => (i === 59 ? { ...f, n: 1000 } : f)) }))).toBeNull();
   });
@@ -62,7 +62,7 @@ describe('parseJob', () => {
       frames({}, { n: 1 }),
       frames({}, { endSec: 1.51, startSec: 1.5 }, { startSec: 1.51 }),
       [],
-      Array.from({ length: 61 }, (_, i) => ({ n: i + 1, startSec: i / 10, endSec: (i + 1) / 10, clip: null, animated: false })),
+      Array.from({ length: 61 }, (_, i) => ({ n: i + 1, startSec: i / 10, endSec: (i + 1) / 10, clip: null, shots: [[0, -1]] })),
     ]) {
       expect(parseJob(job({ frames: bad })), JSON.stringify(bad)).toBeNull();
     }
@@ -87,11 +87,51 @@ describe('parseJob', () => {
       expect(parseJob(job(bad)), JSON.stringify(bad)).toBeNull();
     }
     expect(parseJob(job({ frames: frames({ extra: 1 }) }))).toBeNull();
-    expect(parseJob(job({ frames: frames({ animated: 'yes' }) }))).toBeNull();
+    // The frame shape before Tahap 1.
+    expect(parseJob(job({ frames: FIXTURE.frames.map(({ shots, ...f }) => ({ ...f, animated: shots.length > 3 })) }))).toBeNull();
     const { token, ...noToken } = FIXTURE;
     expect(token).toBeTruthy();
     expect(parseJob(noToken)).toBeNull();
     for (const bad of [null, [], 'job', 1]) expect(parseJob(bad)).toBeNull();
+  });
+});
+
+describe('parseJob: shots', () => {
+  // Frame 2 of the fixture is 51 pictures long.
+  const second = (shots) => job({ frames: frames({}, { shots }) });
+
+  it('takes shots from picture 0, rising, inside the frame, a word from -1 to 99, up to 120 of them', () => {
+    expect(parseJob(second([[0, -1]]))).not.toBeNull();
+    expect(parseJob(second([[0, 0], [1, 99], [50, -1]]))).not.toBeNull();
+    expect(parseJob(second(Array.from({ length: 51 }, (_, p) => [p, p % 3])))).not.toBeNull();
+    const long = Array.from({ length: MAX_SHOTS }, (_, p) => [p, -1]);
+    expect(parseJob(job({ lengthSec: 10, frames: frames({}, {}, { endSec: 10, shots: long }) }))).not.toBeNull();
+    expect(parseJob(job({ lengthSec: 10, frames: frames({}, {}, { endSec: 10, shots: [...long, [MAX_SHOTS, -1]] }) }))).toBeNull();
+  });
+
+  it('refuses shots that are missing, do not start at 0, go back, repeat, run past the frame, or are not two whole numbers', () => {
+    for (const bad of [
+      undefined,
+      null,
+      [],
+      'shots',
+      [[1, 0]],
+      [[0, 0], [5, 1], [5, 2]],
+      [[0, 0], [5, 1], [4, 2]],
+      [[0, 0], [51, 1]],
+      [[0, 0], [-1, 1]],
+      [[0, -2]],
+      [[0, 100]],
+      [[0, 0.5]],
+      [[0.5, 0]],
+      [[0, '1']],
+      [[0, 0, 0]],
+      [[0]],
+      [{ p: 0, w: 0 }],
+      [[0, Number.NaN]],
+    ]) {
+      expect(parseJob(second(bad)), JSON.stringify(bad)).toBeNull();
+    }
   });
 });
 

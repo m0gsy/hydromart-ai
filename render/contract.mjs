@@ -14,7 +14,13 @@ const RENDER_ID = new RegExp(`^${UUID}$`);
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const SIZES = ['1080x1920', '1920x1080', '1080x1080'];
 const KEYS = ['renderId', 'width', 'height', 'fps', 'token', 'audio', 'tempo', 'lengthSec', 'output', 'frames'].sort().join();
-const FRAME_KEYS = ['n', 'startSec', 'endSec', 'clip', 'animated'].sort().join();
+const FRAME_KEYS = ['n', 'startSec', 'endSec', 'clip', 'shots'].sort().join();
+/**
+ * A frame's shots (src/lib/video/timeline.ts frameShots): 25 of its motion and two a word at most. A subtitle holds 96
+ * characters, so 48 words; this leaves room.
+ */
+export const MAX_SHOTS = 120;
+const MAX_WORD = 99;
 /** Two times from the web are the same time (they are 1/30 s steps written as decimals). */
 const same = (a, b) => Math.abs(a - b) < 1e-6;
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -24,9 +30,26 @@ const keysOf = (o) => Object.keys(o).sort().join();
 export const frameCount = (startSec, endSec) => Math.round(endSec * FPS) - Math.round(startSec * FPS);
 
 /**
+ * Shots of a frame `count` pictures long: [picture, word lit] pairs, the first at picture 0, the pictures rising and inside
+ * the frame, the word -1 (none) or one of the subtitle's (the page refuses a word its subtitle does not have).
+ */
+function shotsFit(shots, count) {
+  if (!Array.isArray(shots) || shots.length < 1 || shots.length > MAX_SHOTS) return false;
+  let before = -1;
+  for (const s of shots) {
+    if (!Array.isArray(s) || s.length !== 2) return false;
+    const [p, w] = s;
+    if (!Number.isInteger(p) || p <= before || p >= count || (before === -1 && p !== 0)) return false;
+    if (!Number.isInteger(w) || w < -1 || w > MAX_WORD) return false;
+    before = p;
+  }
+  return true;
+}
+
+/**
  * The job, when it is one the worker can make: exactly the contract's keys; its own post folder for the narration, the clips
  * and the MP4 (named after the render); one of the three sizes at 30 fps; frames back to back from 0 to lengthSec, each at
- * least one picture long. Null otherwise.
+ * least one picture long, with its shots (shotsFit). Null otherwise.
  */
 export function parseJob(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v) || keysOf(v) !== KEYS) return null;
@@ -46,7 +69,7 @@ export function parseJob(v) {
     if (!Number.isInteger(f.n) || f.n <= n || f.n > 999) return null;
     if (!isNum(f.startSec) || !isNum(f.endSec) || !same(f.startSec, at) || frameCount(f.startSec, f.endSec) < 1) return null;
     if (f.clip !== null && (typeof f.clip !== 'string' || !clip.test(f.clip))) return null;
-    if (typeof f.animated !== 'boolean') return null;
+    if (!shotsFit(f.shots, frameCount(f.startSec, f.endSec))) return null;
     n = f.n;
     at = f.endSec;
   }

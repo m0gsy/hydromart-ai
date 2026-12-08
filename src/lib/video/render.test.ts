@@ -28,7 +28,9 @@ const ON = { VIDEO_ENABLED: 'true', VIDEO_RENDER_ENABLED: 'true' };
 const frame = (n: number, over: Partial<Frame> = {}): Frame => ({ n, name: 'Isi', startSec: 0, endSec: 1, subtitle: `Kalimat ${n}.`, motion: [], aspect: 'VERTICAL', ...over });
 const FRAMES: Frame[] = [frame(1, { name: 'Pembuka', clipId: K }), frame(2), frame(3, { name: 'Penutup', closing: true })];
 const job = (over: Partial<Parameters<typeof renderJob>[0]> = {}) =>
-  renderJob({ renderId: R, contentId: C, aspect: 'VERTICAL', token: TOKEN, audioId: A, frames: FRAMES, clips: new Map([[K, `${C}/clips/${K}.mp4`]]), tempo: 1, starts: [0, 1.5, 3.2], lengthSec: 5, ...over });
+  renderJob({ renderId: R, contentId: C, aspect: 'VERTICAL', token: TOKEN, audioId: A, frames: FRAMES, clips: new Map([[K, `${C}/clips/${K}.mp4`]]), alignment: null, audioSec: 3, tempo: 1, starts: [0, 1.5, 3.2], lengthSec: 5, ...over });
+/** Whether each frame of a job has its first 25 pictures all shot: it moves. */
+const moving = (j: RenderJob) => j.frames.map((f) => f.shots.length >= 25 && f.shots.slice(0, 25).every(([p], i) => p === i));
 
 describe('tokenMatches', () => {
   const hash = new Uint8Array(createHash('sha256').update(TOKEN).digest());
@@ -49,11 +51,13 @@ describe('renderJob', () => {
   it('runs the frames back to back from 0 to the end, the opening and the closing frame moving', () => {
     const j = job();
     expect(j.frames.map((f) => [f.startSec, f.endSec])).toEqual([[0, 1.5], [1.5, 3.2], [3.2, 5]]);
-    expect(j.frames.map((f) => f.animated)).toEqual([true, false, true]);
+    expect(moving(j)).toEqual([true, false, true]);
     // Only the first frame of "Pembuka" moves; a frame named otherwise first does not.
     const two = job({ frames: [frame(1, { name: 'Pembuka' }), frame(2, { name: 'Pembuka' }), frame(3)], clips: new Map() });
-    expect(two.frames.map((f) => f.animated)).toEqual([true, false, false]);
-    expect(job({ frames: [frame(1, { name: 'Penutup', closing: true })], starts: [0], clips: new Map() }).frames).toEqual([{ n: 1, startSec: 0, endSec: 5, clip: null, animated: true }]);
+    expect(moving(two)).toEqual([true, false, false]);
+    // One closing frame: its motion, then its two words (from the share of the audio: no timings) lit and put out.
+    const one = job({ frames: [frame(1, { name: 'Penutup', closing: true })], starts: [0], clips: new Map() });
+    expect(one.frames).toEqual([{ n: 1, startSec: 0, endSec: 5, clip: null, shots: [...Array.from({ length: 25 }, (_, p) => [p, 0]), [72, 1], [90, -1]] }]);
   });
 
   it('takes the size of the aspect, and a clip only from the files found', () => {
