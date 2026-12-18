@@ -55,7 +55,7 @@ export async function proposeCaps(db: PrismaClient, now: Date): Promise<number> 
     const pace = capPace({ capIdr: r.capIdr, spentIdr: r.spentIdr, weekIdr, teamCapIdr: team.teamCapIdr }, now);
     if (!pace) continue;
     const { count } = await db.capProposal.createMany({
-      data: [{ agentId: r.id, month, capMicroIdr: toMicro(pace.newCapIdr), previousCapMicroIdr: toMicro(r.capIdr), spentMicroIdr: toMicro(r.spentIdr), weekMicroIdr: toMicro(weekIdr), projectedMicroIdr: toMicro(pace.projectedIdr), proposedBy: KEPALA }],
+      data: [{ agentId: r.id, month, capMicroIdr: toMicro(pace.newCapIdr), previousCapMicroIdr: toMicro(r.capIdr), spentMicroIdr: toMicro(r.spentIdr), weekMicroIdr: toMicro(weekIdr), projectedMicroIdr: toMicro(pace.projectedIdr), proposedBy: KEPALA, proposedAt: now }],
       skipDuplicates: true,
     });
     if (count === 1) {
