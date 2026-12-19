@@ -263,7 +263,8 @@ describeDb('AI-AK9b: the briefing and the Kepala Tim proposals on real Postgres'
   });
 
   it('refuses a proposal of a past month, and the Kepala Tim closes it as expired so a new one can come', async () => {
-    await app.capProposal.create({ data: { agentId: 'konten', month: '2026-11', capMicroIdr: 500_000n * RP, previousCapMicroIdr: 375_000n * RP, spentMicroIdr: 1n, weekMicroIdr: 1n, projectedMicroIdr: 1n, proposedBy: 'kepala-tim' } });
+    // Made in November, as a November proposal is: left to the database clock it would sort after December's, made at T0.
+    await app.capProposal.create({ data: { agentId: 'konten', month: '2026-11', capMicroIdr: 500_000n * RP, previousCapMicroIdr: 375_000n * RP, spentMicroIdr: 1n, weekMicroIdr: 1n, projectedMicroIdr: 1n, proposedBy: 'kepala-tim', proposedAt: new Date('2026-11-20T03:00:00Z') } });
     const old = await onlyProposal();
     expect(await decideCapProposal(app, who, direksi, old.id, true, T0)).toEqual({ ok: false, error: 'EXPIRED' });
     expect((await app.agentSpendCap.findUnique({ where: { agentId: 'konten' } }))?.monthlyCapMicroIdr).toBe(375_000n * RP);

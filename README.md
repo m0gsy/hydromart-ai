@@ -204,7 +204,7 @@ section 4: n8n has no public route).
 
 `n8n/` is the n8n the server runs, built by CI as `:<commit>-n8n`:
 
-- `n8n/Dockerfile`: n8n 2.48.8 pinned by digest, with its configuration locked in the image. Only
+- `n8n/Dockerfile`: n8n 2.50.15 pinned by digest, with its configuration locked in the image. Only
   the nodes in `NODES_INCLUDE` are loaded (no Code, command, SSH or file node); no public API,
   community packages, telemetry or AI features; requests from a workflow may not reach private
   addresses but the AI web's; a successful run is not kept (the hard delete runs every minute), a

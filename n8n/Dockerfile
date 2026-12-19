@@ -6,9 +6,9 @@
 # The image carries the locked configuration and what git holds: the workflows, the list of
 # credentials they may use (never a value) and the scripts that load them (n8n/bin). The server
 # adds only its database, N8N_ENCRYPTION_KEY and, for the one-shot setup run, the secrets.
-FROM n8nio/n8n:2.48.8@sha256:e0df076a41076127d5f765e05acb8ba746bddff86442a92269c0f5a7219a7e4b
+FROM n8nio/n8n:2.50.15@sha256:818ae55aa208b147d2314c5f3c573d3232b110f8f76528a50ba6305c64b8cb3c
 
-# Locked configuration, read by n8n 2.48 at start (names and defaults read from its own
+# Locked configuration, read by n8n 2.50 at start (names and defaults read from its own
 # @n8n/config). Every lock below is held by scripts/check-n8n-workflows.mjs (REQUIRED_ENV and the
 # NODES_INCLUDE allowlist), so loosening one fails CI.
 #  - Only the nodes a workflow uses are loaded: NODES_INCLUDE is an allowlist, so the Code,
