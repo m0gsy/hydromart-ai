@@ -72,8 +72,10 @@ export async function listConversations(d: WaDeps, who: Pick<Who, 'id'>, tab: Ta
   const now = nowOf(d);
   const today = new Date(`${wibDate(now)}T00:00:00+07:00`);
   return scope(d, async (tx) => {
+    // "selesai" lists what reached a person (handoffAt is set by every way into WAITING_CS): a chat that only met the menu
+    // stays out of the inbox after the idle close too, as it was while open.
     const where: Prisma.WaConversationWhereInput =
-      tab === 'menunggu' ? { state: 'WAITING_CS' } : tab === 'saya' ? { state: { in: [...OPEN_STATES] }, assignedTo: who.id } : tab === 'semua' ? { state: { in: [...OPEN_STATES] } } : { state: 'CLOSED', closedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } };
+      tab === 'menunggu' ? { state: 'WAITING_CS' } : tab === 'saya' ? { state: { in: [...OPEN_STATES] }, assignedTo: who.id } : tab === 'semua' ? { state: { in: [...OPEN_STATES] } } : { state: 'CLOSED', handoffAt: { not: null }, closedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } };
     const key = tab === 'menunggu' ? 'handoffAt' : tab === 'selesai' ? 'closedAt' : 'lastMessageAt';
     const asc = tab === 'menunggu';
     const found = await tx.waConversation.findMany({
@@ -227,6 +229,48 @@ export async function close(d: WaDeps, who: Who, id: string, reason: string): Pr
     await audit(tx, d, who, 'CLOSE', id, { reason: closeReason });
     return { ok: true, done: 'CLOSED' } as const;
   });
+}
+
+/** Days without any activity after which a number-2 conversation closes by itself (owner, 23 Dec 2026). */
+export const IDLE_CLOSE_DAYS = 30;
+
+/**
+ * Owner decision 23 Dec 2026: a number-2 conversation quiet for IDLE_CLOSE_DAYS is closed as CUSTOMER_GONE, by nobody
+ * (closedBy null). Without it a chat that only met the menu (state BOT, which no person can close) stayed open for good,
+ * so wa_purge_expired, which empties only CLOSED conversations, never emptied it, and the privacy policy's "text deleted
+ * 90 days after the conversation closes" was false for most chats. A later message opens a new conversation (one open
+ * per contact). Called from the 6-hour purge round; no audit row, because no person acted.
+ *
+ * Quiet means no message either way (lastMessageAt), no hand-over or reopen (handoffAt), and no CS action on it
+ * (wa_audit: open, claim, release, take-over, reveal), so a chat a person reopened or just claimed is not closed
+ * under them. Each row gets its own closedAt, a millisecond apart: the "Selesai" tab pages on closedAt alone, and one
+ * shared stamp would leave every row past the first page of a big round unreachable there. The conditions are in the
+ * UPDATE itself, so a message, hand-over or reopen that lands while it runs keeps the chat open (READ COMMITTED re-reads
+ * the locked row); a claim, release or take-over committed meanwhile changes state or assigned_to, which the UPDATE
+ * compares with what it first read, so that chat stays open too (its audit row is not visible to this statement).
+ */
+export async function closeIdle(d: WaDeps): Promise<number> {
+  if (!ready(d) || lineOf(d.cfg) !== 'CS') return 0;
+  const now = nowOf(d);
+  const before = new Date(now.getTime() - IDLE_CLOSE_DAYS * 86_400_000);
+  const entity = d.cfg.legalEntityId;
+  return scope(d, (tx) => tx.$executeRaw`
+    UPDATE "wa_conversations" c
+    SET "state" = 'CLOSED'::"WaConversationState", "closed_by" = NULL, "close_reason" = 'CUSTOMER_GONE'::"WaCloseReason",
+        "closed_at" = ${now}::timestamptz - idle.k * interval '1 millisecond'
+    FROM (
+      SELECT x."id", x."state" AS s0, x."assigned_to" AS a0, row_number() OVER (ORDER BY x."id") AS k
+      FROM "wa_conversations" x
+      WHERE x."legal_entity_id" = ${entity}::uuid AND x."state" <> 'CLOSED' AND x."last_message_at" < ${before}::timestamptz
+    ) idle
+    WHERE c."id" = idle."id" AND c."legal_entity_id" = ${entity}::uuid
+      AND c."state" = idle.s0 AND c."assigned_to" IS NOT DISTINCT FROM idle.a0
+      AND c."state" <> 'CLOSED' AND c."last_message_at" < ${before}::timestamptz
+      AND (c."handoff_at" IS NULL OR c."handoff_at" < ${before}::timestamptz)
+      AND NOT EXISTS (
+        SELECT 1 FROM "wa_audit" a
+        WHERE a."legal_entity_id" = c."legal_entity_id" AND a."conversation_id" = c."id" AND a."at" >= ${before}::timestamptz
+      )`);
 }
 
 /** Reopen within 7 days: back in the queue, a new hand-over event (`:<n>` eventId) and fresh SLA marks. */

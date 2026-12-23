@@ -3,7 +3,7 @@
  * (copy.test.ts snapshots them). No emoji, no price, no promise.
  */
 export const ROOT_MENU =
-  'Halo, ini layanan WhatsApp Hydromart. Balas dengan angka:\n1. Cek status pesanan\n2. Jam buka dan lokasi depot\n3. Bicara dengan tim CS\n4. Berhenti menerima pesan (STOP)\nKetik MENU kapan saja untuk kembali ke sini.';
+  'Halo, ini layanan WhatsApp Hydromart. Balas dengan angka:\n1. Cek status pesanan\n2. Jam buka dan lokasi depot\n3. Bicara dengan tim CS\n4. Berhenti menerima promo dan pesan CS\nKetik MENU kapan saja untuk kembali ke sini.';
 
 export const COPY = {
   rootMenu: ROOT_MENU,
@@ -20,6 +20,9 @@ export const COPY = {
   handoffOutsideHours: 'Pesanmu sudah kami terima. Tim kami membalas di jam kerja.',
   handoffAlready: 'Kamu sudah dalam antrean CS.',
   stopped: 'Kamu tidak akan menerima pesan promo atau pemberitahuan dari Hydromart lagi. Kalau butuh bantuan, kamu tetap bisa menulis di sini.',
+  // Menu 4 stops number 2's own messages only: HD reads the forwarded word, and "4" is not STOP to it, so order
+  // notifications the customer connected in the app keep coming until they type STOP (which both systems read).
+  stoppedMenu: 'Kamu tidak akan menerima pesan promo atau pesan susulan dari tim CS lagi. Kalau kamu menyambungkan WhatsApp di aplikasi Hydromart, pemberitahuan pesanan tetap dikirim; balas STOP untuk menghentikannya juga. Kalau butuh bantuan, kamu tetap bisa menulis di sini.',
   resumed: 'Oke, kamu akan menerima pemberitahuan Hydromart lagi.',
   unsupported: 'Kami baru bisa membaca pesan teks. Ketik MENU atau pilih 3 untuk CS.',
   tooMany: 'Terlalu banyak pesan. Balas 3 untuk bicara dengan CS.',

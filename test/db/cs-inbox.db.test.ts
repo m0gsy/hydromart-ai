@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
-import { claim, close, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
+import { claim, close, closeIdle, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
 import { queueOutbound } from '@/lib/wa/send';
 import { raiseHandoff } from '@/lib/wa/handoff';
 import { sweepCs } from '@/lib/wa/sla';
@@ -184,5 +184,72 @@ describeDb('the CS inbox on real Postgres', () => {
     expect(await setPaused(deps(), boss, false)).toEqual({ ok: true, done: 'RESUMED' });
     expect((await replyText(deps(), ani, c.id, 'Halo', randomUUID())).ok).toBe(true);
     expect(await db.superuser.waAudit.count({ where: { action: { in: ['CAP_EDIT', 'PAUSE', 'RESUME'] } } })).toBe(3);
+  });
+
+  // Owner decision 23 Dec 2026: a chat quiet for 30 days closes by itself, so wa_purge_expired can empty it 90 days later.
+  it('closes a chat quiet for 30 days as CUSTOMER_GONE by nobody, keeps a younger one and a closed one as they are', async () => {
+    const at = new Date();
+    const idle = new Date(at.getTime() - 31 * DAY);
+    const bot = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: idle });
+    const waiting = await chat({ handoffAt: idle, lastMessageAt: idle }, '6281200000205');
+    const young = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: new Date(at.getTime() - 29 * DAY) }, '6281200000206');
+    const done = await chat({ state: 'CLOSED', closedAt: idle, closedBy: ANI, closeReason: 'RESOLVED', lastMessageAt: idle }, '6281200000207');
+    const timed = { ...deps(), now: () => at };
+
+    expect(await closeIdle(timed)).toBe(2);
+    const row = (id: string) => db.superuser.waConversation.findUniqueOrThrow({ where: { id } });
+    const closedBot = await row(bot.id);
+    const closedWaiting = await row(waiting.id);
+    expect(closedBot).toMatchObject({ state: 'CLOSED', closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    expect(closedWaiting).toMatchObject({ state: 'CLOSED', closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    // each row its own stamp, a millisecond apart and just before the round's clock (the Selesai tab pages on it)
+    for (const c of [closedBot, closedWaiting]) {
+      expect(c.closedAt!.getTime()).toBeLessThan(at.getTime());
+      expect(c.closedAt!.getTime()).toBeGreaterThan(at.getTime() - 1000);
+    }
+    expect(closedBot.closedAt!.getTime()).not.toBe(closedWaiting.closedAt!.getTime());
+    expect(await row(young.id)).toMatchObject({ state: 'BOT', closedAt: null });
+    expect(await row(done.id)).toMatchObject({ closedAt: idle, closedBy: ANI, closeReason: 'RESOLVED' });
+    // no person acted, so no audit row; a second round finds nothing
+    expect(await db.superuser.waAudit.count()).toBe(0);
+    expect(await closeIdle(timed)).toBe(0);
+    // "Selesai" lists the chat that reached a person, not the one that only met the menu (it never showed while open either)
+    expect((await listConversations(timed, ani, 'selesai', null))?.rows.map((r) => r.id)).toEqual([waiting.id]);
+  });
+
+  it('leaves open a quiet chat that a person reopened, claimed or opened in the last 30 days', async () => {
+    const idle = new Date(Date.now() - 31 * DAY);
+    // closed after a long quiet, then reopened by CS today: the hand-over is fresh, the next round must not undo it
+    const back = await chat({ state: 'CLOSED', closedAt: new Date(Date.now() - DAY), closedBy: ANI, closeReason: 'RESOLVED', handoffAt: idle, lastMessageAt: idle });
+    expect(await reopen(deps(), ani, back.id)).toEqual({ ok: true, done: 'REOPENED' });
+    // waiting a month with no message, claimed just now: not closed under its new holder
+    const held = await chat({ handoffAt: idle, lastMessageAt: idle }, '6281200000208');
+    expect((await claim(deps(), rina, held.id, 'CLAIM')).ok).toBe(true);
+    expect(await closeIdle(deps())).toBe(0);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: back.id } })).state).toBe('WAITING_CS');
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: held.id } })).state).toBe('WITH_CS');
+  });
+
+  it('counts a fresh hand-over as activity on its own, and an audit row older than 30 days as none', async () => {
+    const idle = new Date(Date.now() - 31 * DAY);
+    // handed over yesterday, no message since a month ago, no audit row: open (handoffAt alone keeps it)
+    const handed = await chat({ handoffAt: new Date(Date.now() - DAY), lastMessageAt: idle });
+    // opened by CS 40 days ago, nothing since: closed (an old audit row is no activity)
+    const stale = await chat({ handoffAt: idle, lastMessageAt: idle }, '6281200000209');
+    await db.superuser.waAudit.create({ data: { legalEntityId: A, actor: ANI, action: 'OPEN', conversationId: stale.id, at: new Date(Date.now() - 40 * DAY) } });
+    expect(await closeIdle(deps())).toBe(1);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: handed.id } })).state).toBe('WAITING_CS');
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: stale.id } })).state).toBe('CLOSED');
+  });
+
+  it('closes nothing on the Sales line (its chats have their own rules)', async () => {
+    const quiet = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: new Date(Date.now() - 31 * DAY) });
+    const sales = waConfig(
+      { WA3_ENABLED: 'true', WA3_ACCESS_TOKEN: 'A'.repeat(40), WA3_APP_SECRET: 's'.repeat(40), WA3_VERIFY_TOKEN: 'v'.repeat(40), WA3_PHONE_NUMBER_ID: '888999000', WA3_WABA_ID: '300400500', WA3_GRAPH_VERSION: 'v21.0', WA3_LEGAL_ENTITY_ID: A },
+      'SALES',
+    );
+    if (!sales.ready) throw new Error('sales test config');
+    expect(await closeIdle({ db: db.app, cfg: sales })).toBe(0);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: quiet.id } })).state).toBe('BOT');
   });
 });

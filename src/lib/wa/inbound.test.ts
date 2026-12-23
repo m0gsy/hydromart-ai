@@ -33,7 +33,7 @@ import { waConfig } from './config';
 import { COPY } from './copy';
 import { processBacklog, processInbound, receive } from './inbound';
 
-const cfgR = waConfig({
+const ENV = {
   WA2_ENABLED: 'true',
   WA2_ACCESS_TOKEN: 'A'.repeat(40),
   WA2_APP_SECRET: 's'.repeat(40),
@@ -42,7 +42,8 @@ const cfgR = waConfig({
   WA2_WABA_ID: '100200300',
   WA2_GRAPH_VERSION: 'v21.0',
   WA2_LEGAL_ENTITY_ID: '33333333-4444-4555-8666-777777777777',
-});
+};
+const cfgR = waConfig(ENV);
 if (!cfgR.ready) throw new Error('test config');
 const cfg = cfgR;
 // Tuesday 2026-12-01 10:00 WIB: inside CS hours.
@@ -118,6 +119,27 @@ describe('processInbound', () => {
       expect(recordStop).toHaveBeenCalledOnce();
       expect(sentText()).toBe(COPY.stopped);
       expect(pushDue).toHaveBeenCalledOnce();
+    });
+    // The shared number: HD reads the forwarded raw word, and "4" is not STOP to it, so menu 4 must not promise that the
+    // app's order notifications stop. A typed STOP reaches both systems, so it keeps the full answer.
+    const shared = () => {
+      const c = waConfig({ ...ENV, WA2_HD_FORWARD_URL: 'https://hd.example/crm/api/v1/whatsapp/webhook' });
+      if (!c.ready) throw new Error('shared test config');
+      return c;
+    };
+    it('on the shared number, says that menu 4 leaves the order notifications on and how to stop them', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
+      tx.waMenuSession.findUnique.mockResolvedValue({ node: 'ROOT', strikes: 0, updatedAt: new Date(now.getTime() - 60_000) });
+      await processInbound(deps({ cfg: shared() }), MSG);
+      expect(recordStop).toHaveBeenCalledOnce();
+      expect(sentText()).toBe(COPY.stoppedMenu);
+      expect(COPY.stoppedMenu).toContain('balas STOP');
+    });
+    it('on the shared number, answers a typed STOP with the full stop, because HD reads that word too', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('STOP'));
+      await processInbound(deps({ cfg: shared() }), MSG);
+      expect(recordStop).toHaveBeenCalledOnce();
+      expect(sentText()).toBe(COPY.stopped);
     });
     it('resumes only what was revoked', async () => {
       tx.$queryRaw.mockResolvedValue(claimed('MULAI'));
@@ -285,7 +307,6 @@ describe('receive', () => {
     tx.waContact.upsert.mockResolvedValue({ id: CONTACT });
     tx.waConversation.findFirst.mockResolvedValue(null);
     tx.waConversation.create.mockResolvedValue({ id: CONV });
-    tx.waConversation.update.mockResolvedValue({ id: CONV });
     tx.waMessage.create.mockResolvedValue({ id: MSG });
   });
   it('stores a new message in a new conversation with the 24 h window from the message time', async () => {
@@ -296,8 +317,21 @@ describe('receive', () => {
   it('adds to the open conversation and only moves the window forward', async () => {
     tx.waConversation.findFirst.mockResolvedValue({ id: CONV, windowUntil: new Date('2026-12-05T00:00:00Z') });
     await receive(db, cfg, parsed(), now);
-    expect(tx.waConversation.update.mock.calls[0]![0].data).toMatchObject({ windowUntil: new Date('2026-12-05T00:00:00Z'), unread: { increment: 1 } });
+    expect(tx.waConversation.updateMany.mock.calls[0]![0]).toMatchObject({
+      where: { id: CONV, state: { not: 'CLOSED' } },
+      data: { windowUntil: new Date('2026-12-05T00:00:00Z'), lastMessageAt: now, unread: { increment: 1 } },
+    });
     expect(tx.waConversation.create).not.toHaveBeenCalled();
+    expect(tx.waMessage.create.mock.calls[0]![0].data.conversationId).toBe(CONV);
+  });
+  it('opens a new conversation when the open one was closed between the read and the write (a close racing the message)', async () => {
+    const NEW = '00000000-0000-4000-8000-0000000000c2';
+    tx.waConversation.findFirst.mockResolvedValue({ id: CONV, windowUntil: new Date('2026-12-05T00:00:00Z') });
+    tx.waConversation.updateMany.mockResolvedValue({ count: 0 });
+    tx.waConversation.create.mockResolvedValue({ id: NEW });
+    await receive(db, cfg, parsed(), now);
+    expect(tx.waConversation.create).toHaveBeenCalledOnce();
+    expect(tx.waMessage.create.mock.calls[0]![0].data.conversationId).toBe(NEW);
   });
   it('stores a kind it cannot read with no body', async () => {
     await receive(db, cfg, parsed({ text: null }), now);
@@ -428,6 +462,14 @@ describe('shared number: HD answers DAFTAR', () => {
     expect(await processInbound(deps({ cfg: shared }), MSG)).toBe('DONE');
     expect(queueOutbound).not.toHaveBeenCalled();
     expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
+  });
+  it('sends no bot line for a full-width DAFTAR either, because HD folds NFKC as this parser does (HD PR 1328)', async () => {
+    // Full-width forms (U+FF21..), built from code points so the source stays ASCII.
+    const wide = [...'DAFTAR AB23CD45'].map((ch) => (ch === ' ' ? ch : String.fromCharCode(ch.charCodeAt(0) + 0xfee0))).join('');
+    expect(wide).not.toBe('DAFTAR AB23CD45');
+    tx.$queryRaw.mockResolvedValue(claimed(wide));
+    await processInbound(deps({ cfg: shared }), MSG);
+    expect(queueOutbound).not.toHaveBeenCalled();
   });
   it('still answers ordinary text, and a code of the wrong length', async () => {
     for (const text of ['halo', 'DAFTAR AB23CD4', 'DAFTAR AB23CD456']) {
