@@ -154,6 +154,34 @@ if (process.env.N8N_URL && process.env.N8N_TOKEN) {
   check(down.status >= 500, `a 503 from hydromart-digital makes the lookup fail (${down.status}), not an empty list`);
   const looked = (await calls()).orderLookups;
   check(looked.every((l) => l.workflow === 'hd-wa-order-status') && looked.filter((l) => l.status === 503).length === 2, 'the lookup named its workflow and tried the 503 twice (one retry)');
+
+  // AI-1: the four ordering workflows pass the web AI's body through and HD's business answer back as a 200
+  // (any kind, EXPIRED included: the web AI alarms on that itself); a 503 is tried twice and then fails the workflow.
+  const order = (call, body) =>
+    fetch(`${process.env.N8N_URL}/webhook/hd-wa-order-${call}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.N8N_TOKEN}` },
+      body: JSON.stringify(body),
+    });
+  const asked = {
+    catalog: (msisdn) => ({ customer: { msisdn, location: { lat: -6.25, lng: 106.92 } } }),
+    quote: (msisdn) => ({ customer: { msisdn }, mode: 'REPEAT' }),
+    place: (msisdn) => ({ customer: { msisdn }, mode: 'REPEAT', quoteId: randomUUID(), placeBy: new Date(Date.now() + 120_000).toISOString(), method: 'CASH', expectedTotal: 38000, expectedDelivery: 'ASAP' }),
+    cancel: (msisdn) => ({ orderNumber: 'HM-20261224-000001', customer: { msisdn } }),
+  };
+  for (const [call, body] of Object.entries(asked)) {
+    const ok = await order(call, body('0800000001'));
+    const okBody = await ok.json().catch(() => null);
+    check(ok.status === 200 && typeof okBody?.kind === 'string', `the ${call} workflow answers HD's kind as it came (${okBody?.kind})`);
+    const down = await order(call, body('0800000503'));
+    check(down.status >= 500, `a 503 from hydromart-digital makes the ${call} workflow fail (${down.status})`);
+  }
+  const ordered = (await calls()).waOrders;
+  for (const call of Object.keys(asked)) {
+    const mine = ordered.filter((o) => o.call === call);
+    check(mine.length === 3 && mine.every((o) => o.workflow === `hd-wa-order-${call}`) && mine.filter((o) => o.status === 503).length === 2, `the ${call} call named its workflow and tried the 503 twice (one retry)`);
+  }
+  check(ordered.every((o) => !o.keys.some((k) => ['msisdn', 'name', 'location', 'address', 'landmark'].includes(k))), 'no order call carried personal data at its top level');
 }
 
 // AI-9: hydromart-digital counts each person's queue and sends; n8n sends the day and nothing else.

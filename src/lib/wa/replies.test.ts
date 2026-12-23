@@ -11,6 +11,7 @@ const order = (n: number, over: Partial<OrderView> = {}): OrderView => ({
   depot: 'Depot Pekayon',
   deliveryWindow: '09.00-12.00',
   scheduledFor: '26 Nov',
+  waPaymentMethod: null,
   ...over,
 });
 
@@ -39,7 +40,7 @@ describe('formatOrders', () => {
   });
   it('knows every status of the order service', () => {
     // HD's OrderStatus enum (hydromart-digital, order-service). A new value there must be added here: this list is the reminder.
-    expect(Object.keys(STATUS_WORDS).sort()).toEqual(['ACCEPTED', 'CANCELLED', 'COMPLETED', 'CREATED', 'DELIVERED', 'ON_DELIVERY', 'PREPARING', 'VOIDED']);
+    expect(Object.keys(STATUS_WORDS).sort()).toEqual(['CANCELLED', 'COMPLETED', 'CONFIRMED', 'CREATED', 'DELIVERED', 'DRIVER_ASSIGNED', 'ON_DELIVERY', 'PICKED_UP', 'PREPARING', 'VOIDED']);
   });
 });
 

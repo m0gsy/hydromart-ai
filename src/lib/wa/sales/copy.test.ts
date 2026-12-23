@@ -24,6 +24,7 @@ describe('the copy the owner reads', () => {
       if (out.kind !== 'INTERACTIVE') throw new Error(step);
       const i = out.interactive;
       expect(i.text.length).toBeLessThanOrEqual(1024);
+      if (i.type === 'location') throw new Error(step);
       for (const t of i.type === 'buttons' ? i.buttons.map((b) => b.title) : [i.button]) expect(t.length).toBeLessThanOrEqual(20);
       if (i.type === 'list') for (const r of i.rows) expect(r.title.length).toBeLessThanOrEqual(24);
     }

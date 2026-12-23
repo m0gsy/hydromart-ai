@@ -4,7 +4,7 @@ Ringkasan untuk pemilik proses. Setiap perubahan workflow ini lewat PR yang memp
 
 ## Pemicu
 
-Pelanggan menulis 1 (Cek status pesanan) ke WhatsApp nomor 2. Web AI memanggil workflow ini dan menunggu
+Pelanggan menulis 2 (Cek status pesanan) ke WhatsApp nomor 2, atau BATAL (bot mencari pesanan WA yang bisa dibatalkan). Web AI memanggil workflow ini dan menunggu
 jawabannya (tunggu sampai 15 detik), lalu menyusun balasan dari kode, bukan dari n8n.
 
 ## Penerima

@@ -10,6 +10,8 @@ import { raiseHandoff } from './handoff';
 import { fetchDepots, type HdDeps } from './hd';
 import { mulaiPurposes, parseKeyword } from './keywords';
 import { menu, START, type MenuNode, type MenuState } from './menu';
+import { batal, dropDraft, endOpenDraft, keepIds, orderTap, orderText, startOrder, type OrderCtx, type Said } from './order-flow';
+import { locationBody, ORDER_COPY, orderWeb, wordOf } from './order-wa';
 import { ledgerOf, pushDue, recordResume, recordStop } from './optout-sync';
 import { formatOrders } from './orders';
 import { lookupOrders } from './orders-client';
@@ -49,8 +51,17 @@ export async function receive(db: PrismaClient, cfg: WaConfig, parsed: ParsedWeb
 async function storeMessage(db: PrismaClient, cfg: WaConfig, m: InMessage, now: Date): Promise<string | null> {
   const phone = normalizeWaPhone(m.from);
   const at = messageTime(m.at, now);
-  // SA-2: number 3 keeps a tapped button or row as its fixed id (no personal data); number 2 stores it as it always did.
-  const tapped = lineOf(cfg) === 'SALES' ? (m.reply?.id ?? null) : null;
+  // SA-2: number 3 keeps a tapped button or row as its fixed id (no personal data). AI-1: number 2 keeps an order
+  // button's id (`ord:`, no personal data either) and, while ordering is on, a shared pin as `loc:<lat>,<lng>` (emptied
+  // with the draft, order-flow.ts); any other tap or location is stored as it always was (UNSUPPORTED, no body).
+  const tapped =
+    lineOf(cfg) === 'SALES'
+      ? (m.reply?.id ?? null)
+      : m.reply?.id.startsWith('ord:')
+        ? m.reply.id
+        : m.location && orderWeb()
+          ? locationBody(m.location.lat, m.location.lng)
+          : null;
   return withLegalEntities(db, [cfg.legalEntityId], async (tx) => {
     const fresh = await tx.waInboundEvent.createMany({ data: [{ eventKey: m.wamid, kind: 'message' }], skipDuplicates: true });
     if (fresh.count === 0) return null;
@@ -181,23 +192,29 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   });
   if (!claimed) return 'SKIPPED';
 
-  const conv = await scope((tx) => tx.waConversation.findUnique({ where: { id: claimed.conversation_id }, select: { id: true, state: true, contactId: true, contact: { select: { phone: true } } } }));
+  const conv = await scope((tx) => tx.waConversation.findUnique({ where: { id: claimed.conversation_id }, select: { id: true, state: true, contactId: true, contact: { select: { phone: true, profileName: true } } } }));
   if (!conv) return 'SKIPPED';
   // SA-2: number 3 has its own fixed flow; everything below is number 2's menu, unchanged.
   if (lineOf(cfg) === 'SALES') return processSales(deps, claimed, conv, now);
   const phone = conv.contact.phone;
   const ref = claimed.meta_message_id ?? claimed.id;
   const text = claimed.kind === 'TEXT' ? (claimed.body ?? '') : null;
+  // AI-1: an order button or a shared pin (inbound.ts stores only these two as INTERACTIVE on number 2).
+  const tap = claimed.kind === 'INTERACTIVE' && claimed.body !== null && /^(ord|loc):/.test(claimed.body) ? claimed.body : null;
   const hourAgo = new Date(now.getTime() - HOUR);
 
   const over =
     (await scope((tx) => tx.waMessage.count({ where: { direction: 'OUT', sender: 'BOT', createdAt: { gte: hourAgo }, status: { not: 'CANCELLED' }, conversation: { contactId: conv.contactId } } }))) >= BOT_REPLIES_PER_HOUR;
-  let reply: string | null = null;
+  let reply: string | Said | null = null;
   let stopped = false;
   const keyword = text === null ? null : parseKeyword(text);
 
   if (keyword === 'STOP') {
-    await scope((tx) => recordStop(tx, cfg.legalEntityId, phone, ref, now));
+    // AI-1: STOP also ends an order draft (its pin and address are emptied).
+    await scope(async (tx) => {
+      await recordStop(tx, cfg.legalEntityId, phone, ref, now);
+      await dropDraft(tx, conv.id);
+    });
     reply = COPY.stopped;
     stopped = true;
   } else if (keyword === 'MULAI') {
@@ -213,15 +230,15 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
     const input = text?.normalize('NFKC').trim().toUpperCase() ?? '';
     if (conv.state !== 'BOT') {
       // CS holds it: the bot says nothing, except that asking for CS again says they are already in the queue.
-      if (input === '3' || input === 'CS') reply = COPY.handoffAlready;
-    } else if (text === null) {
+      if (input === '4' || input === 'CS') reply = COPY.handoffAlready;
+    } else if (text === null && tap === null) {
       const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));
       if (said === 0) reply = COPY.unsupported;
-    } else if (cfg.hdForwardUrl !== null && isHdRegistration(text)) {
+    } else if (text !== null && cfg.hdForwardUrl !== null && isHdRegistration(text)) {
       // Shared number: "DAFTAR <code>" is HD's to answer; stored for CS to see, no bot line.
       reply = null;
     } else {
-      reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, ref, text, now, hourAgo, over }, () => {
+      reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, name: conv.contact.profileName, messageId: claimed.id, ref, text: text ?? '', tap, now, hourAgo, over }, () => {
         stopped = true;
       });
     }
@@ -235,9 +252,24 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   // At-least-once windows, accepted: a crash after queueOutbound but before processedAt is set re-queues one more reply when the
   // lease (120 s) runs out; a crash between Meta accepting a send and the row turning SENT sends it again after its own lease.
   // A repeated greeting or confirmation is harmless; the cap and the hourly limit bound it.
-  const queued = reply === null ? null : await queueOutbound(deps, { conversationId: conv.id, sender: 'BOT', kind: 'TEXT', text: reply });
+  const said: Said | null = reply === null ? null : typeof reply === 'string' ? { out: [reply] } : reply;
+  const ids: string[] = [];
+  let invalid = false;
+  for (const out of said?.out ?? []) {
+    const queued = await queueOutbound(deps, typeof out === 'string' ? { conversationId: conv.id, sender: 'BOT', kind: 'TEXT', text: out } : { conversationId: conv.id, sender: 'BOT', kind: 'INTERACTIVE', interactive: out });
+    if (queued.ok) ids.push(queued.messageId);
+    else if (queued.refusal === 'INVALID') invalid = true;
+  }
+  if (invalid) {
+    // AI-1: a line Meta would refuse (a summary past its limits): the draft ends and CS takes it from here.
+    await scope((tx) => dropDraft(tx, conv.id));
+    const queued = await queueOutbound(deps, { conversationId: conv.id, sender: 'BOT', kind: 'TEXT', text: ORDER_COPY.tooLong });
+    if (queued.ok) ids.push(queued.messageId);
+  } else if (said?.keep) {
+    await keepIds(scope, conv.id, ids);
+  }
   await scope((tx) => tx.waMessage.update({ where: { id: claimed.id }, data: { processedAt: now } }));
-  if (queued?.ok) await deliver(deps, queued.messageId).catch((error: unknown) => console.error('wa bot: delivery failed', (error as Error)?.name));
+  for (const id of ids) await deliver(deps, id).catch((error: unknown) => console.error('wa bot: delivery failed', (error as Error)?.name));
   if (stopped) await pushDue({ db: deps.db, cfg, now: () => now, ...deps.hd }).catch((error: unknown) => console.error('wa bot: push failed', (error as Error)?.name));
   return 'DONE';
 }
@@ -246,21 +278,48 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
 export const isHdRegistration = (text: string): boolean =>
   /^DAFTAR [A-Z0-9]{8}$/.test(text.normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim());
 
-type Step = { conversationId: string; contactId: string; phone: string; ref: string; text: string; now: Date; hourAgo: Date; over: boolean };
+type Step = { conversationId: string; contactId: string; phone: string; name: string | null; messageId: string; ref: string; text: string; tap: string | null; now: Date; hourAgo: Date; over: boolean };
 
-/** The BOT state: rate limit, then one step of the fixed menu. Returns the reply text, or null for silence. */
+/** The BOT state: rate limit, then the order flow (AI-1) or one step of the fixed menu. Returns the reply, or null for silence. */
 async function botStep(
   deps: BotDeps,
   scope: Scope,
   s: Step,
   markStopped: () => void,
-): Promise<string | null> {
+): Promise<string | Said | null> {
   const { cfg } = deps;
   if (!cfg.ready) return null;
-  // Past the reply limit only menu 4 (STOP) still acts; everything else gets the one "too many" line, then silence.
-  if (s.over && s.text.normalize('NFKC').trim() !== '4') {
+  // Past the reply limit only menu 5 (STOP) still acts; everything else (an order tap too: no order is placed or
+  // cancelled past it) gets the one "too many" line, then silence.
+  if (s.over && (s.tap !== null || s.text.normalize('NFKC').trim() !== '5')) {
     const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: s.conversationId, direction: 'OUT', sender: 'BOT', body: COPY.tooMany, createdAt: { gte: s.hourAgo } } }));
     return said === 0 ? COPY.tooMany : null;
+  }
+
+  // AI-1: ordering, on only with WA2_ORDER_ENABLED and the web address its links need.
+  const web = orderWeb();
+  const ctx: OrderCtx | null = web
+    ? { deps, scope, conversationId: s.conversationId, legalEntityId: cfg.legalEntityId, contactId: s.contactId, phone: s.phone, name: s.name, messageId: s.messageId, now: s.now, hourAgo: s.hourAgo, web }
+    : null;
+  if (s.tap !== null) return ctx ? orderTap(ctx, s.tap) : ORDER_COPY.off;
+  const word = wordOf(s.text);
+  if (ctx) {
+    if (word === 'PESAN' || word === 'BATAL') {
+      // Whole words, before the menu (also while it waits for a city): the menu starts again at ROOT.
+      await scope((tx) =>
+        tx.waMenuSession.upsert({
+          where: { conversationId: s.conversationId },
+          create: { conversationId: s.conversationId, legalEntityId: cfg.legalEntityId, node: 'ROOT', strikes: 0, updatedAt: s.now },
+          update: { node: 'ROOT', strikes: 0, updatedAt: s.now },
+        }),
+      );
+      return word === 'PESAN' ? startOrder(ctx) : batal(ctx);
+    }
+    if (word === 'MENU') await endOpenDraft(ctx);
+    else {
+      const typed = await orderText(ctx, s.text);
+      if (typed !== undefined) return typed;
+    }
   }
 
   const session = await scope((tx) => tx.waMenuSession.findUnique({ where: { conversationId: s.conversationId } }));
@@ -277,6 +336,8 @@ async function botStep(
   switch (step.action.type) {
     case 'NONE':
       return step.reply;
+    case 'ORDER_START':
+      return ctx ? startOrder(ctx) : ORDER_COPY.off;
     case 'ORDER_LOOKUP': {
       // The number asked about is always the sender's own (set by WhatsApp), so no stranger can read another's orders.
       // Counted in the database from the bot's own earlier answers (any order line), so a restart or a second replica does not reset it.
@@ -293,7 +354,7 @@ async function botStep(
       );
       if (asked >= ORDER_LOOKUPS_PER_HOUR) return COPY.orderError;
       const found = await lookupOrders(deps.n8n, s.phone, deps.fetchImpl);
-      return found.kind === 'ok' ? formatOrders(found.orders) : COPY.orderError;
+      return found.kind === 'ok' ? formatOrders(found.orders, ctx !== null) : COPY.orderError;
     }
     case 'DEPOT_QUERY': {
       const depots = await fetchDepots(deps.hd, s.now);
@@ -304,15 +365,20 @@ async function botStep(
       const moved = await scope(async (tx) => {
         const { count } = await tx.waConversation.updateMany({ where: { id: s.conversationId, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: s.now } });
         if (count > 0) await raiseHandoff(tx, s.conversationId, cfg.legalEntityId, s.now);
+        // AI-1: CS takes it from here: an order draft ends (its pin and address are emptied).
+        if (count > 0) await dropDraft(tx, s.conversationId);
         return count;
       });
       if (moved === 0) return COPY.handoffAlready;
       return inCsHours(s.now) ? COPY.handoffInHours : COPY.handoffOutsideHours;
     }
     case 'STOP':
-      await scope((tx) => recordStop(tx, cfg.legalEntityId, s.phone, s.ref, s.now));
+      await scope(async (tx) => {
+        await recordStop(tx, cfg.legalEntityId, s.phone, s.ref, s.now);
+        await dropDraft(tx, s.conversationId);
+      });
       markStopped();
-      // On the shared number HD reads the raw word: "4" is not STOP there, so its order notifications go on (see COPY.stoppedMenu).
+      // On the shared number HD reads the raw word: "5" is not STOP there, so its order notifications go on (see COPY.stoppedMenu).
       return cfg.hdForwardUrl !== null ? COPY.stoppedMenu : COPY.stopped;
   }
 }

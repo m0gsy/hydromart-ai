@@ -4,7 +4,7 @@ Ringkasan untuk pemilik proses. Setiap perubahan workflow ini lewat PR yang memp
 
 ## Pemicu
 
-Pelanggan memilih menu 3 (Bicara dengan tim CS) di WhatsApp nomor 2. Web AI memindahkan percakapan ke
+Pelanggan memilih menu 4 (Bicara dengan tim CS) di WhatsApp nomor 2. Web AI memindahkan percakapan ke
 antrean CS dan mencatat event `ai.cs_handoff` dalam transaksi yang sama, lalu meneruskannya ke workflow
 ini. Kalau n8n sedang mati atau gagal, web AI mencoba lagi sampai berhasil. Selama WhatsApp nomor 2
 belum dinyalakan, tidak ada yang memanggil workflow ini.

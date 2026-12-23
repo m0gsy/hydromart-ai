@@ -20,7 +20,7 @@ describe('prompts', () => {
   it('asks the capital as a list of five, the location as three buttons, the start as a list of five', () => {
     const rows = (s: Step) => {
       const o = prompt(s);
-      return o.kind === 'INTERACTIVE' ? (o.interactive.type === 'list' ? o.interactive.rows.map((r) => r.id) : o.interactive.buttons.map((b) => b.id)) : [];
+      return o.kind === 'INTERACTIVE' ? (o.interactive.type === 'list' ? o.interactive.rows.map((r) => r.id) : o.interactive.type === 'buttons' ? o.interactive.buttons.map((b) => b.id) : []) : [];
     };
     expect(rows('CAPITAL')).toEqual(['opt:cap:UNDER_100M', 'opt:cap:R100_250M', 'opt:cap:R250_500M', 'opt:cap:R500M_1B', 'opt:cap:OVER_1B']);
     expect(rows('LOCATION')).toEqual(['opt:loc:OWNED', 'opt:loc:RENTED', 'opt:loc:NONE']);

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 
 const tx = {
@@ -28,10 +28,13 @@ vi.mock('./send', () => ({ queueOutbound, deliver }));
 vi.mock('./optout-sync', () => ({ recordStop, recordResume, ledgerOf, pushDue }));
 vi.mock('./orders-client', () => ({ lookupOrders }));
 vi.mock('./hd', () => ({ fetchDepots }));
+const flow = vi.hoisted(() => ({ startOrder: vi.fn(), orderTap: vi.fn(), orderText: vi.fn(), batal: vi.fn(), dropDraft: vi.fn(), endOpenDraft: vi.fn(), keepIds: vi.fn() }));
+vi.mock('./order-flow', () => flow);
 
 import { waConfig } from './config';
 import { COPY } from './copy';
 import { processBacklog, processInbound, receive } from './inbound';
+import { locationRequest, ORDER_COPY } from './order-wa';
 
 const ENV = {
   WA2_ENABLED: 'true',
@@ -112,23 +115,23 @@ describe('processInbound', () => {
       expect(recordStop).toHaveBeenCalled();
       expect(tx.waConversation.updateMany).not.toHaveBeenCalled();
     });
-    it('stops from menu 4 too', async () => {
-      tx.$queryRaw.mockResolvedValue(claimed('4'));
+    it('stops from menu 5 too', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('5'));
       tx.waMenuSession.findUnique.mockResolvedValue({ node: 'ROOT', strikes: 0, updatedAt: new Date(now.getTime() - 60_000) });
       await processInbound(deps(), MSG);
       expect(recordStop).toHaveBeenCalledOnce();
       expect(sentText()).toBe(COPY.stopped);
       expect(pushDue).toHaveBeenCalledOnce();
     });
-    // The shared number: HD reads the forwarded raw word, and "4" is not STOP to it, so menu 4 must not promise that the
+    // The shared number: HD reads the forwarded raw word, and "5" is not STOP to it, so menu 5 must not promise that the
     // app's order notifications stop. A typed STOP reaches both systems, so it keeps the full answer.
     const shared = () => {
       const c = waConfig({ ...ENV, WA2_HD_FORWARD_URL: 'https://hd.example/crm/api/v1/whatsapp/webhook' });
       if (!c.ready) throw new Error('shared test config');
       return c;
     };
-    it('on the shared number, says that menu 4 leaves the order notifications on and how to stop them', async () => {
-      tx.$queryRaw.mockResolvedValue(claimed('4'));
+    it('on the shared number, says that menu 5 leaves the order notifications on and how to stop them', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('5'));
       tx.waMenuSession.findUnique.mockResolvedValue({ node: 'ROOT', strikes: 0, updatedAt: new Date(now.getTime() - 60_000) });
       await processInbound(deps({ cfg: shared() }), MSG);
       expect(recordStop).toHaveBeenCalledOnce();
@@ -182,13 +185,13 @@ describe('processInbound', () => {
       expect(recordResume).toHaveBeenCalledTimes(2);
       expect(queueOutbound).not.toHaveBeenCalled();
     });
-    it('menu 4 still stops, other menu input gets one "too many" line only when it was not said yet, and CS-held conversations stay silent', async () => {
+    it('menu 5 still stops, other menu input gets one "too many" line only when it was not said yet, and CS-held conversations stay silent', async () => {
       overLimit();
-      tx.$queryRaw.mockResolvedValue(claimed('4'));
+      tx.$queryRaw.mockResolvedValue(claimed('5'));
       await processInbound(deps(), MSG);
       expect(recordStop).toHaveBeenCalledOnce();
       expect(queueOutbound).not.toHaveBeenCalled();
-      tx.$queryRaw.mockResolvedValue(claimed('3'));
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
       tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WAITING_CS', contactId: CONTACT, contact: { phone: '6281234567890' } });
       await processInbound(deps(), MSG);
       expect(queueOutbound).not.toHaveBeenCalled();
@@ -201,7 +204,7 @@ describe('processInbound', () => {
       await processInbound(deps(), MSG);
       expect(queueOutbound).not.toHaveBeenCalled();
       expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
-      tx.$queryRaw.mockResolvedValue(claimed('3'));
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
       await processInbound(deps(), MSG);
       expect(sentText()).toBe(COPY.handoffAlready);
     });
@@ -227,8 +230,8 @@ describe('processInbound', () => {
       await processInbound(deps(), MSG);
       expect(queueOutbound).not.toHaveBeenCalled();
     });
-    it('menu 1 looks up the sender\'s own number and shows the orders; an error never says "no orders"', async () => {
-      tx.$queryRaw.mockResolvedValue(claimed('1'));
+    it('menu 2 looks up the sender\'s own number and shows the orders; an error never says "no orders"', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('2'));
       tx.waMenuSession.findUnique.mockResolvedValue(session);
       lookupOrders.mockResolvedValue({ kind: 'ok', orders: [] });
       await processInbound(deps(), MSG);
@@ -241,7 +244,7 @@ describe('processInbound', () => {
       expect(sentText()).toBe(COPY.orderError);
     });
     it('allows 3 order lookups per contact per hour, counted in the database; the fourth gets the error line and never asks HD', async () => {
-      tx.$queryRaw.mockResolvedValue(claimed('1'));
+      tx.$queryRaw.mockResolvedValue(claimed('2'));
       tx.waMenuSession.findUnique.mockResolvedValue(session);
       tx.waMessage.count.mockImplementation(async (a: { where: { OR?: unknown } }) => (a.where.OR ? 3 : 0));
       await processInbound(deps(), MSG);
@@ -253,7 +256,7 @@ describe('processInbound', () => {
       await processInbound(deps(), MSG);
       expect(lookupOrders).toHaveBeenCalledOnce();
     });
-    it('menu 2 then a city answers from HD\'s depot list, or says it cannot read it', async () => {
+    it('menu 3 then a city answers from HD\'s depot list, or says it cannot read it', async () => {
       tx.$queryRaw.mockResolvedValue(claimed('Bekasi'));
       tx.waMenuSession.findUnique.mockResolvedValue({ ...session, node: 'DEPOT_CITY' });
       fetchDepots.mockResolvedValue([{ name: 'Depot Pekayon', address: 'Jl. Raya 1', city: 'Bekasi', held: false, hours: '08:00-17:00', holiday: null }]);
@@ -264,8 +267,8 @@ describe('processInbound', () => {
       await processInbound(deps(), MSG);
       expect(sentText()).toBe(COPY.depotError);
     });
-    it('menu 3 hands over to CS in hours and outside them, and says so once', async () => {
-      tx.$queryRaw.mockResolvedValue(claimed('3'));
+    it('menu 4 hands over to CS in hours and outside them, and says so once', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed('4'));
       tx.waMenuSession.findUnique.mockResolvedValue(session);
       await processInbound(deps(), MSG);
       expect(tx.waConversation.updateMany).toHaveBeenCalledWith({ where: { id: CONV, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: now } });
@@ -488,5 +491,164 @@ describe('shared number: HD answers DAFTAR', () => {
     tx.$queryRaw.mockResolvedValue(claimed('STOP'));
     await processInbound(deps({ cfg: shared }), MSG);
     expect(recordStop).toHaveBeenCalledOnce();
+  });
+});
+
+describe('AI-1: ordering over number 2', () => {
+  const session = { node: 'ROOT', strikes: 0, updatedAt: new Date(now.getTime() - 60_000) };
+  const on = () => {
+    vi.stubEnv('WA2_ORDER_ENABLED', 'true');
+    vi.stubEnv('HYDROMART_WEB_URL', 'https://hydromart-digital.com');
+  };
+  const tapped = (body: string) => [{ id: MSG, conversation_id: CONV, kind: 'INTERACTIVE', body, meta_message_id: 'wamid.IN' }];
+  const ctxOf = (fn: { mock: { calls: unknown[][] } }) => fn.mock.calls[0]?.[0] as { phone: string; name: string | null; messageId: string; web: string; conversationId: string };
+  const TAP = 'ord:cod:0b6f7c1e-2a3d-4e5f-8a9b-0c1d2e3f4a5b';
+  beforeEach(() => {
+    tx.waMenuSession.findUnique.mockResolvedValue(session);
+    tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'BOT', contactId: CONTACT, contact: { phone: '6281234567890', profileName: 'Budi' } });
+    flow.orderText.mockResolvedValue(undefined);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('off (the default): menu 1 and an old order button say it is not available; PESAN and BATAL are just text', async () => {
+    tx.$queryRaw.mockResolvedValue(claimed('1'));
+    await processInbound(deps(), MSG);
+    expect(sentText()).toBe(ORDER_COPY.off);
+    queueOutbound.mockClear();
+    tx.$queryRaw.mockResolvedValue(tapped(TAP));
+    await processInbound(deps(), MSG);
+    expect(sentText()).toBe(ORDER_COPY.off);
+    queueOutbound.mockClear();
+    tx.$queryRaw.mockResolvedValue(claimed('batal'));
+    await processInbound(deps(), MSG);
+    expect(sentText()).toBe(COPY.notUnderstood);
+    for (const f of [flow.startOrder, flow.orderTap, flow.orderText, flow.batal]) expect(f).not.toHaveBeenCalled();
+  });
+
+  it('on: menu 1 and PESAN start an order with the sender, the menu back at ROOT; BATAL cancels; MENU ends an open draft', async () => {
+    on();
+    flow.startOrder.mockResolvedValue('ringkasan');
+    tx.$queryRaw.mockResolvedValue(claimed('1'));
+    await processInbound(deps(), MSG);
+    expect(ctxOf(flow.startOrder)).toMatchObject({ phone: '6281234567890', name: 'Budi', messageId: MSG, web: 'https://hydromart-digital.com', conversationId: CONV });
+    expect(sentText()).toBe('ringkasan');
+    flow.startOrder.mockClear();
+    tx.waMenuSession.findUnique.mockResolvedValue({ ...session, node: 'DEPOT_CITY' });
+    tx.$queryRaw.mockResolvedValue(claimed(' Pesan! '));
+    await processInbound(deps(), MSG);
+    expect(flow.startOrder).toHaveBeenCalledOnce();
+    expect(tx.waMenuSession.upsert).toHaveBeenCalledWith(expect.objectContaining({ update: { node: 'ROOT', strikes: 0, updatedAt: now } }));
+    flow.batal.mockResolvedValue('batal');
+    tx.$queryRaw.mockResolvedValue(claimed('BATAL'));
+    await processInbound(deps(), MSG);
+    expect(flow.batal).toHaveBeenCalledOnce();
+    queueOutbound.mockClear();
+    flow.orderText.mockClear();
+    tx.waMenuSession.findUnique.mockResolvedValue(session);
+    tx.$queryRaw.mockResolvedValue(claimed('menu'));
+    await processInbound(deps(), MSG);
+    expect(flow.endOpenDraft).toHaveBeenCalledOnce();
+    expect(flow.orderText).not.toHaveBeenCalled();
+    expect(sentText()).toBe(COPY.rootMenu);
+  });
+
+  it('on: text goes to an open draft first, and to the menu when the draft does not want it', async () => {
+    on();
+    flow.orderText.mockResolvedValueOnce(ORDER_COPY.askAddress);
+    tx.$queryRaw.mockResolvedValue(claimed('3'));
+    await processInbound(deps(), MSG);
+    expect(flow.orderText).toHaveBeenCalledWith(expect.anything(), '3');
+    expect(sentText()).toBe(ORDER_COPY.askAddress);
+    queueOutbound.mockClear();
+    await processInbound(deps(), MSG);
+    expect(sentText()).toBe(COPY.depotAsk);
+  });
+
+  it('on: a tap or a pin goes to the order flow; a summary line is queued as text then buttons and its ids join the draft', async () => {
+    on();
+    const buttons = { type: 'buttons' as const, text: 'Pilih', buttons: [{ id: TAP, title: 'Bayar di tempat' }] };
+    flow.orderTap.mockResolvedValue({ out: ['ringkasan panjang', buttons], keep: true });
+    queueOutbound.mockResolvedValueOnce({ ok: true, messageId: 'out-1' }).mockResolvedValueOnce({ ok: true, messageId: 'out-2' });
+    tx.$queryRaw.mockResolvedValue(tapped(TAP));
+    await processInbound(deps(), MSG);
+    expect(flow.orderTap).toHaveBeenCalledWith(expect.objectContaining({ messageId: MSG }), TAP);
+    expect(queueOutbound.mock.calls.map((c) => c[1])).toEqual([
+      { conversationId: CONV, sender: 'BOT', kind: 'TEXT', text: 'ringkasan panjang' },
+      { conversationId: CONV, sender: 'BOT', kind: 'INTERACTIVE', interactive: buttons },
+    ]);
+    expect(flow.keepIds).toHaveBeenCalledWith(expect.any(Function), CONV, ['out-1', 'out-2']);
+    expect(deliver.mock.calls.map((c) => c[1])).toEqual(['out-1', 'out-2']);
+    expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
+    flow.orderTap.mockClear();
+    flow.orderTap.mockResolvedValue({ out: [locationRequest()] });
+    tx.$queryRaw.mockResolvedValue(tapped('loc:-6.25,106.92'));
+    await processInbound(deps(), MSG);
+    expect(flow.orderTap).toHaveBeenCalledWith(expect.anything(), 'loc:-6.25,106.92');
+  });
+
+  it('on: a line Meta would refuse ends the draft and sends CS instead', async () => {
+    on();
+    flow.orderTap.mockResolvedValue({ out: [{ type: 'buttons', text: 'x', buttons: [] }], keep: true });
+    queueOutbound.mockResolvedValueOnce({ ok: false, refusal: 'INVALID' }).mockResolvedValueOnce({ ok: true, messageId: 'out-3' });
+    tx.$queryRaw.mockResolvedValue(tapped(TAP));
+    await processInbound(deps(), MSG);
+    expect(flow.dropDraft).toHaveBeenCalledWith(tx, CONV);
+    expect(queueOutbound.mock.calls[1]?.[1]).toEqual({ conversationId: CONV, sender: 'BOT', kind: 'TEXT', text: ORDER_COPY.tooLong });
+    expect(flow.keepIds).not.toHaveBeenCalled();
+  });
+
+  it('on: past the reply limit a tap places nothing; a chat CS holds gets no order step', async () => {
+    on();
+    tx.waMessage.count.mockResolvedValueOnce(20).mockResolvedValueOnce(0);
+    tx.$queryRaw.mockResolvedValue(tapped(TAP));
+    await processInbound(deps(), MSG);
+    expect(flow.orderTap).not.toHaveBeenCalled();
+    expect(sentText()).toBe(COPY.tooMany);
+    queueOutbound.mockClear();
+    tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WITH_CS', contactId: CONTACT, contact: { phone: '6281234567890', profileName: null } });
+    await processInbound(deps(), MSG);
+    expect(flow.orderTap).not.toHaveBeenCalled();
+    expect(queueOutbound).not.toHaveBeenCalled();
+  });
+
+  it('STOP, menu 5 and the hand-over to CS end the draft', async () => {
+    tx.$queryRaw.mockResolvedValue(claimed('STOP'));
+    await processInbound(deps(), MSG);
+    tx.$queryRaw.mockResolvedValue(claimed('5'));
+    await processInbound(deps(), MSG);
+    tx.$queryRaw.mockResolvedValue(claimed('4'));
+    await processInbound(deps(), MSG);
+    expect(flow.dropDraft.mock.calls).toEqual([[tx, CONV], [tx, CONV], [tx, CONV]]);
+  });
+
+  it('on: menu 2 points to BATAL when a WhatsApp order may still be cancelled', async () => {
+    on();
+    tx.$queryRaw.mockResolvedValue(claimed('2'));
+    lookupOrders.mockResolvedValue({ kind: 'ok', orders: [{ orderNumber: 'HM-1', items: [], total: 19000, paymentStatus: 'PENDING', status: 'CREATED', depot: null, deliveryWindow: null, scheduledFor: null, waPaymentMethod: 'CASH' }] });
+    await processInbound(deps(), MSG);
+    expect(sentText()).toContain(ORDER_COPY.cancelHint);
+  });
+
+  describe('storing', () => {
+    const message = { wamid: 'wamid.N', from: '6281234567890', profileName: 'Budi', at: new Date('2026-12-01T02:59:00Z'), text: null };
+    const parsed = (m: Record<string, unknown>) => ({ messages: [{ ...message, ...m }], statuses: [], templates: [] });
+    beforeEach(() => {
+      tx.waInboundEvent.createMany.mockResolvedValue({ count: 1 });
+      tx.waContact.upsert.mockResolvedValue({ id: CONTACT });
+      tx.waConversation.findFirst.mockResolvedValue(null);
+      tx.waConversation.create.mockResolvedValue({ id: CONV });
+      tx.waMessage.create.mockResolvedValue({ id: MSG });
+    });
+    it('keeps an order button id always, a pin only while ordering is on, and any other tap as before', async () => {
+      await receive(db, cfg, parsed({ reply: { id: TAP, title: 'Bayar di tempat' } }), now);
+      expect(tx.waMessage.create.mock.calls[0]![0].data).toMatchObject({ kind: 'INTERACTIVE', body: TAP });
+      await receive(db, cfg, parsed({ location: { lat: -6.25, lng: 106.92 } }), now);
+      expect(tx.waMessage.create.mock.calls[1]![0].data).toMatchObject({ kind: 'UNSUPPORTED', body: null });
+      on();
+      await receive(db, cfg, parsed({ location: { lat: -6.25, lng: 106.92 } }), now);
+      expect(tx.waMessage.create.mock.calls[2]![0].data).toMatchObject({ kind: 'INTERACTIVE', body: 'loc:-6.25,106.92' });
+      await receive(db, cfg, parsed({ reply: { id: 'opt:cap:R100_250M', title: 'x' } }), now);
+      expect(tx.waMessage.create.mock.calls[3]![0].data).toMatchObject({ kind: 'UNSUPPORTED', body: null });
+    });
   });
 });

@@ -14,7 +14,7 @@ const paths = readdirSync(dir)
   .sort();
 
 // Webhooks the AI web calls itself, in the request, not as an event it recorded (AI-10: the WhatsApp order lookup).
-const NON_EVENT_PATHS = ['/webhook/hd-wa-order-status'];
+const NON_EVENT_PATHS = ['/webhook/hd-wa-order-status', '/webhook/hd-wa-order-catalog', '/webhook/hd-wa-order-quote', '/webhook/hd-wa-order-place', '/webhook/hd-wa-order-cancel'];
 
 describe('the event gate and the n8n workflows', () => {
   it('meet: one webhook for every event the gate forwards, and none for any other', () => {
