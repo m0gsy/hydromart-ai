@@ -22,6 +22,9 @@
 //   POST /order/api/v1/machine/orders/by-phone
 //                                          AI-10 / HD-18: the orders of one number as the machine route answers them:
 //                                          0800000000 has none (200, empty), 0800000503 answers 503, any other gets one order
+//   POST /order/api/v1/machine/orders/wa/catalog | /wa/quote | /wa | /wa/cancel
+//                                          AI-1 / HD-3: WhatsApp ordering. Personal data nested under customer (a top-level
+//                                          msisdn is a 400); customer.msisdn 0800000503 answers 503, any other a business kind
 //   POST /alert                            the alert webhook the AI web posts to
 //   GET  /calls                            what arrived, for the driver to check
 //
@@ -31,7 +34,7 @@ import { createServer } from 'node:http';
 
 const PORT = Number(process.env.MOCK_PORT || 9911);
 const ACCESS_TOKEN = 'mock-access-token';
-const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], csNotices: [], csAttempts: [], orderLookups: [], alerts: [] };
+const calls = { tokens: 0, refusedTokens: 0, notifications: [], refusedNotifications: 0, morningSummaries: [], refusedMorningSummaries: 0, reminders: [], maintenance: [], accessRequests: [], accessAttempts: [], leadNotices: [], leadAttempts: [], csNotices: [], csAttempts: [], orderLookups: [], waOrders: [], alerts: [] };
 
 // The driver flips which reminder kind answers truncated: true (none at first): POST /mode.
 let truncatedKind = null;
@@ -203,6 +206,23 @@ createServer(async (req, res) => {
         },
       ],
     });
+  }
+  const waCall = { '/order/api/v1/machine/orders/wa/catalog': 'catalog', '/order/api/v1/machine/orders/wa/quote': 'quote', '/order/api/v1/machine/orders/wa': 'place', '/order/api/v1/machine/orders/wa/cancel': 'cancel' }[req.url];
+  if (req.method === 'POST' && waCall) {
+    if (req.headers.authorization !== `Bearer ${ACCESS_TOKEN}`) {
+      calls.refusedNotifications += 1;
+      return send(res, 401, { message: 'Invalid or expired access token.' });
+    }
+    // As HD-3: personal data only under customer. Kept here: which call, from which workflow, how answered, and the top-level keys (never a value).
+    const msisdn = body?.customer?.msisdn;
+    if (typeof msisdn !== 'string' || ['msisdn', 'name', 'location', 'address', 'landmark'].some((k) => k in body)) return send(res, 400, { message: 'VALIDATION_ERROR' });
+    const status = msisdn === '0800000503' ? 503 : 200;
+    calls.waOrders.push({ call: waCall, workflow: req.headers['x-workflow'] ?? null, status, keys: Object.keys(body).sort() });
+    if (status === 503) return send(res, 503, { message: 'simulated outage' });
+    if (waCall === 'cancel') return send(res, 200, { kind: 'CANCELLED', orderNumber: body.orderNumber, method: 'CASH' });
+    if (waCall === 'place') return send(res, 200, { kind: 'PLACED', orderNumber: 'HM-20261224-000001', trackingToken: 'a'.repeat(32), method: body.method, total: body.expectedTotal, updates: 'RECORDED' });
+    if (waCall === 'catalog') return send(res, 200, { kind: 'CATALOG', depot: { name: 'Depot Uji' }, products: [{ productId: randomUUID(), name: 'Galon 19L', unitPrice: 19000 }] });
+    return send(res, 200, { kind: 'DEPOT_CLOSED' });
   }
   if (req.method === 'POST' && req.url === '/mode') {
     truncatedKind = body?.truncatedKind ?? null;

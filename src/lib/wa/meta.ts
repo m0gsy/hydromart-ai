@@ -12,10 +12,14 @@ import { templateOf, type WaTemplateName } from './templates';
  * - retry: 429, 5xx, a network error, a timeout, and 401/403 (a token the owner must fix, not a bad message).
  */
 export type MetaOutcome = { kind: 'sent'; wamid: string } | { kind: 'permanent'; code: string } | { kind: 'retry'; why: string };
-/** An interactive message: up to 3 reply buttons, or a list of up to 10 rows. Ids are the fixed codes the flow reads back (`opt:cap:R100_250M`), never personal data. */
+/**
+ * An interactive message: up to 3 reply buttons, a list of up to 10 rows, or (AI-1) a request for the customer's location.
+ * Ids are the fixed codes the flow reads back (`opt:cap:R100_250M`, `ord:cod:<quoteId>`), never personal data.
+ */
 export type InteractiveSpec =
   | { type: 'buttons'; text: string; buttons: { id: string; title: string }[] }
-  | { type: 'list'; text: string; button: string; rows: { id: string; title: string; description?: string }[] };
+  | { type: 'list'; text: string; button: string; rows: { id: string; title: string; description?: string }[] }
+  | { type: 'location'; text: string };
 export type MetaPayload = { to: string } & (
   | { type: 'text'; text: string }
   | { type: 'template'; template: WaTemplateName; params?: readonly string[] }
@@ -28,6 +32,7 @@ const TIMEOUT_MS = 10_000;
 export function interactiveError(i: InteractiveSpec): string | null {
   const bad = (x: { id: string; title: string }, title: number) => x.id === '' || x.id.length > 256 || x.title === '' || x.title.length > title;
   if (i.text === '' || i.text.length > 1024) return 'TEXT';
+  if (i.type === 'location') return null;
   if (i.type === 'buttons') return i.buttons.length < 1 || i.buttons.length > 3 || i.buttons.some((b) => bad(b, 20)) || new Set(i.buttons.map((b) => b.id)).size !== i.buttons.length ? 'BUTTONS' : null;
   if (i.button === '' || i.button.length > 20) return 'BUTTON_LABEL';
   return i.rows.length < 1 || i.rows.length > 10 || i.rows.some((r) => bad(r, 24) || (r.description?.length ?? 0) > 72) || new Set(i.rows.map((r) => r.id)).size !== i.rows.length ? 'ROWS' : null;
@@ -43,7 +48,9 @@ function bodyOf(p: MetaPayload, line: WaLine): Record<string, unknown> {
   if (p.type === 'interactive') {
     const i = p.interactive;
     const interactive =
-      i.type === 'buttons'
+      i.type === 'location'
+        ? { type: 'location_request_message', body: { text: i.text }, action: { name: 'send_location' } }
+        : i.type === 'buttons'
         ? { type: 'button', body: { text: i.text }, action: { buttons: i.buttons.map((b) => ({ type: 'reply', reply: { id: b.id, title: b.title } })) } }
         : { type: 'list', body: { text: i.text }, action: { button: i.button, sections: [{ rows: i.rows.map((r) => ({ id: r.id, title: r.title, ...(r.description ? { description: r.description } : {}) })) }] } };
     return { ...common, type: 'interactive', interactive };

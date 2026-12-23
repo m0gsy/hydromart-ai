@@ -5,6 +5,7 @@ import { AlarmThrottle } from '@/lib/n8n-failure';
 import { processBacklog } from './inbound';
 import { waConfig, type WaLine } from './config';
 import { closeIdle } from './cs';
+import { purgeDrafts } from './order-flow';
 import { pullPeer, pushDue } from './optout-sync';
 import { finishDue, purgeAbandoned } from './sales/inbound';
 import { sweepSalesChats } from './sales/inbox';
@@ -62,6 +63,8 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
           if (closed > 0) console.warn(`wa sweep: idle close closed ${closed} conversation(s)`);
         });
       }
+      // AI-1: order drafts past their 15 minutes: the draft and the pin, address and summary it kept are emptied.
+      if (line === 'CS') await job('order drafts', () => purgeDrafts({ db, cfg, now: at }));
       await job('retention purge', () => db.$queryRaw`SELECT wa_purge_expired(${cfg.legalEntityId}::uuid)`);
       // AI-19b: the assist drafts (24 h unused, 7 days after use, a summary with its messages), also when the assist switches are off again.
       await job('assist drafts', () => db.$queryRaw`SELECT assist_purge_expired(${cfg.legalEntityId}::uuid)`);

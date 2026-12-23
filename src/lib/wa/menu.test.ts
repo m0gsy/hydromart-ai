@@ -9,9 +9,10 @@ const ROOTS: MenuNode[] = ['ROOT', 'ORDER', 'HANDOFF_CONFIRM'];
 describe('menu', () => {
   it.each(ROOTS)('from %s: the digits and the words pick the same branch', (node) => {
     for (const [inputs, action, next] of [
-      [['1', 'status', ' Status '], { type: 'ORDER_LOOKUP' }, 'ORDER'],
-      [['3', 'cs', 'CS'], { type: 'HANDOFF' }, 'HANDOFF_CONFIRM'],
-      [['4'], { type: 'STOP' }, 'ROOT'],
+      [['1'], { type: 'ORDER_START' }, 'ROOT'],
+      [['2', 'status', ' Status '], { type: 'ORDER_LOOKUP' }, 'ORDER'],
+      [['4', 'cs', 'CS'], { type: 'HANDOFF' }, 'HANDOFF_CONFIRM'],
+      [['5'], { type: 'STOP' }, 'ROOT'],
     ] as const) {
       for (const text of inputs) {
         const r = menu(state(node), text, NOW);
@@ -20,7 +21,7 @@ describe('menu', () => {
         expect(r.nextState).toEqual({ node: next, strikes: 0, updatedAt: NOW });
       }
     }
-    for (const text of ['2', 'depot', 'Depot']) {
+    for (const text of ['3', 'depot', 'Depot']) {
       const r = menu(state(node), text, NOW);
       expect(r).toEqual({ reply: COPY.depotAsk, nextState: { node: 'DEPOT_CITY', strikes: 0, updatedAt: NOW }, action: { type: 'NONE' } });
     }
@@ -65,6 +66,6 @@ describe('menu', () => {
     // exactly 30 minutes is still the same session
     expect(menu(state('DEPOT_CITY', 0, IDLE_MS), 'Bekasi', NOW).action).toEqual({ type: 'DEPOT_QUERY', query: 'Bekasi' });
     // an idle session still honours a real choice
-    expect(menu(state('ROOT', 2, IDLE_MS + 1), '3', NOW).action).toEqual({ type: 'HANDOFF' });
+    expect(menu(state('ROOT', 2, IDLE_MS + 1), '4', NOW).action).toEqual({ type: 'HANDOFF' });
   });
 });

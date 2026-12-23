@@ -1832,6 +1832,13 @@ model WaMenuSession {
   /// Unrecognised answers in a row.
   strikes        Int      @default(0)
   updatedAt      DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+  /// AI-1: the WhatsApp order draft (src/lib/wa/order-flow.ts). Personal data until PLACED, then only the order number.
+  orderDraft          Json?     @map("order_draft")
+  /// OPEN, PLACING, PLACED, CANCELLED or UNKNOWN (a CHECK in the migration).
+  orderDraftState     String?   @map("order_draft_state")
+  orderQuoteId        String?   @map("order_quote_id") @db.Uuid
+  orderDraftExpiresAt DateTime? @map("order_draft_expires_at") @db.Timestamptz(3)
+  orderDraftClaimedAt DateTime? @map("order_draft_claimed_at") @db.Timestamptz(3)
 
   conversation WaConversation @relation(fields: [conversationId, legalEntityId], references: [id, legalEntityId], onDelete: Cascade)
 

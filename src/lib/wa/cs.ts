@@ -6,6 +6,7 @@ import { monthKey, type Category } from './cap';
 import { lineOf } from './config';
 import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
 import { raiseHandoff } from './handoff';
+import { dropDraft } from './order-flow';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
 import { CATEGORIES } from './sales/inbox-rules';
 import { pauseRuns } from './sales/sequences';
@@ -194,6 +195,8 @@ export async function claim(d: WaDeps, who: Who, id: string, mode: 'CLAIM' | 'TA
       data: { assignedTo: who.id, assignedName: who.name, state: 'WITH_CS' },
     });
     if (count === 0) return fail(await why(tx, id));
+    // AI-1: a person holds the chat now: an order draft ends and its pin and address are emptied.
+    await dropDraft(tx, id);
     await audit(tx, d, who, mode === 'CLAIM' ? 'CLAIM' : 'ASSIGN', id, { mode });
     return { ok: true, done: mode === 'CLAIM' ? 'CLAIMED' : 'TAKEN_OVER' } as const;
   });

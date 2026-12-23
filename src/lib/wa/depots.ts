@@ -7,7 +7,7 @@ const MAX = 3;
 const CITIES = 10;
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
-/** The reply to menu 2: up to 3 depots whose city or address contains the text (case and accents ignored, depots on quality hold left out), else the cities that exist. */
+/** The reply to menu 3: up to 3 depots whose city or address contains the text (case and accents ignored, depots on quality hold left out), else the cities that exist. */
 export function depotReply(depots: readonly DepotView[], query: string): string {
   const live = depots.filter((d) => !d.held);
   const q = fold(query);

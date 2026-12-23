@@ -16,6 +16,8 @@ export type InMessage = {
    * legacy `button` payload). `text` stays null for these, so number 2 stores them as before.
    */
   reply?: { id: string; title: string | null };
+  /** AI-1: a shared location (`type: location`); `text` stays null. Only the pin, never its name or address. */
+  location?: { lat: number; lng: number };
 };
 export type InStatus = {
   wamid: string;
@@ -104,6 +106,10 @@ export function parseWebhook(body: unknown, ids: { wabaId: string; phoneNumberId
         if (!msg || !wamid || !from || SKIPPED_TYPES.has(String(msg.type))) continue;
         const body = msg.type === 'text' ? obj(msg.text)?.body : null;
         const reply = replyOf(msg);
+        const pin = msg.type === 'location' ? obj(msg.location) : null;
+        const lat = typeof pin?.latitude === 'number' ? pin.latitude : Number.NaN;
+        const lng = typeof pin?.longitude === 'number' ? pin.longitude : Number.NaN;
+        const location = Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
         out.messages.push({
           wamid,
           from,
@@ -111,6 +117,7 @@ export function parseWebhook(body: unknown, ids: { wabaId: string; phoneNumberId
           at: seconds(msg.timestamp),
           text: typeof body === 'string' ? clean(body, true).slice(0, MAX_TEXT) : null,
           ...(reply ? { reply } : {}),
+          ...(location ? { location } : {}),
         });
       }
       for (const s of arr(value.statuses)) {

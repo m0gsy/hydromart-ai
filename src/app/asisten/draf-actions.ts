@@ -123,7 +123,8 @@ export async function assistAction(form: FormData) {
     audience: d.audience,
     kind,
     thread: thread.messages
-      .filter((m) => m.sender !== 'SYSTEM' && (m.kind === 'TEXT' || (m.kind === 'INTERACTIVE' && m.body !== null)))
+      // AI-1: number 2's order taps and shared pins (`ord:`, `loc:`) are not conversation: left out.
+      .filter((m) => m.sender !== 'SYSTEM' && (m.kind === 'TEXT' || (m.kind === 'INTERACTIVE' && m.body !== null && !/^(ord|loc):/.test(m.body))))
       .map((m) => ({ from: m.sender === 'CUSTOMER' ? ('CUSTOMER' as const) : ('STAFF' as const), text: m.body, id: m.id })),
     claims,
     names: [thread.profileName, facts?.prospectName, d.who.name],
