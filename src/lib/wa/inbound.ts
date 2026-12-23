@@ -242,9 +242,9 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   return 'DONE';
 }
 
-/** HD's registration matcher (crm-service wa-consent.ts parseKeyword, REGISTER): same normalisation, no NFKC. */
+/** HD's registration matcher (crm-service wa-consent.ts parseKeyword, REGISTER): same normalisation, NFKC first as HD does since HD PR 1328. */
 export const isHdRegistration = (text: string): boolean =>
-  /^DAFTAR [A-Z0-9]{8}$/.test(text.toUpperCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim());
+  /^DAFTAR [A-Z0-9]{8}$/.test(text.normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim());
 
 type Step = { conversationId: string; contactId: string; phone: string; ref: string; text: string; now: Date; hourAgo: Date; over: boolean };
 

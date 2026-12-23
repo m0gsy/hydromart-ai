@@ -463,6 +463,14 @@ describe('shared number: HD answers DAFTAR', () => {
     expect(queueOutbound).not.toHaveBeenCalled();
     expect(tx.waMessage.update).toHaveBeenCalledWith({ where: { id: MSG }, data: { processedAt: now } });
   });
+  it('sends no bot line for a full-width DAFTAR either, because HD folds NFKC as this parser does (HD PR 1328)', async () => {
+    // Full-width forms (U+FF21..), built from code points so the source stays ASCII.
+    const wide = [...'DAFTAR AB23CD45'].map((ch) => (ch === ' ' ? ch : String.fromCharCode(ch.charCodeAt(0) + 0xfee0))).join('');
+    expect(wide).not.toBe('DAFTAR AB23CD45');
+    tx.$queryRaw.mockResolvedValue(claimed(wide));
+    await processInbound(deps({ cfg: shared }), MSG);
+    expect(queueOutbound).not.toHaveBeenCalled();
+  });
   it('still answers ordinary text, and a code of the wrong length', async () => {
     for (const text of ['halo', 'DAFTAR AB23CD4', 'DAFTAR AB23CD456']) {
       queueOutbound.mockClear();

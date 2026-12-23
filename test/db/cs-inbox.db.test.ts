@@ -230,6 +230,18 @@ describeDb('the CS inbox on real Postgres', () => {
     expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: held.id } })).state).toBe('WITH_CS');
   });
 
+  it('counts a fresh hand-over as activity on its own, and an audit row older than 30 days as none', async () => {
+    const idle = new Date(Date.now() - 31 * DAY);
+    // handed over yesterday, no message since a month ago, no audit row: open (handoffAt alone keeps it)
+    const handed = await chat({ handoffAt: new Date(Date.now() - DAY), lastMessageAt: idle });
+    // opened by CS 40 days ago, nothing since: closed (an old audit row is no activity)
+    const stale = await chat({ handoffAt: idle, lastMessageAt: idle }, '6281200000209');
+    await db.superuser.waAudit.create({ data: { legalEntityId: A, actor: ANI, action: 'OPEN', conversationId: stale.id, at: new Date(Date.now() - 40 * DAY) } });
+    expect(await closeIdle(deps())).toBe(1);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: handed.id } })).state).toBe('WAITING_CS');
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: stale.id } })).state).toBe('CLOSED');
+  });
+
   it('closes nothing on the Sales line (its chats have their own rules)', async () => {
     const quiet = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: new Date(Date.now() - 31 * DAY) });
     const sales = waConfig(

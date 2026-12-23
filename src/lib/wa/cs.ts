@@ -245,7 +245,9 @@ export const IDLE_CLOSE_DAYS = 30;
  * (wa_audit: open, claim, release, take-over, reveal), so a chat a person reopened or just claimed is not closed
  * under them. Each row gets its own closedAt, a millisecond apart: the "Selesai" tab pages on closedAt alone, and one
  * shared stamp would leave every row past the first page of a big round unreachable there. The conditions are in the
- * UPDATE itself, so a message that lands while it runs (READ COMMITTED re-reads the locked row) keeps the chat open.
+ * UPDATE itself, so a message, hand-over or reopen that lands while it runs keeps the chat open (READ COMMITTED re-reads
+ * the locked row); a claim, release or take-over committed meanwhile changes state or assigned_to, which the UPDATE
+ * compares with what it first read, so that chat stays open too (its audit row is not visible to this statement).
  */
 export async function closeIdle(d: WaDeps): Promise<number> {
   if (!ready(d) || lineOf(d.cfg) !== 'CS') return 0;
@@ -257,11 +259,12 @@ export async function closeIdle(d: WaDeps): Promise<number> {
     SET "state" = 'CLOSED'::"WaConversationState", "closed_by" = NULL, "close_reason" = 'CUSTOMER_GONE'::"WaCloseReason",
         "closed_at" = ${now}::timestamptz - idle.k * interval '1 millisecond'
     FROM (
-      SELECT x."id", row_number() OVER (ORDER BY x."id") AS k
+      SELECT x."id", x."state" AS s0, x."assigned_to" AS a0, row_number() OVER (ORDER BY x."id") AS k
       FROM "wa_conversations" x
       WHERE x."legal_entity_id" = ${entity}::uuid AND x."state" <> 'CLOSED' AND x."last_message_at" < ${before}::timestamptz
     ) idle
     WHERE c."id" = idle."id" AND c."legal_entity_id" = ${entity}::uuid
+      AND c."state" = idle.s0 AND c."assigned_to" IS NOT DISTINCT FROM idle.a0
       AND c."state" <> 'CLOSED' AND c."last_message_at" < ${before}::timestamptz
       AND (c."handoff_at" IS NULL OR c."handoff_at" < ${before}::timestamptz)
       AND NOT EXISTS (
