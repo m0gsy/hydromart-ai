@@ -10,7 +10,8 @@ import { raiseHandoff } from './handoff';
 import { fetchDepots, type HdDeps } from './hd';
 import { mulaiPurposes, parseKeyword } from './keywords';
 import { menu, START, type MenuNode, type MenuState } from './menu';
-import { batal, dropDraft, endOpenDraft, keepIds, orderTap, orderText, startOrder, type OrderCtx, type Said } from './order-flow';
+import { interactiveError } from './meta';
+import { batal, dropDraft, endOpenDraft, keepIds, orderTap, orderText, scrubStrayPin, startOrder, type OrderCtx, type Said } from './order-flow';
 import { locationBody, ORDER_COPY, orderWeb, wordOf } from './order-wa';
 import { ledgerOf, pushDue, recordResume, recordStop } from './optout-sync';
 import { formatOrders } from './orders';
@@ -254,8 +255,9 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   // A repeated greeting or confirmation is harmless; the cap and the hourly limit bound it.
   const said: Said | null = reply === null ? null : typeof reply === 'string' ? { out: [reply] } : reply;
   const ids: string[] = [];
-  let invalid = false;
-  for (const out of said?.out ?? []) {
+  // AI-1: checked before anything is queued, so a summary is never sent half (its text without its buttons).
+  let invalid = (said?.out ?? []).some((out) => typeof out !== 'string' && interactiveError(out) !== null);
+  for (const out of invalid ? [] : (said?.out ?? [])) {
     const queued = await queueOutbound(deps, typeof out === 'string' ? { conversationId: conv.id, sender: 'BOT', kind: 'TEXT', text: out } : { conversationId: conv.id, sender: 'BOT', kind: 'INTERACTIVE', interactive: out });
     if (queued.ok) ids.push(queued.messageId);
     else if (queued.refusal === 'INVALID') invalid = true;
@@ -268,6 +270,8 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
   } else if (said?.keep) {
     await keepIds(scope, conv.id, ids);
   }
+  // AI-1: a pin no draft took (CS holds the chat, past the reply limit, ordering off) is emptied now, not at the retention purge.
+  if (tap?.startsWith('loc:')) await scope((tx) => scrubStrayPin(tx, conv.id, claimed.id));
   await scope((tx) => tx.waMessage.update({ where: { id: claimed.id }, data: { processedAt: now } }));
   for (const id of ids) await deliver(deps, id).catch((error: unknown) => console.error('wa bot: delivery failed', (error as Error)?.name));
   if (stopped) await pushDue({ db: deps.db, cfg, now: () => now, ...deps.hd }).catch((error: unknown) => console.error('wa bot: push failed', (error as Error)?.name));
@@ -277,6 +281,8 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
 /** HD's registration matcher (crm-service wa-consent.ts parseKeyword, REGISTER): same normalisation, NFKC first as HD does since HD PR 1328. */
 export const isHdRegistration = (text: string): boolean =>
   /^DAFTAR [A-Z0-9]{8}$/.test(text.normalize('NFKC').toUpperCase().replace(/[^\p{L}\p{N}\s]/gu, '').replace(/\s+/g, ' ').trim());
+
+const MENU_WORDS = new Set(['CS', 'STATUS', 'DEPOT']);
 
 type Step = { conversationId: string; contactId: string; phone: string; name: string | null; messageId: string; ref: string; text: string; tap: string | null; now: Date; hourAgo: Date; over: boolean };
 
@@ -316,7 +322,8 @@ async function botStep(
       return word === 'PESAN' ? startOrder(ctx) : batal(ctx);
     }
     if (word === 'MENU') await endOpenDraft(ctx);
-    else {
+    // A menu word (CS, STATUS, DEPOT) is the menu's even while a draft waits for text; CS ends the draft at the handoff.
+    else if (!MENU_WORDS.has(word)) {
       const typed = await orderText(ctx, s.text);
       if (typed !== undefined) return typed;
     }

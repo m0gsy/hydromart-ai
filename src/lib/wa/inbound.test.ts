@@ -28,7 +28,7 @@ vi.mock('./send', () => ({ queueOutbound, deliver }));
 vi.mock('./optout-sync', () => ({ recordStop, recordResume, ledgerOf, pushDue }));
 vi.mock('./orders-client', () => ({ lookupOrders }));
 vi.mock('./hd', () => ({ fetchDepots }));
-const flow = vi.hoisted(() => ({ startOrder: vi.fn(), orderTap: vi.fn(), orderText: vi.fn(), batal: vi.fn(), dropDraft: vi.fn(), endOpenDraft: vi.fn(), keepIds: vi.fn() }));
+const flow = vi.hoisted(() => ({ startOrder: vi.fn(), orderTap: vi.fn(), orderText: vi.fn(), batal: vi.fn(), dropDraft: vi.fn(), endOpenDraft: vi.fn(), keepIds: vi.fn(), scrubStrayPin: vi.fn() }));
 vi.mock('./order-flow', () => flow);
 
 import { waConfig } from './config';
@@ -586,15 +586,27 @@ describe('AI-1: ordering over number 2', () => {
     expect(flow.orderTap).toHaveBeenCalledWith(expect.anything(), 'loc:-6.25,106.92');
   });
 
-  it('on: a line Meta would refuse ends the draft and sends CS instead', async () => {
+  it('on: a line Meta would refuse ends the draft and sends CS instead, and no half of the summary goes out', async () => {
     on();
-    flow.orderTap.mockResolvedValue({ out: [{ type: 'buttons', text: 'x', buttons: [] }], keep: true });
-    queueOutbound.mockResolvedValueOnce({ ok: false, refusal: 'INVALID' }).mockResolvedValueOnce({ ok: true, messageId: 'out-3' });
+    flow.orderTap.mockResolvedValue({ out: ['ringkasan dengan alamat', { type: 'buttons', text: 'x', buttons: [] }], keep: true });
+    queueOutbound.mockResolvedValueOnce({ ok: true, messageId: 'out-3' });
     tx.$queryRaw.mockResolvedValue(tapped(TAP));
     await processInbound(deps(), MSG);
     expect(flow.dropDraft).toHaveBeenCalledWith(tx, CONV);
-    expect(queueOutbound.mock.calls[1]?.[1]).toEqual({ conversationId: CONV, sender: 'BOT', kind: 'TEXT', text: ORDER_COPY.tooLong });
+    expect(queueOutbound.mock.calls.map((c) => c[1])).toEqual([{ conversationId: CONV, sender: 'BOT', kind: 'TEXT', text: ORDER_COPY.tooLong }]);
     expect(flow.keepIds).not.toHaveBeenCalled();
+  });
+
+  it('on: a pin is checked against the draft and emptied when none took it; an order tap is not', async () => {
+    on();
+    flow.orderTap.mockResolvedValue(ORDER_COPY.strayLocation);
+    tx.$queryRaw.mockResolvedValue(tapped('loc:-6.25,106.92'));
+    await processInbound(deps(), MSG);
+    expect(flow.scrubStrayPin).toHaveBeenCalledWith(tx, CONV, MSG);
+    flow.scrubStrayPin.mockClear();
+    tx.$queryRaw.mockResolvedValue(tapped(TAP));
+    await processInbound(deps(), MSG);
+    expect(flow.scrubStrayPin).not.toHaveBeenCalled();
   });
 
   it('on: past the reply limit a tap places nothing; a chat CS holds gets no order step', async () => {
@@ -619,6 +631,16 @@ describe('AI-1: ordering over number 2', () => {
     tx.$queryRaw.mockResolvedValue(claimed('4'));
     await processInbound(deps(), MSG);
     expect(flow.dropDraft.mock.calls).toEqual([[tx, CONV], [tx, CONV], [tx, CONV]]);
+  });
+
+  it('on: CS and DEPOT go to the menu even while a draft waits for text', async () => {
+    on();
+    for (const t of ['CS', 'Depot']) {
+      tx.$queryRaw.mockResolvedValue(claimed(t));
+      await processInbound(deps(), MSG);
+    }
+    expect(flow.orderText).not.toHaveBeenCalled();
+    expect(flow.dropDraft).toHaveBeenCalledWith(tx, CONV);
   });
 
   it('on: menu 2 points to BATAL when a WhatsApp order may still be cancelled', async () => {

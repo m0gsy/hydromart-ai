@@ -79,6 +79,8 @@ type Draft = {
   total?: number;
   expectedDelivery?: string;
   methods?: Method[];
+  /** The summary's revision under the same quote id: a changed price re-sends it with rev + 1 (pay ids carry it). */
+  rev?: number;
 };
 type State = 'OPEN' | 'PLACING' | 'PLACED' | 'CANCELLED' | 'UNKNOWN';
 type Session = { draft: Draft | null; placed: { orderNumber: string } | null; state: State | null; quoteId: string | null; expiresAt: Date | null; claimedAt: Date | null };
@@ -93,7 +95,8 @@ const expiredAlarms = new AlarmThrottle(60 * 60_000);
 
 const idsOf = (raw: unknown): string[] => {
   const ids = (raw as { msgIds?: unknown } | null)?.msgIds;
-  return Array.isArray(ids) ? ids.filter((i): i is string => typeof i === 'string').slice(0, 50) : [];
+  // ponytail: no cap; growth is bounded by the hourly reply limit and the 15-minute idle expiry.
+  return Array.isArray(ids) ? ids.filter((i): i is string => typeof i === 'string') : [];
 };
 
 /** Empties the bodies of the draft's messages, in this conversation only. */
@@ -107,6 +110,12 @@ export async function dropDraft(tx: Tx, conversationId: string): Promise<void> {
   if (!row?.orderDraftState) return;
   await scrub(tx, conversationId, idsOf(row.orderDraft));
   await tx.waMenuSession.update({ where: { conversationId }, data: CLEARED });
+}
+
+/** A pin no draft took (CS holds the chat, past the reply limit, ordering off): emptied at once. */
+export async function scrubStrayPin(tx: Tx, conversationId: string, messageId: string): Promise<void> {
+  const row = await tx.waMenuSession.findUnique({ where: { conversationId }, select: { orderDraft: true } });
+  if (!idsOf(row?.orderDraft).includes(messageId)) await scrub(tx, conversationId, [messageId]);
 }
 
 /** The 6-hourly sweep: drafts past their time are emptied (a PLACING claim younger than RECLAIM_MS is left to finish). */
@@ -157,9 +166,12 @@ async function write(c: OrderCtx, quoteId: string, draft: Draft): Promise<void> 
   );
 }
 
-/** Ends a draft: its messages are emptied and only what a later tap on an old button needs stays (PLACED: the order number, for 15 minutes). */
-async function end(c: OrderCtx, s: Session | null, state: 'CANCELLED' | 'PLACED', extraIds: readonly string[] = [], placed?: { quoteId: string; orderNumber: string; method: Method }): Promise<void> {
-  await c.scope(async (tx) => {
+/**
+ * Ends a draft: its messages are emptied and only what a later tap on an old button needs stays (PLACED: the order number, for 15 minutes).
+ * CANCELLED applies only if the draft is still as the caller read it (state and claim): false = it moved on (a pay tap claimed it).
+ */
+async function end(c: OrderCtx, s: Session | null, state: 'CANCELLED' | 'PLACED', extraIds: readonly string[] = [], placed?: { quoteId: string; orderNumber: string; method: Method }): Promise<boolean> {
+  return c.scope(async (tx) => {
     await scrub(tx, c.conversationId, [...idsOf(s?.draft), ...extraIds]);
     if (placed) {
       // Only the draft this place call claimed: a draft CS dropped meanwhile stays dropped.
@@ -167,9 +179,14 @@ async function end(c: OrderCtx, s: Session | null, state: 'CANCELLED' | 'PLACED'
         where: { conversationId: c.conversationId, orderQuoteId: placed.quoteId },
         data: { orderDraft: { orderNumber: placed.orderNumber, method: placed.method }, orderDraftState: 'PLACED', orderDraftExpiresAt: new Date(c.now.getTime() + DRAFT_MS) },
       });
-    } else if (s?.quoteId) {
-      await tx.waMenuSession.updateMany({ where: { conversationId: c.conversationId, orderQuoteId: s.quoteId }, data: { ...CLEARED, orderDraftState: state, orderQuoteId: s.quoteId, orderDraftExpiresAt: new Date(c.now.getTime() + DRAFT_MS) } });
+      return true;
     }
+    if (!s?.quoteId) return true;
+    const { count } = await tx.waMenuSession.updateMany({
+      where: { conversationId: c.conversationId, orderQuoteId: s.quoteId, orderDraftState: s.state, orderDraftClaimedAt: s.claimedAt },
+      data: { ...CLEARED, orderDraftState: state, orderQuoteId: s.quoteId, orderDraftExpiresAt: new Date(c.now.getTime() + DRAFT_MS) },
+    });
+    return count > 0;
   });
 }
 
@@ -231,17 +248,35 @@ async function refused(c: OrderCtx, s: Session | null, quoteId: string, r: WaRes
   }
 }
 
+/** HD asks for what this draft already gave (a location, a last order): it cannot go on; start again. */
+async function restart(c: OrderCtx, s: Session | null): Promise<string> {
+  await end(c, s, 'CANCELLED');
+  return ORDER_COPY.restart;
+}
+
+/** A typed line the draft cannot use is still emptied with it (it may be the address, typed a step early). */
+async function hint(c: OrderCtx, s: Session, d: Draft, text: string): Promise<string> {
+  await c.scope(async (tx) => {
+    const { count } = await tx.waMenuSession.updateMany({
+      where: { conversationId: c.conversationId, orderQuoteId: s.quoteId, orderDraftState: 'OPEN' },
+      data: { orderDraft: { ...d, msgIds: [...d.msgIds, c.messageId] } as unknown as Prisma.InputJsonValue },
+    });
+    if (count === 0) await scrub(tx, c.conversationId, [c.messageId]);
+  });
+  return text;
+}
+
 /** A quote that came back: the summary, and the draft at its last step. */
 async function summarize(c: OrderCtx, quoteId: string, draft: Draft, r: Extract<WaResult, { kind: 'QUOTE' | 'QUOTE_CHANGED' }>, changed = false): Promise<Said> {
   await write(c, quoteId, { ...draft, step: 'SUMMARY', total: r.quote.total, expectedDelivery: r.quote.expectedDelivery, methods: r.quote.methods });
-  return { out: summaryOut(r.quote, quoteId, c.web, c.now, changed), keep: true };
+  return { out: summaryOut(r.quote, quoteId, draft.rev ?? 0, c.web, c.now, changed), keep: true };
 }
 
 /** Menu 1 or PESAN: the last order again (Pesan lagi); a number with no usable last order goes to Pesan baru. */
 export async function startOrder(c: OrderCtx): Promise<Reply> {
   const s = await read(c);
   if (s && (s.state === 'PLACING' || s.state === 'UNKNOWN') && s.claimedAt && c.now.getTime() - s.claimedAt.getTime() < RECLAIM_MS) return ORDER_COPY.claimed;
-  if (s && s.state !== 'PLACED') await end(c, s, 'CANCELLED');
+  if (s && s.state !== 'PLACED' && !(await end(c, s, 'CANCELLED'))) return ORDER_COPY.claimed;
   const quoteId = randomUUID();
   const r = await ask(c, 'quote', { customer: customer(c), mode: 'REPEAT' });
   if (r.kind === 'QUOTE' || r.kind === 'QUOTE_CHANGED') return summarize(c, quoteId, { mode: 'REPEAT', step: 'SUMMARY', msgIds: [] }, r);
@@ -293,7 +328,7 @@ export async function orderTap(c: OrderCtx, body: string): Promise<Reply> {
       await write(c, randomUUID(), { mode: 'NEW', step: 'LOCATION', msgIds: d.msgIds });
       return { out: [locationRequest()] };
     case 'PAY':
-      return pay(c, s, tap.quoteId, tap.method);
+      return pay(c, s, tap.quoteId, tap.method, tap.rev);
   }
 }
 
@@ -315,7 +350,8 @@ async function located(c: OrderCtx, pin: { lat: number; lng: number }): Promise<
     await write(c, s.quoteId, { ...d, msgIds: draft.msgIds });
     return ORDER_COPY.busy;
   }
-  return refused(c, { ...s, draft }, s.quoteId, r.kind === 'NEED_LOCATION' ? { kind: 'OUT_OF_AREA' } : r);
+  if (r.kind === 'NEED_LOCATION' || r.kind === 'NO_PREVIOUS_ORDER') return restart(c, { ...s, draft });
+  return refused(c, { ...s, draft }, s.quoteId, r);
 }
 
 /** Text while a draft waits for something typed: a quantity, the address; at the other steps, a hint. Null = not the draft's (the menu answers). */
@@ -323,16 +359,16 @@ export async function orderText(c: OrderCtx, text: string): Promise<Reply | unde
   const s = await read(c);
   const d = s?.draft;
   if (!live(s, c.now) || s.state !== 'OPEN' || !d || !s.quoteId || d.step === 'SUMMARY') return undefined;
-  if (d.step === 'LOCATION') return ORDER_COPY.locationHint;
-  if (d.step === 'PRODUCT') return ORDER_COPY.pickHint;
+  if (d.step === 'LOCATION') return hint(c, s, d, ORDER_COPY.locationHint);
+  if (d.step === 'PRODUCT') return hint(c, s, d, ORDER_COPY.pickHint);
   if (d.step === 'QTY') {
     const n = typedQty(text);
-    if (n === null) return ORDER_COPY.qtyHint;
+    if (n === null) return hint(c, s, d, ORDER_COPY.qtyHint);
     await write(c, s.quoteId, { ...d, step: 'ADDRESS', quantity: n });
     return ORDER_COPY.askAddress;
   }
   const address = typedAddress(text);
-  if (!address) return ORDER_COPY.addressHint;
+  if (!address) return hint(c, s, d, ORDER_COPY.addressHint);
   const draft: Draft = { ...d, address, msgIds: [...d.msgIds, c.messageId] };
   const r = await ask(c, 'quote', { customer: customer(c, draft), mode: 'NEW', productId: d.productId, quantity: d.quantity });
   if (r.kind === 'QUOTE' || r.kind === 'QUOTE_CHANGED') return summarize(c, s.quoteId, draft, r);
@@ -340,14 +376,17 @@ export async function orderText(c: OrderCtx, text: string): Promise<Reply | unde
     await write(c, s.quoteId, { ...d, msgIds: draft.msgIds });
     return ORDER_COPY.busy;
   }
-  return refused(c, { ...s, draft }, s.quoteId, r.kind === 'NEED_LOCATION' || r.kind === 'NO_PREVIOUS_ORDER' ? { kind: 'OUT_OF_AREA' } : r);
+  if (r.kind === 'NEED_LOCATION' || r.kind === 'NO_PREVIOUS_ORDER') return restart(c, { ...s, draft });
+  return refused(c, { ...s, draft }, s.quoteId, r);
 }
 
 /** A pay button: claim the draft, then ask HD to place it (placeBy = claim + 120 s). */
-async function pay(c: OrderCtx, s: Session | null, quoteId: string, method: Method): Promise<Reply> {
+async function pay(c: OrderCtx, s: Session | null, quoteId: string, method: Method, rev: number): Promise<Reply> {
   const d = s?.draft;
   const usable = live(s, c.now) && s.quoteId === quoteId && (s.state === 'OPEN' || s.state === 'UNKNOWN' || s.state === 'PLACING') && d?.step === 'SUMMARY';
   if (!usable || !d || d.total === undefined || !d.expectedDelivery) return staleText(s, quoteId, c.now);
+  // A button from the summary before a price change: the customer has not seen the figures this would place at.
+  if (rev !== (d.rev ?? 0)) return ORDER_COPY.newerSummary;
   if (!d.methods?.includes(method)) return ORDER_COPY.stale;
   // No reply could go out (cap missing, paused or spent): no order is placed without its answer.
   if (!(await capRoom(c))) return null;
@@ -363,6 +402,8 @@ async function pay(c: OrderCtx, s: Session | null, quoteId: string, method: Meth
     }),
   );
   if (count === 0) return staleText(await read(c), quoteId, c.now);
+  // UNKNOWN is claimed again at once (its own call already answered; an n8n retry still running is safe: HD's key wa:<quoteId>).
+  const mine: Session = { ...s, state: 'PLACING', claimedAt: c.now };
 
   const r = await ask(c, 'place', {
     customer: customer(c, d),
@@ -378,13 +419,17 @@ async function pay(c: OrderCtx, s: Session | null, quoteId: string, method: Meth
     c.scope((tx) => tx.waMenuSession.updateMany({ where: { conversationId: c.conversationId, orderQuoteId: quoteId, orderDraftState: 'PLACING' }, data }));
   switch (r.kind) {
     case 'PLACED':
-      await end(c, s, 'PLACED', [], { quoteId, orderNumber: r.orderNumber, method: r.method });
+      await end(c, mine, 'PLACED', [], { quoteId, orderNumber: r.orderNumber, method: r.method });
       return placedText(r, c.web, d.expectedDelivery);
     case 'QUOTE_CHANGED':
-    case 'QUOTE':
-      // Nothing was placed: the same summary id carries the new figures.
-      await fromPlacing({ orderDraftState: 'OPEN', orderDraftExpiresAt: new Date(c.now.getTime() + DRAFT_MS) });
-      return summarize(c, quoteId, d, r, true);
+    case 'QUOTE': {
+      // Nothing was placed: the same summary id (HD's key) carries the new figures under the next revision, so the old summary's pay buttons stop.
+      const next: Draft = { ...d, rev: (d.rev ?? 0) + 1, total: r.quote.total, expectedDelivery: r.quote.expectedDelivery, methods: r.quote.methods };
+      const { count: kept } = await fromPlacing({ orderDraft: next as unknown as Prisma.InputJsonValue, orderDraftState: 'OPEN', orderDraftExpiresAt: new Date(c.now.getTime() + DRAFT_MS) });
+      // Dropped meanwhile (CS took the chat, STOP): it stays dropped and the bot stays quiet.
+      if (kept === 0) return null;
+      return { out: summaryOut(r.quote, quoteId, next.rev!, c.web, c.now, true), keep: true };
+    }
     case 'EXPIRED': {
       // HD answered after placeBy (slow, or a clock off): nothing was written; a new tap is a new claim.
       await fromPlacing({ orderDraftState: 'OPEN' });
@@ -395,8 +440,11 @@ async function pay(c: OrderCtx, s: Session | null, quoteId: string, method: Meth
     case 'CATALOG':
       await fromPlacing({ orderDraftState: 'UNKNOWN', orderDraftExpiresAt: new Date(c.now.getTime() + DRAFT_MS) });
       return ORDER_COPY.unknown;
+    case 'NEED_LOCATION':
+    case 'NO_PREVIOUS_ORDER':
+      return restart(c, mine);
     default:
-      return refused(c, s, quoteId, r.kind === 'NEED_LOCATION' || r.kind === 'NO_PREVIOUS_ORDER' ? { kind: 'ALREADY_CANCELLED' } : r);
+      return refused(c, mine, quoteId, r);
   }
 }
 
@@ -404,12 +452,13 @@ async function pay(c: OrderCtx, s: Session | null, quoteId: string, method: Meth
 export async function batal(c: OrderCtx): Promise<Reply> {
   const s = await read(c);
   if (s && s.state === 'OPEN') {
-    await end(c, s, 'CANCELLED');
+    // A pay tap claimed it since it was read: that place call is in flight.
+    if (!(await end(c, s, 'CANCELLED'))) return ORDER_COPY.wait;
     if (live(s, c.now)) return ORDER_COPY.draftCancelled;
   } else if (s && (s.state === 'PLACING' || s.state === 'UNKNOWN')) {
     if (s.claimedAt && c.now.getTime() - s.claimedAt.getTime() < RECLAIM_MS) return ORDER_COPY.wait;
     // Past RECLAIM_MS any place call is over (placed or not): the order list below tells which.
-    await end(c, s, 'CANCELLED');
+    if (!(await end(c, s, 'CANCELLED'))) return ORDER_COPY.wait;
   }
   const asked = await c.scope((tx) =>
     tx.waMessage.count({ where: { direction: 'OUT', sender: 'BOT', createdAt: { gte: c.hourAgo }, conversation: { contactId: c.contactId }, body: { contains: ORDER_COPY.cancelHeader } } }),

@@ -129,15 +129,15 @@ describe('readResult', () => {
 
 describe('what the customer sends back', () => {
   it('reads every button id it makes, and nothing else', () => {
-    expect(readTap(tapId.pay(Q, 'CASH'))).toEqual({ kind: 'PAY', quoteId: Q, method: 'CASH' });
-    expect(readTap(tapId.pay(Q, 'QRIS'))).toEqual({ kind: 'PAY', quoteId: Q, method: 'QRIS' });
+    expect(readTap(tapId.pay(Q, 'CASH', 0))).toEqual({ kind: 'PAY', quoteId: Q, method: 'CASH', rev: 0 });
+    expect(readTap(tapId.pay(Q, 'QRIS', 0))).toEqual({ kind: 'PAY', quoteId: Q, method: 'QRIS', rev: 0 });
     expect(readTap(tapId.edit(Q))).toEqual({ kind: 'EDIT', quoteId: Q });
     expect(readTap(tapId.product(Q, 9))).toEqual({ kind: 'PRODUCT', quoteId: Q, index: 9 });
     expect(readTap(tapId.qty(Q, 20))).toEqual({ kind: 'QTY', quoteId: Q, quantity: 20 });
     expect(readTap(tapId.pick('HM-20261201-000001', 29433780))).toEqual({ kind: 'CANCEL_PICK', orderNumber: 'HM-20261201-000001', minute: 29433780 });
     expect(readTap(tapId.yes('HM-1', 5))).toEqual({ kind: 'CANCEL_YES', orderNumber: 'HM-1', minute: 5 });
     expect(readTap(tapId.no('HM-1'))).toEqual({ kind: 'CANCEL_NO', orderNumber: 'HM-1' });
-    for (const bad of ['ord:cod:x', `ord:p:${Q}:10`, `ord:q:${Q}:0`, `ord:q:${Q}:21`, `ord:cod:${Q.toUpperCase()}`, 'ord:cy:hm-1:5', 'ord:cn:HM 1', 'opt:cap:R100', `ord:cod:${Q}:1`]) expect(readTap(bad), bad).toBeNull();
+    for (const bad of ['ord:cod:x', `ord:p:${Q}:10`, `ord:q:${Q}:0`, `ord:q:${Q}:21`, `ord:cod:${Q.toUpperCase()}`, 'ord:cy:hm-1:5', 'ord:cn:HM 1', 'opt:cap:R100', `ord:cod:${Q}`, `ord:cod:${Q}:1000`, `ord:edit:${Q}:1`]) expect(readTap(bad), bad).toBeNull();
   });
   it('stores and reads a pin, and refuses one off the map', () => {
     expect(locationBody(-6.2512345678, 106.92)).toBe('loc:-6.2512346,106.92');
@@ -171,7 +171,7 @@ describe('the words', () => {
     }
   });
   it('sends one summary message when it fits, and the text then short buttons when it does not', () => {
-    const one = summaryOut(quoteOf(), Q, WEB, NOW);
+    const one = summaryOut(quoteOf(), Q, 0, WEB, NOW);
     expect(one).toHaveLength(1);
     expect(one.every(fits)).toBe(true);
     const text = (one[0] as { text: string }).text;
@@ -182,8 +182,8 @@ describe('the words', () => {
     expect(text).toContain(`Privasi: ${WEB}/kebijakan-privasi`);
     expect(text).toContain('Ketik BATAL kalau tidak jadi. Ringkasan berlaku 15 menit.');
     expect((one[0] as { buttons: { id: string; title: string }[] }).buttons).toEqual([
-      { id: tapId.pay(Q, 'CASH'), title: 'Bayar di tempat' },
-      { id: tapId.pay(Q, 'QRIS'), title: 'Bayar QRIS' },
+      { id: tapId.pay(Q, 'CASH', 0), title: 'Bayar di tempat' },
+      { id: tapId.pay(Q, 'QRIS', 0), title: 'Bayar QRIS' },
       { id: tapId.edit(Q), title: 'Ubah pesanan' },
     ]);
     // 6 products, a 255-letter address and landmark, a long consent sentence: four lines, "+2", cut address, two messages.
@@ -194,14 +194,14 @@ describe('the words', () => {
       methods: ['QRIS'],
       discount: 1000,
     });
-    const two = summaryOut(long, Q, WEB, NOW);
+    const two = summaryOut(long, Q, 0, WEB, NOW);
     expect(two).toHaveLength(2);
     expect(two.every(fits)).toBe(true);
     expect(two[0]).toContain('+2 produk lain');
     expect(two[0]).toContain('Diskon: -Rp1.000');
     expect(two[0]).not.toContain('A'.repeat(121));
     expect(two[0]).not.toContain('B'.repeat(61));
-    expect((two[1] as { buttons: unknown[] }).buttons).toEqual([{ id: tapId.pay(Q, 'QRIS'), title: 'Bayar QRIS' }, { id: tapId.edit(Q), title: 'Ubah pesanan' }]);
+    expect((two[1] as { buttons: unknown[] }).buttons).toEqual([{ id: tapId.pay(Q, 'QRIS', 0), title: 'Bayar QRIS' }, { id: tapId.edit(Q), title: 'Ubah pesanan' }]);
   });
   it('shows the STOP line instead of the consent sentence, other running orders, and a changed summary', () => {
     const t = summaryText(quoteOf({ consent: { text: 'SETUJU', stopped: true }, openOrders: { count: 2, latest: { orderNumber: 'HM-9', total: 19000 } } }), WEB, NOW, true);

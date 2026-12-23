@@ -19,6 +19,7 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
       if (c.lte && !(v !== null && (v as Date) <= c.lte)) return false;
       return true;
     }
+    if (cond instanceof Date) return (v as unknown) instanceof Date && (v as Date).getTime() === cond.getTime();
     return v === cond;
   });
 }
@@ -52,7 +53,7 @@ const { callWaOrder, lookupOrders } = vi.hoisted(() => ({ callWaOrder: vi.fn(), 
 vi.mock('./orders-client', () => ({ callWaOrder, lookupOrders }));
 
 import { waConfig } from './config';
-import { batal, dropDraft, endOpenDraft, keepIds, orderTap, orderText, purgeDrafts, startOrder, type OrderCtx, type Said } from './order-flow';
+import { batal, dropDraft, endOpenDraft, keepIds, orderTap, orderText, purgeDrafts, scrubStrayPin, startOrder, type OrderCtx, type Said } from './order-flow';
 import { cancelOffer, locationRequest, ORDER_COPY, tapId } from './order-wa';
 
 const cfgR = waConfig({
@@ -128,13 +129,13 @@ describe('Pesan lagi', () => {
 
     callWaOrder.mockResolvedValueOnce(placed());
     const q = quoteId();
-    const reply = await orderTap(ctx(later(30)), tapId.pay(q, 'CASH'));
+    const reply = await orderTap(ctx(later(30)), tapId.pay(q, 'CASH', 0));
     expect(callsOf('place')[0]?.[2]).toEqual({ customer: { msisdn: '6281234567890', name: 'Budi' }, mode: 'REPEAT', quoteId: q, placeBy: later(150).toISOString(), method: 'CASH', expectedTotal: 43000, expectedDelivery: 'ASAP' });
     expect(reply).toContain('Pesanan HM-20261201-000001 tercatat');
     expect(store.session).toMatchObject({ orderDraftState: 'PLACED', orderDraft: { orderNumber: 'HM-20261201-000001', method: 'CASH' }, orderQuoteId: q });
     expect(store.bodies.get('out-1')).toBeNull();
 
-    expect(await orderTap(ctx(later(40)), tapId.pay(q, 'QRIS'))).toBe('Pesanan HM-20261201-000001 sudah tercatat. Ketik 2 untuk cek status.');
+    expect(await orderTap(ctx(later(40)), tapId.pay(q, 'QRIS', 0))).toBe('Pesanan HM-20261201-000001 sudah tercatat. Ketik 2 untuk cek status.');
     expect(callsOf('place')).toHaveLength(1);
   });
 
@@ -144,10 +145,10 @@ describe('Pesan lagi', () => {
     const q = quoteId();
     store.session!.orderDraftState = 'PLACING';
     store.session!.orderDraftClaimedAt = later(10);
-    expect(await orderTap(ctx(later(100)), tapId.pay(q, 'CASH'))).toBe(ORDER_COPY.claimed);
+    expect(await orderTap(ctx(later(100)), tapId.pay(q, 'CASH', 0))).toBe(ORDER_COPY.claimed);
     expect(callsOf('place')).toHaveLength(0);
     callWaOrder.mockResolvedValueOnce(placed());
-    expect(await orderTap(ctx(later(190)), tapId.pay(q, 'CASH'))).toContain('tercatat');
+    expect(await orderTap(ctx(later(190)), tapId.pay(q, 'CASH', 0))).toContain('tercatat');
     expect(callsOf('place')).toHaveLength(1);
   });
 
@@ -156,10 +157,10 @@ describe('Pesan lagi', () => {
     await startOrder(ctx());
     const q = quoteId();
     callWaOrder.mockResolvedValueOnce(null);
-    expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH'))).toBe(ORDER_COPY.unknown);
+    expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH', 0))).toBe(ORDER_COPY.unknown);
     expect(store.session).toMatchObject({ orderDraftState: 'UNKNOWN', orderDraftExpiresAt: later(910) });
     callWaOrder.mockResolvedValueOnce(placed());
-    expect(await orderTap(ctx(later(20)), tapId.pay(q, 'CASH'))).toContain('tercatat');
+    expect(await orderTap(ctx(later(20)), tapId.pay(q, 'CASH', 0))).toContain('tercatat');
     expect(callsOf('place').map((c) => (c[2] as { quoteId: string }).quoteId)).toEqual([q, q]);
   });
 
@@ -168,13 +169,17 @@ describe('Pesan lagi', () => {
     await startOrder(ctx());
     const q = quoteId();
     callWaOrder.mockResolvedValueOnce(quote({ kind: 'QUOTE_CHANGED', total: 45000, methods: ['CASH'] }));
-    const r = said(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH')));
+    const r = said(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH', 0)));
     expect((r.out[0] as { text: string }).text.startsWith(ORDER_COPY.changed)).toBe(true);
     expect(store.session).toMatchObject({ orderDraftState: 'OPEN', orderQuoteId: q });
     expect(draft()).toMatchObject({ total: 45000, methods: ['CASH'] });
-    expect(await orderTap(ctx(later(20)), tapId.pay(q, 'QRIS'))).toBe(ORDER_COPY.stale);
+    // The new summary's buttons carry revision 1; a button left on the old one places nothing.
+    expect((r.out[0] as { buttons: { id: string }[] }).buttons[0]?.id).toBe(tapId.pay(q, 'CASH', 1));
+    expect(await orderTap(ctx(later(15)), tapId.pay(q, 'CASH', 0))).toBe(ORDER_COPY.newerSummary);
+    expect(await orderTap(ctx(later(20)), tapId.pay(q, 'QRIS', 1))).toBe(ORDER_COPY.stale);
+    expect(callsOf('place')).toHaveLength(1);
     callWaOrder.mockResolvedValueOnce(placed('CASH', 45000));
-    await orderTap(ctx(later(30)), tapId.pay(q, 'CASH'));
+    await orderTap(ctx(later(30)), tapId.pay(q, 'CASH', 1));
     expect((callsOf('place')[1]?.[2] as { expectedTotal: number }).expectedTotal).toBe(45000);
   });
 
@@ -182,7 +187,7 @@ describe('Pesan lagi', () => {
     callWaOrder.mockResolvedValueOnce(quote());
     await startOrder(ctx());
     callWaOrder.mockResolvedValueOnce({ kind: 'EXPIRED' });
-    expect(await orderTap(ctx(later(10)), tapId.pay(quoteId(), 'CASH'))).toBe(ORDER_COPY.placeExpired);
+    expect(await orderTap(ctx(later(10)), tapId.pay(quoteId(), 'CASH', 0))).toBe(ORDER_COPY.placeExpired);
     expect(store.session?.orderDraftState).toBe('OPEN');
     expect(alarm).toHaveBeenCalledOnce();
   });
@@ -193,10 +198,10 @@ describe('Pesan lagi', () => {
     await keepIds(scope as OrderCtx['scope'], CONV, ['out-1']);
     const q = quoteId();
     callWaOrder.mockResolvedValueOnce({ kind: 'DEPOT_CLOSED' });
-    expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH'))).toContain('tutup');
+    expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH', 0))).toContain('tutup');
     expect(store.session).toMatchObject({ orderDraftState: 'CANCELLED', orderDraft: null, orderQuoteId: q });
     expect(store.bodies.get('out-1')).toBeNull();
-    expect(await orderTap(ctx(later(20)), tapId.pay(q, 'CASH'))).toBe(ORDER_COPY.draftCancelledTap);
+    expect(await orderTap(ctx(later(20)), tapId.pay(q, 'CASH', 0))).toBe(ORDER_COPY.draftCancelledTap);
   });
 
   it('places nothing without room for its answer (no cap row, paused, count or cost spent), nor on an expired summary', async () => {
@@ -211,12 +216,12 @@ describe('Pesan lagi', () => {
     ] as const) {
       store.cap = cap as Row | null;
       store.counter = counter as Row | null;
-      expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH'))).toBeNull();
+      expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH', 0))).toBeNull();
     }
     expect(store.session?.orderDraftState).toBe('OPEN');
     store.cap = { monthlyMessages: 1500, paused: false, rateIdr: 400, monthlyCostIdr: 1000 };
     store.counter = { messages: 1, costIdr: 400 };
-    expect(await orderTap(ctx(later(901)), tapId.pay(q, 'CASH'))).toBe(ORDER_COPY.expired);
+    expect(await orderTap(ctx(later(901)), tapId.pay(q, 'CASH', 0))).toBe(ORDER_COPY.expired);
     expect(callsOf('place')).toHaveLength(0);
   });
 
@@ -244,27 +249,59 @@ describe('Pesan lagi', () => {
     expect(await startOrder(ctx(later(60)))).toBe(ORDER_COPY.claimed);
     expect(callWaOrder).toHaveBeenCalledOnce();
   });
+
+  it('BATAL that read an open draft just before a pay tap claimed it waits, and leaves the claim alone', async () => {
+    callWaOrder.mockResolvedValueOnce(quote());
+    await startOrder(ctx());
+    const stale = structuredClone(store.session);
+    store.session!.orderDraftState = 'PLACING';
+    store.session!.orderDraftClaimedAt = later(5);
+    tx.waMenuSession.findUnique.mockResolvedValueOnce(stale);
+    expect(await batal(ctx(later(6)))).toBe(ORDER_COPY.wait);
+    expect(store.session).toMatchObject({ orderDraftState: 'PLACING', orderDraftClaimedAt: later(5) });
+  });
+
+  it('a changed price that comes back after CS took the chat does not bring the draft back', async () => {
+    callWaOrder.mockResolvedValueOnce(quote());
+    await startOrder(ctx());
+    const q = quoteId();
+    callWaOrder.mockImplementationOnce(async () => {
+      await dropDraft(tx as never, CONV);
+      return quote({ kind: 'QUOTE_CHANGED', total: 45000 });
+    });
+    expect(await orderTap(ctx(later(10)), tapId.pay(q, 'CASH', 0))).toBeNull();
+    expect(store.session).toMatchObject({ orderDraft: null, orderDraftState: null, orderQuoteId: null });
+  });
+
+  it('a last order gone by the time it is placed says start again, not "cancelled"', async () => {
+    callWaOrder.mockResolvedValueOnce(quote());
+    await startOrder(ctx());
+    callWaOrder.mockResolvedValueOnce({ kind: 'NO_PREVIOUS_ORDER' });
+    expect(await orderTap(ctx(later(10)), tapId.pay(quoteId(), 'CASH', 0))).toBe(ORDER_COPY.restart);
+    expect(store.session?.orderDraftState).toBe('CANCELLED');
+  });
 });
 
 describe('Pesan baru', () => {
   it('location, product, quantity, address, summary, QRIS: each step in order, and the pin and address are emptied once placed', async () => {
     callWaOrder.mockResolvedValueOnce({ kind: 'NO_PREVIOUS_ORDER' });
     expect(said(await startOrder(ctx())).out).toEqual([locationRequest()]);
-    expect(await orderText(ctx(later(5)), 'Jl. Melati 5')).toBe(ORDER_COPY.locationHint);
+    // The address typed a step early: the hint answers, and the line is emptied with the draft.
+    expect(await orderText(ctx(later(5), 'typed-1'), 'Jl. Melati 5')).toBe(ORDER_COPY.locationHint);
 
     callWaOrder.mockResolvedValueOnce({ kind: 'CATALOG', depot: { name: 'Depot Jatiwaringin' }, products: [{ productId: 'p1', name: 'Galon 19L', unitPrice: 19000 }] });
     const q = quoteId();
     const list = said(await orderTap(ctx(later(10), 'loc-1'), 'loc:-6.25,106.92'));
     expect(callsOf('catalog')[0]?.[2]).toEqual({ customer: { msisdn: '6281234567890', name: 'Budi', location: { lat: -6.25, lng: 106.92 } } });
     expect((list.out[0] as { rows: { id: string }[] }).rows[0]?.id).toBe(tapId.product(q, 0));
-    expect(draft()).toMatchObject({ step: 'PRODUCT', msgIds: ['loc-1'] });
-    expect(await orderText(ctx(later(12)), '2')).toBe(ORDER_COPY.pickHint);
+    expect(draft()).toMatchObject({ step: 'PRODUCT', msgIds: ['typed-1', 'loc-1'] });
+    expect(await orderText(ctx(later(12), 'typed-2'), '2')).toBe(ORDER_COPY.pickHint);
     expect(await orderTap(ctx(later(14)), tapId.product(q, 5))).toBe(ORDER_COPY.stale);
 
     expect(said(await orderTap(ctx(later(15)), tapId.product(q, 0))).out[0]).toMatchObject({ type: 'buttons', buttons: [{ id: tapId.qty(q, 1) }, { id: tapId.qty(q, 2) }, { id: tapId.qty(q, 3) }] });
-    expect(await orderText(ctx(later(20)), '25')).toBe(ORDER_COPY.qtyHint);
+    expect(await orderText(ctx(later(20), 'typed-3'), '25')).toBe(ORDER_COPY.qtyHint);
     expect(await orderText(ctx(later(25)), '4')).toBe(ORDER_COPY.askAddress);
-    expect(await orderText(ctx(later(30)), 'pendek')).toBe(ORDER_COPY.addressHint);
+    expect(await orderText(ctx(later(30), 'typed-4'), 'pendek')).toBe(ORDER_COPY.addressHint);
 
     callWaOrder.mockResolvedValueOnce(quote({ expectedDelivery: '2026-12-02T02:00:00.000Z', delivery: { kind: 'SLOT', at: '2026-12-02T02:00:00.000Z', window: '09.00-11.00' } }));
     const summary = said(await orderText(ctx(later(35), 'addr-1'), 'Jl. Melati 5 RT 02/03 pagar hijau'));
@@ -273,11 +310,10 @@ describe('Pesan baru', () => {
     expect(await orderText(ctx(later(36)), '2')).toBeUndefined();
 
     callWaOrder.mockResolvedValueOnce(placed('QRIS'));
-    const done = await orderTap(ctx(later(40)), tapId.pay(q, 'QRIS'));
+    const done = await orderTap(ctx(later(40)), tapId.pay(q, 'QRIS', 0));
     expect(callsOf('place')[0]?.[2]).toMatchObject({ mode: 'NEW', productId: 'p1', quantity: 4, method: 'QRIS', expectedDelivery: '2026-12-02T02:00:00.000Z', customer: { location: { lat: -6.25, lng: 106.92 }, address: 'Jl. Melati 5 RT 02/03 pagar hijau' } });
     expect(done).toContain('sebelum jam antar dimulai');
-    expect(store.bodies.get('loc-1')).toBeNull();
-    expect(store.bodies.get('addr-1')).toBeNull();
+    for (const id of ['typed-1', 'loc-1', 'typed-2', 'typed-3', 'typed-4', 'addr-1']) expect(store.bodies.get(id)).toBeNull();
   });
 
   it('Ubah pesanan starts over from the location under a new id; the old summary buttons stop working', async () => {
@@ -287,7 +323,7 @@ describe('Pesan baru', () => {
     expect(said(await orderTap(ctx(later(5)), tapId.edit(old))).out).toEqual([locationRequest()]);
     expect(quoteId()).not.toBe(old);
     expect(draft()).toMatchObject({ mode: 'NEW', step: 'LOCATION' });
-    expect(await orderTap(ctx(later(6)), tapId.pay(old, 'CASH'))).toBe(ORDER_COPY.stale);
+    expect(await orderTap(ctx(later(6)), tapId.pay(old, 'CASH', 0))).toBe(ORDER_COPY.stale);
   });
 
   it('a pin nobody asked for is emptied at once; an out-of-area pin ends the draft and is emptied too', async () => {
@@ -391,5 +427,21 @@ describe('the draft ends', () => {
     store.bodies.set('out-1', 'ringkasan');
     await keepIds(scope as OrderCtx['scope'], CONV, ['out-1']);
     expect(store.bodies.get('out-1')).toBeNull();
+  });
+});
+
+describe('scrubStrayPin', () => {
+  it('empties a pin the draft did not take, and keeps the one it did', async () => {
+    callWaOrder.mockResolvedValueOnce({ kind: 'NO_PREVIOUS_ORDER' });
+    await startOrder(ctx());
+    callWaOrder.mockResolvedValueOnce({ kind: 'CATALOG', depot: { name: 'Depot Jatiwaringin' }, products: [{ productId: 'p1', name: 'Galon 19L', unitPrice: 19000 }] });
+    await orderTap(ctx(later(10), 'loc-1'), 'loc:-6.25,106.92');
+    await scrubStrayPin(tx as never, CONV, 'loc-1');
+    expect(store.bodies.get('loc-1')).toBe('loc:-6.25,106.92');
+    await scrubStrayPin(tx as never, CONV, 'loc-2');
+    expect(store.bodies.get('loc-2')).toBeNull();
+    store.session = null;
+    await scrubStrayPin(tx as never, CONV, 'loc-3');
+    expect(store.bodies.get('loc-3')).toBeNull();
   });
 });

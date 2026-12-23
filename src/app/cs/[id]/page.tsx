@@ -34,6 +34,10 @@ function label(m: Message, name: string | null, holder: string | null, assigned:
 }
 
 /** AI-11: one chat. The only screen that shows message text; the full number only after an audited reveal. */
+/** An INTERACTIVE row: the bot's own menu, or (AI-1) the customer's order tap or shared pin; their ids are not for people to read. */
+const interactiveLabel = (m: { direction: string; body: string | null }): string =>
+  m.direction === 'OUT' ? '(menu pilihan dari bot)' : m.body === null ? '(isi sudah dihapus)' : m.body.startsWith('loc:') ? '(lokasi untuk pesanan)' : m.body.startsWith('ord:') ? '(tombol pesanan)' : '(pilihan dari tombol)';
+
 export default async function CsThreadPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const { id } = await params;
   if (!UUID.test(id)) notFound();
@@ -105,7 +109,7 @@ export default async function CsThreadPage({ params, searchParams }: { params: P
                   {label(m, thread.profileName, thread.assignedTo, thread.assignedName)} · {at(m.createdAt)}
                   {m.direction === 'OUT' && TICK[m.status] ? ` · ${TICK[m.status]}${m.errorCode ? ` (${m.errorCode})` : ''}` : ''}
                 </p>
-                <p className="mt-1 whitespace-pre-wrap break-words">{m.kind === 'UNSUPPORTED' ? '(pesan bukan teks)' : m.kind === 'INTERACTIVE' ? '(menu pilihan dari bot)' : (m.body ?? '(isi sudah dihapus)')}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words">{m.kind === 'UNSUPPORTED' ? '(pesan bukan teks)' : m.kind === 'INTERACTIVE' ? interactiveLabel(m) : (m.body ?? '(isi sudah dihapus)')}</p>
               </li>
             ))}
           </ol>

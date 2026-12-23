@@ -147,7 +147,7 @@ export function readCancel(raw: unknown): CancelResult {
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const NUMBER = '[A-Z0-9-]{1,40}';
 export type Tap =
-  | { kind: 'PAY'; quoteId: string; method: Method }
+  | { kind: 'PAY'; quoteId: string; method: Method; rev: number }
   | { kind: 'EDIT'; quoteId: string }
   | { kind: 'PRODUCT'; quoteId: string; index: number }
   | { kind: 'QTY'; quoteId: string; quantity: number }
@@ -155,7 +155,8 @@ export type Tap =
   | { kind: 'CANCEL_NO'; orderNumber: string };
 
 export const tapId = {
-  pay: (q: string, m: Method) => `ord:${m === 'CASH' ? 'cod' : 'qris'}:${q}`,
+  // `rev`: the summary's revision under the same id (a changed price re-sends it); a button from an older one is refused.
+  pay: (q: string, m: Method, rev: number) => `ord:${m === 'CASH' ? 'cod' : 'qris'}:${q}:${rev}`,
   edit: (q: string) => `ord:edit:${q}`,
   product: (q: string, i: number) => `ord:p:${q}:${i}`,
   qty: (q: string, n: number) => `ord:q:${q}:${n}`,
@@ -166,8 +167,10 @@ export const tapId = {
 
 /** A tapped `ord:` id, or null for anything else (an id from another flow, or one somebody typed by hand). */
 export function readTap(id: string): Tap | null {
-  let m = new RegExp(`^ord:(cod|qris|edit):(${UUID})$`).exec(id);
-  if (m) return m[1]! === 'edit' ? { kind: 'EDIT', quoteId: m[2]! } : { kind: 'PAY', quoteId: m[2]!, method: m[1]! === 'cod' ? 'CASH' : 'QRIS' };
+  let m = new RegExp(`^ord:edit:(${UUID})$`).exec(id);
+  if (m) return { kind: 'EDIT', quoteId: m[1]! };
+  m = new RegExp(`^ord:(cod|qris):(${UUID}):(\\d{1,3})$`).exec(id);
+  if (m) return { kind: 'PAY', quoteId: m[2]!, method: m[1]! === 'cod' ? 'CASH' : 'QRIS', rev: Number(m[3]!) };
   m = new RegExp(`^ord:(p|q):(${UUID}):(\\d{1,2})$`).exec(id);
   if (m) {
     const n = Number(m[3]!);
@@ -215,18 +218,20 @@ export const ORDER_COPY = {
   off: 'Pesan galon lewat WhatsApp belum tersedia. Pesan lewat aplikasi Hydromart, atau ketik 4 untuk CS.',
   busy: 'Sistem sedang sibuk, coba lagi beberapa menit. Atau ketik 4 untuk CS.',
   askLocation: 'Kirim lokasi pengantaran dengan tombol di bawah. Lokasi dipakai untuk mencari depot terdekat.',
-  locationHint: 'Kirim lokasi lewat tombol Kirim lokasi, atau dari HP: lampiran (ikon klip) > Lokasi. Ketik BATAL kalau tidak jadi.',
+  locationHint: 'Kirim lokasi lewat tombol Kirim lokasi, atau dari HP: lampiran (ikon klip) > Lokasi. Ketik BATAL kalau tidak jadi, atau MENU untuk pilihan lain.',
   strayLocation: 'Untuk memesan galon, ketik PESAN dulu. Ketik MENU untuk pilihan lain.',
-  pickHint: 'Pilih produk dari daftar di atas. Ketik BATAL kalau tidak jadi.',
+  pickHint: 'Pilih produk dari daftar di atas. Ketik BATAL kalau tidak jadi, atau MENU untuk pilihan lain.',
   askQty: 'Berapa banyak? Pilih tombol, atau ketik angka 1 sampai 20.',
-  qtyHint: 'Ketik angka 1 sampai 20, atau BATAL kalau tidak jadi.',
+  qtyHint: 'Ketik angka 1 sampai 20. Ketik BATAL kalau tidak jadi, atau MENU untuk pilihan lain.',
   askAddress: 'Tulis alamat lengkap dan patokan dalam satu pesan, 10 sampai 200 huruf. Contoh: Jl. Melati 5 RT 02/03, pagar hijau dekat masjid.',
-  addressHint: 'Alamat harus 10 sampai 200 huruf, dalam satu pesan. Coba tulis lagi, atau ketik BATAL kalau tidak jadi.',
+  addressHint: 'Alamat harus 10 sampai 200 huruf, dalam satu pesan. Coba tulis lagi. Ketik BATAL kalau tidak jadi, atau MENU untuk pilihan lain.',
   changed: 'Harga, cara bayar, atau waktu antar berubah. Ini ringkasan terbaru:',
   claimed: 'Pesanan dari ringkasan ini sedang diproses. Tunggu sebentar, atau ketik 2 untuk cek status.',
   unknown: 'Belum pasti tercatat. Ketuk tombol yang sama lagi, atau ketik 2 untuk cek status.',
   expired: 'Ringkasan ini sudah kedaluwarsa. Ketik PESAN untuk pesan lagi, atau 2 untuk cek status.',
   stale: 'Ringkasan ini sudah tidak berlaku. Ketik PESAN untuk pesan lagi.',
+  newerSummary: 'Ringkasan ini sudah diganti. Pakai tombol di ringkasan terbaru.',
+  restart: 'Pesanan ini tidak bisa dilanjutkan. Ketik PESAN untuk mulai lagi, atau 4 untuk CS.',
   draftCancelledTap: 'Ringkasan ini sudah dibatalkan. Ketik PESAN untuk pesan lagi.',
   placeExpired: 'Pesanan belum tercatat karena waktu proses habis. Ketuk tombol bayar sekali lagi.',
   tooLong: 'Ringkasan pesanan tidak bisa ditampilkan. Ketik 4 untuk CS, kami bantu catat pesananmu.',
@@ -322,8 +327,8 @@ export function summaryText(q: Quote, web: string, now: Date, changed = false): 
 const PAY_TITLE: Record<Method, string> = { CASH: 'Bayar di tempat', QRIS: 'Bayar QRIS' };
 
 /** The summary and its buttons: one message when it fits Meta's 1,024 letters, else the text first and a short button message. */
-export function summaryOut(q: Quote, quoteId: string, web: string, now: Date, changed = false): Out[] {
-  const buttons = [...(['CASH', 'QRIS'] as const).filter((m) => q.methods.includes(m)).map((m) => ({ id: tapId.pay(quoteId, m), title: PAY_TITLE[m] })), { id: tapId.edit(quoteId), title: 'Ubah pesanan' }];
+export function summaryOut(q: Quote, quoteId: string, rev: number, web: string, now: Date, changed = false): Out[] {
+  const buttons = [...(['CASH', 'QRIS'] as const).filter((m) => q.methods.includes(m)).map((m) => ({ id: tapId.pay(quoteId, m, rev), title: PAY_TITLE[m] })), { id: tapId.edit(quoteId), title: 'Ubah pesanan' }];
   const body = summaryText(q, web, now, changed);
   return body.length <= 1024 ? [{ type: 'buttons', text: body, buttons }] : [body, { type: 'buttons', text: `Pilih cara bayar untuk total ${idr(q.total)}:`, buttons }];
 }

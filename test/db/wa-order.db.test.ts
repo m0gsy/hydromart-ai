@@ -91,7 +91,7 @@ describeDb('number 2: the WhatsApp order draft on real Postgres', () => {
       return { kind: 'PLACED', orderNumber: 'HM-20261224-000001', trackingToken: 'a'.repeat(32), method: 'CASH', total: 38000, updates: 'RECORDED' };
     });
     const now = new Date();
-    const replies = await Promise.all([orderTap(ctx(now), tapId.pay(quoteId, 'CASH')), orderTap(ctx(now), tapId.pay(quoteId, 'CASH'))]);
+    const replies = await Promise.all([orderTap(ctx(now), tapId.pay(quoteId, 'CASH', 0)), orderTap(ctx(now), tapId.pay(quoteId, 'CASH', 0))]);
     expect(callWaOrder.mock.calls.filter((c) => c[1] === 'place')).toHaveLength(1);
     expect(replies.filter((r) => typeof r === 'string' && r.includes('tercatat, menunggu depot'))).toHaveLength(1);
     expect(await session()).toMatchObject({ orderDraftState: 'PLACED', orderDraft: { orderNumber: 'HM-20261224-000001', method: 'CASH' }, orderQuoteId: quoteId });
