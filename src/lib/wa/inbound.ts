@@ -63,9 +63,15 @@ async function storeMessage(db: PrismaClient, cfg: WaConfig, m: InMessage, now: 
       select: { id: true },
     });
     // A CLOSED conversation does not take new messages: a new one is opened (the partial unique index allows one open per contact).
+    // The UPDATE checks the state again: a close that commits between the read and the write (a person's, or the 6-hourly idle
+    // close) leaves count 0 (READ COMMITTED re-reads the locked row), so the message opens a new conversation instead of landing,
+    // unanswered, in the closed one.
     const open = await tx.waConversation.findFirst({ where: { contactId: contact.id, state: { not: 'CLOSED' } }, select: { id: true, windowUntil: true } });
-    const conversation = open
-      ? await tx.waConversation.update({ where: { id: open.id }, data: { windowUntil: windowUntil(open.windowUntil, at), lastMessageAt: now, unread: { increment: 1 } }, select: { id: true } })
+    const kept = open
+      ? (await tx.waConversation.updateMany({ where: { id: open.id, state: { not: 'CLOSED' } }, data: { windowUntil: windowUntil(open.windowUntil, at), lastMessageAt: now, unread: { increment: 1 } } })).count === 1
+      : false;
+    const conversation = open && kept
+      ? { id: open.id }
       : await tx.waConversation.create({ data: { legalEntityId: cfg.legalEntityId, contactId: contact.id, windowUntil: windowUntil(null, at), lastMessageAt: now, unread: 1 }, select: { id: true } });
     const row = await tx.waMessage.create({
       data: {
@@ -306,7 +312,8 @@ async function botStep(
     case 'STOP':
       await scope((tx) => recordStop(tx, cfg.legalEntityId, s.phone, s.ref, s.now));
       markStopped();
-      return COPY.stopped;
+      // On the shared number HD reads the raw word: "4" is not STOP there, so its order notifications go on (see COPY.stoppedMenu).
+      return cfg.hdForwardUrl !== null ? COPY.stoppedMenu : COPY.stopped;
   }
 }
 

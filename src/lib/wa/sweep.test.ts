@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 
-const { pushDue, pullPeer, processBacklog, sendDue, sendAlarm, finishDue, purgeAbandoned, runSequences } = vi.hoisted(() => ({ pushDue: vi.fn(), pullPeer: vi.fn(), processBacklog: vi.fn(), sendDue: vi.fn(), sendAlarm: vi.fn(), finishDue: vi.fn(), purgeAbandoned: vi.fn(), runSequences: vi.fn() }));
+const { pushDue, pullPeer, processBacklog, sendDue, sendAlarm, finishDue, purgeAbandoned, runSequences, closeIdle } = vi.hoisted(() => ({ closeIdle: vi.fn(), pushDue: vi.fn(), pullPeer: vi.fn(), processBacklog: vi.fn(), sendDue: vi.fn(), sendAlarm: vi.fn(), finishDue: vi.fn(), purgeAbandoned: vi.fn(), runSequences: vi.fn() }));
 vi.mock('./sales/sequences', () => ({ runSequences }));
 vi.mock('./sales/inbound', () => ({ finishDue, purgeAbandoned }));
 vi.mock('./optout-sync', () => ({ pushDue, pullPeer }));
+vi.mock('./cs', () => ({ closeIdle }));
 vi.mock('./inbound', () => ({ processBacklog }));
 vi.mock('./send', () => ({ sendDue }));
 vi.mock('@/lib/alarm', () => ({ sendAlarm }));
@@ -40,7 +41,7 @@ describe('waSweeper', () => {
     vi.stubEnv('WA2_ENABLED', 'true');
     vi.stubEnv('WA2_WABA_ID', '');
     await waSweeper(db)();
-    for (const job of [pushDue, pullPeer, processBacklog, sendDue, query]) expect(job).not.toHaveBeenCalled();
+    for (const job of [pushDue, pullPeer, processBacklog, sendDue, closeIdle, query]) expect(job).not.toHaveBeenCalled();
   });
   it('runs its jobs every tick and the purge every 6 hours', async () => {
     let t = 1_000_000;
@@ -55,6 +56,12 @@ describe('waSweeper', () => {
     t += 6 * 3_600_000;
     await tick();
     expect(query).toHaveBeenCalledTimes(4);
+    // The idle close rides the purge round, before the purge (owner, 23 Dec 2026): once per 6 hours, number 2's entity.
+    expect(closeIdle).toHaveBeenCalledTimes(2);
+    // number 2's config (a CS config carries no `line`; only number 3's says SALES)
+    expect(closeIdle.mock.calls[0]![0].cfg).toMatchObject({ ready: true, legalEntityId: READY.WA2_LEGAL_ENTITY_ID });
+    expect(closeIdle.mock.calls[0]![0].cfg).not.toHaveProperty('line');
+    expect(closeIdle.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[0]!);
   });
   it('keeps going when one job throws, and alarms with the error name only (once an hour per job)', async () => {
     const boom = Object.assign(new Error('could not reach 6281234567890'), { name: 'PrismaError' });
@@ -82,7 +89,7 @@ describe('waSweeper for the SALES line (number 3)', () => {
   };
   it('touches nothing while WA3_ENABLED is blank, even with number 2 switched on', async () => {
     await waSweeper(db, undefined, 'SALES')();
-    for (const job of [pushDue, pullPeer, processBacklog, sendDue, finishDue, purgeAbandoned, runSequences, query]) expect(job).not.toHaveBeenCalled();
+    for (const job of [pushDue, pullPeer, processBacklog, sendDue, finishDue, purgeAbandoned, runSequences, closeIdle, query]) expect(job).not.toHaveBeenCalled();
   });
   it('runs the backlog, the hand-over and the send queue for its own entity, and no STOP sync with number 1', async () => {
     for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);
@@ -93,6 +100,7 @@ describe('waSweeper for the SALES line (number 3)', () => {
     expect(processBacklog.mock.calls[0]![0].cfg).toMatchObject({ line: 'SALES', legalEntityId: SALES.WA3_LEGAL_ENTITY_ID });
     expect(String(query.mock.calls[0]![1])).toBe(SALES.WA3_LEGAL_ENTITY_ID); // the purge function, called for number 3's entity
     expect(purgeAbandoned).toHaveBeenCalledOnce();
+    expect(closeIdle).not.toHaveBeenCalled(); // number 3's chats follow the Sales flow, not the CS idle close
   });
   it('alarms as number 3, and a failing job of number 3 does not silence the same job of number 2', async () => {
     for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);

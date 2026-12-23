@@ -72,8 +72,10 @@ export async function listConversations(d: WaDeps, who: Pick<Who, 'id'>, tab: Ta
   const now = nowOf(d);
   const today = new Date(`${wibDate(now)}T00:00:00+07:00`);
   return scope(d, async (tx) => {
+    // "selesai" lists what reached a person (handoffAt is set by every way into WAITING_CS): a chat that only met the menu
+    // stays out of the inbox after the idle close too, as it was while open.
     const where: Prisma.WaConversationWhereInput =
-      tab === 'menunggu' ? { state: 'WAITING_CS' } : tab === 'saya' ? { state: { in: [...OPEN_STATES] }, assignedTo: who.id } : tab === 'semua' ? { state: { in: [...OPEN_STATES] } } : { state: 'CLOSED', closedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } };
+      tab === 'menunggu' ? { state: 'WAITING_CS' } : tab === 'saya' ? { state: { in: [...OPEN_STATES] }, assignedTo: who.id } : tab === 'semua' ? { state: { in: [...OPEN_STATES] } } : { state: 'CLOSED', handoffAt: { not: null }, closedAt: { gte: new Date(now.getTime() - 30 * 86_400_000) } };
     const key = tab === 'menunggu' ? 'handoffAt' : tab === 'selesai' ? 'closedAt' : 'lastMessageAt';
     const asc = tab === 'menunggu';
     const found = await tx.waConversation.findMany({
@@ -226,6 +228,29 @@ export async function close(d: WaDeps, who: Who, id: string, reason: string): Pr
     if (count === 0) return fail((await why(tx, id)) === 'TAKEN' ? 'NOT_YOURS' : 'BAD_STATE');
     await audit(tx, d, who, 'CLOSE', id, { reason: closeReason });
     return { ok: true, done: 'CLOSED' } as const;
+  });
+}
+
+/**
+ * Owner decision 23 Dec 2026: a number-2 conversation with no message either way for IDLE_CLOSE_DAYS is closed as
+ * CUSTOMER_GONE, by nobody (closedBy null). Without it a chat that only met the menu (state BOT, which no person can
+ * close) stayed open for good, so wa_purge_expired, which empties only CLOSED conversations, never emptied it, and
+ * the privacy policy's "text deleted 90 days after the conversation closes" was false for most chats. A later
+ * message opens a new conversation (one open per contact). Called from the 6-hour purge round; no audit row,
+ * because no person acted: the row itself carries closedAt and the reason.
+ */
+export const IDLE_CLOSE_DAYS = 30;
+
+export async function closeIdle(d: WaDeps): Promise<number> {
+  if (!ready(d) || lineOf(d.cfg) !== 'CS') return 0;
+  const now = nowOf(d);
+  const before = new Date(now.getTime() - IDLE_CLOSE_DAYS * 86_400_000);
+  return scope(d, async (tx) => {
+    const { count } = await tx.waConversation.updateMany({
+      where: { state: { not: 'CLOSED' }, lastMessageAt: { lt: before } },
+      data: { state: 'CLOSED', closedAt: now, closedBy: null, closeReason: 'CUSTOMER_GONE' },
+    });
+    return count;
   });
 }
 

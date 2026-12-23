@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
-import { claim, close, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
+import { claim, close, closeIdle, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
 import { queueOutbound } from '@/lib/wa/send';
 import { raiseHandoff } from '@/lib/wa/handoff';
 import { sweepCs } from '@/lib/wa/sla';
@@ -184,5 +184,39 @@ describeDb('the CS inbox on real Postgres', () => {
     expect(await setPaused(deps(), boss, false)).toEqual({ ok: true, done: 'RESUMED' });
     expect((await replyText(deps(), ani, c.id, 'Halo', randomUUID())).ok).toBe(true);
     expect(await db.superuser.waAudit.count({ where: { action: { in: ['CAP_EDIT', 'PAUSE', 'RESUME'] } } })).toBe(3);
+  });
+
+  // Owner decision 23 Dec 2026: a chat quiet for 30 days closes by itself, so wa_purge_expired can empty it 90 days later.
+  it('closes a chat quiet for 30 days as CUSTOMER_GONE by nobody, keeps a younger one and a closed one as they are', async () => {
+    const at = new Date();
+    const idle = new Date(at.getTime() - 31 * DAY);
+    const bot = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: idle });
+    const waiting = await chat({ handoffAt: idle, lastMessageAt: idle }, '6281200000205');
+    const young = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: new Date(at.getTime() - 29 * DAY) }, '6281200000206');
+    const done = await chat({ state: 'CLOSED', closedAt: idle, closedBy: ANI, closeReason: 'RESOLVED', lastMessageAt: idle }, '6281200000207');
+    const timed = { ...deps(), now: () => at };
+
+    expect(await closeIdle(timed)).toBe(2);
+    const row = (id: string) => db.superuser.waConversation.findUniqueOrThrow({ where: { id } });
+    expect(await row(bot.id)).toMatchObject({ state: 'CLOSED', closedAt: at, closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    expect(await row(waiting.id)).toMatchObject({ state: 'CLOSED', closedAt: at, closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    expect(await row(young.id)).toMatchObject({ state: 'BOT', closedAt: null });
+    expect(await row(done.id)).toMatchObject({ closedAt: idle, closedBy: ANI, closeReason: 'RESOLVED' });
+    // no person acted, so no audit row; a second round finds nothing
+    expect(await db.superuser.waAudit.count()).toBe(0);
+    expect(await closeIdle(timed)).toBe(0);
+    // "Selesai" lists the chat that reached a person, not the one that only met the menu (it never showed while open either)
+    expect((await listConversations(timed, ani, 'selesai', null))?.rows.map((r) => r.id)).toEqual([waiting.id]);
+  });
+
+  it('closes nothing on the Sales line (its chats have their own rules)', async () => {
+    const quiet = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: new Date(Date.now() - 31 * DAY) });
+    const sales = waConfig(
+      { WA3_ENABLED: 'true', WA3_ACCESS_TOKEN: 'A'.repeat(40), WA3_APP_SECRET: 's'.repeat(40), WA3_VERIFY_TOKEN: 'v'.repeat(40), WA3_PHONE_NUMBER_ID: '888999000', WA3_WABA_ID: '300400500', WA3_GRAPH_VERSION: 'v21.0', WA3_LEGAL_ENTITY_ID: A },
+      'SALES',
+    );
+    if (!sales.ready) throw new Error('sales test config');
+    expect(await closeIdle({ db: db.app, cfg: sales })).toBe(0);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: quiet.id } })).state).toBe('BOT');
   });
 });

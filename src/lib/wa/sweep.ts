@@ -4,6 +4,7 @@ import { n8nConfig } from '@/lib/events/config';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { processBacklog } from './inbound';
 import { waConfig, type WaLine } from './config';
+import { closeIdle } from './cs';
 import { pullPeer, pushDue } from './optout-sync';
 import { finishDue, purgeAbandoned } from './sales/inbound';
 import { sweepSalesChats } from './sales/inbox';
@@ -53,6 +54,8 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     await job('send queue', () => sendDue({ db, cfg, now: at }));
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();
+      // Before the purge: a CS chat quiet for 30 days is closed, so the purge empties it 90 days later (owner, 23 Dec 2026).
+      if (line === 'CS') await job('idle close', () => closeIdle({ db, cfg, now: at }));
       await job('retention purge', () => db.$queryRaw`SELECT wa_purge_expired(${cfg.legalEntityId}::uuid)`);
       // AI-19b: the assist drafts (24 h unused, 7 days after use, a summary with its messages), also when the assist switches are off again.
       await job('assist drafts', () => db.$queryRaw`SELECT assist_purge_expired(${cfg.legalEntityId}::uuid)`);
