@@ -258,7 +258,8 @@ async function restart(c: OrderCtx, s: Session | null): Promise<string> {
 async function hint(c: OrderCtx, s: Session, d: Draft, text: string): Promise<string> {
   await c.scope(async (tx) => {
     const { count } = await tx.waMenuSession.updateMany({
-      where: { conversationId: c.conversationId, orderQuoteId: s.quoteId, orderDraftState: 'OPEN' },
+      // The expiry moves with every step (write()), so a step taken meanwhile is not written back over.
+      where: { conversationId: c.conversationId, orderQuoteId: s.quoteId, orderDraftState: 'OPEN', orderDraftExpiresAt: s.expiresAt },
       data: { orderDraft: { ...d, msgIds: [...d.msgIds, c.messageId] } as unknown as Prisma.InputJsonValue },
     });
     if (count === 0) await scrub(tx, c.conversationId, [c.messageId]);

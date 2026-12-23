@@ -643,6 +643,15 @@ describe('AI-1: ordering over number 2', () => {
     expect(flow.dropDraft).toHaveBeenCalledWith(tx, CONV);
   });
 
+  it('on: the city the depot search asked for goes to the search, not to a waiting draft', async () => {
+    on();
+    tx.waMenuSession.findUnique.mockResolvedValue({ ...session, node: 'DEPOT_CITY' });
+    tx.$queryRaw.mockResolvedValue(claimed('Kecamatan Setu Bekasi'));
+    await processInbound(deps(), MSG);
+    expect(flow.orderText).not.toHaveBeenCalled();
+    expect(fetchDepots).toHaveBeenCalled();
+  });
+
   it('on: menu 2 points to BATAL when a WhatsApp order may still be cancelled', async () => {
     on();
     tx.$queryRaw.mockResolvedValue(claimed('2'));

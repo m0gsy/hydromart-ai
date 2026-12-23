@@ -309,6 +309,7 @@ async function botStep(
     : null;
   if (s.tap !== null) return ctx ? orderTap(ctx, s.tap) : ORDER_COPY.off;
   const word = wordOf(s.text);
+  const session = await scope((tx) => tx.waMenuSession.findUnique({ where: { conversationId: s.conversationId } }));
   if (ctx) {
     if (word === 'PESAN' || word === 'BATAL') {
       // Whole words, before the menu (also while it waits for a city): the menu starts again at ROOT.
@@ -322,14 +323,14 @@ async function botStep(
       return word === 'PESAN' ? startOrder(ctx) : batal(ctx);
     }
     if (word === 'MENU') await endOpenDraft(ctx);
-    // A menu word (CS, STATUS, DEPOT) is the menu's even while a draft waits for text; CS ends the draft at the handoff.
-    else if (!MENU_WORDS.has(word)) {
+    // A menu word (CS, STATUS, DEPOT), and the city the depot search then asks for, are the menu's even while a draft
+    // waits for text; CS ends the draft at the handoff.
+    else if (!MENU_WORDS.has(word) && session?.node !== 'DEPOT_CITY') {
       const typed = await orderText(ctx, s.text);
       if (typed !== undefined) return typed;
     }
   }
 
-  const session = await scope((tx) => tx.waMenuSession.findUnique({ where: { conversationId: s.conversationId } }));
   const state: MenuState = session ? { node: (MENU_NODES.includes(session.node) ? session.node : 'ROOT') as MenuNode, strikes: session.strikes, updatedAt: session.updatedAt } : START;
   const step = menu(state, s.text, s.now);
   await scope((tx) =>
