@@ -231,27 +231,43 @@ export async function close(d: WaDeps, who: Who, id: string, reason: string): Pr
   });
 }
 
-/**
- * Owner decision 23 Dec 2026: a number-2 conversation with no message either way for IDLE_CLOSE_DAYS is closed as
- * CUSTOMER_GONE, by nobody (closedBy null). Without it a chat that only met the menu (state BOT, which no person can
- * close) stayed open for good, so wa_purge_expired, which empties only CLOSED conversations, never emptied it, and
- * the privacy policy's "text deleted 90 days after the conversation closes" was false for most chats. A later
- * message opens a new conversation (one open per contact). Called from the 6-hour purge round; no audit row,
- * because no person acted: the row itself carries closedAt and the reason.
- */
+/** Days without any activity after which a number-2 conversation closes by itself (owner, 23 Dec 2026). */
 export const IDLE_CLOSE_DAYS = 30;
 
+/**
+ * Owner decision 23 Dec 2026: a number-2 conversation quiet for IDLE_CLOSE_DAYS is closed as CUSTOMER_GONE, by nobody
+ * (closedBy null). Without it a chat that only met the menu (state BOT, which no person can close) stayed open for good,
+ * so wa_purge_expired, which empties only CLOSED conversations, never emptied it, and the privacy policy's "text deleted
+ * 90 days after the conversation closes" was false for most chats. A later message opens a new conversation (one open
+ * per contact). Called from the 6-hour purge round; no audit row, because no person acted.
+ *
+ * Quiet means no message either way (lastMessageAt), no hand-over or reopen (handoffAt), and no CS action on it
+ * (wa_audit: open, claim, release, take-over, reveal), so a chat a person reopened or just claimed is not closed
+ * under them. Each row gets its own closedAt, a millisecond apart: the "Selesai" tab pages on closedAt alone, and one
+ * shared stamp would leave every row past the first page of a big round unreachable there. The conditions are in the
+ * UPDATE itself, so a message that lands while it runs (READ COMMITTED re-reads the locked row) keeps the chat open.
+ */
 export async function closeIdle(d: WaDeps): Promise<number> {
   if (!ready(d) || lineOf(d.cfg) !== 'CS') return 0;
   const now = nowOf(d);
   const before = new Date(now.getTime() - IDLE_CLOSE_DAYS * 86_400_000);
-  return scope(d, async (tx) => {
-    const { count } = await tx.waConversation.updateMany({
-      where: { state: { not: 'CLOSED' }, lastMessageAt: { lt: before } },
-      data: { state: 'CLOSED', closedAt: now, closedBy: null, closeReason: 'CUSTOMER_GONE' },
-    });
-    return count;
-  });
+  const entity = d.cfg.legalEntityId;
+  return scope(d, (tx) => tx.$executeRaw`
+    UPDATE "wa_conversations" c
+    SET "state" = 'CLOSED'::"WaConversationState", "closed_by" = NULL, "close_reason" = 'CUSTOMER_GONE'::"WaCloseReason",
+        "closed_at" = ${now}::timestamptz - idle.k * interval '1 millisecond'
+    FROM (
+      SELECT x."id", row_number() OVER (ORDER BY x."id") AS k
+      FROM "wa_conversations" x
+      WHERE x."legal_entity_id" = ${entity}::uuid AND x."state" <> 'CLOSED' AND x."last_message_at" < ${before}::timestamptz
+    ) idle
+    WHERE c."id" = idle."id" AND c."legal_entity_id" = ${entity}::uuid
+      AND c."state" <> 'CLOSED' AND c."last_message_at" < ${before}::timestamptz
+      AND (c."handoff_at" IS NULL OR c."handoff_at" < ${before}::timestamptz)
+      AND NOT EXISTS (
+        SELECT 1 FROM "wa_audit" a
+        WHERE a."legal_entity_id" = c."legal_entity_id" AND a."conversation_id" = c."id" AND a."at" >= ${before}::timestamptz
+      )`);
 }
 
 /** Reopen within 7 days: back in the queue, a new hand-over event (`:<n>` eventId) and fresh SLA marks. */

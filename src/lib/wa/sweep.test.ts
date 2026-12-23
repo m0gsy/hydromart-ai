@@ -63,6 +63,16 @@ describe('waSweeper', () => {
     expect(closeIdle.mock.calls[0]![0].cfg).not.toHaveProperty('line');
     expect(closeIdle.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[0]!);
   });
+  it('logs how many chats the idle close closed (a number only), and nothing when it closed none', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    closeIdle.mockResolvedValue(3);
+    await waSweeper(db)();
+    expect(warn).toHaveBeenCalledWith('wa sweep: idle close closed 3 conversation(s)');
+    warn.mockClear();
+    closeIdle.mockResolvedValue(0);
+    await waSweeper(db)();
+    expect(warn).not.toHaveBeenCalled();
+  });
   it('keeps going when one job throws, and alarms with the error name only (once an hour per job)', async () => {
     const boom = Object.assign(new Error('could not reach 6281234567890'), { name: 'PrismaError' });
     pullPeer.mockRejectedValue(boom);

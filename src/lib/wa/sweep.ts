@@ -55,7 +55,13 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();
       // Before the purge: a CS chat quiet for 30 days is closed, so the purge empties it 90 days later (owner, 23 Dec 2026).
-      if (line === 'CS') await job('idle close', () => closeIdle({ db, cfg, now: at }));
+      // The count is logged (a number only), so chats closed this way are seen, not silent.
+      if (line === 'CS') {
+        await job('idle close', async () => {
+          const closed = await closeIdle({ db, cfg, now: at });
+          if (closed > 0) console.warn(`wa sweep: idle close closed ${closed} conversation(s)`);
+        });
+      }
       await job('retention purge', () => db.$queryRaw`SELECT wa_purge_expired(${cfg.legalEntityId}::uuid)`);
       // AI-19b: the assist drafts (24 h unused, 7 days after use, a summary with its messages), also when the assist switches are off again.
       await job('assist drafts', () => db.$queryRaw`SELECT assist_purge_expired(${cfg.legalEntityId}::uuid)`);

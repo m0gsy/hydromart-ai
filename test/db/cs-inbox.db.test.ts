@@ -198,8 +198,16 @@ describeDb('the CS inbox on real Postgres', () => {
 
     expect(await closeIdle(timed)).toBe(2);
     const row = (id: string) => db.superuser.waConversation.findUniqueOrThrow({ where: { id } });
-    expect(await row(bot.id)).toMatchObject({ state: 'CLOSED', closedAt: at, closedBy: null, closeReason: 'CUSTOMER_GONE' });
-    expect(await row(waiting.id)).toMatchObject({ state: 'CLOSED', closedAt: at, closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    const closedBot = await row(bot.id);
+    const closedWaiting = await row(waiting.id);
+    expect(closedBot).toMatchObject({ state: 'CLOSED', closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    expect(closedWaiting).toMatchObject({ state: 'CLOSED', closedBy: null, closeReason: 'CUSTOMER_GONE' });
+    // each row its own stamp, a millisecond apart and just before the round's clock (the Selesai tab pages on it)
+    for (const c of [closedBot, closedWaiting]) {
+      expect(c.closedAt!.getTime()).toBeLessThan(at.getTime());
+      expect(c.closedAt!.getTime()).toBeGreaterThan(at.getTime() - 1000);
+    }
+    expect(closedBot.closedAt!.getTime()).not.toBe(closedWaiting.closedAt!.getTime());
     expect(await row(young.id)).toMatchObject({ state: 'BOT', closedAt: null });
     expect(await row(done.id)).toMatchObject({ closedAt: idle, closedBy: ANI, closeReason: 'RESOLVED' });
     // no person acted, so no audit row; a second round finds nothing
@@ -207,6 +215,19 @@ describeDb('the CS inbox on real Postgres', () => {
     expect(await closeIdle(timed)).toBe(0);
     // "Selesai" lists the chat that reached a person, not the one that only met the menu (it never showed while open either)
     expect((await listConversations(timed, ani, 'selesai', null))?.rows.map((r) => r.id)).toEqual([waiting.id]);
+  });
+
+  it('leaves open a quiet chat that a person reopened, claimed or opened in the last 30 days', async () => {
+    const idle = new Date(Date.now() - 31 * DAY);
+    // closed after a long quiet, then reopened by CS today: the hand-over is fresh, the next round must not undo it
+    const back = await chat({ state: 'CLOSED', closedAt: new Date(Date.now() - DAY), closedBy: ANI, closeReason: 'RESOLVED', handoffAt: idle, lastMessageAt: idle });
+    expect(await reopen(deps(), ani, back.id)).toEqual({ ok: true, done: 'REOPENED' });
+    // waiting a month with no message, claimed just now: not closed under its new holder
+    const held = await chat({ handoffAt: idle, lastMessageAt: idle }, '6281200000208');
+    expect((await claim(deps(), rina, held.id, 'CLAIM')).ok).toBe(true);
+    expect(await closeIdle(deps())).toBe(0);
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: back.id } })).state).toBe('WAITING_CS');
+    expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: held.id } })).state).toBe('WITH_CS');
   });
 
   it('closes nothing on the Sales line (its chats have their own rules)', async () => {
