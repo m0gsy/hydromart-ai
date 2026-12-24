@@ -7,6 +7,7 @@ import { lineOf } from './config';
 import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
 import { raiseHandoff } from './handoff';
 import { dropDraft } from './order-flow';
+import { normalizeWaPhone } from './phone';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
 import { CATEGORIES } from './sales/inbox-rules';
 import { pauseRuns } from './sales/sequences';
@@ -180,6 +181,30 @@ export async function revealPhone(d: WaDeps, who: Who, id: string): Promise<stri
     if (!c) return null;
     await audit(tx, d, who, 'REVEAL_PHONE', id);
     return c.contact.phone;
+  });
+}
+
+// ---- a person's request to be forgotten ---------------------------------------------------------
+
+/**
+ * UU PDP: forget one number of number 2 when its owner asks (the privacy policy takes the request at privacy@ and
+ * forwards it to Kelola). Deleting the contact cascades to every conversation, message, menu session, order draft and
+ * AI draft of it. wa_optouts stays: the app may not delete from it (append-only), and its STOP and consent rows are the
+ * do-not-contact rule and the proof the policy keeps for 3 years (wa_purge_expired). The audit row holds a count,
+ * never the number. Managers only; number 3 has its own (calon mitra) rules.
+ */
+export async function eraseNumber(d: WaDeps, who: Who, raw: string): Promise<Res<{ conversations: number }>> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.manage || lineOf(d.cfg) !== 'CS') return fail('NOT_ALLOWED');
+  const phone = normalizeWaPhone(raw);
+  if (!phone) return fail('BAD_INPUT');
+  const legalEntityId = d.cfg.legalEntityId;
+  return scope(d, async (tx) => {
+    const contact = await tx.waContact.findUnique({ where: { legalEntityId_phone: { legalEntityId, phone } }, select: { id: true, _count: { select: { conversations: true } } } });
+    if (!contact) return fail('NO_NUMBER');
+    await tx.waContact.delete({ where: { id: contact.id } });
+    await audit(tx, d, who, 'ERASE', null, { conversations: contact._count.conversations });
+    return { ok: true, done: 'ERASED', conversations: contact._count.conversations } as const;
   });
 }
 

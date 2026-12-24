@@ -10,7 +10,7 @@ import { requireSession } from '@/lib/auth/session';
 import { prisma } from '@/lib/db';
 import { csAccess, waOn } from '@/lib/wa/access';
 import { waConfig } from '@/lib/wa/config';
-import { claim, close, markTemplate, release, reopen, replyTemplate, replyText, setCap, setPaused, type Res, type Who } from '@/lib/wa/cs';
+import { claim, close, eraseNumber, markTemplate, release, reopen, replyTemplate, replyText, setCap, setPaused, type Res, type Who } from '@/lib/wa/cs';
 import type { WaDeps } from '@/lib/wa/send';
 
 const text = (form: FormData, key: string) => {
@@ -74,4 +74,8 @@ export async function pauseAction(form: FormData) {
 }
 export async function templateStatusAction(form: FormData) {
   await act('/cs/setelan', (d, w) => markTemplate(d, w, text(form, 'nama'), text(form, 'status')));
+}
+/** UU PDP: a manager forgets one number on its owner's request (cs.ts eraseNumber); the box must be ticked. */
+export async function eraseAction(form: FormData) {
+  await act('/cs/setelan', async (d, w) => (text(form, 'yakin') === 'ya' ? eraseNumber(d, w, text(form, 'nomor')) : ({ ok: false, error: 'BAD_INPUT' } as const)));
 }

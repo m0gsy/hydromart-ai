@@ -1702,6 +1702,7 @@ enum WaAuditAction {
   CAP_EDIT
   PAUSE
   RESUME
+  ERASE
 }
 
 enum WaOptPurpose {

@@ -64,6 +64,7 @@ export const ERROR = {
   OFF: 'WhatsApp nomor 2 belum aktif.',
   REOPEN_EXPIRED: 'Percakapan ini sudah lebih dari 7 hari ditutup. Pesan berikutnya dari pelanggan membuka percakapan baru.',
   ALREADY_OPEN: 'Pelanggan ini sudah punya percakapan terbuka.',
+  NO_NUMBER: 'Nomor ini tidak punya data di WhatsApp nomor 2.',
   // SA-3 (number 3, the Sales inbox); number 2 never raises these.
   NO_PROSPECT: 'Percakapan ini belum terhubung ke calon mitra.',
   NO_OPTIN: 'Calon mitra ini belum setuju menerima pesan promosi lewat WhatsApp.',
@@ -86,6 +87,7 @@ export const DONE = {
   PAUSED: 'Semua pengiriman dijeda. Pesan masuk tetap tersimpan.',
   RESUMED: 'Pengiriman dilanjutkan.',
   TEMPLATE_MARKED: 'Status template disimpan.',
+  ERASED: 'Data nomor itu dihapus: kontak, semua percakapan, pesan dan draf AI-nya. Catatan STOP dan bukti izin tetap disimpan.',
   PASSED: 'Percakapan dan calon mitra dialihkan.',
   AUTOMATION_PAUSED: 'Otomatisasi percakapan ini dijeda.',
   AUTOMATION_RESUMED: 'Otomatisasi percakapan ini dilanjutkan.',

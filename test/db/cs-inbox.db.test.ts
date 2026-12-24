@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
-import { claim, close, closeIdle, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
+import { claim, close, closeIdle, eraseNumber, listConversations, openThread, release, reopen, replyText, setCap, setPaused, type Who } from '@/lib/wa/cs';
 import { queueOutbound } from '@/lib/wa/send';
 import { raiseHandoff } from '@/lib/wa/handoff';
 import { sweepCs } from '@/lib/wa/sla';
@@ -240,6 +240,26 @@ describeDb('the CS inbox on real Postgres', () => {
     expect(await closeIdle(deps())).toBe(1);
     expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: handed.id } })).state).toBe('WAITING_CS');
     expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: stale.id } })).state).toBe('CLOSED');
+  });
+
+  // UU PDP: the privacy policy promises deletion on request; number 2's data goes, the STOP ledger stays.
+  it('erases one number for a manager: its contact, chats and messages go; the STOP ledger and other numbers stay', async () => {
+    const c = await chat();
+    const other = await chat({}, '6281200000303');
+    await db.superuser.waMessage.create({ data: { legalEntityId: A, conversationId: c.id, direction: 'IN', sender: 'CUSTOMER', kind: 'TEXT', body: 'halo', status: 'RECEIVED', monthKey: '2026-12' } });
+    await db.superuser.waOptout.create({ data: { legalEntityId: A, phone: PHONE, purpose: 'MARKETING', granted: false, source: 'KEYWORD' } });
+    expect(await eraseNumber(deps(), ani, '0812 0000 0202')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await eraseNumber(deps(), boss, 'bukan nomor')).toEqual({ ok: false, error: 'BAD_INPUT' });
+    expect(await eraseNumber(deps(), boss, '+62 812-0000-0202')).toEqual({ ok: true, done: 'ERASED', conversations: 1 });
+    expect(await db.superuser.waContact.count({ where: { phone: PHONE } })).toBe(0);
+    expect(await db.superuser.waConversation.count({ where: { id: c.id } })).toBe(0);
+    expect(await db.superuser.waMessage.count({ where: { conversationId: c.id } })).toBe(0);
+    expect(await db.superuser.waConversation.count({ where: { id: other.id } })).toBe(1);
+    expect(await db.superuser.waOptout.count({ where: { phone: PHONE } })).toBe(1);
+    const row = await db.superuser.waAudit.findFirstOrThrow({ where: { action: 'ERASE' } });
+    expect(row).toMatchObject({ actor: ADMIN, conversationId: null, detail: { conversations: 1 } });
+    expect(JSON.stringify(row.detail)).not.toContain('0202');
+    expect(await eraseNumber(deps(), boss, '081200000202')).toEqual({ ok: false, error: 'NO_NUMBER' });
   });
 
   it('closes nothing on the Sales line (its chats have their own rules)', async () => {
