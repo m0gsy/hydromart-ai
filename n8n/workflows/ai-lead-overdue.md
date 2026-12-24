@@ -32,6 +32,9 @@ Teks ditulis dan disimpan di hydromart-digital, bukan di n8n. Pengingat: "Calon 
 belum dihubungi lewat 2 jam kerja." Eskalasi: "Calon mitra dari {kota} belum dihubungi lewat 4 jam
 kerja. Perlu tindakan Sales Lead." Nama dan nomor HP calon mitra tidak ikut.
 
+Calon mitra dari chat WhatsApp bisa tidak menyebut provinsi. Kotanya lalu dikirim juga sebagai
+provinsi, sama seperti pemberitahuan calon mitra baru, karena hydromart-digital menolak provinsi kosong.
+
 ## Jadwal
 
 Tidak terjadwal oleh workflow ini; event datang dari pemeriksaan tiap 30 menit

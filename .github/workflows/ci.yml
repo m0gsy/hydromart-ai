@@ -264,7 +264,7 @@ jobs:
           lead_id="$(cat /proc/sys/kernel/random/uuid)"; entity_id=33333333-4444-4555-8666-777777777777
           docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 \
             -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-lead:$lead_id', 'ai.lead_submitted', '$lead_id', now(), jsonb_build_object('prospectId', '$lead_id', 'legalEntityId', '$entity_id', 'city', 'Bekasi', 'province', 'Jawa Barat'), 'PENDING')" \
-            -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-lead-overdue:$lead_id:ESCALATE', 'ai.lead_overdue', gen_random_uuid(), now(), jsonb_build_object('prospectId', '$lead_id', 'legalEntityId', '$entity_id', 'level', 'ESCALATE', 'city', 'Bekasi', 'province', 'Jawa Barat'), 'PENDING')"
+            -c "INSERT INTO hd_events (event_id, event, delivery_id, occurred_at, data, state) VALUES ('ai-lead-overdue:$lead_id:ESCALATE', 'ai.lead_overdue', gen_random_uuid(), now(), jsonb_build_object('prospectId', '$lead_id', 'legalEntityId', '$entity_id', 'level', 'ESCALATE', 'city', 'Bekasi', 'province', ''), 'PENDING')"
           # AI-11: a chat handed to CS and its overdue mark, as the hand-over and the SLA sweep write them (ids only).
           chat_id="$(cat /proc/sys/kernel/random/uuid)"
           docker run --rm --network host -e PGPASSWORD=ai_owner postgres:16-alpine psql -h localhost -U ai_owner -d ai -v ON_ERROR_STOP=1 \

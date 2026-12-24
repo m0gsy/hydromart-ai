@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
-import { parseDelivery } from '@/lib/events/contract';
+import { leadPlaceOf, parseDelivery } from '@/lib/events/contract';
 
 import { FORM_CONSENT_TEXT, FORM_CONSENT_VERSION } from './consent-text';
 import { leadFormConfig } from './config';
@@ -162,6 +162,17 @@ describe('the lead events', () => {
   it('refuses a wrong eventId and a city that is a link', () => {
     expect(parseDelivery(body('ai.lead_submitted', 'ai-lead:x', { prospectId: PID, legalEntityId: EID, ...place }), 'internal').kind).toBe('ignored');
     expect(parseDelivery(body('ai.lead_submitted', `ai-lead:${PID}`, { prospectId: PID, legalEntityId: EID, city: 'bit.ly/x', province: 'Jawa' }), 'internal').kind).toBe('ignored');
+  });
+  it('writes a place hydromart-digital takes, whatever staff typed or a chat left out', () => {
+    expect(leadPlaceOf('Bekasi', 'Jawa Barat')).toEqual(place);
+    expect(leadPlaceOf(' Kota  Bekasi 17510 ', null)).toEqual({ city: 'Kota Bekasi', province: 'Kota Bekasi' });
+    expect(leadPlaceOf('Kab.Bekasi', 'D.I. Yogyakarta')).toEqual({ city: 'Kab. Bekasi', province: 'D.I. Yogyakarta' });
+    expect(leadPlaceOf('Bekasi', ' \u200b ')).toEqual({ city: 'Bekasi', province: 'Bekasi' });
+    expect(leadPlaceOf('-', 'Jabar 2')).toEqual({ city: 'kota tidak diketahui', province: 'Jabar' });
+    for (const [city, province] of [['', ''], ['bit.ly/x', 'a.com'], ["Ujung'berung (Bandung)", '12'], ['x'.repeat(300), undefined]] as const) {
+      const p = leadPlaceOf(city, province);
+      for (const v of [p.city, p.province]) expect(PLACE_NAME.test(v) && v.length <= 80).toBe(true);
+    }
   });
   it('reads ai.lead_overdue with its level, a real PIC kept and the queue constant dropped', () => {
     const real = '22222222-3333-4444-8555-666666666666';

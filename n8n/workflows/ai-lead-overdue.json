@@ -90,7 +90,7 @@
         "sendBody": true,
         "contentType": "json",
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ eventId: $('Event dari web AI').first().json.body.eventId, prospectId: $('Event dari web AI').first().json.body.data.prospectId, legalEntityId: $('Event dari web AI').first().json.body.data.legalEntityId, city: $('Event dari web AI').first().json.body.data.city, province: $('Event dari web AI').first().json.body.data.province, kind: $('Event dari web AI').first().json.body.data.level, picAccountId: $('Event dari web AI').first().json.body.data.picAccountId }) }}",
+        "jsonBody": "={{ JSON.stringify({ eventId: $('Event dari web AI').first().json.body.eventId, prospectId: $('Event dari web AI').first().json.body.data.prospectId, legalEntityId: $('Event dari web AI').first().json.body.data.legalEntityId, city: $('Event dari web AI').first().json.body.data.city, province: $('Event dari web AI').first().json.body.data.province || $('Event dari web AI').first().json.body.data.city, kind: $('Event dari web AI').first().json.body.data.level, picAccountId: $('Event dari web AI').first().json.body.data.picAccountId }) }}",
         "options": {
           "timeout": 15000,
           "redirect": {

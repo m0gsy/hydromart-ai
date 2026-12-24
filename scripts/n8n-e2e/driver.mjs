@@ -115,6 +115,7 @@ const newLead = leads.leadNotices.find((n) => n.body.eventId === LEAD_EVENT);
 const overdue = leads.leadNotices.find((n) => n.body.eventId === OVERDUE_EVENT);
 check(newLead.body.kind === 'NEW' && newLead.workflow === 'hd-ai-lead-submitted' && !('picAccountId' in newLead.body), 'a new lead went out as kind NEW with its workflow named');
 check(overdue.body.kind === 'ESCALATE' && overdue.workflow === 'hd-ai-lead-overdue', 'an overdue lead went out as its level, with its workflow named');
+check(overdue.body.province === overdue.body.city, 'an overdue lead that gave no province (a chat) went out with its city in both');
 check(
   JSON.stringify(leads.leadAttempts.filter((a) => a.eventId === LEAD_EVENT).map((a) => a.status)) === '[503,200]',
   'a 503 on a lead notice was retried with the same eventId and then went through',
