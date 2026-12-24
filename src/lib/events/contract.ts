@@ -66,7 +66,8 @@ export function oneLine(value: string, max = 100): string {
  */
 export function leadPlaceOf(city: string, province: string | null | undefined): { city: string; province: string } {
   const name = (raw: string): string => {
-    const kept = oneLine(oneLine(raw).replace(/[^\p{L}\p{M} .,'’()-]+/gu, ' '), 80);
+    // "Kab.Bekasi" reads as a link to PLACE_NAME: the space after the dot is given back.
+    const kept = oneLine(oneLine(raw).replace(/[^\p{L}\p{M} .,'’()-]+/gu, ' ').replace(/\.(?=[\p{L}\p{M}]{2})/gu, '. '), 80);
     return PLACE_NAME.test(kept) ? kept : '';
   };
   const place = name(city) || 'kota tidak diketahui';

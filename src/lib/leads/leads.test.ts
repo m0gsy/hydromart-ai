@@ -166,6 +166,7 @@ describe('the lead events', () => {
   it('writes a place hydromart-digital takes, whatever staff typed or a chat left out', () => {
     expect(leadPlaceOf('Bekasi', 'Jawa Barat')).toEqual(place);
     expect(leadPlaceOf(' Kota  Bekasi 17510 ', null)).toEqual({ city: 'Kota Bekasi', province: 'Kota Bekasi' });
+    expect(leadPlaceOf('Kab.Bekasi', 'D.I. Yogyakarta')).toEqual({ city: 'Kab. Bekasi', province: 'D.I. Yogyakarta' });
     expect(leadPlaceOf('Bekasi', ' \u200b ')).toEqual({ city: 'Bekasi', province: 'Bekasi' });
     expect(leadPlaceOf('-', 'Jabar 2')).toEqual({ city: 'kota tidak diketahui', province: 'Jabar' });
     for (const [city, province] of [['', ''], ['bit.ly/x', 'a.com'], ["Ujung'berung (Bandung)", '12'], ['x'.repeat(300), undefined]] as const) {
