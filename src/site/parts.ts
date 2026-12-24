@@ -24,7 +24,7 @@ export type RenderCtx = {
   aiOrigin?: string;
 };
 /** What a page body needs to know about where it is served. */
-export type BodyCtx = Pick<RenderCtx, 'mode' | 'waNumber' | 'privacyUrl' | 'contactEmail'>;
+export type BodyCtx = Pick<RenderCtx, 'mode' | 'waNumber' | 'privacyUrl' | 'contactEmail' | 'script'>;
 
 const ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ESC[c] ?? c);

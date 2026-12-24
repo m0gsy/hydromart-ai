@@ -110,6 +110,8 @@ describe('the Konsultasi form', () => {
     );
     expect(konsul({ script: true, mode: 'preview' })).toContain('data-hit="/situs/_hit" data-slug="konsultasi" data-ai=""');
     expect(konsul()).not.toContain('<script src');
+    // The space kept for the form is given back by the script, so it is kept only where the script is.
+    expect([konsul({ script: true }), konsul()].map((h) => h.includes('class="formulir muat"'))).toEqual([true, false]);
     expect(messagePage('live', 'x', 'y', { privacyUrl: null, contactEmail: null })).not.toContain('<script src');
   });
 });

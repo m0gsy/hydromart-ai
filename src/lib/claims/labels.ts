@@ -42,7 +42,7 @@ export const CLAIM_DONE: Record<ClaimDone, string> = {
   REVIEWED: 'Tinjauan hukum dicatat.',
   REPLACED: 'Klaim pengganti disetujui; klaim lama diakhiri.',
   VERSION_ADDED: 'Versi prospektus didaftarkan.',
-  RISK_ACCEPTED: 'Risiko diterima dicatat. Klaim ini kini bisa ditayangkan di situs publik tanpa opini pengacara.',
+  RISK_ACCEPTED: 'Risiko diterima dicatat. Versi halaman yang mengutip klaim ini kini bisa ditayangkan tanpa opini pengacara.',
   RISK_REVOKED: 'Risiko diterima dicabut. Halaman situs yang sudah tayang tetap tayang sampai ditarik dengan "Tarik".',
 };
 

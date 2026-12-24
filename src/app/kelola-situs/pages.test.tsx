@@ -164,6 +164,7 @@ describe('/kelola-situs/[slug]', () => {
     const text = await show(KelolaSitusSlugPage({ params: params('peluang'), searchParams: q() }));
     expect(text).toContain('Setujui');
     expect(text).toContain('Tolak');
+    expect(text).toContain('blok isi di versi ini tidak mengubah halaman publik');
     expect(document.querySelector('input[name="v"]')?.getAttribute('value')).toMatch(/^[0-9a-f]{16}$/);
     db.sitePageVersion.findMany.mockResolvedValue([{ ...pending, createdBy: ME }]);
     const own = await show(KelolaSitusSlugPage({ params: params('peluang'), searchParams: q() }));

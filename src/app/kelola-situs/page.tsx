@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: 'Kelola situs' };
 
 const OPEN = ['DRAFT', 'REJECTED', 'PENDING', 'APPROVED'];
 
-/** AI-15 S2: the six pages of depothydromart.id with the state of their versions. The words are written here, approved by a second person, then made live. */
+/** AI-15 S2: the pages of depothydromart.id that have a database row, with the state of their versions. A version gives a page its title and description for search engines and puts it live; the words are code (src/site/content.ts, src/site/body). */
 export default async function KelolaSitusPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
   const { access } = await openTeam('/kelola-situs');

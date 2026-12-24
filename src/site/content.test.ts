@@ -50,10 +50,7 @@ describe('the pages', () => {
   it('show the promo price on Beranda and Peluang while promoAktif is on, and nowhere once it is off', async () => {
     for (const slug of ['beranda', 'peluang']) expect(words(show(slug)), slug).toContain('Rp350 juta');
     vi.resetModules();
-    vi.doMock('./content', async (real) => {
-      const c = await real<typeof import('./content')>();
-      return { ...c, promoAktif: false, banding: c.banding.map((r) => (r.baris === 'Biaya' ? { ...r, owner: [r.owner[0], ''] } : r)) };
-    });
+    vi.doMock('./content', async (real) => ({ ...(await real<typeof import('./content')>()), promoAktif: false }));
     const off = await import('./render');
     for (const p of PAGES) expect(words(show(p.slug, off.renderPage)), p.slug).not.toMatch(/Rp350|[Pp]romo/);
     vi.doUnmock('./content');

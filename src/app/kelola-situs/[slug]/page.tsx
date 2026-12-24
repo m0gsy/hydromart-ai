@@ -89,12 +89,12 @@ export default async function KelolaSitusSlugPage({ params, searchParams }: { pa
 
       <h2 className={H2}>Pratinjau</h2>
       <p className="mt-2 text-text-2">Tampilan persis seperti yang dilihat publik, hanya untuk staf yang masuk.</p>
+      <p className="mt-2 text-text-2">Yang sampai ke publik dari versi ini hanya judul dan deskripsi mesin pencari. Teks, angka dan harga halaman disimpan di kode situs, jadi blok isi di versi ini tidak mengubah halaman publik.</p>
       <iframe title={`Pratinjau ${meta.nav}, versi ${v.number}`} src={`/kelola-situs/${slug}/pratinjau?versi=${v.id}`} sandbox="" className="mt-2 h-[32rem] w-full rounded-hm border border-rule" />
 
       {editable ? (
         <>
           <h2 className={H2}>Ubah halaman</h2>
-          <p className="mt-2 text-text-2">Yang sampai ke publik dari formulir ini hanya judul dan deskripsi mesin pencari. Teks, angka dan harga halaman disimpan di kode situs, jadi mengubah blok di bawah tidak mengubah halaman publik.</p>
           <Act action={editVersionAction} hidden={hidden} className="mt-3 flex max-w-3xl flex-col gap-3">
             <Field label="Judul halaman (paling banyak 120 karakter)" name="judul" required maxLength={120} defaultValue={v.title} />
             <Field label="Judul mesin pencari (paling banyak 60 karakter)" name="metaJudul" required maxLength={60} defaultValue={v.metaTitle} />

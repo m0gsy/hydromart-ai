@@ -18,8 +18,8 @@ const select = (name: string, label: string, options: Record<string, string>, ch
 // Lokasi depot: required, no radio chosen at first (the server refuses "not answered").
 const OWNERSHIP = [['OWNED', 'Sudah punya lokasi milik sendiri'], ['RENTED', 'Akan menyewa lokasi'], ['NONE', 'Belum punya lokasi']] as const;
 
-export const consultForm = (ctx: Pick<BodyCtx, 'waNumber' | 'privacyUrl'>): string =>
-  `<div class="formulir muat" id="konsul"><noscript><p class="kabar">Formulir ini memerlukan JavaScript. Aktifkan JavaScript, atau hubungi kami lewat WhatsApp.</p></noscript>` +
+export const consultForm = (ctx: Pick<BodyCtx, 'waNumber' | 'privacyUrl' | 'script'>): string =>
+  `<div class="formulir${ctx.script ? ' muat' : ''}" id="konsul"><noscript><p class="kabar">Formulir ini memerlukan JavaScript. Aktifkan JavaScript, atau hubungi kami lewat WhatsApp.</p></noscript>` +
   `<div id="konsul-tutup" hidden><h3>Formulir belum dibuka.</h3><p>Pendaftaran calon mitra Hydromart belum dibuka. Silakan kembali lagi nanti.</p></div>` +
   `<p id="konsul-status" class="kabar" role="alert" tabindex="-1" hidden></p>` +
   `<form id="konsul-form" data-v="${esc(FORM_CONSENT_VERSION)}" novalidate hidden>` +

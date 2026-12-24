@@ -7,7 +7,7 @@ const cell = (c: Sel): string => (typeof c === 'string' ? c : `<strong>${c[0]}</
 // The roles repeat what the elements mean: on a phone the table is laid out as cards, and a browser that sees
 // display:block on a table forgets it was one.
 const table = (): string =>
-  `<div class="banding"><table role="table"><thead role="rowgroup"><tr role="row"><td role="cell"></td><th scope="col" role="columnheader">Paket Owner</th><th scope="col" role="columnheader">Paket Group</th></tr></thead><tbody role="rowgroup">${banding
+  `<div class="banding"><table role="table"><thead role="rowgroup"><tr role="row"><td role="cell"></td><th scope="col" role="columnheader">Paket Owner</th><th scope="col" role="columnheader">Paket Group</th></tr></thead><tbody role="rowgroup">${banding(promoAktif)
     .map(
       (r) =>
         `<tr role="row"><th scope="row" role="rowheader">${r.baris}</th><td role="cell" data-k="Paket Owner">${cell(r.owner)}</td><td role="cell" data-k="Paket Group">${cell(r.group)}</td></tr>`,

@@ -58,12 +58,12 @@ export const group = {
 
 /** Owner against Group on /peluang. A cell is plain text, or [bold, rest]; an empty cell stays empty. */
 export type Sel = string | readonly [tebal: string, sisa: string];
-export const banding: readonly { baris: string; owner: Sel; group: Sel }[] = [
+export const banding = (promo: boolean): readonly { baris: string; owner: Sel; group: Sel }[] => [
   { baris: 'Cocok untuk', owner: 'Anda yang ingin memiliki depot sendiri.', group: 'Investor sibuk yang tidak ingin mengelola depot.' },
   { baris: 'Kepemilikan', owner: owner.milik, group: 'Anda menjadi pemegang saham PT, sesuai jumlah slot yang dibeli.' },
   {
     baris: 'Biaya',
-    owner: [`${owner.harga} untuk ${owner.untuk}.`, promoAktif ? `Promo khusus pameran dan event ${owner.promo}.` : ''],
+    owner: [`${owner.harga} untuk ${owner.untuk}.`, promo ? `Promo khusus pameran dan event ${owner.promo}.` : ''],
     group: [`${slot.harga} per slot.`, 'Minimal 1 slot, maksimal bebas.'],
   },
   { baris: 'Jumlah depot', owner: 'Satu depot.', group: `${slot.depot} depot, dibiayai ${slot.jumlah} slot senilai ${slot.senilai}.` },
