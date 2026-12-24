@@ -202,6 +202,8 @@ export async function eraseNumber(d: WaDeps, who: Who, raw: string): Promise<Res
   return scope(d, async (tx) => {
     const contact = await tx.waContact.findUnique({ where: { legalEntityId_phone: { legalEntityId, phone } }, select: { id: true, _count: { select: { conversations: true } } } });
     if (!contact) return fail('NO_NUMBER');
+    // AI-1: a pay tap is placing an order with HD right now; its settle step needs the draft, so the erase waits for it.
+    if (await tx.waMenuSession.count({ where: { orderDraftState: 'PLACING', conversation: { contactId: contact.id } } })) return fail('ORDER_PLACING');
     await tx.waContact.delete({ where: { id: contact.id } });
     await audit(tx, d, who, 'ERASE', null, { conversations: contact._count.conversations });
     return { ok: true, done: 'ERASED', conversations: contact._count.conversations } as const;
@@ -259,11 +261,11 @@ export async function close(d: WaDeps, who: Who, id: string, reason: string): Pr
   });
 }
 
-/** Days without any activity after which a number-2 conversation closes by itself (owner, 23 Dec 2026). */
+/** Days without any activity after which a conversation closes by itself (owner: number 2 on 23 Dec, number 3 on 24 Dec 2026). */
 export const IDLE_CLOSE_DAYS = 30;
 
 /**
- * Owner decision 23 Dec 2026: a number-2 conversation quiet for IDLE_CLOSE_DAYS is closed as CUSTOMER_GONE, by nobody
+ * Owner decision 23 Dec 2026 (number 3 too since 24 Dec): a conversation quiet for IDLE_CLOSE_DAYS is closed as CUSTOMER_GONE, by nobody
  * (closedBy null). Without it a chat that only met the menu (state BOT, which no person can close) stayed open for good,
  * so wa_purge_expired, which empties only CLOSED conversations, never emptied it, and the privacy policy's "text deleted
  * 90 days after the conversation closes" was false for most chats. A later message opens a new conversation (one open
@@ -276,9 +278,12 @@ export const IDLE_CLOSE_DAYS = 30;
  * UPDATE itself, so a message, hand-over or reopen that lands while it runs keeps the chat open (READ COMMITTED re-reads
  * the locked row); a claim, release or take-over committed meanwhile changes state or assigned_to, which the UPDATE
  * compares with what it first read, so that chat stays open too (its audit row is not visible to this statement).
+ *
+ * Number 3: a chat with a live sequence run (wa_sequence_runs ACTIVE, also a paused one) stays open, so the run's next
+ * message (REENGAGE day 75) still lands in the chat its answer will reach; it closes 30 quiet days after the run ends.
  */
 export async function closeIdle(d: WaDeps): Promise<number> {
-  if (!ready(d) || lineOf(d.cfg) !== 'CS') return 0;
+  if (!ready(d)) return 0;
   const now = nowOf(d);
   const before = new Date(now.getTime() - IDLE_CLOSE_DAYS * 86_400_000);
   const entity = d.cfg.legalEntityId;
@@ -298,7 +303,8 @@ export async function closeIdle(d: WaDeps): Promise<number> {
       AND NOT EXISTS (
         SELECT 1 FROM "wa_audit" a
         WHERE a."legal_entity_id" = c."legal_entity_id" AND a."conversation_id" = c."id" AND a."at" >= ${before}::timestamptz
-      )`);
+      )
+      AND NOT EXISTS (SELECT 1 FROM "wa_sequence_runs" r WHERE r."conversation_id" = c."id" AND r."state" = 'ACTIVE')`);
 }
 
 /** Reopen within 7 days: back in the queue, a new hand-over event (`:<n>` eventId) and fresh SLA marks. */

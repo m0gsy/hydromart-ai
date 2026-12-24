@@ -206,8 +206,15 @@ async function startRuns(d: Deps, now: Date): Promise<number> {
     // PROPOSAL: the prospectus was handed over (the active handover row says when).
     const handed = Prisma.sql`(SELECT max(h."recorded_at") FROM "prospectus_handovers" h WHERE h."prospect_id" = pr."id" AND h."status" = 'ACTIVE')`;
     n += await insert(tx, 'PROPOSAL', handed, Prisma.sql`pr."stage" = 'PRESENTATION' AND ${handed} > ${new Date(now.getTime() - 6 * DAY)}`);
-    // REENGAGE: idle 30 days (the person has not written), not closed.
-    n += await insert(tx, 'REENGAGE', lastInbound, Prisma.sql`pr."stage"::text <> ALL(${closed}::text[]) AND ${lastInbound} <= ${new Date(now.getTime() - 30 * DAY)}`);
+    // REENGAGE: idle 30 days (the person has not written), not closed. Once per prospect, not per chat: since quiet chats
+    // close by themselves (24 Dec 2026), a calon mitra who comes back writes in a new chat, which must not re-engage them again.
+    n += await insert(
+      tx,
+      'REENGAGE',
+      lastInbound,
+      Prisma.sql`pr."stage"::text <> ALL(${closed}::text[]) AND ${lastInbound} <= ${new Date(now.getTime() - 30 * DAY)}
+        AND NOT EXISTS (SELECT 1 FROM "wa_sequence_runs" r2 WHERE r2."prospect_id" = pr."id" AND r2."sequence" = 'REENGAGE')`,
+    );
     return n;
   });
 }

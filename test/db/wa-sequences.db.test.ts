@@ -221,4 +221,22 @@ describeDb('SA-5 review fixes on real Postgres', () => {
     await scoped((tx) => tx.waSequenceRun.create({ data: { legalEntityId: A, conversationId: l.conversationId, prospectId: l.prospectId, sequence: 'FOLLOWUP', anchorAt: WED, nextDueAt: new Date(WED.getTime() + 3 * HOUR), leasedUntil: null } }));
     expect((await runSequences(deps(WED), ENV)).sent).toBe(0);
   });
+
+  // 24 Dec 2026: quiet chats close by themselves, so a calon mitra who comes back writes in a new chat; REENGAGE stays once per prospect.
+  it('starts REENGAGE once per prospect, not again for the new chat of a calon mitra who came back', async () => {
+    const l = await lead('6281200000704');
+    await db.superuser.waSequenceCap.create({ data: { line: 'SALES', sequence: 'REENGAGE', monthlyMessages: 5, updatedBy: ADMIN } });
+    const reengage = async () => (await runs()).filter((r) => r.sequence === 'REENGAGE');
+    const later = new Date(WED.getTime() + 31 * 24 * HOUR);
+    await runSequences(deps(later), ENV);
+    expect(await reengage()).toHaveLength(1);
+    // The first chat was closed; the person wrote again in a new chat, which then went quiet for 31 days too.
+    await db.superuser.waConversation.update({ where: { id: l.conversationId }, data: { state: 'CLOSED', closedAt: later } });
+    const { contactId } = await db.superuser.waConversation.findUniqueOrThrow({ where: { id: l.conversationId }, select: { contactId: true } });
+    const heard = new Date(later.getTime() + HOUR);
+    const again = await scoped((tx) => tx.waConversation.create({ data: { legalEntityId: A, contactId, state: 'WAITING_CS', handoffAt: heard, windowUntil: new Date(heard.getTime() + 24 * HOUR) }, select: { id: true } }));
+    await scoped((tx) => tx.waSalesState.create({ data: { conversationId: again.id, legalEntityId: A, step: 'DONE', consentDataAt: heard, prospectId: l.prospectId } }));
+    await runSequences(deps(new Date(heard.getTime() + 31 * 24 * HOUR)), ENV);
+    expect(await reengage()).toHaveLength(1);
+  });
 });

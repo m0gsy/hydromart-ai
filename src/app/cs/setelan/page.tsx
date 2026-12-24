@@ -124,10 +124,10 @@ export default async function CsSettingsPage({ searchParams }: { searchParams?: 
           <section className="mt-8 border-t border-ink pt-4" aria-label="Hapus data nomor">
             <h2 className="type-h2">Hapus data satu nomor</h2>
             <p className="mt-1 max-w-2xl text-text-2">
-              Untuk permintaan hapus data dari pemilik nomor (lewat privacy@hydromart-digital.com). Kontak, semua percakapan, pesan dan draf AI nomor itu terhapus dan tidak bisa dikembalikan. Catatan STOP dan bukti izin tetap disimpan.
+              Untuk permintaan hapus data dari pemilik nomor (lewat privacy@hydromart-digital.com). Kontak, semua percakapan, pesan dan draf AI nomor itu di AI web terhapus dan tidak bisa dikembalikan. Catatan STOP dan bukti izin tetap disimpan. Data di aplikasi Hydromart (pesanan, notifikasi WhatsApp, izin DAFTAR) dihapus terpisah lewat permintaan penghapusan data di HD.
             </p>
             <Act action={eraseAction} className="mt-2 flex flex-wrap items-end gap-2">
-              <Field label="Nomor WhatsApp" name="nomor" required maxLength={20} inputMode="tel" />
+              <Field label="Nomor WhatsApp" name="nomor" type="tel" required maxLength={20} />
               <label className="flex items-center gap-2">
                 <input type="checkbox" name="yakin" value="ya" required />
                 <span>Ya, hapus data nomor ini</span>

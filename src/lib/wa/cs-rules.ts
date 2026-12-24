@@ -65,6 +65,7 @@ export const ERROR = {
   REOPEN_EXPIRED: 'Percakapan ini sudah lebih dari 7 hari ditutup. Pesan berikutnya dari pelanggan membuka percakapan baru.',
   ALREADY_OPEN: 'Pelanggan ini sudah punya percakapan terbuka.',
   NO_NUMBER: 'Nomor ini tidak punya data di WhatsApp nomor 2.',
+  ORDER_PLACING: 'Pesanan nomor ini sedang diproses. Coba lagi beberapa menit lagi.',
   // SA-3 (number 3, the Sales inbox); number 2 never raises these.
   NO_PROSPECT: 'Percakapan ini belum terhubung ke calon mitra.',
   NO_OPTIN: 'Calon mitra ini belum setuju menerima pesan promosi lewat WhatsApp.',
