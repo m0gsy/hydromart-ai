@@ -1,4 +1,4 @@
-# Antrean formulir: tandai calon mitra yang belum dihubungi
+# Antrean calon mitra: tandai yang belum dihubungi
 
 Ringkasan untuk pemilik proses. Setiap perubahan workflow ini lewat PR yang memperbarui file ini.
 

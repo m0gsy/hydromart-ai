@@ -124,7 +124,7 @@ export async function FiltersBlock({ ids, filter, people, me }: { ids: readonly 
         </Link>
         {queue > 0 || filter.antrean ? (
           <Link variant="action" href="/calon-mitra?antrean=1">
-            Antrean formulir: {queue}
+            Antrean: {queue}
           </Link>
         ) : null}
       </div>

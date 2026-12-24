@@ -53,7 +53,7 @@ describe('picName', () => {
 
 describe('the form queue (AI-14)', () => {
   it('is shown by its name, never as Anda or a short id', () => {
-    expect(picName([], FORM_QUEUE_ACCOUNT, A)).toBe('Antrean formulir');
-    expect(picName([], FORM_QUEUE_ACCOUNT, FORM_QUEUE_ACCOUNT)).toBe('Antrean formulir');
+    expect(picName([], FORM_QUEUE_ACCOUNT, A)).toBe('Antrean');
+    expect(picName([], FORM_QUEUE_ACCOUNT, FORM_QUEUE_ACCOUNT)).toBe('Antrean');
   });
 });

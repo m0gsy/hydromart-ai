@@ -3,7 +3,7 @@
 // numbers are read here only for a person with full CRM access; the page never calls these for an
 // aggregate reader.
 import type { Prisma, PrismaClient, ProspectSource, ProspectStage, ScoreLabel, SourceBand, AttrChannel } from '@/generated/prisma/client';
-import { FORM_QUEUE_ACCOUNT, isQueue } from '@/lib/leads/queue';
+import { isQueue } from '@/lib/leads/queue';
 import { SLA_SOURCES, REMIND_MINUTES, workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, dayLabel, dayMonth, longDate, wibClock, wibDate } from '@/lib/read/format';
@@ -11,7 +11,7 @@ import { addDays, dayLabel, dayMonth, longDate, wibClock, wibDate } from '@/lib/
 import { advise } from './advice';
 import { monthCosts, perLeadLine } from './cost';
 import { REFUSAL, STAGES } from './labels';
-import { filterWhere, type ListFilter } from './queries';
+import { filterWhere, type ListFilter, QUEUE_WHERE } from './queries';
 import { fillPic } from './suggestions';
 import { checkStageMove, COOLING_OFF_DAYS, type StageError } from './stages';
 
@@ -410,9 +410,9 @@ export function headSentence(h: Head): string {
   return `${h.newThisMonth} lead baru sejak ${dayMonth(h.since)}.${parts.length > 0 ? ` ${parts.join('; ')}.` : ''}`;
 }
 
-/** Form leads nobody has taken yet (AI-14), for the "Antrean formulir" link. */
+/** Leads nobody has taken yet (AI-14), for the "Antrean" link. */
 export async function readQueue(db: PrismaClient, ids: readonly string[]): Promise<number> {
-  return withLegalEntities(db, ids, (tx) => tx.prospect.count({ where: { source: 'FORM_WARALABA', picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' } }));
+  return withLegalEntities(db, ids, (tx) => tx.prospect.count({ where: QUEUE_WHERE }));
 }
 
 /** The board's own address with the filter that is in force, for the action to come back to. Built from the validated filter only. */

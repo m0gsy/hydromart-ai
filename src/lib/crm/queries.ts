@@ -9,10 +9,10 @@ import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 
 import { toE164 } from './phone';
 
-export type ListFilter = { stage?: ProspectStage; pic?: string; source?: ProspectSource; label?: ScoreLabel; q?: string; /** The shared queue of the public form: still NEW, not yet taken (AI-14). */ antrean?: boolean };
+export type ListFilter = { stage?: ProspectStage; pic?: string; source?: ProspectSource; label?: ScoreLabel; q?: string; /** The shared queue: still NEW, not yet taken (AI-14). */ antrean?: boolean };
 
-/** The calon mitra of the public form that nobody has taken yet. */
-const QUEUE_WHERE: Prisma.ProspectWhereInput = { source: 'FORM_WARALABA', picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' };
+/** The calon mitra that nobody has taken yet, whichever door they came in through (form, Lead Ads, number 3). */
+export const QUEUE_WHERE: Prisma.ProspectWhereInput = { picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' };
 
 /** The Monday (WIB calendar day) of the week a WIB day falls in. */
 export function mondayOf(day: string): string {

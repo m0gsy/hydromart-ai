@@ -12,6 +12,7 @@ Kalau n8n sedang mati atau gagal, web AI mencoba lagi sampai berhasil.
 
 Pengingat: PIC calon mitra itu bila sudah diambil, kalau belum seluruh Sales (hak `prospectCrm`)
 di badan hukumnya. Eskalasi: Sales Lead (hak `prospectSettings`) dan DIREKTUR.
+Selama tidak ada satu akun pun yang memegang peran itu, Super Admin yang menerima.
 
 ## Kanal
 

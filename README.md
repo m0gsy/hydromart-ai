@@ -108,7 +108,7 @@ account holds the scope.
 
 `/daftar-mitra` is the public form for a calon mitra (no sign-in; `robots: noindex`) and
 `POST /api/public/leads` its one intake. A lead lands in the CRM as source Formulir Waralaba, in the
-shared queue "Antrean formulir" (`FORM_QUEUE_ACCOUNT`, not a hydromart account) until a Sales person
+shared queue "Antrean" (`FORM_QUEUE_ACCOUNT`, not a hydromart account) until a Sales person
 takes it with **Ambil** at `/calon-mitra?antrean=1`. A repeat of the same phone answers the same 200,
 writes at most one history row a day and never edits the record. Abuse: honeypot, a signed form token
 (3 s to 2 h), 8 KB body, per-IP limits (in memory, one process), a cap of 200 leads a day with an alarm.

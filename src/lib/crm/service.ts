@@ -267,7 +267,7 @@ export async function changePic(tx: Prisma.TransactionClient, p: Prospect, actor
 }
 
 /**
- * Ambil (AI-14): the caller takes a lead of the public form out of the shared queue. One guarded
+ * Ambil (AI-14): the caller takes a lead out of the shared queue. One guarded
  * update, so of two people who tap at once exactly one wins and the other is told ALREADY_TAKEN.
  */
 export async function takeFromQueue(ctx: Ctx, prospectId: string): Promise<Ok | Fail> {
@@ -277,7 +277,7 @@ export async function takeFromQueue(ctx: Ctx, prospectId: string): Promise<Ok | 
     if (!p) return fail('NOT_FOUND');
     const { count } = await tx.prospect.updateMany({ where: { id: p.id, picAccountId: FORM_QUEUE_ACCOUNT }, data: { picAccountId: ctx.actor } });
     if (count === 0) return fail('ALREADY_TAKEN');
-    await history(tx, p, 'PIC', ctx.actor, { from: FORM_QUEUE_ACCOUNT, to: ctx.actor, note: 'diambil dari antrean formulir' }, nowOf(ctx));
+    await history(tx, p, 'PIC', ctx.actor, { from: FORM_QUEUE_ACCOUNT, to: ctx.actor, note: 'diambil dari antrean' }, nowOf(ctx));
     return { ok: true };
   });
 }
