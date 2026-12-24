@@ -10,8 +10,9 @@ atau gagal, web AI mencoba lagi sampai berhasil.
 
 ## Penerima
 
-Akun yang memegang hak `prospectCrm` di badan hukum calon mitra itu (Marketing, Sales). Mereka
-membuka antrean formulir di /calon-mitra?antrean=1 dan menekan Ambil.
+Akun yang memegang hak `prospectCrm` di badan hukum calon mitra itu (Marketing, Sales). Selama
+belum ada yang memegangnya, Super Admin yang menerima. Tautannya membuka halaman calon mitra itu;
+semua yang belum diambil ada di /calon-mitra?antrean=1.
 
 ## Kanal
 

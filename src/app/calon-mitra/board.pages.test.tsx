@@ -200,7 +200,7 @@ describe('the board', () => {
     const f = { stage: 'NEW', q: 'Sri W' } as never;
     await show(BoardBlock({ ...p, filter: f, people, me: ME }));
     expect(document.querySelector('input[name="next"]')?.getAttribute('value')).toBe('/calon-mitra?stage=NEW&q=Sri%20W');
-    expect(await show(FiltersBlock({ ids: [ENTITY], filter: { antrean: true }, people, me: ME }))).toContain('Antrean formulir: 0');
+    expect(await show(FiltersBlock({ ids: [ENTITY], filter: { antrean: true }, people, me: ME }))).toContain('Antrean: 0');
   });
 
   it('is its own state when the read fails, never an empty board', async () => {

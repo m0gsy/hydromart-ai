@@ -39,8 +39,8 @@ describe('search', () => {
 });
 
 describe('the antrean filter (AI-14)', () => {
-  it('is the form leads still NEW and held by the queue', () => {
-    expect(filterWhere({ antrean: true })).toEqual({ AND: [{ source: 'FORM_WARALABA', picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' }] });
+  it('is every lead still NEW and held by the queue, whichever door it came in through', () => {
+    expect(filterWhere({ antrean: true })).toEqual({ AND: [{ picAccountId: FORM_QUEUE_ACCOUNT, stage: 'NEW' }] });
     expect(filterWhere({ antrean: false })).toEqual({});
   });
 });
