@@ -1,14 +1,34 @@
 // AI-24b: the public page of a quote, a pure string renderer. It reads only the frozen snapshot (never live claims), has no
-// script, and carries its own stylesheet (the site's plus a form and a print part), so the CSP can be `default-src 'none'`.
+// script, and carries its own stylesheet (Desain Akrab, with a form and a print part), so the CSP can be `default-src 'none'`.
 import { createHash } from 'node:crypto';
 
 import { longDate } from '@/lib/read/format';
-import { CSS } from '@/site/css';
 import { esc } from '@/site/render';
 
 import { KIND_TEXT } from './labels';
 import type { SnapshotItem } from './rules';
 
+// The rules a document draws with. They were the public site's until the site got its own look (Dec 2026); a document keeps this one.
+const BASE = `
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:#ffffff;color:#10161f;font:500 1.0625rem/1.5 "Segoe UI",system-ui,sans-serif}
+@media (min-width:64rem){body{font-size:1rem}}
+a{color:#0060c2;text-underline-offset:.2em}
+a:hover{color:#10161f}
+:focus-visible{outline:3px solid #0066cc;outline-offset:2px}
+.kepala{background:#ffffff;border-bottom:1px solid #e1e5ea}
+.merek{align-items:center;min-height:48px;margin-right:auto}
+h1,h2,h3{font-weight:800;margin:0}
+h1{font-size:clamp(2rem,6vw,2.75rem);line-height:1.1;letter-spacing:-.02em;margin-bottom:1rem;max-width:20ch}
+h2{font-size:1.5rem;line-height:1.25;margin-bottom:1.5rem}
+h3{font-size:1rem;line-height:1.35;font-weight:700;margin-bottom:.25rem}
+@media (min-width:64rem){h2{font-size:1.875rem;line-height:1.2}}
+p,ul,ol{margin:0 0 1rem}
+.angka{background:#e8f1fc;border-radius:12px;padding:.75rem 1rem;margin:0 0 1rem}
+.langkah{padding-left:1.5rem}
+.langkah li{margin-bottom:.5rem}
+`;
 const EXTRA = `
 .kepala{padding:.75rem 1rem}.merek{display:inline-block}
 .cap{color:#424c5a;font-size:.875rem}
@@ -19,7 +39,7 @@ const EXTRA = `
 .info{border-left:4px solid #0066cc;padding:.25rem 1rem;margin-top:1rem}
 @media print{.terima,.tidakcetak{display:none}body{font-size:11pt}}
 `;
-export const DOC_CSS = CSS + EXTRA;
+export const DOC_CSS = BASE + EXTRA;
 const CSS_HASH = `'sha256-${createHash('sha256').update(DOC_CSS).digest('base64')}'`;
 
 /** Strict: nothing is loaded from anywhere, the one inline style is hashed, the form posts to this origin only. */
