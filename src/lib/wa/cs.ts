@@ -6,7 +6,8 @@ import { monthKey, type Category } from './cap';
 import { lineOf } from './config';
 import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
 import { raiseHandoff } from './handoff';
-import { dropDraft } from './order-flow';
+import { RECLAIM_MS, dropDraft } from './order-flow';
+import { normalizeWaPhone } from './phone';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
 import { CATEGORIES } from './sales/inbox-rules';
 import { pauseRuns } from './sales/sequences';
@@ -183,6 +184,50 @@ export async function revealPhone(d: WaDeps, who: Who, id: string): Promise<stri
   });
 }
 
+// ---- a person's request to be forgotten ---------------------------------------------------------
+
+/**
+ * UU PDP: forget one number of number 2 when its owner asks (the privacy policy takes the request at privacy@ and
+ * forwards it to Kelola). Deleting the contact cascades to every conversation, message, menu session, order draft and
+ * AI draft of it. wa_optouts stays: the app may not delete from it (append-only), and its STOP and consent rows are the
+ * do-not-contact rule and the proof the policy keeps for 3 years (wa_purge_expired). The audit row holds a count,
+ * never the number. Managers only; number 3 has its own (calon mitra) rules.
+ */
+export async function eraseNumber(d: WaDeps, who: Who, raw: string): Promise<Res<{ conversations: number }>> {
+  if (!ready(d)) return fail('NOT_READY');
+  if (!who.manage || lineOf(d.cfg) !== 'CS') return fail('NOT_ALLOWED');
+  const phone = normalizeWaPhone(raw);
+  if (!phone) return fail('BAD_INPUT');
+  const legalEntityId = d.cfg.legalEntityId;
+  return scope(d, async (tx) => {
+    const contact = await tx.waContact.findUnique({ where: { legalEntityId_phone: { legalEntityId, phone } }, select: { id: true, _count: { select: { conversations: true } } } });
+    if (!contact) return fail('NO_NUMBER');
+    // AI-1: a pay tap claimed less than RECLAIM_MS ago may still become an HD order (placeBy = claim + 120 s; UNKNOWN can be
+    // placed by an n8n retry inside it), and its settle step needs the draft. Older claims are dead and do not hold the erase.
+    // The rows are locked first, so a tap landing now waits for this transaction and then finds no draft to claim. The chats
+    // are locked before their sessions, the order close() takes them in, so the two cannot deadlock.
+    const since = new Date(nowOf(d).getTime() - RECLAIM_MS);
+    await tx.$queryRaw`SELECT c."id" FROM "wa_conversations" c WHERE c."contact_id" = ${contact.id}::uuid ORDER BY c."id" FOR UPDATE`;
+    const sessions = await tx.$queryRaw<{ state: string | null; claimedAt: Date | null }[]>`
+      SELECT m."order_draft_state" AS "state", m."order_draft_claimed_at" AS "claimedAt"
+      FROM "wa_menu_sessions" m JOIN "wa_conversations" c ON c."id" = m."conversation_id" AND c."legal_entity_id" = m."legal_entity_id"
+      WHERE c."contact_id" = ${contact.id}::uuid
+      FOR UPDATE OF m`;
+    if (sessions.some((s) => (s.state === 'PLACING' || s.state === 'UNKNOWN') && s.claimedAt !== null && s.claimedAt > since)) return fail('ORDER_PLACING');
+    // The dedupe keys of the messages we hold for this number are Meta wamids ("wamid" or "wamid:status"), and a wamid carries the phone
+    // number, so they go too (status keys of HD's own messages on the shared number match no row here: the 30-day purge takes
+    // them). ponytail: a full scan of a 30-day key table, fine for a rare manual erase; a Meta redelivery of
+    // one of these messages would now come in as new, which Meta only does for a delivery we failed to answer.
+    await tx.$executeRaw`
+      DELETE FROM "wa_inbound_events" e
+      USING "wa_messages" m JOIN "wa_conversations" c ON c."id" = m."conversation_id" AND c."legal_entity_id" = m."legal_entity_id"
+      WHERE c."contact_id" = ${contact.id}::uuid AND m."meta_message_id" IS NOT NULL AND split_part(e."event_key", ':', 1) = m."meta_message_id"`;
+    await tx.waContact.delete({ where: { id: contact.id } });
+    await audit(tx, d, who, 'ERASE', null, { conversations: contact._count.conversations });
+    return { ok: true, done: 'ERASED', conversations: contact._count.conversations } as const;
+  });
+}
+
 // ---- the claim and the state --------------------------------------------------------------------
 
 /** Claim (reply) or take over (manage): one UPDATE decides, so of two people only one wins. */
@@ -234,11 +279,11 @@ export async function close(d: WaDeps, who: Who, id: string, reason: string): Pr
   });
 }
 
-/** Days without any activity after which a number-2 conversation closes by itself (owner, 23 Dec 2026). */
+/** Days without any activity after which a conversation closes by itself (owner: number 2 on 23 Dec, number 3 on 24 Dec 2026). */
 export const IDLE_CLOSE_DAYS = 30;
 
 /**
- * Owner decision 23 Dec 2026: a number-2 conversation quiet for IDLE_CLOSE_DAYS is closed as CUSTOMER_GONE, by nobody
+ * Owner decision 23 Dec 2026 (number 3 too since 24 Dec): a conversation quiet for IDLE_CLOSE_DAYS is closed as CUSTOMER_GONE, by nobody
  * (closedBy null). Without it a chat that only met the menu (state BOT, which no person can close) stayed open for good,
  * so wa_purge_expired, which empties only CLOSED conversations, never emptied it, and the privacy policy's "text deleted
  * 90 days after the conversation closes" was false for most chats. A later message opens a new conversation (one open
@@ -251,9 +296,12 @@ export const IDLE_CLOSE_DAYS = 30;
  * UPDATE itself, so a message, hand-over or reopen that lands while it runs keeps the chat open (READ COMMITTED re-reads
  * the locked row); a claim, release or take-over committed meanwhile changes state or assigned_to, which the UPDATE
  * compares with what it first read, so that chat stays open too (its audit row is not visible to this statement).
+ *
+ * Number 3: a chat with a live sequence run (wa_sequence_runs ACTIVE, also a paused one) stays open, so the run's next
+ * message (REENGAGE day 75) still lands in the chat its answer will reach; it closes 30 quiet days after the run ends.
  */
 export async function closeIdle(d: WaDeps): Promise<number> {
-  if (!ready(d) || lineOf(d.cfg) !== 'CS') return 0;
+  if (!ready(d)) return 0;
   const now = nowOf(d);
   const before = new Date(now.getTime() - IDLE_CLOSE_DAYS * 86_400_000);
   const entity = d.cfg.legalEntityId;
@@ -273,7 +321,8 @@ export async function closeIdle(d: WaDeps): Promise<number> {
       AND NOT EXISTS (
         SELECT 1 FROM "wa_audit" a
         WHERE a."legal_entity_id" = c."legal_entity_id" AND a."conversation_id" = c."id" AND a."at" >= ${before}::timestamptz
-      )`);
+      )
+      AND NOT EXISTS (SELECT 1 FROM "wa_sequence_runs" r WHERE r."conversation_id" = c."id" AND r."state" = 'ACTIVE')`);
 }
 
 /** Reopen within 7 days: back in the queue, a new hand-over event (`:<n>` eventId) and fresh SLA marks. */

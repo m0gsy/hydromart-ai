@@ -67,7 +67,7 @@ describe('waSweeper', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     closeIdle.mockResolvedValue(3);
     await waSweeper(db)();
-    expect(warn).toHaveBeenCalledWith('wa sweep: idle close closed 3 conversation(s)');
+    expect(warn).toHaveBeenCalledWith('wa sweep: idle close closed 3 conversation(s) on number 2');
     warn.mockClear();
     closeIdle.mockResolvedValue(0);
     await waSweeper(db)();
@@ -110,7 +110,10 @@ describe('waSweeper for the SALES line (number 3)', () => {
     expect(processBacklog.mock.calls[0]![0].cfg).toMatchObject({ line: 'SALES', legalEntityId: SALES.WA3_LEGAL_ENTITY_ID });
     expect(String(query.mock.calls[0]![1])).toBe(SALES.WA3_LEGAL_ENTITY_ID); // the purge function, called for number 3's entity
     expect(purgeAbandoned).toHaveBeenCalledOnce();
-    expect(closeIdle).not.toHaveBeenCalled(); // number 3's chats follow the Sales flow, not the CS idle close
+    // Owner, 24 Dec 2026: number 3's quiet chats close too, before its purge, for its own entity.
+    expect(closeIdle).toHaveBeenCalledOnce();
+    expect(closeIdle.mock.calls[0]![0].cfg).toMatchObject({ line: 'SALES', legalEntityId: SALES.WA3_LEGAL_ENTITY_ID });
+    expect(closeIdle.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[0]!);
   });
   it('alarms as number 3, and a failing job of number 3 does not silence the same job of number 2', async () => {
     for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);

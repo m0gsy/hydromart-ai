@@ -192,6 +192,7 @@ describe('the settings', () => {
     expect(text).toContain('Jeda semua pengiriman WhatsApp CS? Pesan masuk tetap tersimpan.');
     expect(text).not.toContain('Terkirim bulan ini, batas dan biaya');
     expect(document.querySelector('input[name="yakin"][required]')).not.toBeNull();
+    expect(text).not.toContain('Hapus data satu nomor');
   });
   it('shows a manager the caps, the template and the history, and no message text', async () => {
     access.mockResolvedValue(okAccess({ manage: true }));
@@ -209,5 +210,13 @@ describe('the settings', () => {
     expect(text).toContain('APPROVED');
     expect(text).toContain('Pemakaian pesan bulan ini sudah 80% dari batas.');
     expect(text).toContain('CAP_EDIT');
+    expect(text).toContain('Hapus data satu nomor');
+    expect(document.querySelector('input[name="nomor"][required]')).not.toBeNull();
+    expect(document.querySelectorAll('input[name="yakin"][required]')).toHaveLength(1);
+  });
+  it('says what an erasure did, and why one was refused', async () => {
+    access.mockResolvedValue(okAccess({ manage: true }));
+    expect(await open({ ok: 'ERASED' })).toContain('Catatan STOP dan bukti izin tetap disimpan.');
+    expect(await open({ e: 'NO_NUMBER' })).toContain('Nomor ini tidak punya data di WhatsApp nomor 2.');
   });
 });

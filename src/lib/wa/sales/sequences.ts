@@ -176,11 +176,14 @@ async function startRuns(d: Deps, now: Date): Promise<number> {
     JOIN "wa_sales_state" s ON s."conversation_id" = c."id" AND s."consent_data_at" IS NOT NULL
     JOIN "prospects" pr ON pr."id" = coalesce(s."prospect_id", (SELECT pp."prospect_id" FROM "prospect_phones" pp WHERE pp."legal_entity_id" = c."legal_entity_id" AND pp."e164" = '+' || ct."phone" LIMIT 1))`;
   const lastInbound = Prisma.sql`(c."window_until" - interval '24 hours')`;
-  const insert = (tx: Tx, sequence: WaSequence, anchor: Prisma.Sql, where: Prisma.Sql) => tx.$executeRaw`
+  // onePerProspect: of a prospect's chats that qualify in one statement, only the newest gets the run (the NOT EXISTS of
+  // REENGAGE reads one snapshot, so it cannot see a sibling chat's row inserted by the same statement).
+  const insert = (tx: Tx, sequence: WaSequence, anchor: Prisma.Sql, where: Prisma.Sql, onePerProspect = false) => tx.$executeRaw`
     INSERT INTO "wa_sequence_runs" ("legal_entity_id", "conversation_id", "prospect_id", "sequence", "anchor_at", "next_due_at")
-    SELECT c."legal_entity_id", c."id", pr."id", ${sequence}::"WaSequence", ${anchor}, ${anchor} + make_interval(secs => ${first(sequence)})
+    SELECT ${onePerProspect ? Prisma.sql`DISTINCT ON (pr."id")` : Prisma.empty} c."legal_entity_id", c."id", pr."id", ${sequence}::"WaSequence", ${anchor}, ${anchor} + make_interval(secs => ${first(sequence)})
     ${chats}
     WHERE c."legal_entity_id" = ${entity}::uuid AND ${where} AND ${capped(sequence)}
+    ${onePerProspect ? Prisma.sql`ORDER BY pr."id", c."window_until" DESC` : Prisma.empty}
     LIMIT ${BATCH * 5}
     ON CONFLICT DO NOTHING`;
   return withLegalEntities(d.db, [entity], async (tx) => {
@@ -206,8 +209,16 @@ async function startRuns(d: Deps, now: Date): Promise<number> {
     // PROPOSAL: the prospectus was handed over (the active handover row says when).
     const handed = Prisma.sql`(SELECT max(h."recorded_at") FROM "prospectus_handovers" h WHERE h."prospect_id" = pr."id" AND h."status" = 'ACTIVE')`;
     n += await insert(tx, 'PROPOSAL', handed, Prisma.sql`pr."stage" = 'PRESENTATION' AND ${handed} > ${new Date(now.getTime() - 6 * DAY)}`);
-    // REENGAGE: idle 30 days (the person has not written), not closed.
-    n += await insert(tx, 'REENGAGE', lastInbound, Prisma.sql`pr."stage"::text <> ALL(${closed}::text[]) AND ${lastInbound} <= ${new Date(now.getTime() - 30 * DAY)}`);
+    // REENGAGE: idle 30 days (the person has not written), not closed. Once per prospect, not per chat: since quiet chats
+    // close by themselves (24 Dec 2026), a calon mitra who comes back writes in a new chat, which must not re-engage them again.
+    n += await insert(
+      tx,
+      'REENGAGE',
+      lastInbound,
+      Prisma.sql`pr."stage"::text <> ALL(${closed}::text[]) AND ${lastInbound} <= ${new Date(now.getTime() - 30 * DAY)}
+        AND NOT EXISTS (SELECT 1 FROM "wa_sequence_runs" r2 WHERE r2."prospect_id" = pr."id" AND r2."sequence" = 'REENGAGE')`,
+      true,
+    );
     return n;
   });
 }

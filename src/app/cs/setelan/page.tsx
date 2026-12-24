@@ -10,7 +10,7 @@ import { loadSettings, TEMPLATE_STATUSES } from '@/lib/wa/cs';
 import { WA2_TEMPLATES } from '@/lib/wa/templates';
 
 import { Act, Field, one, Pick, Submit } from '../../calon-mitra/ui';
-import { capAction, pauseAction, templateStatusAction } from '../actions';
+import { capAction, eraseAction, pauseAction, templateStatusAction } from '../actions';
 import { CapBanner, CsFrame, CsNav, csGate, openCs, Result } from '../ui';
 
 export const dynamic = 'force-dynamic';
@@ -118,6 +118,21 @@ export default async function CsSettingsPage({ searchParams }: { searchParams?: 
             <Act action={templateStatusAction} hidden={{ nama: 'cs_lanjutan' }} className="mt-2 flex flex-wrap items-end gap-2">
               <Pick label="Tandai sebagai" name="status" options={STATUS_TEXT} defaultValue="SUBMITTED" />
               <Submit tone="secondary">Simpan</Submit>
+            </Act>
+          </section>
+
+          <section className="mt-8 border-t border-ink pt-4" aria-label="Hapus data nomor">
+            <h2 className="type-h2">Hapus data satu nomor</h2>
+            <p className="mt-1 max-w-2xl text-text-2">
+              Untuk permintaan hapus data dari pemilik nomor (lewat privacy@hydromart-digital.com). Kontak, semua percakapan, pesan dan draf AI nomor itu di AI web terhapus dan tidak bisa dikembalikan. Catatan STOP dan bukti izin tetap disimpan. Data di aplikasi Hydromart (pesanan, notifikasi WhatsApp, izin DAFTAR) dihapus terpisah lewat permintaan penghapusan data di HD.
+            </p>
+            <Act action={eraseAction} className="mt-2 flex flex-wrap items-end gap-2">
+              <Field label="Nomor WhatsApp" name="nomor" type="tel" required maxLength={20} />
+              <label className="flex items-center gap-2">
+                <input type="checkbox" name="yakin" value="ya" required />
+                <span>Ya, hapus data nomor ini</span>
+              </label>
+              <Submit>Hapus data</Submit>
             </Act>
           </section>
         </>
