@@ -21,7 +21,7 @@ let live: { at: number; slugs: Set<string> } | null = null;
 const done = (status: number, code?: string): Response =>
   code ? Response.json({ code }, { status, headers: { 'cache-control': 'no-store' } }) : new Response(null, { status, headers: { 'cache-control': 'no-store' } });
 
-/** The pages that may be counted: the six in preview, the LIVE ones (the view site_live_pages) on the site. */
+/** The pages that may be counted: all in preview, the ones that are up (loadSitemap) on the site. */
 async function known(mode: 'preview' | 'live'): Promise<Set<string>> {
   if (mode === 'preview') return new Set(PAGES.map((p) => p.slug));
   if (!live || Date.now() - live.at > 60_000) live = { at: Date.now(), slugs: new Set((await loadSitemap('live')).map((r) => r.slug)) };

@@ -2,7 +2,7 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { liveClaims, type LiveClaim } from '@/lib/claims/read';
 import { wibDate } from '@/lib/read/format';
-import { PAGES } from '@/site/pages';
+import { CODE_PAGES, PAGES } from '@/site/pages';
 
 export type PageState = {
   slug: string;
@@ -14,13 +14,13 @@ export type PageState = {
   review: boolean;
 };
 
-/** The six pages with their newest and live versions, and the "perlu ditinjau" flag of a live one. */
+/** The pages that have versions (a page of code alone has none), with the newest and the live one, and the "perlu ditinjau" flag of a live one. */
 export async function pageStates(db: PrismaClient, day: string): Promise<PageState[]> {
   const pages = await db.sitePage.findMany({
     include: { versions: { orderBy: { number: 'desc' }, select: { id: true, number: true, status: true, liveFrom: true, claims: { select: { claimId: true } } } } },
   });
   return Promise.all(
-    PAGES.map(async (p): Promise<PageState> => {
+    PAGES.filter((p) => !CODE_PAGES.some((c) => c.slug === p.slug)).map(async (p): Promise<PageState> => {
       const versions = pages.find((x) => x.slug === p.slug)?.versions ?? [];
       const newest = versions[0] ?? null;
       const live = versions.find((v) => v.status === 'LIVE') ?? null;
