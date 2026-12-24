@@ -204,16 +204,19 @@ export async function eraseNumber(d: WaDeps, who: Who, raw: string): Promise<Res
     if (!contact) return fail('NO_NUMBER');
     // AI-1: a pay tap claimed less than RECLAIM_MS ago may still become an HD order (placeBy = claim + 120 s; UNKNOWN can be
     // placed by an n8n retry inside it), and its settle step needs the draft. Older claims are dead and do not hold the erase.
-    // The rows are locked first, so a tap landing now waits for this transaction and then finds no draft to claim.
+    // The rows are locked first, so a tap landing now waits for this transaction and then finds no draft to claim. The chats
+    // are locked before their sessions, the order close() takes them in, so the two cannot deadlock.
     const since = new Date(nowOf(d).getTime() - RECLAIM_MS);
+    await tx.$queryRaw`SELECT c."id" FROM "wa_conversations" c WHERE c."contact_id" = ${contact.id}::uuid ORDER BY c."id" FOR UPDATE`;
     const sessions = await tx.$queryRaw<{ state: string | null; claimedAt: Date | null }[]>`
       SELECT m."order_draft_state" AS "state", m."order_draft_claimed_at" AS "claimedAt"
       FROM "wa_menu_sessions" m JOIN "wa_conversations" c ON c."id" = m."conversation_id" AND c."legal_entity_id" = m."legal_entity_id"
       WHERE c."contact_id" = ${contact.id}::uuid
       FOR UPDATE OF m`;
     if (sessions.some((s) => (s.state === 'PLACING' || s.state === 'UNKNOWN') && s.claimedAt !== null && s.claimedAt > since)) return fail('ORDER_PLACING');
-    // The dedupe keys of this number's messages are Meta wamids ("wamid" or "wamid:status"), and a wamid carries the phone
-    // number, so they go too. ponytail: a full scan of a 30-day key table, fine for a rare manual erase; a Meta redelivery of
+    // The dedupe keys of the messages we hold for this number are Meta wamids ("wamid" or "wamid:status"), and a wamid carries the phone
+    // number, so they go too (status keys of HD's own messages on the shared number match no row here: the 30-day purge takes
+    // them). ponytail: a full scan of a 30-day key table, fine for a rare manual erase; a Meta redelivery of
     // one of these messages would now come in as new, which Meta only does for a delivery we failed to answer.
     await tx.$executeRaw`
       DELETE FROM "wa_inbound_events" e
