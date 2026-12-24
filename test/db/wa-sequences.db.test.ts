@@ -239,4 +239,17 @@ describeDb('SA-5 review fixes on real Postgres', () => {
     await runSequences(deps(new Date(heard.getTime() + 31 * 24 * HOUR)), ENV);
     expect(await reengage()).toHaveLength(1);
   });
+
+  it('starts REENGAGE on only the newest of two quiet chats of one prospect that qualify in the same tick', async () => {
+    const l = await lead('6281200000705');
+    await db.superuser.waSequenceCap.create({ data: { line: 'SALES', sequence: 'REENGAGE', monthlyMessages: 5, updatedBy: ADMIN } });
+    await db.superuser.waConversation.update({ where: { id: l.conversationId }, data: { state: 'CLOSED', closedAt: WED } });
+    const { contactId } = await db.superuser.waConversation.findUniqueOrThrow({ where: { id: l.conversationId }, select: { contactId: true } });
+    const heard = new Date(WED.getTime() + 2 * HOUR);
+    const again = await scoped((tx) => tx.waConversation.create({ data: { legalEntityId: A, contactId, state: 'WAITING_CS', handoffAt: heard, windowUntil: new Date(heard.getTime() + 24 * HOUR) }, select: { id: true } }));
+    await scoped((tx) => tx.waSalesState.create({ data: { conversationId: again.id, legalEntityId: A, step: 'DONE', consentDataAt: heard, prospectId: l.prospectId } }));
+    await runSequences(deps(new Date(heard.getTime() + 31 * 24 * HOUR)), ENV);
+    const started = (await runs()).filter((r) => r.sequence === 'REENGAGE');
+    expect(started.map((r) => r.conversationId)).toEqual([again.id]);
+  });
 });

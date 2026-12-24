@@ -6,7 +6,7 @@ import { monthKey, type Category } from './cap';
 import { lineOf } from './config';
 import { CLOSE_REASONS, REOPEN_DAYS, REQUEST_ID, checkReply, type DoneCode, type ErrorCode, type Tab } from './cs-rules';
 import { raiseHandoff } from './handoff';
-import { dropDraft } from './order-flow';
+import { RECLAIM_MS, dropDraft } from './order-flow';
 import { normalizeWaPhone } from './phone';
 import { deliver, queueOutbound, type Refusal, type WaDeps } from './send';
 import { CATEGORIES } from './sales/inbox-rules';
@@ -202,8 +202,23 @@ export async function eraseNumber(d: WaDeps, who: Who, raw: string): Promise<Res
   return scope(d, async (tx) => {
     const contact = await tx.waContact.findUnique({ where: { legalEntityId_phone: { legalEntityId, phone } }, select: { id: true, _count: { select: { conversations: true } } } });
     if (!contact) return fail('NO_NUMBER');
-    // AI-1: a pay tap is placing an order with HD right now; its settle step needs the draft, so the erase waits for it.
-    if (await tx.waMenuSession.count({ where: { orderDraftState: 'PLACING', conversation: { contactId: contact.id } } })) return fail('ORDER_PLACING');
+    // AI-1: a pay tap claimed less than RECLAIM_MS ago may still become an HD order (placeBy = claim + 120 s; UNKNOWN can be
+    // placed by an n8n retry inside it), and its settle step needs the draft. Older claims are dead and do not hold the erase.
+    // The rows are locked first, so a tap landing now waits for this transaction and then finds no draft to claim.
+    const since = new Date(nowOf(d).getTime() - RECLAIM_MS);
+    const sessions = await tx.$queryRaw<{ state: string | null; claimedAt: Date | null }[]>`
+      SELECT m."order_draft_state" AS "state", m."order_draft_claimed_at" AS "claimedAt"
+      FROM "wa_menu_sessions" m JOIN "wa_conversations" c ON c."id" = m."conversation_id" AND c."legal_entity_id" = m."legal_entity_id"
+      WHERE c."contact_id" = ${contact.id}::uuid
+      FOR UPDATE OF m`;
+    if (sessions.some((s) => (s.state === 'PLACING' || s.state === 'UNKNOWN') && s.claimedAt !== null && s.claimedAt > since)) return fail('ORDER_PLACING');
+    // The dedupe keys of this number's messages are Meta wamids ("wamid" or "wamid:status"), and a wamid carries the phone
+    // number, so they go too. ponytail: a full scan of a 30-day key table, fine for a rare manual erase; a Meta redelivery of
+    // one of these messages would now come in as new, which Meta only does for a delivery we failed to answer.
+    await tx.$executeRaw`
+      DELETE FROM "wa_inbound_events" e
+      USING "wa_messages" m JOIN "wa_conversations" c ON c."id" = m."conversation_id" AND c."legal_entity_id" = m."legal_entity_id"
+      WHERE c."contact_id" = ${contact.id}::uuid AND m."meta_message_id" IS NOT NULL AND split_part(e."event_key", ':', 1) = m."meta_message_id"`;
     await tx.waContact.delete({ where: { id: contact.id } });
     await audit(tx, d, who, 'ERASE', null, { conversations: contact._count.conversations });
     return { ok: true, done: 'ERASED', conversations: contact._count.conversations } as const;

@@ -29,6 +29,12 @@ const cfgReady = waConfig({
 });
 if (!cfgReady.ready) throw new Error('test config');
 const cfg = cfgReady;
+const salesReady = waConfig(
+  { WA3_ENABLED: 'true', WA3_ACCESS_TOKEN: 'A'.repeat(40), WA3_APP_SECRET: 's'.repeat(40), WA3_VERIFY_TOKEN: 'v'.repeat(40), WA3_PHONE_NUMBER_ID: '888999000', WA3_WABA_ID: '300400500', WA3_GRAPH_VERSION: 'v21.0', WA3_LEGAL_ENTITY_ID: A },
+  'SALES',
+);
+if (!salesReady.ready) throw new Error('sales test config');
+const sales = salesReady;
 const ani: Who = { id: ANI, name: 'Ani', reply: true, manage: false };
 const rina: Who = { id: RINA, name: 'Rina', reply: true, manage: false };
 const boss: Who = { id: ADMIN, name: 'Direktur', reply: false, manage: true };
@@ -50,7 +56,7 @@ describeDb('the CS inbox on real Postgres', () => {
   }, 180_000);
   afterAll(async () => db?.drop());
   beforeEach(async () => {
-    await db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts, wa_optouts, wa_caps, wa_cost_counters, wa_templates, wa_audit, hd_events CASCADE');
+    await db.superuser.$executeRawUnsafe('TRUNCATE wa_contacts, wa_optouts, wa_inbound_events, wa_caps, wa_cost_counters, wa_templates, wa_audit, hd_events CASCADE');
     for (const category of ['SERVICE', 'UTILITY'] as const) await db.superuser.waCap.create({ data: { category, monthlyMessages: 100, updatedBy: ADMIN } });
   });
 
@@ -246,14 +252,24 @@ describeDb('the CS inbox on real Postgres', () => {
   it('erases one number for a manager: its contact, chats and messages go; the STOP ledger and other numbers stay', async () => {
     const c = await chat();
     const other = await chat({}, '6281200000303');
-    await db.superuser.waMessage.create({ data: { legalEntityId: A, conversationId: c.id, direction: 'IN', sender: 'CUSTOMER', kind: 'TEXT', body: 'halo', status: 'RECEIVED', monthKey: '2026-12' } });
+    const B = randomUUID();
+    const elsewhere = await db.superuser.waContact.create({ data: { legalEntityId: B, phone: PHONE } });
+    await db.superuser.waMessage.create({ data: { legalEntityId: A, conversationId: c.id, direction: 'IN', sender: 'CUSTOMER', kind: 'TEXT', body: 'halo', metaMessageId: 'wamid.ERASE1', status: 'RECEIVED', monthKey: '2026-12' } });
+    await db.superuser.waMenuSession.create({ data: { conversationId: c.id, legalEntityId: A, node: 'MENU' } });
+    await db.superuser.waSlaMark.create({ data: { conversationId: c.id, legalEntityId: A, level: 'REMIND' } });
+    await db.superuser.waInboundEvent.createMany({ data: [{ eventKey: 'wamid.ERASE1', kind: 'message' }, { eventKey: 'wamid.ERASE1:read', kind: 'status' }, { eventKey: 'wamid.KEEP1', kind: 'message' }] });
     await db.superuser.waOptout.create({ data: { legalEntityId: A, phone: PHONE, purpose: 'MARKETING', granted: false, source: 'KEYWORD' } });
     expect(await eraseNumber(deps(), ani, '0812 0000 0202')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(await eraseNumber({ db: db.app, cfg: sales, fetchImpl: meta() }, boss, PHONE)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
     expect(await eraseNumber(deps(), boss, 'bukan nomor')).toEqual({ ok: false, error: 'BAD_INPUT' });
     expect(await eraseNumber(deps(), boss, '+62 812-0000-0202')).toEqual({ ok: true, done: 'ERASED', conversations: 1 });
-    expect(await db.superuser.waContact.count({ where: { phone: PHONE } })).toBe(0);
+    expect(await db.superuser.waContact.count({ where: { phone: PHONE, legalEntityId: A } })).toBe(0);
     expect(await db.superuser.waConversation.count({ where: { id: c.id } })).toBe(0);
     expect(await db.superuser.waMessage.count({ where: { conversationId: c.id } })).toBe(0);
+    expect(await db.superuser.waMenuSession.count({ where: { conversationId: c.id } })).toBe(0);
+    expect(await db.superuser.waSlaMark.count({ where: { conversationId: c.id } })).toBe(0);
+    expect((await db.superuser.waInboundEvent.findMany({ select: { eventKey: true } })).map((e) => e.eventKey)).toEqual(['wamid.KEEP1']);
+    expect(await db.superuser.waContact.count({ where: { id: elsewhere.id } })).toBe(1);
     expect(await db.superuser.waConversation.count({ where: { id: other.id } })).toBe(1);
     expect(await db.superuser.waOptout.count({ where: { phone: PHONE } })).toBe(1);
     const row = await db.superuser.waAudit.findFirstOrThrow({ where: { action: 'ERASE' } });
@@ -262,12 +278,15 @@ describeDb('the CS inbox on real Postgres', () => {
     expect(await eraseNumber(deps(), boss, '081200000202')).toEqual({ ok: false, error: 'NO_NUMBER' });
   });
 
-  it('waits with the erase while a pay tap is placing that number\'s order, and erases once it settled', async () => {
+  it('waits with the erase while a pay tap may still place that number\'s order, and not for a dead claim', async () => {
     const c = await chat();
-    await db.superuser.waMenuSession.create({ data: { conversationId: c.id, legalEntityId: A, node: 'ORDER', orderDraftState: 'PLACING' } });
+    await db.superuser.waMenuSession.create({ data: { conversationId: c.id, legalEntityId: A, node: 'ORDER', orderDraftState: 'PLACING', orderDraftClaimedAt: new Date() } });
+    expect(await eraseNumber(deps(), boss, PHONE)).toEqual({ ok: false, error: 'ORDER_PLACING' });
+    await db.superuser.waMenuSession.update({ where: { conversationId: c.id }, data: { orderDraftState: 'UNKNOWN' } });
     expect(await eraseNumber(deps(), boss, PHONE)).toEqual({ ok: false, error: 'ORDER_PLACING' });
     expect(await db.superuser.waContact.count({ where: { phone: PHONE } })).toBe(1);
-    await db.superuser.waMenuSession.update({ where: { conversationId: c.id }, data: { orderDraftState: 'PLACED' } });
+    // A claim older than RECLAIM_MS (a crash mid-pay): HD refuses it past placeBy, so it no longer holds the erase.
+    await db.superuser.waMenuSession.update({ where: { conversationId: c.id }, data: { orderDraftState: 'PLACING', orderDraftClaimedAt: new Date(Date.now() - 10 * 60_000) } });
     expect(await eraseNumber(deps(), boss, PHONE)).toEqual({ ok: true, done: 'ERASED', conversations: 1 });
   });
 
@@ -276,11 +295,6 @@ describeDb('the CS inbox on real Postgres', () => {
     const quiet = await chat({ state: 'BOT', handoffAt: null, lastMessageAt: new Date(Date.now() - 31 * DAY) });
     const running = await chat({ state: 'WAITING_CS', handoffAt: new Date(Date.now() - 40 * DAY), lastMessageAt: new Date(Date.now() - 31 * DAY) }, '6281200000404');
     await db.superuser.waSequenceRun.create({ data: { legalEntityId: A, conversationId: running.id, sequence: 'REENGAGE', anchorAt: new Date(Date.now() - 31 * DAY), nextDueAt: new Date(Date.now() + 44 * DAY) } });
-    const sales = waConfig(
-      { WA3_ENABLED: 'true', WA3_ACCESS_TOKEN: 'A'.repeat(40), WA3_APP_SECRET: 's'.repeat(40), WA3_VERIFY_TOKEN: 'v'.repeat(40), WA3_PHONE_NUMBER_ID: '888999000', WA3_WABA_ID: '300400500', WA3_GRAPH_VERSION: 'v21.0', WA3_LEGAL_ENTITY_ID: A },
-      'SALES',
-    );
-    if (!sales.ready) throw new Error('sales test config');
     expect(await closeIdle({ db: db.app, cfg: sales })).toBe(1);
     expect(await db.superuser.waConversation.findUniqueOrThrow({ where: { id: quiet.id } })).toMatchObject({ state: 'CLOSED', closeReason: 'CUSTOMER_GONE', closedBy: null });
     expect((await db.superuser.waConversation.findUniqueOrThrow({ where: { id: running.id } })).state).toBe('WAITING_CS');
