@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PageData } from './render';
 
-const page: PageData = { slug: 'beranda', title: 'Beranda', metaTitle: 'Hydromart', metaDescription: 'Deskripsi.', blocks: [{ type: 'PARAGRAPH', text: 'Isi halaman.' }] };
-const data = vi.hoisted(() => ({ loadPage: vi.fn(), loadClaims: vi.fn(), loadSitemap: vi.fn() }));
+const page: PageData = { slug: 'beranda', title: 'Beranda', metaTitle: 'Hydromart', metaDescription: 'Deskripsi.' };
+const H1 = '<h1>Buka depot air minum isi ulang HYDROMART di lingkungan Anda.</h1>';
+const data = vi.hoisted(() => ({ loadPage: vi.fn(), loadSitemap: vi.fn() }));
 vi.mock('./data', () => data);
 
 import { GET as home } from '@/app/situs/route';
@@ -16,7 +17,6 @@ const slug = (s: string) => ({ params: Promise.resolve({ slug: s }) });
 
 beforeEach(() => {
   data.loadPage.mockResolvedValue(page);
-  data.loadClaims.mockResolvedValue([]);
   data.loadSitemap.mockResolvedValue([{ slug: 'beranda', lastmod: '2026-12-01' }, { slug: 'faq', lastmod: '2026-12-02' }]);
 });
 afterEach(() => {
@@ -52,7 +52,7 @@ describe('preview', () => {
     expect(res.headers.get('content-security-policy')).toContain("img-src 'self' data:; font-src 'self'; connect-src");
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('set-cookie')).toBeNull();
-    expect(await res.text()).toContain('Isi halaman.');
+    expect(await res.text()).toContain(H1);
     expect(data.loadPage).toHaveBeenCalledWith('preview', 'beranda');
   });
 
@@ -95,7 +95,7 @@ describe('live', () => {
     expect((await home(req('/situs', { 'If-None-Match': `W/${etag}` }))).status).toBe(304);
     expect((await home(req('/situs', { 'If-None-Match': `"x", ${etag}` }))).status).toBe(304);
     expect((await home(req('/situs', { 'If-None-Match': '*' }))).status).toBe(304);
-    expect(await (await home(req('/situs', { 'If-None-Match': '"other"' }))).text()).toContain('Isi halaman.');
+    expect(await (await home(req('/situs', { 'If-None-Match': '"other"' }))).text()).toContain(H1);
   });
 
   it('is indexable only with SITE_INDEXABLE=1: no noindex header, robots allows, the sitemap lists the pages', async () => {

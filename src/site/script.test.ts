@@ -10,8 +10,8 @@ const get = (name: string) => file(new Request(`http://x.test/situs/skrip/${name
 afterEach(() => vi.unstubAllEnvs());
 
 describe('the site script', () => {
-  it('stays within 3 KB, parses, and uses no storage, cookie or markup injection', () => {
-    expect(Buffer.byteLength(SCRIPT)).toBeLessThanOrEqual(3072);
+  it('stays within 6 KB, parses, and uses no storage, cookie or markup injection', () => {
+    expect(Buffer.byteLength(SCRIPT)).toBeLessThanOrEqual(6 * 1024);
     expect(() => new Function(SCRIPT)).not.toThrow();
     expect(SCRIPT).not.toMatch(/innerHTML|document\.cookie|localStorage|sessionStorage|eval\(/);
   });

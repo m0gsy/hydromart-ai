@@ -197,20 +197,18 @@ describe('/kelola-situs/[slug]', () => {
 describe('/kelola-situs/[slug]/pratinjau', () => {
   const get = (slug = 'peluang', versi = VID) => preview(new Request(`http://x/kelola-situs/${slug}/pratinjau?versi=${versi}`), { params: params(slug) });
 
-  it('renders a version with the site renderer, framed only by this origin, never indexed or cached', async () => {
-    db.sitePageVersion.findFirst.mockResolvedValue(version({ blocks: [{ type: 'PARAGRAPH', text: 'Halo calon mitra.' }] }));
+  it('renders the page of the code under the title of the version, framed only by this origin, never indexed or cached', async () => {
+    db.sitePageVersion.findFirst.mockResolvedValue(version({ metaTitle: 'Judul draf', blocks: [{ type: 'PARAGRAPH', text: 'Halo calon mitra.' }] }));
     const res = await get();
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('Halo calon mitra.');
+    const html = await res.text();
+    expect(html).toContain('<title>Judul draf</title>');
+    expect(html).toContain('<h1>Peluang dan paket kemitraan</h1>');
+    expect(html).not.toContain('Halo calon mitra.');
     expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'self'");
     expect(res.headers.get('x-frame-options')).toBe('SAMEORIGIN');
     expect(res.headers.get('x-robots-tag')).toContain('noindex');
     expect(res.headers.get('cache-control')).toBe('no-store');
-  });
-
-  it('says so for a draft whose blocks are not complete yet', async () => {
-    db.sitePageVersion.findFirst.mockResolvedValue(version({ blocks: [{ type: 'PARAGRAPH', text: '' }] }));
-    expect(await (await get()).text()).toContain('Draf belum lengkap');
   });
 
   it('is closed to someone without access, and is 404 for a bad version id or an unknown version', async () => {
