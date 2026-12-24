@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient, WaSequence } from '@/generated/prisma/client';
 import { assignPic, takeFromQueue, type Ctx } from '@/lib/crm/service';
-import { oneLine } from '@/lib/events/contract';
+import { leadPlaceOf } from '@/lib/events/contract';
 import { isQueue } from '@/lib/leads/queue';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -395,7 +395,7 @@ export async function sweepSalesChats(db: PrismaClient, cfg: WaConfigResult, now
               event: 'ai.lead_overdue',
               deliveryId: crypto.randomUUID(),
               occurredAt: now,
-              data: { prospectId, legalEntityId: cfg.legalEntityId, level, city: oneLine(p.city), province: oneLine(p.province ?? ''), ...(isQueue(p.picAccountId) ? {} : { picAccountId: p.picAccountId }) },
+              data: { prospectId, legalEntityId: cfg.legalEntityId, level, ...leadPlaceOf(p.city, p.province), ...(isQueue(p.picAccountId) ? {} : { picAccountId: p.picAccountId }) },
               state: 'PENDING',
             },
           ],

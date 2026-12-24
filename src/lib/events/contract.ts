@@ -59,6 +59,20 @@ export function oneLine(value: string, max = 100): string {
   return Array.from(clean).slice(0, max).join('').trim();
 }
 
+/**
+ * The place a lead event is written with. Staff may type anything as a city ("Bekasi 17510") and a chat may give no
+ * province; hydromart-digital refuses both, and n8n would then fail the event on every retry. So what a place name
+ * cannot hold is dropped, and a province with nothing left reads as the city.
+ */
+export function leadPlaceOf(city: string, province: string | null | undefined): { city: string; province: string } {
+  const name = (raw: string): string => {
+    const kept = oneLine(oneLine(raw).replace(/[^\p{L}\p{M} .,'’()-]+/gu, ' '), 80);
+    return PLACE_NAME.test(kept) ? kept : '';
+  };
+  const place = name(city) || 'kota tidak diketahui';
+  return { city: place, province: name(province ?? '') || place };
+}
+
 /** The new events' ids are lowercase only (the contract's pattern is [0-9a-f-]): an uppercase one is refused. */
 const LUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const isUuid = (v: unknown): v is string => typeof v === 'string' && LUUID.test(v);

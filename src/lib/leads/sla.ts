@@ -1,5 +1,5 @@
 import type { LeadSlaLevel, PrismaClient } from '@/generated/prisma/client';
-import { oneLine } from '@/lib/events/contract';
+import { leadPlaceOf } from '@/lib/events/contract';
 import { reportEntities } from '@/lib/crm/weekly';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { addDays, wibDate } from '@/lib/read/format';
@@ -88,8 +88,7 @@ export async function sweepLeads(db: PrismaClient, now: Date): Promise<SweepResu
                   prospectId: lead.id,
                   legalEntityId: entity,
                   level,
-                  city: oneLine(lead.city),
-                  province: oneLine(lead.province ?? ''),
+                  ...leadPlaceOf(lead.city, lead.province),
                   ...(isQueue(lead.picAccountId) ? {} : { picAccountId: lead.picAccountId }),
                 },
                 state: 'PENDING',

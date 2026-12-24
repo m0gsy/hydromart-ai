@@ -3,7 +3,7 @@ import { kabKotaOf, matchLocation } from '@/lib/area/match-location';
 import { createProspect } from '@/lib/crm/service';
 import { recordAttribution, type Attribution } from '@/lib/attribution/record';
 import { attributionOn } from '@/lib/attribution/rules';
-import { oneLine } from '@/lib/events/contract';
+import { leadPlaceOf } from '@/lib/events/contract';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 
 import { FORM_CONSENT_SOURCE, FORM_CONSENT_VERSION } from './consent-text';
@@ -19,8 +19,7 @@ export const REPEAT_NOTE: RepeatNote = 'formulir dikirim lagi';
 export const submittedData = (prospectId: string, legalEntityId: string, city: string, province: string) => ({
   prospectId,
   legalEntityId,
-  city: oneLine(city),
-  province: oneLine(province),
+  ...leadPlaceOf(city, province),
 });
 
 /** The event row of a new lead. True when written, false when it already existed (the sweep may have raised it). */
@@ -39,8 +38,7 @@ export async function raiseSubmitted(
         event: LEAD_SUBMITTED,
         deliveryId: crypto.randomUUID(),
         occurredAt: now,
-        // A lead that never gave a province (a chat) reads as its city: the event contract wants a place in both.
-        data: submittedData(prospectId, legalEntityId, city, province.trim() || city),
+        data: submittedData(prospectId, legalEntityId, city, province),
         state: 'PENDING',
       },
     ],

@@ -114,6 +114,8 @@ describeDb('SA-3: the Sales inbox of number 3 on real Postgres', () => {
   it('marks the SLA once per level, raises ai.lead_overdue only for a chat with a prospect, and the lead sweep covers WA_NUMBER_3', async () => {
     const phone = '6281200000406';
     const p = await prospect(phone);
+    // a chat may give no province, and hydromart-digital refuses a notice without one
+    await db.superuser.prospect.update({ where: { id: p! }, data: { province: null } });
     const withP = await chat(A, phone);
     const without = await chat(A, '6281200000407');
     expect(await sweepSalesChats(db.app, sales, at(20))).toEqual({ reminded: 0, escalated: 0 });
@@ -122,6 +124,7 @@ describeDb('SA-3: the Sales inbox of number 3 on real Postgres', () => {
     expect((await overdue()).map((e) => e.eventId)).toEqual([`ai-lead-overdue:${p}:REMIND`]);
     expect(await sweepSalesChats(db.app, sales, at(125))).toEqual({ reminded: 0, escalated: 2 });
     expect((await overdue()).map((e) => e.eventId)).toEqual([`ai-lead-overdue:${p}:ESCALATE`, `ai-lead-overdue:${p}:REMIND`]);
+    expect((await overdue()).map((e) => (e.data as { province: string }).province)).toEqual(['Bekasi', 'Bekasi']);
     expect(await db.superuser.waSlaMark.count({ where: { conversationId: { in: [withP.id, without.id] } } })).toBe(4);
     // the lead SLA now also watches a chat-born lead (it used to look at form leads only); its event ids are the same, so nothing is sent twice
     expect(await sweepLeads(db.app, at(125))).toMatchObject({ reminded: 1, escalated: 0 });
