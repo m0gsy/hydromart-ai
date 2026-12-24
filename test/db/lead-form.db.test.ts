@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createIntake } from '@/lib/leads/intake';
+import { createIntake, formVia } from '@/lib/leads/intake';
 import { FORM_QUEUE_ACCOUNT } from '@/lib/leads/queue';
 import { sweepLeads } from '@/lib/leads/sla';
+import { readQueue } from '@/lib/crm/board';
+import { filterWhere } from '@/lib/crm/queries';
 import { takeFromQueue } from '@/lib/crm/service';
 import { purgeExpired } from '@/lib/crm/purge';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -57,6 +59,20 @@ describeDb('the AI-14 public lead form on real Postgres', () => {
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toMatchObject({ state: 'PENDING', data: { legalEntityId: A, city: 'Bekasi', province: 'Jawa Barat' } });
     expect(JSON.stringify(submitted[0]!.data)).not.toContain('Calon Satu');
+  });
+
+  it('lists and counts a lead from every door in the queue, until somebody takes it', async () => {
+    const doors = ['FORM_WARALABA', 'LEAD_ADS', 'WA_NUMBER_3'] as const;
+    for (const [i, source] of doors.entries()) await createIntake(db.app, A, input(`08120000010${i}`), at(i), { ...formVia(null), source });
+    const listed = () => withLegalEntities(db.app, [A], (tx) => tx.prospect.findMany({ where: filterWhere({ antrean: true }), select: { id: true, source: true }, orderBy: { createdAt: 'asc' } }));
+    const queue = await listed();
+    expect(queue.map((p) => p.source).sort()).toEqual([...doors].sort());
+    expect(await readQueue(db.app, [A])).toBe(3);
+
+    const chat = queue.find((p) => p.source === 'WA_NUMBER_3')!;
+    expect(await takeFromQueue({ db: db.app, legalEntityIds: [A], actor: ANNA, now: at(10) }, chat.id)).toEqual({ ok: true });
+    expect((await listed()).map((p) => p.source).sort()).toEqual(['FORM_WARALABA', 'LEAD_ADS']);
+    expect(await readQueue(db.app, [A])).toBe(2);
   });
 
   it('makes two parallel posts of one phone one lead', async () => {
