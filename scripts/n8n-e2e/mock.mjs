@@ -140,9 +140,9 @@ createServer(async (req, res) => {
       calls.refusedNotifications += 1;
       return send(res, 401, { message: 'Invalid or expired access token.' });
     }
-    // As crm-service: only these fields (never a name or a phone number), a known kind.
+    // As crm-service: only these fields (never a name or a phone number), a place in both city and province, a known kind.
     const known = ['eventId', 'kind', 'prospectId', 'legalEntityId', 'city', 'province', 'picAccountId'];
-    if (!body || Object.keys(body).some((k) => !known.includes(k)) || !['NEW', 'REMIND', 'ESCALATE'].includes(body.kind) || !/^ai-lead(-overdue)?:/.test(String(body.eventId))) {
+    if (!body || Object.keys(body).some((k) => !known.includes(k)) || !body.city || !body.province || !['NEW', 'REMIND', 'ESCALATE'].includes(body.kind) || !/^ai-lead(-overdue)?:/.test(String(body.eventId))) {
       calls.leadAttempts.push({ eventId: body?.eventId ?? null, status: 400 });
       return send(res, 400, { message: 'VALIDATION_ERROR' });
     }
