@@ -19,7 +19,7 @@ export const metadata: Metadata = { title: 'Kelola situs' };
 
 const OPEN = ['DRAFT', 'REJECTED', 'PENDING', 'APPROVED'];
 
-/** AI-15 S2: the six pages of depothydromart.id with the state of their versions. The words are written here, approved by a second person, then made live. */
+/** AI-15 S2: the pages of depothydromart.id that have a database row, with the state of their versions. A version gives a page its title and description for search engines and puts it live; the words are code (src/site/content.ts, src/site/body). */
 export default async function KelolaSitusPage({ searchParams }: { searchParams?: Promise<Record<string, string | string[] | undefined>> }) {
   const q = (await searchParams) ?? {};
   const { access } = await openTeam('/kelola-situs');
@@ -36,7 +36,7 @@ export default async function KelolaSitusPage({ searchParams }: { searchParams?:
     <TimFrame section="Kelola situs">
       <h1 className="type-display mt-4">Kelola situs</h1>
       <p className="mt-2 max-w-3xl text-text-2">
-        Enam halaman depothydromart.id. Angka hanya lewat blok Klaim atau Angka resmi dari klaim yang disetujui. Satu orang menulis dan mengajukan, orang lain menyetujui, lalu pemegang hak aiTeamManage menayangkan.
+        Halaman depothydromart.id. Teks, angka dan harga halaman sekarang disimpan di kode situs, bukan di sini. Di sini diatur judul dan deskripsi mesin pencari, serta tayang atau tidaknya sebuah halaman. Satu orang menulis dan mengajukan, orang lain menyetujui, lalu pemegang hak aiTeamManage menayangkan.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={SITE_ERROR} done={SITE_DONE} />
       <ul className="mt-4 divide-y divide-rule border-y border-rule">
@@ -51,7 +51,7 @@ export default async function KelolaSitusPage({ searchParams }: { searchParams?:
               {s.live ? <Chip kind="complete">{`Tayang: versi ${s.live.number} sejak ${longDate(wibDate(s.live.liveFrom))} ${wibClock(s.live.liveFrom)}`}</Chip> : <Chip kind="plain">Belum tayang</Chip>}
               {s.review ? <Chip kind="attention">Perlu ditinjau</Chip> : null}
             </div>
-            {s.review ? <p className="type-caption text-attention-text">Versi yang tayang mengutip klaim yang sudah tidak berlaku atau belum lolos tinjauan hukum. Angkanya dihilangkan dari halaman publik.</p> : null}
+            {s.review ? <p className="type-caption text-attention-text">Versi yang tayang mengutip klaim yang sudah tidak berlaku atau belum lolos tinjauan hukum. Halaman publik tidak lagi membaca klaim ini.</p> : null}
             {s.newest && !OPEN.includes(s.newest.status) && mayWriteClaim(access) ? (
               <Act action={startVersionAction} hidden={{ slug: s.slug }}>
                 <div>

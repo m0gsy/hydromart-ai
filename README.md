@@ -413,8 +413,9 @@ uploaded per frame. Plan: "Video render plan" (owner decisions 5 to 8 Dec 2026).
 ## Design
 
 "Fresh Flow" (teal on warm cream, the look of the Hydromart customer app), chosen by the owner at
-design gate G4 on 29 Nov 2026 over the first direction "Lembar Pagi", which was deleted. It is the one look of
-the AI web and of the public site. `src/styles/` holds the tokens (`hydromart-tokens.json` is the one
+design gate G4 on 29 Nov 2026 over the first direction "Lembar Pagi", which was deleted. It is the look of
+the AI web. The public site has its own since the redesign the owner approved in December 2026 (the `site` group of the tokens;
+its text, prices and depot counts are in `src/site/content.ts`). `src/styles/` holds the tokens (`hydromart-tokens.json` is the one
 palette); `src/app/globals.css` maps them onto Tailwind and removes
 everything else. The design PDFs stay with the owner and are never committed.
 

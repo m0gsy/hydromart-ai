@@ -2,15 +2,12 @@
 // ETag and Cache-Control. A handler is `return pageResponse(req, 'peluang')` and nothing more.
 import { createHash } from 'node:crypto';
 
-import { wibDate } from '@/lib/read/format';
-
-import { FONT, FONT_FILE, logo } from './assets';
-import { blockRefs } from './blocks';
+import { fontBytes, brandFile } from './assets';
 import { cssHashFor } from './css';
-import { loadClaims, loadPage, loadSitemap } from './data';
+import { loadPage, loadSitemap } from './data';
 import { siteIndexable, siteMode, siteUrl, type SiteMode } from './mode';
 import { PAGES, pageBySlug } from './pages';
-import { FOOTER_KEYS, messagePage, renderPage, type PageData, type RenderCtx } from './render';
+import { messagePage, renderPage, type PageData, type RenderCtx } from './render';
 import { robotsTxt, sitemapXml } from './seo';
 import { SCRIPT, SCRIPT_FILE } from './script';
 
@@ -68,28 +65,21 @@ function webUrl(v: string | undefined): string | null {
   }
 }
 
-function context(mode: On, page: PageData, claims: RenderCtx['claims'], script = true): RenderCtx {
+/** How to reach the company, from the settings: the footer of every page shows it, the 404 and 503 pages included. */
+function contacts(): Pick<RenderCtx, 'waNumber' | 'privacyUrl' | 'termsUrl' | 'contactEmail'> {
   const wa = process.env.LEAD_FORM_WA_NUMBER?.trim() ?? '';
-  const privacyUrl = webUrl(process.env.SITE_PRIVACY_URL);
   return {
-    mode,
-    page,
-    claims,
-    today: wibDate(new Date()),
-    origin: siteUrl(),
-    indexable: siteIndexable(),
     waNumber: /^[0-9]{8,15}$/.test(wa) ? wa : null,
-    privacyUrl,
+    privacyUrl: webUrl(process.env.SITE_PRIVACY_URL),
     termsUrl: webUrl(process.env.TERMS_URL),
     contactEmail: process.env.SITE_CONTACT_EMAIL?.trim() || null,
-    script,
-    aiOrigin: aiOrigin(),
   };
 }
 
-const bare = { privacyUrl: null, termsUrl: null, contactEmail: null };
+const context = (mode: On, page: PageData, script = true): RenderCtx => ({ mode, page, origin: siteUrl(), indexable: siteIndexable(), ...contacts(), script, aiOrigin: aiOrigin() });
+
 const notice = (req: Request, mode: On, status: number, title: string, text: string): Response =>
-  send(req, mode, { status, type: HTML, body: messagePage(mode, title, text, bare), cacheable: false });
+  send(req, mode, { status, type: HTML, body: messagePage(mode, title, text, contacts()), cacheable: false });
 
 /** One page of the site by slug. */
 export async function pageResponse(req: Request, slug: string): Promise<Response> {
@@ -100,9 +90,7 @@ export async function pageResponse(req: Request, slug: string): Promise<Response
   try {
     const page = await loadPage(mode, slug);
     if (!page) return notice(req, mode, 404, 'Segera hadir', 'Halaman ini belum tersedia. Silakan kembali lagi nanti.');
-    const refs = blockRefs(page.blocks);
-    const ctx = context(mode, page, await loadClaims(mode, refs.claimIds, [...refs.figureKeys, ...FOOTER_KEYS]));
-    return send(req, mode, { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: true });
+    return send(req, mode, { status: 200, type: HTML, body: renderPage(context(mode, page), meta.path), cacheable: true });
   } catch {
     return notice(req, mode, 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
   }
@@ -133,20 +121,8 @@ export async function sitemapResponse(req: Request): Promise<Response> {
  * A version of a page, any status, as the public would see it (PR-S2). The caller (the CMS route) has already checked the
  * staff session: nothing here knows who asks. Never cached, never indexed, framed only by the staff app itself.
  */
-export async function previewResponse(req: Request, page: PageData | null): Promise<Response> {
-  const meta = page ? pageBySlug(page.slug) : undefined;
-  let res: Response;
-  try {
-    if (!page || !meta) {
-      res = notice(req, 'preview', 200, 'Draf belum lengkap', 'Isi halaman belum valid, jadi belum bisa ditampilkan. Lengkapi dan simpan dulu.');
-    } else {
-      const refs = blockRefs(page.blocks);
-      const ctx = context('preview', page, await loadClaims('preview', refs.claimIds, [...refs.figureKeys, ...FOOTER_KEYS]), false);
-      res = send(req, 'preview', { status: 200, type: HTML, body: renderPage(ctx, meta.path), cacheable: false });
-    }
-  } catch {
-    res = notice(req, 'preview', 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
-  }
+export async function previewResponse(req: Request, page: PageData): Promise<Response> {
+  const res = send(req, 'preview', { status: 200, type: HTML, body: renderPage(context('preview', page, false), pageBySlug(page.slug)?.path ?? '/'), cacheable: false });
   const headers = new Headers(res.headers);
   headers.set('Content-Security-Policy', csp(aiOrigin(), 'preview').replace("frame-ancestors 'none'", "frame-ancestors 'self'"));
   headers.set('X-Frame-Options', 'SAMEORIGIN');
@@ -162,17 +138,21 @@ export function scriptResponse(file: string): Response {
   });
 }
 
-/** The site font by its content-hash name: a year in the cache, because a changed font has a new name. */
+/** A site font by its content-hash name: a year in the cache, because a changed font has a new name. */
 export function fontResponse(file: string): Response {
-  if (siteMode() === 'off' || file !== FONT_FILE) return off();
-  return new Response(new Uint8Array(FONT), {
+  const bytes = siteMode() === 'off' ? null : fontBytes(file);
+  if (!bytes) return off();
+  return new Response(new Uint8Array(bytes), {
     headers: { 'Content-Type': 'font/woff2', 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' },
   });
 }
 
-/** The logo PNGs of the header, by their fixed names (a day in the cache: the name does not change with the file). */
-export function logoResponse(file: string): Response {
-  const bytes = siteMode() === 'off' ? null : logo(file);
+/** The logo, the photos and the proposal (as a download), by their fixed names (a day in the cache: the name does not change with the file). */
+export function brandResponse(file: string): Response {
+  const bytes = siteMode() === 'off' ? null : brandFile(file);
   if (!bytes) return off();
-  return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff' } });
+  const type = file.endsWith('.webp') ? 'image/webp' : file.endsWith('.pdf') ? 'application/pdf' : 'image/png';
+  return new Response(new Uint8Array(bytes), {
+    headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', ...(type === 'application/pdf' && { 'Content-Disposition': `attachment; filename="${file}"` }) },
+  });
 }

@@ -100,6 +100,17 @@ describe('repo rules', () => {
     expect(rules(site, 'Konsultasi calon mitra, href="${hrefTo(mode, path)}"')).toEqual([]);
   });
 
+  it('gives the site its own palette, and opens the wording and shadow rules for one file each', () => {
+    const word = ['inves', 'tor'].join('');
+    expect(rules('src/site/content.ts', `Untuk ${word}`)).toEqual([]);
+    for (const path of ['src/site/css.ts', 'src/site/render.ts', 'src/lib/a.ts', 'README.md']) expect(rules(path, `Untuk ${word}`), path).toEqual(['wording']);
+    expect(rules('src/site/css.ts', 'box-shadow:0 16px 32px #041e4a4d')).toEqual([]);
+    expect(rules('src/site/content.ts', 'box-shadow:0 16px 32px #041e4a4d')).toEqual(['shadow']);
+    expect(rules('src/site/render.ts', 'fill="#7EDC84"')).toEqual([]);
+    expect(rules('src/site/render.ts', 'fill="#d9e7fa"')).toEqual(['hex']);
+    expect(rules('src/app/a.tsx', "'#7edc84'")).toEqual(['hex']);
+  });
+
   it('leaves the site rules off other files and off the site tests', () => {
     expect(rules('src/lib/content/rules.ts', ['pasti', 'untung'].join(' '))).toEqual([]);
     expect(rules('src/site/render.test.ts', '<a href="https://contoh.test">x</a>')).toEqual([]);

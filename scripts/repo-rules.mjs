@@ -16,6 +16,9 @@ const PALETTE = new Set(
   Object.values(tokens.color).map((c) => c.value).concat(tokens.sequential).map((hex) => hex.toLowerCase()),
 );
 
+// depothydromart.id has its own palette (tokens.site, the redesign the owner approved in Dec 2026), legal only in the site's code.
+const SITE_PALETTE = new Set(Object.values(tokens.site));
+
 // hydromart-digital's shared HS256 signing key and its service key, which acts as
 // SUPER_ADMIN. The AI web reaches hydromart-digital only with its own asymmetric tokens
 // (Plan Eksekusi section 4, decision 5), so either name appearing here means that the
@@ -83,6 +86,7 @@ const STYLE_RULES = [
  * attribute (the CSP allows one hashed stylesheet), and none of the promises the claims registry bans.
  * The phrases are assembled, as this file may not hold what it forbids.
  */
+const IN_SITE = /^src\/site\//;
 const SITE_PATH = /^src\/(?:site|app\/situs)\/(?!.*\.test\.)/;
 const SITE_PHRASES = ['pasti untung', 'untung pasti', 'dijamin', 'bebas risiko', 'tanpa risiko', 'penghasilan pasti', 'testimoni', 'kesaksian', 'kata pelanggan', 'kata mitra'];
 const SITE_RULES = [
@@ -100,6 +104,10 @@ const SITE_RULES = [
   },
 ];
 
+// Two openings the owner made for the redesign (24 Dec 2026), one file each: Paket Group is written for the people its
+// approved copy names, and the design draws three soft shadows. Everywhere else both rules hold.
+const OPEN = { 'src/site/content.ts': 'wording', 'src/site/css.ts': 'shadow' };
+
 const HEX = /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi;
 const STYLED = /^src\/.*\.(?:[cm]?[jt]sx?|css|svg|html|mdx?)$/;
 export const BINARY = /\.(?:png|jpe?g|gif|webp|ico|woff2?|ttf|otf|pdf)$/i;
@@ -113,12 +121,12 @@ export function scan(path, text) {
   const styled = STYLED.test(path);
   text.split('\n').forEach((line, i) => {
     const at = (rule, why) => found.push({ path, line: i + 1, rule, why });
-    for (const r of TEXT_RULES) if (r.re.test(line)) at(r.id, r.why);
+    for (const r of TEXT_RULES) if (r.id !== OPEN[path] && r.re.test(line)) at(r.id, r.why);
     if (SITE_PATH.test(path)) for (const r of SITE_RULES) if (r.re.test(line)) at(r.id, r.why);
     if (!styled) return;
-    for (const r of STYLE_RULES) if (r.re.test(line)) at(r.id, r.why);
+    for (const r of STYLE_RULES) if (r.id !== OPEN[path] && r.re.test(line)) at(r.id, r.why);
     for (const [hex] of line.matchAll(HEX)) {
-      if (!PALETTE.has(hex.toLowerCase())) at('hex', `${hex} bukan warna token Hydromart`);
+      if (!(IN_SITE.test(path) ? SITE_PALETTE : PALETTE).has(hex.toLowerCase())) at('hex', `${hex} bukan warna token Hydromart`);
     }
   });
   return found;

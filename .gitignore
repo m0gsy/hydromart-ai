@@ -10,5 +10,7 @@ next-env.d.ts
 src/generated/
 # Design PDFs stay with the owner (Plan Eksekusi section 5).
 *.pdf
+# The one PDF the public site offers for download, by the owner's decision of 25 December 2026.
+!public/brand/proposal-paket-owner.pdf
 # AREA-T open-data prospect tool: names and phones live here, never in git.
 /.area-data/

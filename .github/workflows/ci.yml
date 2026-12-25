@@ -450,7 +450,7 @@ jobs:
           npx --yes @lhci/cli@0.16.1 collect
           npx --yes @lhci/cli@0.16.1 assert
       # AI-15: the public site. The container above runs with SITE_MODE blank, so every /situs path must be
-      # a 404 there (merged code is OFF). A second container with SITE_MODE=preview serves the six pages;
+      # a 404 there (merged code is OFF). A second container with SITE_MODE=preview serves the eight pages;
       # lighthouserc.site.json holds the budgets (first-page JS under 130 KB compressed, LCP, CLS, a11y,
       # best practices). The SEO category is not asserted whole: a preview is noindex on purpose, which
       # Lighthouse counts against it, so the audits that matter are asserted one by one.
@@ -472,11 +472,11 @@ jobs:
             sleep 1
           done
           if [ -z "$ok" ]; then docker ps -a --filter name=site; docker logs site; exit 1; fi
-          for path in /situs /situs/tentang /situs/peluang /situs/faq /situs/konsultasi /situs/kelola /situs/depot /situs/sitemap.xml /situs/robots.txt; do
+          for path in /situs /situs/tentang /situs/peluang /situs/faq /situs/konsultasi /situs/kelola /situs/depot /situs/galeri /situs/sitemap.xml /situs/robots.txt; do
             test "$(curl -sS -o /dev/null -w '%{http_code}' "http://localhost:3100$path")" = 200
           done
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/situs/nope)" = 404
-          # The site font (AK-5a): named by the page, served as woff2 for a year, under no other name.
+          # The site fonts: named by the page, served as woff2 for a year, under no other name.
           font="$(curl -sS http://localhost:3100/situs | grep -o '/situs/font/[0-9a-f]*\.woff2' | head -1)"
           test -n "$font"
           fh="$(curl -sS -D - -o /dev/null "http://localhost:3100$font")"

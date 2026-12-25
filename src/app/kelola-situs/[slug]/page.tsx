@@ -89,6 +89,7 @@ export default async function KelolaSitusSlugPage({ params, searchParams }: { pa
 
       <h2 className={H2}>Pratinjau</h2>
       <p className="mt-2 text-text-2">Tampilan persis seperti yang dilihat publik, hanya untuk staf yang masuk.</p>
+      <p className="mt-2 text-text-2">Yang sampai ke publik dari versi ini hanya judul dan deskripsi mesin pencari. Teks, angka dan harga halaman disimpan di kode situs, jadi blok isi di versi ini tidak mengubah halaman publik.</p>
       <iframe title={`Pratinjau ${meta.nav}, versi ${v.number}`} src={`/kelola-situs/${slug}/pratinjau?versi=${v.id}`} sandbox="" className="mt-2 h-[32rem] w-full rounded-hm border border-rule" />
 
       {editable ? (

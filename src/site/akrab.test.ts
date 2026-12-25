@@ -1,5 +1,4 @@
-// AK-5a: the font and logo routes, the new blocks (HERO, TABLE, CARDS, STEPS cards, HEADING anchors), the header and footer,
-// and the rule that a bracketed placeholder never reaches a public page.
+// The font and logo routes, the header and the footer of the site, and the rules for the blocks and words staff type.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
@@ -9,11 +8,14 @@ import { GET as font } from '@/app/situs/font/[file]/route';
 import { GET as brand } from '@/app/situs/brand/[file]/route';
 import { siteChecks } from '@/lib/site/rules';
 
-import { FONT, FONT_FILE } from './assets';
+import { DISPLAY_FONT, TEXT_FONT } from './assets';
 import { hasPlaceholder, parseBlocks, typedTexts, wordsProblem, blockRefs, type Block } from './blocks';
+import { perusahaan, proposalPdf } from './content';
 import { cssFor } from './css';
+import { photo } from './parts';
+import { PHOTOS } from './photos';
+import { footer, header } from './render';
 import { csp } from './respond';
-import { footer, header, renderPage, resolveClaim, type RenderCtx, type SiteClaim } from './render';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -21,29 +23,32 @@ const getFont = (name: string) => font(new Request(`http://x.test/situs/font/${n
 const getLogo = (name: string) => brand(new Request(`http://x.test/situs/brand/${name}`), { params: Promise.resolve({ file: name }) });
 
 describe('the font route', () => {
-  it('serves the one woff2 under its content hash for a year, and nothing under any other name', async () => {
+  it.each([
+    ['BricolageGrotesque-800-latin.woff2', DISPLAY_FONT],
+    ['SourceSans3-latin.woff2', TEXT_FONT],
+  ])('serves %s under its content hash for a year, and nothing under any other name', async (name, font) => {
     vi.stubEnv('SITE_MODE', 'live');
-    const res = await getFont(FONT_FILE);
+    const res = await getFont(font.file);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('font/woff2');
     expect(res.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
     const bytes = Buffer.from(await res.arrayBuffer());
-    expect(bytes.equals(FONT)).toBe(true);
-    expect(FONT_FILE).toBe(`${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.woff2`);
-    // The served copy is the very file the AI web loads with next/font/local.
-    expect(bytes.equals(readFileSync('src/app/fonts/PlusJakartaSans-latin.woff2'))).toBe(true);
-    for (const bad of ['0000000000000000.woff2', `${FONT_FILE}.js`, '..%2Fpackage.json', FONT_FILE.replace('.woff2', '')]) expect((await getFont(bad)).status, bad).toBe(404);
+    expect(bytes.equals(readFileSync(`public/brand/${name}`))).toBe(true);
+    expect(font.file).toBe(`${createHash('sha256').update(bytes).digest('hex').slice(0, 16)}.woff2`);
+    for (const bad of ['0000000000000000.woff2', `${font.file}.js`, '..%2Fpackage.json', font.file.replace('.woff2', '')]) expect((await getFont(bad)).status, bad).toBe(404);
   });
 
   it('is a 404 while the site is off', async () => {
     vi.stubEnv('SITE_MODE', '');
-    expect((await getFont(FONT_FILE)).status).toBe(404);
+    expect((await getFont(TEXT_FONT.file)).status).toBe(404);
   });
 
-  it('is named by the stylesheet and the preload, in both modes, under the mode base path', () => {
-    expect(cssFor('live')).toContain(`url(/font/${FONT_FILE})`);
-    expect(cssFor('preview')).toContain(`url(/situs/font/${FONT_FILE})`);
-    expect(cssFor('live')).toContain('font-display:swap');
+  it('is named by the stylesheet in both modes, under the mode base path', () => {
+    for (const { file } of [DISPLAY_FONT, TEXT_FONT]) {
+      expect(cssFor('live')).toContain(`url(/font/${file})`);
+      expect(cssFor('preview')).toContain(`url(/situs/font/${file})`);
+    }
+    expect(cssFor('live').match(/font-display:swap/g)).toHaveLength(2);
   });
 
   it('adds font-src self to the site policy and changes nothing else in it', () => {
@@ -53,7 +58,7 @@ describe('the font route', () => {
   });
 });
 
-describe('the logo route', () => {
+describe('the logo and photo route', () => {
   it('serves the two horizontal PNGs and no other name', async () => {
     vi.stubEnv('SITE_MODE', 'preview');
     for (const name of ['hydromart-horizontal.png', 'hydromart-horizontal@2x.png']) {
@@ -64,107 +69,71 @@ describe('the logo route', () => {
     }
     for (const bad of ['hydromart-full.png', '..%2F..%2Fpackage.json', 'x.png']) expect((await getLogo(bad)).status, bad).toBe(404);
   });
-});
 
-const claim = (over: Partial<SiteClaim> = {}): SiteClaim => ({
-  id: '00000000-0000-4000-8000-000000000001', text: 'Modal paket owner Rp100 juta.', category: 'KEUANGAN', figureKey: 'paket.owner.modal',
-  validFrom: '2026-12-01', validTo: null, legalState: 'CLEARED', prospectusLabel: '2026-11', prospectusIssuedOn: '2026-11-01', ...over,
-});
-const ctx = (blocks: Block[], over: Partial<RenderCtx> = {}, slug = 'beranda'): RenderCtx => ({
-  mode: 'live', page: { slug, title: 'Beranda', metaTitle: 'Hydromart', metaDescription: 'Deskripsi.', blocks }, claims: [claim()],
-  today: '2026-12-05', origin: 'https://hydromart.id', indexable: false, waNumber: '628123456789', privacyUrl: 'https://hydromart.id/privasi', termsUrl: null, contactEmail: null, ...over,
+  it('serves every photo as WebP, at the size its <img> announces', async () => {
+    vi.stubEnv('SITE_MODE', 'preview');
+    for (const { file, w, h } of Object.values(PHOTOS)) {
+      const res = await getLogo(file);
+      expect(res.status, file).toBe(200);
+      expect(res.headers.get('content-type'), file).toBe('image/webp');
+      const bytes = Buffer.from(await res.arrayBuffer());
+      expect(bytes.toString('latin1', 8, 16), file).toBe('WEBPVP8 ');
+      expect([bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff], file).toEqual([w, h]);
+    }
+  });
+
+  it('serves the proposal of /peluang as a PDF to download', async () => {
+    vi.stubEnv('SITE_MODE', 'preview');
+    if (!proposalPdf) return;
+    const res = await getLogo(proposalPdf);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/pdf');
+    expect(res.headers.get('content-disposition')).toBe(`attachment; filename="${proposalPdf}"`);
+    expect(Buffer.from(await res.arrayBuffer()).toString('latin1', 0, 5)).toBe('%PDF-');
+  });
+
+  it('draws the photo from the path of its mode, and nothing for one that has not arrived', () => {
+    expect(photo({ mode: 'live' }, 'depot', 'f0', true)).toContain('src="/brand/foto-depot.webp" width="1600" height="1000" alt="Depot HYDROMART tampak depan');
+    expect(photo({ mode: 'preview' }, 'depot', 'f0')).toMatch(/src="\/situs\/brand\/foto-depot\.webp".* loading="lazy"/);
+    expect(photo({ mode: 'live' }, 'pabrik', 'f0')).toBe('');
+  });
 });
 
 describe('the header', () => {
-  it('shows the logo with its alt, the five links, the primary button, and a details menu with the same links for phones', () => {
+  it('shows the official logo with its alt, the six links, the consult button, and a details menu with the same links for phones', () => {
     const h = header('live', 'beranda');
-    expect(h).toContain('alt="HYDROMART"');
+    expect(h).toContain('alt="HYDROMART, ke beranda"');
     expect(h).toContain('src="/brand/hydromart-horizontal.png"');
     expect(header('preview', 'beranda')).toContain('src="/situs/brand/hydromart-horizontal.png"');
-    for (const label of ['Cara kerja', 'Paket', 'Prospektus', 'Depot kami', 'Kontak']) expect(h.match(new RegExp(`>${label}</a>`, 'g')), label).toHaveLength(2);
-    expect(h).toContain('href="/depot"');
-    expect(h).toContain('href="/#kontak">Jadwalkan konsultasi</a>');
+    for (const label of ['Cara kerja', 'Paket', 'Depot kami', 'Galeri', 'Tentang', 'FAQ', 'Jadwalkan konsultasi']) expect(h.match(new RegExp(`>${label}</a>`, 'g')), label).toHaveLength(2);
     expect(h).toContain('<details class="menu"><summary>Menu</summary>');
+  });
+
+  it('marks the page it is on, and Tentang while on /kelola', () => {
+    expect(header('live', 'galeri').match(/href="\/galeri" aria-current="page"/g)).toHaveLength(2);
+    expect(header('live', 'kelola').match(/href="\/tentang" aria-current="true"/g)).toHaveLength(2);
+    expect(header('live', 'beranda')).not.toContain('aria-current');
   });
 });
 
 describe('the footer', () => {
-  const base = { privacyUrl: null, contactEmail: null, mode: 'live' as const, today: '2026-12-05' };
-  it('names the company and the links to the three pages; the privacy and terms links only when their URL is set (TERMS_URL on and off)', () => {
+  const base = { privacyUrl: null, contactEmail: null };
+  it('names the company, its registration and the six pages; the privacy and terms links only when their URL is set', () => {
     const off = footer(base);
-    expect(off).toContain('PT Indowater Air Minum');
-    expect(off).toContain('Pemberi waralaba HYDROMART.');
-    expect(off).toContain('Depot dikelola PT Hydromart Kelola Profesional dan mitra waralaba.');
-    for (const l of ['Tentang Indowater', 'Tentang Kelola', 'FAQ']) expect(off).toContain(`>${l}</a>`);
-    expect(off).not.toContain('Kebijakan privasi');
-    expect(off).not.toContain('Syarat penggunaan');
-    const on = footer({ ...base, privacyUrl: 'https://hydromart.id/privasi', termsUrl: 'https://hydromart.id/syarat' });
+    for (const t of ['PT Indowater Air Minum', 'Pemberi waralaba HYDROMART.', perusahaan.stpw, perusahaan.logoWaralaba, perusahaan.alamat, 'Depot dikelola PT Hydromart Kelola Profesional dan mitra waralaba.']) expect(off).toContain(t);
+    for (const l of ['Peluang dan paket', 'Depot kami', 'Galeri', 'Tentang Indowater', 'Tentang Kelola', 'FAQ']) expect(off).toContain(`>${l}</a>`);
+    expect(off).not.toMatch(/Kebijakan privasi|Syarat penggunaan|mailto|wa\.me/);
+    const on = footer({ ...base, privacyUrl: 'https://hydromart.id/privasi', termsUrl: 'https://hydromart.id/syarat', waNumber: '6281234567890', contactEmail: 'halo@hydromart.id' });
     expect(on).toContain('<a href="https://hydromart.id/privasi">Kebijakan privasi</a>');
     expect(on).toContain('<a href="https://hydromart.id/syarat">Syarat penggunaan</a>');
-  });
-
-  it('adds the STPW and the office address only from approved claims, never a placeholder', () => {
-    const stpw = claim({ id: '00000000-0000-4000-8000-000000000002', text: 'STPW terdaftar.', figureKey: 'perusahaan.stpw', category: 'LEGAL', legalState: 'CLEARED' });
-    expect(footer({ ...base, claims: [stpw] })).toContain('Pemberi waralaba HYDROMART. STPW terdaftar.');
-    expect(footer({ ...base, claims: [] })).not.toMatch(/STPW|\[|\]/);
-    // ended or not yet valid: left out
-    expect(footer({ ...base, claims: [{ ...stpw, validTo: '2026-12-01' }] })).not.toContain('STPW');
-    // a company fact is not legal-required: it shows with no legal review at all
-    expect(footer({ ...base, claims: [{ ...stpw, category: 'LAINNYA', legalState: 'NONE' }] })).toContain('STPW terdaftar.');
-    // any other legal-required claim without clearance is still left out on the live site
-    const other = claim({ text: 'Modal Rp100 juta.', figureKey: 'paket.owner.modal', category: 'KEUANGAN', legalState: 'NONE' });
-    expect(resolveClaim({ type: 'FIGURE', figureKey: 'paket.owner.modal' }, { claims: [other], today: '2026-12-05', mode: 'live' })).toBeNull();
+    expect(on).toContain('<a href="mailto:halo@hydromart.id">halo@hydromart.id</a>');
+    expect(on).toContain('data-wa href="https://wa.me/6281234567890" rel="noopener noreferrer">WhatsApp 0812 3456 7890</a>');
   });
 });
 
-describe('the new blocks', () => {
-  it('HERO renders the h1, the lead, the consult button, the WhatsApp button only with a number, and its claim line', () => {
-    const hero: Block = { type: 'HERO', title: 'Buka depot', text: 'Waralaba dari Indowater.', claimId: '00000000-0000-4000-8000-000000000001' };
-    const html = renderPage(ctx([hero]), '/');
-    expect(html.match(/<h1>/g)).toHaveLength(1);
-    expect(html).toContain('<h1>Buka depot</h1><p class="lead">Waralaba dari Indowater.</p>');
-    expect(html).toContain('href="/#kontak">Jadwalkan konsultasi</a>');
-    expect(html).toContain('data-wa href="https://wa.me/628123456789" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"');
-    expect(html).toContain('</svg>Lanjut di WhatsApp</a>');
-    expect(html).toContain('<p class="angka">Modal paket owner Rp100 juta.</p>');
-    expect(renderPage(ctx([hero], { waNumber: null }), '/')).not.toContain('Lanjut di WhatsApp');
-    // claim missing: the line is left out, the rest stays
-    const gone = renderPage(ctx([hero], { claims: [] }), '/');
-    expect(gone).not.toContain('Modal paket owner');
-    expect(gone).toContain('<h1>Buka depot</h1>');
-    expect(renderPage(ctx([{ type: 'HERO', title: 'T', text: 'x' }]), '/')).not.toContain('class="angka"');
-  });
-
-  it('STEPS with title and text become numbered cards; plain strings still make a plain list', () => {
-    const cards = renderPage(ctx([{ type: 'STEPS', items: [{ title: 'Konsultasi', text: 'Bicara.' }, 'Plain'] }]), '/');
-    expect(cards).toContain('<ol class="kartu-langkah"><li class="kartu"><div><h3>Konsultasi</h3><p>Bicara.</p></div></li>');
-    expect(renderPage(ctx([{ type: 'STEPS', items: ['a', 'b'] }]), '/')).toContain('<ol class="langkah"><li>a</li><li>b</li></ol>');
-    expect(parseBlocks([{ type: 'STEPS', items: ['a'] }]).ok).toBe(true);
-    expect(parseBlocks([{ type: 'STEPS', items: [{ title: 'a', text: 'b' }] }]).ok).toBe(true);
-    expect(parseBlocks([{ type: 'STEPS', items: [{ title: 'a' }] }]).ok).toBe(false);
-  });
-
+// The staff screens still hold blocks per version, so their rules stay.
+describe('the block rules', () => {
   const TABLE: Block = { type: 'TABLE', caption: 'Paket', columns: ['Paket', 'Modal'], rows: [{ label: 'Owner', cells: [{ figureKey: 'paket.owner.modal' }] }] };
-
-  it('TABLE fills every value cell from the registry, with the prospectus line, and stacks on phones through data-k', () => {
-    const html = renderPage(ctx([TABLE]), '/');
-    expect(html).toContain('<caption>Paket</caption>');
-    expect(html).toContain('<th scope="row">Owner</th><td data-k="Modal">Modal paket owner Rp100 juta.</td>');
-    expect(html).toContain('Angka mengikuti prospektus versi 2026-11');
-    expect(cssFor('live')).toContain('td::before{content:attr(data-k)');
-    expect(cssFor('live')).toContain('@media (max-width:39.99rem)');
-  });
-
-  it('TABLE leaves a missing or unapproved figure out of its cell', () => {
-    for (const over of [{ claims: [] }, { claims: [claim({ legalState: 'NONE' })] }, { claims: [claim({ validTo: '2026-12-01' })] }]) {
-      const html = renderPage(ctx([TABLE], over), '/');
-      expect(html).not.toContain('Modal paket owner');
-      expect(html).toContain('<td data-k="Modal">Belum tersedia</td>');
-      expect(html).not.toContain('Angka mengikuti');
-    }
-    expect(renderPage(ctx([TABLE], { claims: [claim({ legalState: 'NONE' })], mode: 'preview' }), '/')).toContain('Belum ditinjau hukum');
-  });
-
   it('TABLE parse rules: cells equal columns minus one, figure keys only, limits', () => {
     expect(parseBlocks([TABLE]).ok).toBe(true);
     const bad = (t: unknown) => expect(parseBlocks([t]).ok).toBe(false);
@@ -184,39 +153,20 @@ describe('the new blocks', () => {
     items: [{ title: 'PT Indowater Air Minum', text: 'Pemilik merek.', claimId: '00000000-0000-4000-8000-000000000001' }, { title: 'Kelola', text: 'Mengelola depot.' }],
   };
 
-  it('CARDS shows a number-bearing sentence only from its claim, and leaves it out when the claim is missing', () => {
-    const html = renderPage(ctx([CARDS]), '/');
-    expect(html).toContain('<article class="kartu"><h3>PT Indowater Air Minum</h3><p>Pemilik merek.</p><p class="angka">Modal paket owner Rp100 juta.</p></article>');
-    expect(html).toContain('<article class="kartu"><h3>Kelola</h3><p>Mengelola depot.</p></article>');
-    const gone = renderPage(ctx([CARDS], { claims: [] }), '/');
-    expect(gone).not.toContain('Modal paket owner');
-    expect(gone).toContain('<h3>PT Indowater Air Minum</h3><p>Pemilik merek.</p></article>');
+  it('STEPS and CARDS parse rules', () => {
+    expect(parseBlocks([{ type: 'STEPS', items: ['a'] }]).ok).toBe(true);
+    expect(parseBlocks([{ type: 'STEPS', items: [{ title: 'a', text: 'b' }] }]).ok).toBe(true);
+    expect(parseBlocks([{ type: 'STEPS', items: [{ title: 'a' }] }]).ok).toBe(false);
     expect(parseBlocks([CARDS]).ok).toBe(true);
     expect(parseBlocks([{ type: 'CARDS', items: [] }]).ok).toBe(false);
     expect(parseBlocks([{ type: 'CARDS', items: Array.from({ length: 7 }, () => ({ title: 'a', text: 'b' })) }]).ok).toBe(false);
     expect(parseBlocks([{ type: 'CARDS', items: [{ title: 'a', text: 'b', claimId: 'x' }] }]).ok).toBe(false);
     expect(blockRefs([CARDS]).claimIds).toEqual(['00000000-0000-4000-8000-000000000001']);
-  });
-
-  it('HEADING anchors become section ids; sections come from level-2 headings; FAQ stays native details', () => {
-    const html = renderPage(
-      ctx([{ type: 'HERO', title: 'T', text: 'x' }, { type: 'HEADING', level: 2, text: 'Cara kerja', id: 'cara-kerja' }, { type: 'FAQ', items: [{ q: 'Apa?', a: 'Ini.' }] }]),
-      '/',
-    );
-    expect(html).toContain('<section id="cara-kerja"><h2>Cara kerja</h2><details><summary>Apa?</summary>');
-    expect(html.match(/<main id="isi"><section>/g)).toHaveLength(1);
     expect(parseBlocks([{ type: 'HEADING', level: 2, text: 'A', id: 'Bad Id' }]).ok).toBe(false);
-  });
-
-  it('the Beranda carries the consult form inside the last section; other pages do not', () => {
-    const html = renderPage(ctx([{ type: 'HEADING', level: 2, text: 'Jadwalkan konsultasi', id: 'kontak' }, { type: 'PARAGRAPH', text: 'Isi data singkat ini.' }]), '/');
-    expect(html).toMatch(/<section id="kontak"><h2>Jadwalkan konsultasi<\/h2><p>Isi data singkat ini\.<\/p><noscript>.*<form id="konsul-form"/);
-    expect(html.match(/<form id="konsul-form"/g)).toHaveLength(1);
-    expect(renderPage(ctx([], {}, 'depot'), '/depot')).not.toContain('<form id="konsul-form"');
   });
 });
 
-describe('placeholders never go public', () => {
+describe('placeholders in what staff type', () => {
   it('refuses bracketed placeholders in every new text field, in the words check and in the publish check', () => {
     expect(hasPlaceholder('STPW: [NOMOR STPW]')).toBe(true);
     expect(hasPlaceholder('[ANGKA PROSPEKTUS]')).toBe(true);
