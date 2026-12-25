@@ -6,8 +6,11 @@
 /** The Paket Owner price for exhibitions and events, on every page at once. Set to false when the promo ends. */
 export const promoAktif: boolean = true;
 
-/** The proposal PDF behind "Unduh proposal (PDF)" on /peluang, a file of public/brand. null = no file yet, so the button is not shown. */
-export const proposalPdf: string | null = null;
+/**
+ * The proposal PDF behind "Unduh proposal (PDF)" on /peluang, a file of public/brand; null hides the button. The Paket Owner
+ * proposal of 25 May 2026, published as it is by the owner's decision of 25 December 2026.
+ */
+export const proposalPdf: string | null = 'proposal-paket-owner.pdf';
 
 export const owner = {
   harga: 'Rp388 juta',

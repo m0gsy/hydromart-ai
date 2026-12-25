@@ -10,7 +10,7 @@ import { siteChecks } from '@/lib/site/rules';
 
 import { DISPLAY_FONT, TEXT_FONT } from './assets';
 import { hasPlaceholder, parseBlocks, typedTexts, wordsProblem, blockRefs, type Block } from './blocks';
-import { perusahaan } from './content';
+import { perusahaan, proposalPdf } from './content';
 import { cssFor } from './css';
 import { photo } from './parts';
 import { PHOTOS } from './photos';
@@ -80,6 +80,16 @@ describe('the logo and photo route', () => {
       expect(bytes.toString('latin1', 8, 16), file).toBe('WEBPVP8 ');
       expect([bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff], file).toEqual([w, h]);
     }
+  });
+
+  it('serves the proposal of /peluang as a PDF to download', async () => {
+    vi.stubEnv('SITE_MODE', 'preview');
+    if (!proposalPdf) return;
+    const res = await getLogo(proposalPdf);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/pdf');
+    expect(res.headers.get('content-disposition')).toBe(`attachment; filename="${proposalPdf}"`);
+    expect(Buffer.from(await res.arrayBuffer()).toString('latin1', 0, 5)).toBe('%PDF-');
   });
 
   it('draws the photo from the path of its mode, and nothing for one that has not arrived', () => {
