@@ -99,6 +99,12 @@ describe('a frame on the render page', () => {
     expect(card(still)).toBe(still);
   });
 
+  it('starts a headline alone higher in 1:1 than in 9:16, where the frame is not tall enough for it and its subtitle', () => {
+    const place = (aspect: Frame['aspect']) => headline(draw(<StoryFrame frame={{ ...BODY, aspect }} t={MOTION_END} />))!.parentElement!.className;
+    expect(place('VERTICAL')).toContain('pt-[56cqw]');
+    expect(place('SQUARE')).toContain('pt-[20cqw]');
+  });
+
   it('the opening frame: the waves slide in, the headline fades up from 0.15 s, the steps come in one by one', () => {
     let root = draw(<StoryFrame frame={OPEN} t={0} opening />);
     expect(styleOf(waves(root))).toBe('opacity:0;transform:translateX(-30.000%)');

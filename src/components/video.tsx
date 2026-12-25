@@ -43,9 +43,9 @@ type Orientation = keyof typeof BASE;
 
 /**
  * Over a depot clip every word but the subtitle sits on its own paper box: ink straight on a recording cannot be read
- * (owner, 25 Dec 2026). The box's side padding is taken back by its margin, so the lines break exactly as without it.
+ * (owner, 25 Dec 2026). The box's padding is taken back by its margin, so lines break and stand exactly as without it.
  */
-export const OVER_CLIP = '-mx-[0.3em] w-fit rounded-[0.25em] bg-paper px-[0.3em] py-[0.12em]';
+export const OVER_CLIP = '-mx-[0.3em] -my-[0.06em] w-fit rounded-[0.25em] bg-paper px-[0.3em] py-[0.06em]';
 
 // Under 1080 x 1920 the subtitle sits just above the app buttons (the bottom 420 px, 38.9% of
 // the width, which is what a vertical margin in % is measured against) and inside the sides' 6%.

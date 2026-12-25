@@ -30,8 +30,9 @@ export function StoryFrame({ frame, zones = false, stpw = null, t, opening = fal
   const s = frame.screen;
   const wide = frame.aspect === 'WIDE';
   const box = transparent ? ` ${OVER_CLIP}` : '';
-  // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred.
-  const place = wide ? 'grid flex-1 grid-cols-[45%_1fr] items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : 'pt-[56cqw]'}`;
+  // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred. In 1:1 it
+  // starts at a fifth, so three lines of it and a four-line subtitle still fit above the waves.
+  const place = wide ? 'grid flex-1 grid-cols-[45%_1fr] items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : frame.aspect === 'SQUARE' ? 'pt-[20cqw]' : 'pt-[56cqw]'}`;
   return (
     <VideoFrame orientation={orientation} zones={zones} t={at} transparent={transparent} label={`Frame ${frame.n}, ${frame.name}: ${[...(s ? [s.headline, ...(s.steps ?? []), s.note] : []), frame.subtitle].filter(Boolean).join(', ')}`}>
       <div className={place}>
