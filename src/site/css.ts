@@ -247,7 +247,7 @@ dt{font-weight:700;font-size:1.375rem;line-height:1.3;color:${t.navy}}
 .h-konsultasi .kanan>h2{font-size:1.5rem}
 
 .formulir{background:${t.paper};color:${t.ink};border-radius:28px;padding:${card(22, 3, 36)};box-shadow:0 24px 60px ${t.shade28};font-size:1.1875rem;line-height:1.5}
-@media (scripting:enabled){.muat{min-height:62rem}}
+@media (scripting:enabled){.muat{min-height:62rem}.h-konsultasi:has(.muat) .cincin{display:none}}
 .formulir form{display:flex;flex-direction:column;gap:22px}
 .pasang{${cols(230)};gap:20px}
 .isian{display:flex;flex-direction:column;gap:8px;min-width:0}
