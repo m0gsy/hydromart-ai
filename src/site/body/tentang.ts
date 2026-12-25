@@ -23,7 +23,7 @@ export const tentang = (ctx: BodyCtx): string =>
     '',
     `${tabs(ctx, '/tentang')}<h1>Tentang Indowater</h1><p class="lead">PT Indowater Air Minum adalah pemilik merek HYDROMART dan pemberi waralabanya. HYDROMART didukung grup HYDRO, yang memproduksi sendiri media filter HYDRO.</p>`,
   ) +
-  `<section class="kerja"><div class="w">${photo('Foto kantor Indowater', 'f1 r43')}<div><h2>Apa yang dikerjakan Indowater</h2><ul class="garis"><li>Memiliki merek HYDROMART.</li><li>Memberikan waralaba kepada mitra.</li><li>Mengelola data calon mitra.</li></ul></div></div></section>` +
+  `<section class="kerja"><div class="w">${photo(ctx, 'Foto kantor Indowater', 'f1 r43')}<div><h2>Apa yang dikerjakan Indowater</h2><ul class="garis"><li>Memiliki merek HYDROMART.</li><li>Memberikan waralaba kepada mitra.</li><li>Mengelola data calon mitra.</li></ul></div></div></section>` +
   `<section class="cara"><div class="w"><h2>Dari sumber air sampai ke galon</h2><ol class="tahap tiga">${SOURCE.map(
     ([title, text, art]) => `<li><div class="titik" aria-hidden="true"><span>${big(art)}</span></div><div class="isi"><h3>${title}</h3><p>${text}</p></div></li>`,
   ).join('')}</ol></div></section>` +
@@ -38,6 +38,6 @@ export const kelola = (ctx: BodyCtx): string =>
     '',
     `${tabs(ctx, '/kelola')}<h1>Tentang Kelola</h1><p class="lead">PT Hydromart Kelola Profesional, biasa disebut Kelola, adalah perusahaan yang mengelola depot HYDROMART. Waralabanya ditawarkan oleh PT Indowater Air Minum.</p>`,
   ) +
-  `<section class="kerja"><div class="w"><div><h2>Apa yang dikerjakan Kelola</h2><ul class="garis"><li>Mengelola depot milik sendiri.</li><li>Membantu operasional depot mitra.</li></ul><p>Per ${depotPer} ada ${jumlahDepot} depot HYDROMART yang buka, dikelola Kelola bersama mitra waralaba.</p>${button(ctx, 'tepi', '/depot', 'Lihat semua depot')}</div>${photo('Foto tim depot', 'f1 r43')}</div></section>` +
+  `<section class="kerja"><div class="w"><div><h2>Apa yang dikerjakan Kelola</h2><ul class="garis"><li>Mengelola depot milik sendiri.</li><li>Membantu operasional depot mitra.</li></ul><p>Per ${depotPer} ada ${jumlahDepot} depot HYDROMART yang buka, dikelola Kelola bersama mitra waralaba.</p>${button(ctx, 'tepi', '/depot', 'Lihat semua depot')}</div>${photo(ctx, 'Foto tim depot', 'f1 r43', 'timBojongLebar')}</div></section>` +
   `<section class="perlu"><div class="w"><h2>Ada perlu apa dengan kami?</h2><div class="dua"><article class="kartu tua"><h3>Ingin menjadi mitra waralaba?</h3><p>Waralaba HYDROMART ditawarkan oleh PT Indowater Air Minum. Isi formulir konsultasi, lalu tim kami menghubungi Anda.</p>${consult(ctx)}</article>` +
   `<article class="kartu muda"><h3>Ingin melamar kerja di depot?</h3><p>Hubungi kami untuk rekrutmen.</p>${emailOk(ctx.contactEmail) ? `<a class="btn biru" href="mailto:${esc(ctx.contactEmail)}">Kirim email ke ${esc(ctx.contactEmail)}</a>` : ''}</article></div></div></section>`;

@@ -114,6 +114,7 @@ h3{font-size:1.375rem;line-height:1.25;color:${t.navy}}
 .lencana b:not(.besar)+small{margin-top:4px}
 .lencana .promo{font-size:1.0625rem}
 .foto{width:100%;padding:0 12px;border-radius:28px;color:${t.text3};display:flex;align-items:center;justify-content:center;text-align:center;font-weight:700}
+img.foto{display:block;height:auto;padding:0;object-fit:cover}
 .f0{background:${t.paper}}.f1{background:${t.photo1}}.f2{background:${t.photo2}}.f3{background:${t.photo3}}
 .r43,.r43 .foto{aspect-ratio:4/3}
 
@@ -368,6 +369,7 @@ thead :nth-child(2){width:40%;background:${t.navy};color:${t.paper}}
 .album .deret{display:flex;flex-wrap:wrap;gap:20px}
 #kegiatan p{color:${t.text3}}
 figure{min-width:0}
+figcaption{margin-top:12px;font-size:1.125rem;color:${t.text3}}
 figure.r43{flex:1 1 260px;aspect-ratio:auto}
 .luas{flex:2 1 480px}.datar{flex:1 1 320px}.tegak{flex:1 1 240px}
 .luas .foto,.datar .foto{aspect-ratio:16/10}.tegak .foto{aspect-ratio:4/5}

@@ -35,6 +35,6 @@ export const peluang = (ctx: BodyCtx): string =>
       `<div class="biaya"><p>Biaya Paket Owner</p><p class="angka">${owner.harga}</p><p>Untuk ${owner.untuk}. Rincian resmi ada di prospektus.</p>${promoAktif ? `<p class="promo">Promo khusus pameran dan event: <strong>${owner.promo}</strong></p>` : ''}</div>`,
   ) +
   `<section class="beda"><div class="w"><h2>Owner atau Group, apa bedanya?</h2>${table()}${noPromise()}</div></section>` +
-  `<section class="dapat"><div class="w"><div class="kiri"><h2>Yang Anda dapat di Paket Owner</h2>${photo('Foto depot dan peralatannya', 'f1 r43')}</div><ul class="garis cek">${checks([owner.milik, ...owner.manfaat], 28, t.greenText)}</ul>${proposal()}</div></section>` +
+  `<section class="dapat"><div class="w"><div class="kiri"><h2>Yang Anda dapat di Paket Owner</h2>${photo(ctx, 'Foto depot dan peralatannya', 'f1 r43', 'depotBojong')}</div><ul class="garis cek">${checks([owner.milik, ...owner.manfaat], 28, t.greenText)}</ul>${proposal()}</div></section>` +
   groupSection() +
   ctaBand(ctx, t.soft);

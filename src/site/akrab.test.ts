@@ -12,6 +12,8 @@ import { DISPLAY_FONT, TEXT_FONT } from './assets';
 import { hasPlaceholder, parseBlocks, typedTexts, wordsProblem, blockRefs, type Block } from './blocks';
 import { perusahaan } from './content';
 import { cssFor } from './css';
+import { photo } from './parts';
+import { PHOTOS } from './photos';
 import { footer, header } from './render';
 import { csp } from './respond';
 
@@ -56,7 +58,7 @@ describe('the font route', () => {
   });
 });
 
-describe('the logo route', () => {
+describe('the logo and photo route', () => {
   it('serves the two horizontal PNGs and no other name', async () => {
     vi.stubEnv('SITE_MODE', 'preview');
     for (const name of ['hydromart-horizontal.png', 'hydromart-horizontal@2x.png']) {
@@ -66,6 +68,24 @@ describe('the logo route', () => {
       expect(Buffer.from(await res.arrayBuffer()).equals(readFileSync(`public/brand/${name}`))).toBe(true);
     }
     for (const bad of ['hydromart-full.png', '..%2F..%2Fpackage.json', 'x.png']) expect((await getLogo(bad)).status, bad).toBe(404);
+  });
+
+  it('serves every photo as WebP, at the size its <img> announces', async () => {
+    vi.stubEnv('SITE_MODE', 'preview');
+    for (const { file, w, h } of Object.values(PHOTOS)) {
+      const res = await getLogo(file);
+      expect(res.status, file).toBe(200);
+      expect(res.headers.get('content-type'), file).toBe('image/webp');
+      const bytes = Buffer.from(await res.arrayBuffer());
+      expect(bytes.toString('latin1', 8, 16), file).toBe('WEBPVP8 ');
+      expect([bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff], file).toEqual([w, h]);
+    }
+  });
+
+  it('draws the photo from the path of its mode, and names the missing one where there is none', () => {
+    expect(photo({ mode: 'live' }, 'Foto depot', 'f0', 'depot', true)).toContain('src="/brand/foto-depot.webp" width="1600" height="1000" alt="Depot HYDROMART tampak depan');
+    expect(photo({ mode: 'preview' }, 'Foto depot', 'f0', 'depot')).toMatch(/src="\/situs\/brand\/foto-depot\.webp".* loading="lazy"/);
+    expect(photo({ mode: 'live' }, 'Foto pelatihan', 'f0')).toBe('<div class="foto f0">Foto pelatihan</div>');
   });
 });
 
