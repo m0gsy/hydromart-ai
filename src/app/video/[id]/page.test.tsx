@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -42,6 +44,7 @@ import { requireSession } from '@/lib/auth/session';
 import { firstTimeline, narrationText } from '@/lib/video/timeline';
 
 import { SAMPLE_FRAMES } from '../../kit/storyboard-sample';
+import { FrameClip, type PostClip } from './clips';
 import StoryboardPage from './page';
 
 const ID = '33333333-3333-4333-8333-333333333333';
@@ -157,6 +160,24 @@ describe('/video/[id]', () => {
       expect([...options].map((o) => o.textContent)).toEqual(['Tanpa klip (desain kit)', 'depot pagi.mp4 (5,0 MB)']);
       expect(text).not.toContain('separuh.mov (0,0 MB)');
       expect(text).toContain('Klip ini direkam di depot Hydromart, tanpa wajah pelanggan');
+    });
+
+    // The uploader's redirect lands on this same page, so React keeps the select it has: "Simpan pilihan" would send its old
+    // "Tanpa klip" and take the new clip off again.
+    it('moves the choice to a clip that was just put on the frame, and back when it is taken off', async () => {
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      const clip: PostClip = { id: CLIP, name: 'depot pagi.mp4', status: 'READY', bytes: 1024, declared: 1024, mine: true, modified: null };
+      const box = document.createElement('div');
+      const root = createRoot(box);
+      const choice = async (clipId?: string) => {
+        await act(async () => root.render(<FrameClip contentId={ID} frame={{ ...SAMPLE_FRAMES[0]!, clipId }} clips={[clip]} editable />));
+        return box.querySelector<HTMLSelectElement>('select[name="klip"]')!.value;
+      };
+      expect(await choice()).toBe('');
+      expect(await choice(CLIP)).toBe(CLIP);
+      expect(await choice()).toBe('');
+      await act(async () => root.unmount());
+      vi.unstubAllGlobals();
     });
 
     it('offers to resume only an unfinished upload the person started, with the file time it began with', async () => {

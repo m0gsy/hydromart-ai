@@ -51,7 +51,7 @@ export function FrameClip({ contentId, frame, clips, editable }: { contentId: st
     <div className="flex flex-col gap-2 border-t border-rule pt-3">
       <p className="type-kicker text-text-2">Klip</p>
       {on ? (
-        <ClipPlayer src={`/api/video/${contentId}/clips/${on.id}`} name={on.name} />
+        <ClipPlayer key={on.id} src={`/api/video/${contentId}/clips/${on.id}`} name={on.name} />
       ) : frame.clipId ? (
         <p className="type-caption text-attention-text">Klip frame ini sudah tidak ada. Pasang klip lain, atau biarkan desain kit mengisi frame.</p>
       ) : (
@@ -65,7 +65,8 @@ export function FrameClip({ contentId, frame, clips, editable }: { contentId: st
               <Act action={attachClipAction} hidden={{ id: contentId, frame: String(frame.n) }} className="flex flex-col gap-2">
                 <label className="flex flex-col gap-1">
                   <span className="type-label text-ink">Klip yang sudah diunggah ke naskah ini</span>
-                  <select name="klip" defaultValue={on?.id ?? ''} className="min-h-12 w-full rounded-hm border border-ink bg-surface px-3 text-ink">
+                  {/* The key: a clip put on by the uploader re-renders this page in place, and defaultValue alone would keep the old choice. */}
+                  <select key={on?.id ?? ''} name="klip" defaultValue={on?.id ?? ''} className="min-h-12 w-full rounded-hm border border-ink bg-surface px-3 text-ink">
                     <option value="">Tanpa klip (desain kit)</option>
                     {ready.map((c) => (
                       <option key={c.id} value={c.id}>
