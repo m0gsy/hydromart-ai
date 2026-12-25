@@ -439,4 +439,24 @@ describe('ClipUploader: putting the clip on the frame', () => {
     expect(p.alert()).toBe('Klip sudah terunggah, tetapi belum terpasang di frame. Pilih klipnya di daftar klip frame ini, lalu Simpan pilihan.');
     expect(p.status()).toBeNull();
   });
+
+  it('gives its button back when the attach redirects, so the clip can be changed without a reload', async () => {
+    const away = new Error('NEXT_REDIRECT');
+    rethrow.mockImplementation((e: unknown) => {
+      throw e;
+    });
+    // Next catches the redirect the click handler throws; here nobody does.
+    const caught = vi.fn((e: PromiseRejectionEvent | Error) => e);
+    process.once('unhandledRejection', caught as never);
+    const p = await mount([], vi.fn<(f: FormData) => Promise<void>>(async () => Promise.reject(away)));
+    await p.pick(video(100));
+    await p.tick();
+    await p.send();
+    await until(() => rethrow.mock.calls.length > 0 && !p.button().disabled);
+    expect(p.button().textContent).toBe('Unggah klip ke frame ini');
+    expect(p.status()).toBeNull();
+    expect(p.alert()).toBeNull();
+    await until(() => caught.mock.calls.length > 0);
+    expect(caught.mock.calls[0]![0]).toBe(away);
+  });
 });

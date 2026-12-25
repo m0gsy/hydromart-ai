@@ -2,7 +2,7 @@
 // and the motion notes. Static pictures of data; no video file is made or linked. Server-safe: no hooks of its own.
 import type { Frame } from '@/lib/video/frames';
 
-import { ClosingFrame, MOTION_END, progress, rise, Steps, Subtitle, VideoFrame } from './video';
+import { ClosingFrame, MOTION_END, OVER_CLIP, progress, rise, Steps, Subtitle, VideoFrame } from './video';
 
 const ORIENTATION = { VERTICAL: 'portrait', WIDE: 'landscape', SQUARE: 'square' } as const;
 /** Just above the app buttons (the bottom 420 px of 1080 x 1920); a 16:9 or 1:1 cut keeps a small margin. */
@@ -21,6 +21,7 @@ export const ASPECT_TITLE: Record<Frame['aspect'], string> = { VERTICAL: 'Frame 
  * AI-18d: the render page passes `t` (ms), `opening` and `transparent` (plan section 2.2): the opening frame's waves slide in,
  * its headline fades up from 0.15 to 0.75 s and its steps come in one by one; the closing frame's button rises; any other
  * frame stands still (its subtitle whole from the start). Tahap 1: `lit` lights one word of the subtitle (Subtitle).
+ * Over a clip (`transparent`) the headline, the steps and the line under them each sit on a paper box (OVER_CLIP).
  */
 export function StoryFrame({ frame, zones = false, stpw = null, t, opening = false, transparent, lit }: { frame: Frame; zones?: boolean; stpw?: string | null; t?: number; opening?: boolean; transparent?: boolean; lit?: number }) {
   const orientation = ORIENTATION[frame.aspect];
@@ -28,18 +29,20 @@ export function StoryFrame({ frame, zones = false, stpw = null, t, opening = fal
   const at = t === undefined || opening ? t : MOTION_END;
   const s = frame.screen;
   const wide = frame.aspect === 'WIDE';
-  // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred.
-  const place = wide ? 'grid flex-1 grid-cols-[45%_1fr] items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : 'pt-[56cqw]'}`;
+  const box = transparent ? ` ${OVER_CLIP}` : '';
+  // A headline alone sits in the upper middle (its top edge at about a third of the height); steps are centred. In 1:1 it
+  // starts at a fifth, so three lines of it and a four-line subtitle still fit above the waves.
+  const place = wide ? 'grid flex-1 grid-cols-[45%_1fr] items-start gap-[3cqw] px-[6cqw] pt-[9cqw]' : `flex flex-1 flex-col gap-[2cqw] px-[6cqw] ${s?.steps ? 'justify-center pt-[12cqw]' : frame.aspect === 'SQUARE' ? 'pt-[20cqw]' : 'pt-[56cqw]'}`;
   return (
     <VideoFrame orientation={orientation} zones={zones} t={at} transparent={transparent} label={`Frame ${frame.n}, ${frame.name}: ${[...(s ? [s.headline, ...(s.steps ?? []), s.note] : []), frame.subtitle].filter(Boolean).join(', ')}`}>
       <div className={place}>
         {s?.headline ? (
-          <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[4.5cqw]' : 'text-[9.5cqw]'}`} style={rise(progress(at, 150, 750))}>
+          <p className={`font-extrabold leading-tight text-ink ${wide ? 'text-[4.5cqw]' : 'text-[9.5cqw]'}${box}`} style={rise(progress(at, 150, 750))}>
             {s.headline}
           </p>
         ) : null}
-        {s?.steps ? <Steps className={wide ? 'text-[2.6cqw]' : 'text-[5.5cqw]'} items={s.steps} t={at} /> : null}
-        {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[2.6cqw]' : 'text-[4.5cqw]'}`}>{s.note}</p> : null}
+        {s?.steps ? <Steps className={wide ? 'text-[2.6cqw]' : 'text-[5.5cqw]'} items={s.steps} t={at} overClip={transparent} /> : null}
+        {s?.note ? <p className={`font-semibold text-ink ${wide ? 'text-[2.6cqw]' : 'text-[4.5cqw]'}${box}`}>{s.note}</p> : null}
       </div>
       <div className={wide ? 'mb-[7.5%] flex justify-start px-[6cqw] text-[3cqw] [&>p]:mx-0 [&>p]:max-w-[28em]! [&>p]:text-left' : `${SUBTITLE_AT[frame.aspect]} mt-[2cqw] text-[6cqw]`}>
         <Subtitle lit={lit}>{frame.subtitle}</Subtitle>

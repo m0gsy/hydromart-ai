@@ -152,7 +152,10 @@ export function ClipUploader({ contentId, n, unfinished, attach }: { contentId: 
     try {
       await attach(form);
     } catch (e) {
-      unstable_rethrow(e); // the action's redirect to the page with its result: Next follows it
+      // The action's redirect to the page with its result: Next follows it. This form stays on that page, so its button is
+      // given back first, or the clip could not be changed again without a reload.
+      setSent(null);
+      unstable_rethrow(e);
       return stop('Klip sudah terunggah, tetapi belum terpasang di frame. Pilih klipnya di daftar klip frame ini, lalu Simpan pilihan.');
     }
     setSent(null);
