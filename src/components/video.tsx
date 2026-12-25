@@ -41,6 +41,12 @@ const BASE = {
 
 type Orientation = keyof typeof BASE;
 
+/**
+ * Over a depot clip every word but the subtitle sits on its own paper box: ink straight on a recording cannot be read
+ * (owner, 25 Dec 2026). The box's side padding is taken back by its margin, so the lines break exactly as without it.
+ */
+export const OVER_CLIP = '-mx-[0.3em] w-fit rounded-[0.25em] bg-paper px-[0.3em] py-[0.12em]';
+
 // Under 1080 x 1920 the subtitle sits just above the app buttons (the bottom 420 px, 38.9% of
 // the width, which is what a vertical margin in % is measured against) and inside the sides' 6%.
 const SUBTITLE_PORTRAIT = 'mb-[40%] px-[1.1em]';
@@ -118,7 +124,7 @@ function Hatch({ label, className }: { label: string; className: string }) {
  * One frame. `zones` draws the spec's zones in the kit: the safe zone (6 % of the sides, 18 % of
  * the bottom) as a dashed accent line, and the app buttons' zone as a hatch.
  * AI-18d: with `t` the frame is a picture of the video (the render page): as wide as its box, no border or corners, the waves
- * at `t` ms of their slide; `transparent` leaves out the paper so the clip behind shows.
+ * at `t` ms of their slide; `transparent` leaves out the paper so the clip behind shows (its words then sit on OVER_CLIP).
  */
 export function VideoFrame({
   orientation,
@@ -166,10 +172,31 @@ export function VideoFrame({
  * The closing frame: the logo, depothydromart.id, one button, "atau Lanjut di WhatsApp", and the legal
  * line with the STPW number from the first frame on: the approved claim's text as it is, which starts with "STPW "
  * (the claims CHECK). Without a number the line says so, and the frame does not pass. AI-18d: with `t` the button
- * rises into place from 0.2 to 0.8 s; the rest stands from the start.
+ * rises into place from 0.2 to 0.8 s; the rest stands from the start. Over a clip (`transparent`) all of it sits on one paper
+ * card, so the logo, the button and the legal line keep their colours and can be read.
  */
 export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jadwalkan konsultasi di depothydromart.id', t, transparent, lit }: { orientation: Orientation; zones?: boolean; stpw?: string; subtitle?: string; t?: number; transparent?: boolean; lit?: number }) {
   const portrait = orientation === 'portrait';
+  const words = (
+    <>
+      <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em] w-auto'} />
+      <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>depothydromart.id</p>
+      <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`} style={rise(progress(t, 200, MOTION_END))}>
+        Jadwalkan konsultasi
+      </p>
+      <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
+      <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
+        PT Indowater Air Minum.{' '}
+        {stpw ? (
+          stpw
+        ) : (
+          <>
+            STPW: <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>
+          </>
+        )}
+      </p>
+    </>
+  );
   return (
     <VideoFrame
       orientation={orientation}
@@ -179,22 +206,7 @@ export function ClosingFrame({ orientation, zones = false, stpw, subtitle = 'Jad
       label="Frame penutup: Jadwalkan konsultasi di depothydromart.id atau Lanjut di WhatsApp"
     >
       <div className={`flex flex-1 flex-col items-center justify-center gap-[0.5em] text-center ${portrait ? 'px-[1.1em] pt-[3em]' : 'px-[2em] pt-[2em]'}`}>
-        <Logo className={portrait ? 'h-auto w-[50cqw]' : 'h-[1.1em] w-auto'} />
-        <p className={`font-extrabold text-ink ${portrait ? 'text-[8cqw]' : 'text-[1.15em]'}`}>depothydromart.id</p>
-        <p className={`rounded-control bg-data px-[0.8em] py-[0.45em] font-bold text-paper ${portrait ? 'text-[5.5cqw]' : 'text-[0.7em]'}`} style={rise(progress(t, 200, MOTION_END))}>
-          Jadwalkan konsultasi
-        </p>
-        <p className={`font-semibold text-ink ${portrait ? 'text-[4.5cqw]' : 'text-[0.4em]'}`}>atau Lanjut di WhatsApp</p>
-        <p className={`font-semibold text-text-2 ${portrait ? 'text-[length:max(10px,3.8cqw)]' : 'text-[0.3em]'}`}>
-          PT Indowater Air Minum.{' '}
-          {stpw ? (
-            stpw
-          ) : (
-            <>
-              STPW: <span className="font-bold text-attention-text">[NOMOR STPW BELUM DIISI]</span>
-            </>
-          )}
-        </p>
+        {transparent ? <div className="flex flex-col items-center gap-[0.5em] rounded-[0.4em] bg-paper px-[0.6em] py-[0.6em]">{words}</div> : words}
       </div>
       <div className={portrait ? SUBTITLE_PORTRAIT : 'mb-[3%] px-[2em]'}>
         <Subtitle lit={lit}>{subtitle}</Subtitle>
@@ -220,12 +232,12 @@ export function OpeningFrame() {
 
 const STEPS = ['Konsultasi', 'Survei lokasi', 'Prospektus diserahkan', 'Perjanjian dan pembangunan', 'Pelatihan dan buka'];
 
-/** The numbered steps; with `t` they come in one after another (stepSpan). */
-export function Steps({ className, items = STEPS, t }: { className: string; items?: readonly string[]; t?: number }) {
+/** The numbered steps; with `t` they come in one after another (stepSpan), over a clip each on its own paper box. */
+export function Steps({ className, items = STEPS, t, overClip = false }: { className: string; items?: readonly string[]; t?: number; overClip?: boolean }) {
   return (
     <ol className={`flex flex-col gap-[0.25em] font-bold text-ink ${className}`}>
       {items.map((step, i) => (
-        <li key={step} className="flex items-start gap-[0.5em]" style={rise(progress(t, ...stepSpan(i, items.length)))}>
+        <li key={step} className={`flex items-start gap-[0.5em]${overClip ? ` ${OVER_CLIP}` : ''}`} style={rise(progress(t, ...stepSpan(i, items.length)))}>
           <span aria-hidden="true" className="grid size-[1.7em] shrink-0 place-items-center rounded-full bg-data text-[0.85em] text-paper">
             {i + 1}
           </span>

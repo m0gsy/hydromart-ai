@@ -78,6 +78,27 @@ describe('a frame on the render page', () => {
     expect(draw(<StoryFrame frame={CLOSE} t={0} transparent />).className).not.toContain('bg-paper');
   });
 
+  it('over a clip, every word but the subtitle sits on a paper box, and only over a clip', () => {
+    const onPaper = (el: Element | null | undefined) => el!.className.split(' ').includes('bg-paper');
+    const wide = { ...OPEN, aspect: 'WIDE' as const, screen: { ...OPEN.screen!, note: 'Biaya paket di prospektus' } };
+    for (const f of [OPEN, wide, { ...wide, aspect: 'SQUARE' as const }]) {
+      for (const transparent of [true, false]) {
+        const root = draw(<StoryFrame frame={f} t={MOTION_END} opening transparent={transparent} />);
+        expect(onPaper(headline(root))).toBe(transparent);
+        expect([...root.querySelectorAll('li')].map(onPaper)).toEqual(Array(5).fill(transparent));
+        const note = [...root.querySelectorAll('p')].find((p) => p.textContent === wide.screen.note);
+        if (f !== OPEN) expect(onPaper(note)).toBe(transparent);
+      }
+    }
+    const card = (root: Element) => button(root)!.closest('.bg-paper');
+    const over = draw(<StoryFrame frame={CLOSE} t={MOTION_END} stpw="STPW 1" transparent />);
+    expect(card(over)!.textContent).toBe('depothydromart.idJadwalkan konsultasiatau Lanjut di WhatsAppPT Indowater Air Minum. STPW 1');
+    expect(card(over)!.querySelector('img')).not.toBeNull();
+    // Without a clip the only paper is the frame itself.
+    const still = draw(<StoryFrame frame={CLOSE} t={MOTION_END} stpw="STPW 1" />);
+    expect(card(still)).toBe(still);
+  });
+
   it('the opening frame: the waves slide in, the headline fades up from 0.15 s, the steps come in one by one', () => {
     let root = draw(<StoryFrame frame={OPEN} t={0} opening />);
     expect(styleOf(waves(root))).toBe('opacity:0;transform:translateX(-30.000%)');
