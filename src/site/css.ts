@@ -113,8 +113,7 @@ h3{font-size:1.375rem;line-height:1.25;color:${t.navy}}
 .lencana small{font-size:.9375rem;font-weight:600}
 .lencana b:not(.besar)+small{margin-top:4px}
 .lencana .promo{font-size:1.0625rem}
-.foto{width:100%;padding:0 12px;border-radius:28px;color:${t.text3};display:flex;align-items:center;justify-content:center;text-align:center;font-weight:700}
-img.foto{display:block;height:auto;padding:0;object-fit:cover}
+.foto{display:block;width:100%;height:auto;object-fit:cover;border-radius:28px}
 .f0{background:${t.paper}}.f1{background:${t.photo1}}.f2{background:${t.photo2}}.f3{background:${t.photo3}}
 .r43,.r43 .foto{aspect-ratio:4/3}
 

@@ -82,10 +82,10 @@ describe('the logo and photo route', () => {
     }
   });
 
-  it('draws the photo from the path of its mode, and names the missing one where there is none', () => {
-    expect(photo({ mode: 'live' }, 'Foto depot', 'f0', 'depot', true)).toContain('src="/brand/foto-depot.webp" width="1600" height="1000" alt="Depot HYDROMART tampak depan');
-    expect(photo({ mode: 'preview' }, 'Foto depot', 'f0', 'depot')).toMatch(/src="\/situs\/brand\/foto-depot\.webp".* loading="lazy"/);
-    expect(photo({ mode: 'live' }, 'Foto pelatihan', 'f0')).toBe('<div class="foto f0">Foto pelatihan</div>');
+  it('draws the photo from the path of its mode, and nothing for one that has not arrived', () => {
+    expect(photo({ mode: 'live' }, 'depot', 'f0', true)).toContain('src="/brand/foto-depot.webp" width="1600" height="1000" alt="Depot HYDROMART tampak depan');
+    expect(photo({ mode: 'preview' }, 'depot', 'f0')).toMatch(/src="\/situs\/brand\/foto-depot\.webp".* loading="lazy"/);
+    expect(photo({ mode: 'live' }, 'pabrik', 'f0')).toBe('');
   });
 });
 

@@ -1,6 +1,7 @@
 // "/peluang": the two packages side by side, what comes with Paket Owner, and Paket Group in full.
 import { banding, group, owner, promoAktif, proposalPdf, type Sel } from '../content';
-import { checks, ctaBand, download, esc, hero, noPromise, photo, sheet, type BodyCtx } from '../parts';
+import { checks, ctaBand, download, hero, noPromise, photo, sheet, type BodyCtx } from '../parts';
+import { basePath } from '../mode';
 import { THEME as t } from '../theme';
 
 const cell = (c: Sel): string => (typeof c === 'string' ? c : `<strong>${c[0]}</strong>${c[1] ? ` ${c[1]}` : ''}`);
@@ -14,9 +15,9 @@ const table = (): string =>
     )
     .join('')}</tbody></table></div>`;
 
-const proposal = (): string =>
+const proposal = (ctx: BodyCtx): string =>
   `<div class="proposal" id="unduh-proposal"><div>${sheet()}<div><h3>Daftar peralatan ada di proposal Paket Owner</h3><p>Peralatan depot yang Anda terima dirinci di proposal paket usaha depot HYDROMART.</p></div></div>${
-    proposalPdf ? `<a class="btn biru" href="${esc(proposalPdf)}">${download()}Unduh proposal (PDF)</a>` : ''
+    proposalPdf ? `<a class="btn biru" href="${basePath(ctx.mode)}/brand/${proposalPdf}">${download()}Unduh proposal (PDF)</a>` : ''
   }</div>`;
 
 const groupSection = (): string =>
@@ -35,6 +36,6 @@ export const peluang = (ctx: BodyCtx): string =>
       `<div class="biaya"><p>Biaya Paket Owner</p><p class="angka">${owner.harga}</p><p>Untuk ${owner.untuk}. Rincian resmi ada di prospektus.</p>${promoAktif ? `<p class="promo">Promo khusus pameran dan event: <strong>${owner.promo}</strong></p>` : ''}</div>`,
   ) +
   `<section class="beda"><div class="w"><h2>Owner atau Group, apa bedanya?</h2>${table()}${noPromise()}</div></section>` +
-  `<section class="dapat"><div class="w"><div class="kiri"><h2>Yang Anda dapat di Paket Owner</h2>${photo(ctx, 'Foto depot dan peralatannya', 'f1 r43', 'depotBojong')}</div><ul class="garis cek">${checks([owner.milik, ...owner.manfaat], 28, t.greenText)}</ul>${proposal()}</div></section>` +
+  `<section class="dapat"><div class="w"><div class="kiri"><h2>Yang Anda dapat di Paket Owner</h2>${photo(ctx, 'depotBojong', 'f1 r43')}</div><ul class="garis cek">${checks([owner.milik, ...owner.manfaat], 28, t.greenText)}</ul>${proposal(ctx)}</div></section>` +
   groupSection() +
   ctaBand(ctx, t.soft);

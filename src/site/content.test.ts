@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { group, jumlahDepot, owner, perusahaan, wilayah } from './content';
 import { PAGES } from './pages';
+import { photoAt, type PhotoPlace } from './photos';
 import { renderPage, type RenderCtx } from './render';
 
 const show = (slug: string, render = renderPage): string => {
@@ -56,8 +57,24 @@ describe('the pages', () => {
     vi.doUnmock('./content');
   });
 
-  it('hides the proposal button while there is no file', () => {
-    expect(show('peluang')).not.toContain('Unduh proposal');
-    expect(show('peluang')).toContain('Daftar peralatan ada di proposal Paket Owner');
+  it('offers the proposal of Paket Owner when there is a file, and hides the button when there is none', async () => {
+    for (const file of ['proposal.pdf', null]) {
+      vi.resetModules();
+      vi.doMock('./content', async (real) => ({ ...(await real<typeof import('./content')>()), proposalPdf: file }));
+      const html = show('peluang', (await import('./render')).renderPage);
+      vi.doUnmock('./content');
+      expect(html).toContain('Daftar peralatan ada di proposal Paket Owner');
+      expect([html.includes('Unduh proposal (PDF)'), html.includes('/brand/proposal.pdf"')]).toEqual([!!file, !!file]);
+    }
+  });
+
+  it('shows no empty frame: a photo that has not arrived takes its place, its group and its tab with it', () => {
+    for (const p of PAGES) expect(show(p.slug), p.slug).not.toMatch(/<(figure|div class="deret")[^>]*><\/|Foto (pelanggan|pelatihan|kantor|media)/);
+    const html = show('galeri');
+    const has = (...places: PhotoPlace[]) => places.some((x) => photoAt(x));
+    const tools = has('mediaFilter', 'mesinFilter', 'pabrik', 'ujiLab');
+    const events = has('pelatihanTeknis', 'pelatihanPenjualan', 'serahTerima', 'pembukaanBaru', 'mitraTim');
+    expect(html).toContain('id="depot"');
+    expect([html.includes('id="peralatan"'), html.includes('id="kegiatan"'), html.includes('Pilih galeri')]).toEqual([tools, events, tools || events]);
   });
 });

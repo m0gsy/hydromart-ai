@@ -6,7 +6,7 @@
 /** The Paket Owner price for exhibitions and events, on every page at once. Set to false when the promo ends. */
 export const promoAktif: boolean = true;
 
-/** The proposal PDF behind "Unduh proposal (PDF)" on /peluang. null = there is no file yet, so the button is not shown. */
+/** The proposal PDF behind "Unduh proposal (PDF)" on /peluang, a file of public/brand. null = no file yet, so the button is not shown. */
 export const proposalPdf: string | null = null;
 
 export const owner = {

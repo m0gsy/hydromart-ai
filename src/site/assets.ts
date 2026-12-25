@@ -1,10 +1,11 @@
-// The files the site serves besides pages and the script: its two fonts, the logo PNGs and the photos, from public/
+// The files the site serves besides pages and the script: its two fonts, the logo PNGs, the photos and the proposal, from public/
 // (the standalone image ships public/ but not src/). Read once and served from /situs/font and /situs/brand, so they
 // follow the same host rewrite as the script. Bricolage Grotesque is the Google Fonts latin file pinned to weight 800,
 // the only weight the design draws; Source Sans 3 is the latin file as Google serves it. Both are under the OFL.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { proposalPdf } from './content';
 import { PHOTOS } from './photos';
 
 const read = (name: string): Buffer => readFileSync(join(process.cwd(), 'public', 'brand', name));
@@ -19,11 +20,11 @@ export const TEXT_FONT = font('SourceSans3-latin.woff2');
 export const fontBytes = (file: string): Buffer | null => [DISPLAY_FONT, TEXT_FONT].find((f) => f.file === file)?.bytes ?? null;
 
 export const LOGO_FILES = ['hydromart-horizontal.png', 'hydromart-horizontal@2x.png'] as const;
-const PICTURES: ReadonlySet<string> = new Set([...LOGO_FILES, ...Object.values(PHOTOS).map((p) => p.file)]);
+const FILES: ReadonlySet<string> = new Set([...LOGO_FILES, ...Object.values(PHOTOS).map((p) => p.file), ...(proposalPdf ? [proposalPdf] : [])]);
 const loaded = new Map<string, Buffer>();
-/** A logo or a photo by its file name; null for any other name, so the route never reads a path a visitor made up. */
-export const picture = (name: string): Buffer | null => {
-  if (!PICTURES.has(name)) return null;
+/** A logo, a photo or the proposal by its file name; null for any other name, so the route never reads a path a visitor made up. */
+export const brandFile = (name: string): Buffer | null => {
+  if (!FILES.has(name)) return null;
   if (!loaded.has(name)) loaded.set(name, read(name));
   return loaded.get(name)!;
 };

@@ -3,7 +3,7 @@
 import { perusahaan } from './content';
 import { basePath, type SiteMode } from './mode';
 import type { PageMeta } from './pages';
-import { PHOTOS, type PhotoKey } from './photos';
+import { photoAt, type PhotoPlace } from './photos';
 import { THEME as t } from './theme';
 
 export type PageData = PageMeta & { slug: string };
@@ -77,14 +77,13 @@ export const waButton = (ctx: Pick<BodyCtx, 'waNumber'>, look = 'putih'): string
   ctx.waNumber ? `<a class="btn ${look}" data-wa href="${waHref(ctx.waNumber)}" rel="noopener noreferrer">${chat()}Lanjut di WhatsApp</a>` : '';
 
 /**
- * A place for a photo: the photo named by `key`, or a neutral field that names the one still missing. No stock picture and
- * no generated one. `first` is for the photo a visitor sees before scrolling: it loads at once, the others when they come near.
+ * The photo of a place, or nothing while it has not arrived (photos.ts): no stock picture, no generated one, no empty frame.
+ * `first` is for the photo a visitor sees before scrolling: it loads at once, the others when they come near.
  * ponytail: one size per photo (the largest is 180 KB); add srcset if phones ever load slowly.
  */
-export const photo = (ctx: Pick<BodyCtx, 'mode'>, label: string, look: string, key?: PhotoKey, first = false): string => {
-  if (!key) return `<div class="foto ${look}">${label}</div>`;
-  const p = PHOTOS[key];
-  return `<img class="foto ${look}" src="${basePath(ctx.mode)}/brand/${p.file}" width="${p.w}" height="${p.h}" alt="${esc(p.alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
+export const photo = (ctx: Pick<BodyCtx, 'mode'>, place: PhotoPlace, look: string, first = false): string => {
+  const p = photoAt(place);
+  return p ? `<img class="foto ${look}" src="${basePath(ctx.mode)}/brand/${p.file}" width="${p.w}" height="${p.h}" alt="${esc(p.alt)}" ${first ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async">` : '';
 };
 
 export const checks = (items: readonly string[], size: number, stroke: string): string => items.map((i) => `<li>${check(size, stroke)}<span>${esc(i)}</span></li>`).join('');

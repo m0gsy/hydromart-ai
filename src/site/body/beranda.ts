@@ -28,7 +28,7 @@ const opening = (ctx: BodyCtx): string =>
     `<div class="kata"><p class="stpw">${check(20, t.green)}Waralaba terdaftar, STPW di OSS ${perusahaan.stpwTanggal}</p><h1>Buka depot air minum isi ulang HYDROMART di lingkungan Anda.</h1>` +
       `<p class="lead">Waralaba dari PT Indowater Air Minum. Lima tahap dari konsultasi sampai depot buka. Prospektus Anda terima sebelum perjanjian ditandatangani.</p>` +
       `<div class="aksi">${consult(ctx)}${waButton(ctx)}</div></div>` +
-      `<div class="gambar"><div class="kolase">${photo(ctx, 'Foto depot tampak depan', 'f1', 'depotTegak', true)}<div>${photo(ctx, 'Foto pelanggan di depot', 'f3')}${photo(ctx, 'Foto tim depot', 'f2', 'timBojong', true)}</div></div>${gallon()}${badge(ctx)}</div>`,
+      `<div class="gambar"><div class="kolase">${photo(ctx, 'depotTegak', 'f1', true)}<div>${photo(ctx, 'pelanggan', 'f3', true) || photo(ctx, 'depotMetland', 'f3', true)}${photo(ctx, 'timBojong', 'f2', true)}</div></div>${gallon()}${badge(ctx)}</div>`,
   );
 
 const spread = (ctx: BodyCtx): string =>
@@ -39,7 +39,7 @@ const spread = (ctx: BodyCtx): string =>
 
 const photos = (ctx: BodyCtx): string =>
   `<section class="lihat"><div class="w"><div class="judul"><h2>Lihat sendiri depotnya</h2>${button(ctx, 'biru', '/galeri', 'Buka galeri foto')}</div>` +
-  `<div class="empat">${photo(ctx, 'Foto depot', 'f0', 'depotPerumnas')}${photo(ctx, 'Foto ruang pengisian', 'f1', 'pengisian')}${photo(ctx, 'Foto pelatihan', 'f0')}${photo(ctx, 'Foto pembukaan depot', 'f1')}</div></div></section>`;
+  `<div class="empat">${photo(ctx, 'depotPerumnas', 'f0')}${photo(ctx, 'pengisian', 'f1')}${photo(ctx, 'pelatihan', 'f0') || photo(ctx, 'depotRatna', 'f0')}${photo(ctx, 'pembukaan', 'f1') || photo(ctx, 'depotPuriGading', 'f1')}</div></div></section>`;
 
 const STEPS = [
   ['Konsultasi', 'Bicara dengan tim kami tentang lokasi dan kesiapan Anda.'],
