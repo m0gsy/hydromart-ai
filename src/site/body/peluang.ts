@@ -8,7 +8,7 @@ const cell = (c: Sel): string => (typeof c === 'string' ? c : `<strong>${c[0]}</
 // The roles repeat what the elements mean: on a phone the table is laid out as cards, and a browser that sees
 // display:block on a table forgets it was one.
 const table = (): string =>
-  `<div class="banding"><table role="table"><thead role="rowgroup"><tr role="row"><td role="cell"></td><th scope="col" role="columnheader">Paket Owner</th><th scope="col" role="columnheader">Paket Group</th></tr></thead><tbody role="rowgroup">${banding(promoAktif)
+  `<div class="banding"><table role="table"><thead role="rowgroup"><tr role="row"><td role="cell"></td><th scope="col" role="columnheader">Paket Owner</th><th scope="col" role="columnheader">Paket Group</th></tr></thead><tbody role="rowgroup">${banding(promoAktif())
     .map(
       (r) =>
         `<tr role="row"><th scope="row" role="rowheader">${r.baris}</th><td role="cell" data-k="Paket Owner">${cell(r.owner)}</td><td role="cell" data-k="Paket Group">${cell(r.group)}</td></tr>`,
@@ -33,7 +33,7 @@ export const peluang = (ctx: BodyCtx): string =>
     'h-peluang',
     'c-peluang',
     `<div class="kata"><h1>Peluang dan paket kemitraan</h1><p class="lead">HYDROMART menawarkan dua cara memiliki depot air minum isi ulang. Biaya resmi setiap paket ada di prospektus yang Anda terima sebelum perjanjian ditandatangani.</p></div>` +
-      `<div class="biaya"><p>Biaya Paket Owner</p><p class="angka">${owner.harga}</p><p>Untuk ${owner.untuk}. Rincian resmi ada di prospektus.</p>${promoAktif ? `<p class="promo">Promo khusus pameran dan event: <strong>${owner.promo}</strong></p>` : ''}</div>`,
+      `<div class="biaya"><p>Biaya Paket Owner</p><p class="angka">${owner.harga}</p><p>Untuk ${owner.untuk}. Rincian resmi ada di prospektus.</p>${promoAktif() ? `<p class="promo">Promo khusus pameran dan event: <strong>${owner.promo}</strong></p>` : ''}</div>`,
   ) +
   `<section class="beda"><div class="w"><h2>Owner atau Group, apa bedanya?</h2>${table()}${noPromise()}</div></section>` +
   `<section class="dapat"><div class="w"><div class="kiri"><h2>Yang Anda dapat di Paket Owner</h2>${photo(ctx, 'depotBojong', 'f1 r43')}</div><ul class="garis cek">${checks([owner.milik, ...owner.manfaat], 28, t.greenText)}</ul>${proposal(ctx)}</div></section>` +

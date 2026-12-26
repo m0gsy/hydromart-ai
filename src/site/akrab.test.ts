@@ -17,7 +17,10 @@ import { PHOTOS, VIDEOS } from './photos';
 import { footer, header } from './render';
 import { brandResponse, csp } from './respond';
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+});
 
 const getFont = (name: string) => font(new Request(`http://x.test/situs/font/${name}`), { params: Promise.resolve({ file: name }) });
 const getLogo = (name: string) => brand(new Request(`http://x.test/situs/brand/${name}`), { params: Promise.resolve({ file: name }) });
@@ -125,6 +128,16 @@ describe('the logo and photo route', () => {
     expect(res.headers.get('content-type')).toBe('application/pdf');
     expect(res.headers.get('content-disposition')).toBe(`attachment; filename="${proposalPdf}"`);
     expect(Buffer.from(await res.arrayBuffer()).toString('latin1', 0, 5)).toBe('%PDF-');
+  });
+
+  it('gives the proposal without the promo at the same address from 1 January 2027 WIB', async () => {
+    vi.stubEnv('SITE_MODE', 'live');
+    const same = async (file: string) => Buffer.from(await (await getLogo('proposal-paket-owner.pdf')).arrayBuffer()).equals(readFileSync(`public/brand/${file}`));
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:59:59+07:00') });
+    expect(await same('proposal-paket-owner.pdf')).toBe(true);
+    vi.setSystemTime(new Date('2027-01-01T00:00:00+07:00'));
+    expect(await same('proposal-paket-owner-2027.pdf')).toBe(true);
+    expect((await getLogo('proposal-paket-owner.pdf')).headers.get('cache-control')).toBe('public, max-age=300');
   });
 
   it('draws the photo from the path of its mode, and nothing for one that has not arrived', () => {

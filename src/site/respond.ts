@@ -149,7 +149,7 @@ export function fontResponse(file: string): Response {
   });
 }
 
-/** The logo, the photos and the proposal (as a download), by their fixed names (a day in the cache: the name does not change with the file). */
+/** The logo, the photos and the proposal (as a download), by their fixed names (a day in the cache: the name does not change with the file; five minutes for the proposal, which changes when the promo ends). */
 export function brandResponse(file: string, range: string | null = null): Response {
   const clip = siteMode() === 'off' ? null : clipFile(file);
   if (clip) return clipResponse(clip, range);
@@ -157,7 +157,7 @@ export function brandResponse(file: string, range: string | null = null): Respon
   if (!bytes) return off();
   const type = file.endsWith('.webp') ? 'image/webp' : file.endsWith('.pdf') ? 'application/pdf' : 'image/png';
   return new Response(new Uint8Array(bytes), {
-    headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', ...(type === 'application/pdf' && { 'Content-Disposition': `attachment; filename="${file}"` }) },
+    headers: { 'Content-Type': type, 'Cache-Control': `public, max-age=${type === 'application/pdf' ? 300 : 86400}`, 'X-Content-Type-Options': 'nosniff', ...(type === 'application/pdf' && { 'Content-Disposition': `attachment; filename="${file}"` }) },
   });
 }
 

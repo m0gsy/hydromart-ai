@@ -48,13 +48,16 @@ describe('the pages', () => {
     for (const slug of ['beranda', 'tentang']) expect(words(show(slug)), slug).toContain(perusahaan.stpw);
   });
 
-  it('show the promo price on Beranda and Peluang while promoAktif is on, and nowhere once it is off', async () => {
-    for (const slug of ['beranda', 'peluang']) expect(words(show(slug)), slug).toContain('Rp350 juta');
-    vi.resetModules();
-    vi.doMock('./content', async (real) => ({ ...(await real<typeof import('./content')>()), promoAktif: false }));
-    const off = await import('./render');
-    for (const p of PAGES) expect(words(show(p.slug, off.renderPage)), p.slug).not.toMatch(/Rp350|[Pp]romo/);
-    vi.doUnmock('./content');
+  it('show the promo price on Beranda and Peluang through 31 December 2026 WIB, and nowhere from the next minute', () => {
+    try {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:59:59+07:00') });
+      for (const slug of ['beranda', 'peluang']) expect(words(show(slug)), slug).toContain('Rp350 juta');
+      vi.setSystemTime(new Date('2027-01-01T00:00:00+07:00'));
+      for (const p of PAGES) expect(words(show(p.slug)), p.slug).not.toMatch(/Rp350|[Pp]romo/);
+      for (const slug of ['beranda', 'peluang']) expect(words(show(slug)), slug).toContain('Rp388 juta');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('offers the proposal of Paket Owner when there is a file, and hides the button when there is none', async () => {
