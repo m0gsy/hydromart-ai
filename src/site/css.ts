@@ -366,11 +366,13 @@ thead :nth-child(2){width:40%;background:${t.navy};color:${t.paper}}
 .album .w{display:flex;flex-direction:column;gap:28px}
 .album .w>:first-child{display:flex;flex-direction:column;gap:8px;color:${t.text2}}
 .album .deret{display:flex;flex-wrap:wrap;gap:20px}
-#kegiatan p{color:${t.text3}}
+#kegiatan p,#video p{color:${t.text3}}
+#video .deret{display:grid;grid-template-columns:repeat(auto-fill,minmax(max(150px,22%),1fr));gap:28px 20px}
+#video video{display:block;width:100%;height:auto;aspect-ratio:9/16;object-fit:cover;border-radius:28px;background:${t.navy}}
 figure{min-width:0}
 figcaption{margin-top:12px;font-size:1.125rem;color:${t.text3}}
-figure.r43{flex:1 1 260px;aspect-ratio:auto}
-.luas{flex:2 1 480px}.datar{flex:1 1 320px}.tegak{flex:1 1 240px}
+figure.r43,.datar{flex:1 1 200px;aspect-ratio:auto}
+.luas{flex:2 1 400px}.tegak{flex:1 1 200px}
 .luas .foto,.datar .foto{aspect-ratio:16/10}.tegak .foto{aspect-ratio:4/5}
 
 .kerja{padding:56px 0 96px}

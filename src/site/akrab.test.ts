@@ -1,6 +1,6 @@
 // The font and logo routes, the header and the footer of the site, and the rules for the blocks and words staff type.
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { closeSync, openSync, readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,9 +13,9 @@ import { hasPlaceholder, parseBlocks, typedTexts, wordsProblem, blockRefs, type 
 import { perusahaan, proposalPdf } from './content';
 import { cssFor } from './css';
 import { photo } from './parts';
-import { PHOTOS } from './photos';
+import { PHOTOS, VIDEOS } from './photos';
 import { footer, header } from './render';
-import { csp } from './respond';
+import { brandResponse, csp } from './respond';
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -51,9 +51,9 @@ describe('the font route', () => {
     expect(cssFor('live').match(/font-display:swap/g)).toHaveLength(2);
   });
 
-  it('adds font-src self to the site policy and changes nothing else in it', () => {
-    const without = csp('https://ai.example.test', 'live').replace(" font-src 'self';", '');
-    expect(csp('https://ai.example.test', 'live')).toContain("img-src 'self' data:; font-src 'self'; connect-src 'self' https://ai.example.test;");
+  it('adds media-src and font-src self to the site policy and changes nothing else in it', () => {
+    const without = csp('https://ai.example.test', 'live').replace(" media-src 'self'; font-src 'self';", '');
+    expect(csp('https://ai.example.test', 'live')).toContain("img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self' https://ai.example.test;");
     expect(without).toBe(`default-src 'none'; style-src ${without.match(/'sha256-[^']+'/)![0]}; script-src 'self'; img-src 'self' data:; connect-src 'self' https://ai.example.test; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
   });
 });
@@ -80,6 +80,41 @@ describe('the logo and photo route', () => {
       expect(bytes.toString('latin1', 8, 16), file).toBe('WEBPVP8 ');
       expect([bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff], file).toEqual([w, h]);
     }
+  });
+
+  it('serves every clip as MP4 without sound, with its poster, whole or the part a player asks for', async () => {
+    vi.stubEnv('SITE_MODE', 'preview');
+    for (const { name } of VIDEOS) {
+      const poster = Buffer.from(await (await getLogo(`video-${name}.webp`)).arrayBuffer());
+      expect([poster.readUInt16LE(26) & 0x3fff, poster.readUInt16LE(28) & 0x3fff], name).toEqual([360, 640]);
+      const bytes = readFileSync(`public/brand/video-${name}.mp4`);
+      expect([bytes.includes('vide'), bytes.includes('soun')], name).toEqual([true, false]);
+    }
+    const file = `video-${VIDEOS[0].name}.mp4`, all = readFileSync(`public/brand/${file}`), n = all.length;
+    const get = async (range: string | null) => {
+      const res = brandResponse(file, range);
+      return [res.status, res.headers.get('content-range'), res.headers.get('content-length'), Buffer.from(await res.arrayBuffer())] as const;
+    };
+    const whole = await get(null);
+    expect([whole[0], whole[1], whole[2], whole[3].equals(all)]).toEqual([200, null, String(n), true]);
+    expect(await get('bytes=0-1')).toEqual([206, `bytes 0-1/${n}`, '2', all.subarray(0, 2)]);
+    expect(await get(`bytes=${n - 3}-`)).toEqual([206, `bytes ${n - 3}-${n - 1}/${n}`, '3', all.subarray(n - 3)]);
+    expect(await get('bytes=-4')).toEqual([206, `bytes ${n - 4}-${n - 1}/${n}`, '4', all.subarray(n - 4)]);
+    expect((await get(`bytes=5-${n + 99}`)).slice(0, 2)).toEqual([206, `bytes 5-${n - 1}/${n}`]);
+    expect((await get(`bytes=${n}-`)).slice(0, 2)).toEqual([416, `bytes */${n}`]);
+    expect((await get('bytes=0-1,4-5'))[0]).toBe(200);
+    // An answer nobody reads (HEAD) leaves no file open: the next free descriptor stays the same.
+    const free = () => {
+      const fd = openSync('package.json', 'r');
+      closeSync(fd);
+      return fd;
+    };
+    const before = free();
+    for (let i = 0; i < 20; i++) brandResponse(file);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(free()).toBe(before);
+    vi.stubEnv('SITE_MODE', '');
+    expect(brandResponse(file).status).toBe(404);
   });
 
   it('serves the proposal of /peluang as a PDF to download', async () => {

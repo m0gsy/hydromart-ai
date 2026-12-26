@@ -1,8 +1,10 @@
 // AI-15: the HTTP side of the site, shared by the /situs route handlers: the mode guard, the security headers,
 // ETag and Cache-Control. A handler is `return pageResponse(req, 'peluang')` and nothing more.
 import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { ReadableStream } from 'node:stream/web';
 
-import { fontBytes, brandFile } from './assets';
+import { brandFile, clipFile, fontBytes } from './assets';
 import { cssHashFor } from './css';
 import { loadPage, loadSitemap } from './data';
 import { siteIndexable, siteMode, siteUrl, type SiteMode } from './mode';
@@ -28,7 +30,7 @@ export function aiOrigin(env: Record<string, string | undefined> = process.env):
 // Hashes, not unsafe-inline: the one inline style is the CSS in css.ts. The one script is a file of this origin
 // (script.ts), so script-src is 'self'; it may call this origin and the AI web, and nothing else.
 export const csp = (ai: string = aiOrigin(), mode: SiteMode = 'live'): string =>
-  `default-src 'none'; style-src ${cssHashFor(mode)}; script-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+  `default-src 'none'; style-src ${cssHashFor(mode)}; script-src 'self'; img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src 'self'${ai ? ` ${ai}` : ''}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
 // The live site's pages change rarely and are cheap to render: five minutes fresh, a day stale while revalidating.
 const LIVE_CACHE = 'public, max-age=300, stale-while-revalidate=86400';
 
@@ -148,11 +150,29 @@ export function fontResponse(file: string): Response {
 }
 
 /** The logo, the photos and the proposal (as a download), by their fixed names (a day in the cache: the name does not change with the file). */
-export function brandResponse(file: string): Response {
+export function brandResponse(file: string, range: string | null = null): Response {
+  const clip = siteMode() === 'off' ? null : clipFile(file);
+  if (clip) return clipResponse(clip, range);
   const bytes = siteMode() === 'off' ? null : brandFile(file);
   if (!bytes) return off();
   const type = file.endsWith('.webp') ? 'image/webp' : file.endsWith('.pdf') ? 'application/pdf' : 'image/png';
   return new Response(new Uint8Array(bytes), {
     headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', ...(type === 'application/pdf' && { 'Content-Disposition': `attachment; filename="${file}"` }) },
   });
+}
+
+/** A depot clip, whole or the one part the player asks for: Safari plays no video from a server without ranges. */
+function clipResponse({ path, size }: { path: string; size: number }, range: string | null): Response {
+  const headers = { 'Content-Type': 'video/mp4', 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes' };
+  // "bytes=a-b", "bytes=a-" or "bytes=-n" (the last n); anything else, a list of ranges included, gets the whole file.
+  const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(range ?? '') ?? [];
+  const part = !!(from || to);
+  const start = from ? Number(from) : part ? Math.max(0, size - Number(to)) : 0;
+  const end = from && to ? Math.min(Number(to), size - 1) : size - 1;
+  if (start > end) return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${size}` } });
+  // The file opens at the first read: the answer to a HEAD request is never read, and an open file would stay behind.
+  const read = async function* () {
+    yield* createReadStream(path, { start, end });
+  };
+  return new Response(ReadableStream.from(read()) as BodyInit, { status: part ? 206 : 200, headers: { ...headers, 'Content-Length': String(end - start + 1), ...(part && { 'Content-Range': `bytes ${start}-${end}/${size}` }) } });
 }

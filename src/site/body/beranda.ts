@@ -39,7 +39,7 @@ const spread = (ctx: BodyCtx): string =>
 
 const photos = (ctx: BodyCtx): string =>
   `<section class="lihat"><div class="w"><div class="judul"><h2>Lihat sendiri depotnya</h2>${button(ctx, 'biru', '/galeri', 'Buka galeri foto')}</div>` +
-  `<div class="empat">${photo(ctx, 'depotPerumnas', 'f0')}${photo(ctx, 'pengisian', 'f1')}${photo(ctx, 'pelatihan', 'f0') || photo(ctx, 'depotRatna', 'f0')}${photo(ctx, 'pembukaan', 'f1') || photo(ctx, 'depotPuriGading', 'f1')}</div></div></section>`;
+  `<div class="empat">${photo(ctx, 'depotPerumnas', 'f0')}${photo(ctx, 'pengisian', 'f1')}${photo(ctx, 'pelatihan', 'f0')}${photo(ctx, 'pembukaan', 'f1') || photo(ctx, 'depotPuriGading', 'f1')}</div></div></section>`;
 
 const STEPS = [
   ['Konsultasi', 'Bicara dengan tim kami tentang lokasi dan kesiapan Anda.'],
