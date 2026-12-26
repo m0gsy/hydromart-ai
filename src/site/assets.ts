@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { proposalPdf } from './content';
+import { promoAktif, proposalPdf } from './content';
 import { PHOTOS, VIDEOS } from './photos';
 
 const read = (name: string): Buffer => readFileSync(join(process.cwd(), 'public', 'brand', name));
@@ -25,8 +25,10 @@ const loaded = new Map<string, Buffer>();
 /** A logo, a photo or the proposal by its file name; null for any other name, so the route never reads a path a visitor made up. */
 export const brandFile = (name: string): Buffer | null => {
   if (!FILES.has(name)) return null;
-  if (!loaded.has(name)) loaded.set(name, read(name));
-  return loaded.get(name)!;
+  // When the promo is over the same address gives the copy without it, so a link shared before never shows an ended price.
+  const file = name === proposalPdf && !promoAktif() ? 'proposal-paket-owner-2027.pdf' : name;
+  if (!loaded.has(file)) loaded.set(file, read(file));
+  return loaded.get(file)!;
 };
 
 const CLIPS: ReadonlySet<string> = new Set(VIDEOS.map((v) => `video-${v.name}.mp4`));

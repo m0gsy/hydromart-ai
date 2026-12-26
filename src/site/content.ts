@@ -8,7 +8,8 @@ export const promoAktif = (): boolean => Date.now() < Date.parse('2027-01-01T00:
 
 /**
  * The proposal PDF behind "Unduh proposal (PDF)" on /peluang, a file of public/brand; null hides the button. The Paket Owner
- * proposal of 25 May 2026, published as it is by the owner's decision of 25 December 2026.
+ * proposal of 25 May 2026, published as it is by the owner's decision of 25 December 2026; when the promo ends its address gives
+ * the copy without the promo price (brandFile, owner, 26 December 2026).
  */
 export const proposalPdf: string | null = 'proposal-paket-owner.pdf';
 
