@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { group, jumlahDepot, owner, perusahaan, wilayah } from './content';
 import { PAGES } from './pages';
-import { photoAt, type PhotoPlace } from './photos';
+import { PHOTOS, VIDEOS } from './photos';
 import { renderPage, type RenderCtx } from './render';
 
 const show = (slug: string, render = renderPage): string => {
@@ -21,10 +21,10 @@ describe('the facts of 21 December 2026', () => {
     expect([owner.harga, owner.promo, group.slot, group.bagi]).toEqual(['Rp388 juta', 'Rp350 juta', { harga: 'Rp100 juta', jumlah: 20, senilai: 'Rp2 miliar', depot: 4 }, { mitra: 70, pengelola: 30 }]);
   });
 
-  it('list 47 names, each once (the list of 7 December; a newer one replaces it)', () => {
+  it('list 48 names, each once (the list of 7 December, corrected on 26 December; a newer one replaces it)', () => {
     const names = wilayah.flatMap((w) => w.depot);
-    expect(names).toHaveLength(47);
-    expect(new Set(names).size).toBe(47);
+    expect(names).toHaveLength(48);
+    expect(new Set(names).size).toBe(48);
   });
 });
 
@@ -71,10 +71,8 @@ describe('the pages', () => {
   it('shows no empty frame: a photo that has not arrived takes its place, its group and its tab with it', () => {
     for (const p of PAGES) expect(show(p.slug), p.slug).not.toMatch(/<(figure|div class="deret")[^>]*><\/|Foto (pelanggan|pelatihan|kantor|media)/);
     const html = show('galeri');
-    const has = (...places: PhotoPlace[]) => places.some((x) => photoAt(x));
-    const tools = has('mediaFilter', 'mesinFilter', 'pabrik', 'ujiLab');
-    const events = has('pelatihanTeknis', 'pelatihanPenjualan', 'serahTerima', 'pembukaanBaru', 'mitraTim');
-    expect(html).toContain('id="depot"');
-    expect([html.includes('id="peralatan"'), html.includes('id="kegiatan"'), html.includes('Pilih galeri')]).toEqual([tools, events, tools || events]);
+    for (const id of ['depot', 'video', 'peralatan', 'kegiatan']) expect([html.includes(`<section class="album" id="${id}">`), html.includes(`<a href="#${id}">`)], id).toEqual([true, true]);
+    for (const { file } of Object.values(PHOTOS)) expect(PAGES.some((p) => show(p.slug).includes(`/brand/${file}"`)), file).toBe(true);
+    for (const { name } of VIDEOS) expect(html, name).toContain(`preload="none" width="540" height="960" poster="/brand/video-${name}.webp" src="/brand/video-${name}.mp4"`);
   });
 });

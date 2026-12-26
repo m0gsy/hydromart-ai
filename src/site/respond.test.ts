@@ -49,7 +49,7 @@ describe('preview', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('content-security-policy')).toMatch(/^default-src 'none'; style-src 'sha256-[A-Za-z0-9+/=]+'; .*frame-ancestors 'none'/);
     expect(res.headers.get('content-security-policy')).not.toContain('unsafe-inline');
-    expect(res.headers.get('content-security-policy')).toContain("img-src 'self' data:; font-src 'self'; connect-src");
+    expect(res.headers.get('content-security-policy')).toContain("img-src 'self' data:; media-src 'self'; font-src 'self'; connect-src");
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('set-cookie')).toBeNull();
     expect(await res.text()).toContain(H1);

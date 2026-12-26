@@ -88,8 +88,9 @@ export const biayaDepot = `Bergantung pada paket. Paket Owner ${owner.harga} unt
 
 /**
  * The depots by region. `jumlah` is the owner's count per 21 December 2026; `depot` is the last list of names (7 December
- * 2026), which is older and shorter, so the two do not add up: a region shows its count, never the number of its names.
- * `judul` heads the names where the list groups more than the region it is named after.
+ * 2026, corrected by the owner on 26 December: Rengasdengklok counts under Bekasi, Sumur Batu is open). That list is
+ * shorter, so the two do not add up: a region shows its count, never the number of its names. `judul` heads the names
+ * where the heading says more than the region's name.
  */
 export type Wilayah = { id: string; nama: string; jumlah: number; judul?: string; sebutan?: string; depot: readonly string[] };
 export const depotPer = '21 Desember 2026';
@@ -98,7 +99,7 @@ export const wilayah: readonly Wilayah[] = [
     id: 'bekasi',
     nama: 'Bekasi',
     jumlah: 23,
-    depot: ['Agus Salim', 'Bintara Jaya', 'Galaksi', 'Jatiasih', 'Jatibening II', 'Jatikramat', 'Jatiwaringin', 'Kayuringin', 'Kincan', 'Metland Cibitung', 'Muchtar Tabrani', 'Pekayon', 'Perumnas I', 'Perumnas III', 'Pondok Ungu', 'Puri Gading', 'Ratna', 'Rawalumbu', 'Wisma Asri'],
+    depot: ['Agus Salim', 'Bintara Jaya', 'Galaksi', 'Jatiasih', 'Jatibening II', 'Jatikramat', 'Jatiwaringin', 'Kayuringin', 'Kincan', 'Metland Cibitung', 'Muchtar Tabrani', 'Pekayon', 'Perumnas I', 'Perumnas III', 'Pondok Ungu', 'Puri Gading', 'Ratna', 'Rawalumbu', 'Rengasdengklok', 'Wisma Asri'],
   },
   {
     id: 'tangerang',
@@ -107,9 +108,9 @@ export const wilayah: readonly Wilayah[] = [
     jumlah: 13,
     depot: ['Dasana Indah', 'Jombang Ciputat', 'Kencana Loka', 'Menjangan Ciputat', 'Nusaloka', 'Pasar Kemis', 'Tigaraksa'],
   },
-  { id: 'jakarta', nama: 'Jakarta', jumlah: 6, depot: ['Joglo', 'Lenteng Agung', 'Palmerah Utara', 'Pegangsaan Dua', 'Radio Dalam', 'Srengseng', 'Taman Sari', 'Tanjung Barat', 'Tebet'] },
+  { id: 'jakarta', nama: 'Jakarta', jumlah: 6, depot: ['Joglo', 'Lenteng Agung', 'Palmerah Utara', 'Pegangsaan Dua', 'Radio Dalam', 'Srengseng', 'Sumur Batu', 'Taman Sari', 'Tanjung Barat', 'Tebet'] },
   { id: 'bogor', nama: 'Bogor', jumlah: 6, depot: ['Bojong Kulur', 'Ciomas Permai', 'Kencana', 'Klapanunggal', 'Tanah Baru'] },
   { id: 'depok', nama: 'Depok', jumlah: 6, depot: ['Beji', 'Mahoni', 'Pal', 'Pengasinan', 'Tugu Cimanggis'] },
-  { id: 'lain', nama: 'Sragen', sebutan: 'Sragen, Jawa Tengah', judul: 'Karawang dan Sragen', jumlah: 1, depot: ['Rengasdengklok (Karawang)', 'Masjid Alfalah (Sragen)'] },
+  { id: 'lain', nama: 'Sragen', sebutan: 'Sragen, Jawa Tengah', judul: 'Sragen, Jawa Tengah', jumlah: 1, depot: ['Masjid Alfalah'] },
 ];
 export const jumlahDepot: number = wilayah.reduce((n, w) => n + w.jumlah, 0);
