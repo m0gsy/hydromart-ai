@@ -17,8 +17,8 @@ const gallon = (): string =>
   `<path d="M84 172c0-18 10-30 26-38" stroke="${t.paper}" stroke-opacity=".85" stroke-width="6" stroke-linecap="round" fill="none"/></svg>`;
 
 const badge = (ctx: BodyCtx): string =>
-  `<a class="lencana" href="${esc(hrefTo(ctx.mode, '/peluang'))}"><span><span>Paket Owner</span><b${promoAktif ? '' : ' class="besar"'}>${owner.harga}</b>` +
-  (promoAktif ? `<small>Di pameran dan event</small><span class="promo">${owner.promo}</span>` : `<small>untuk ${owner.untuk}</small>`) +
+  `<a class="lencana" href="${esc(hrefTo(ctx.mode, '/peluang'))}"><span><span>Paket Owner</span><b${promoAktif() ? '' : ' class="besar"'}>${owner.harga}</b>` +
+  (promoAktif() ? `<small>Di pameran dan event</small><span class="promo">${owner.promo}</span>` : `<small>untuk ${owner.untuk}</small>`) +
   `</span></a>`;
 
 const opening = (ctx: BodyCtx): string =>
@@ -56,7 +56,7 @@ const howItWorks = (): string =>
 const packages = (ctx: BodyCtx): string =>
   `<section class="paket" id="paket"><div class="w"><h2>Paket apa saja yang tersedia?</h2><div class="dua">` +
   `<article class="kartu tua"><div class="harga"><div><h3>Paket Owner</h3><p>${owner.milik}</p></div><div><p class="angka">${owner.harga}</p><p class="ket">Untuk ${owner.untuk}.</p>${
-    promoAktif ? `<p class="ket tebal">Promo khusus pameran dan event: ${owner.promo}.</p>` : ''
+    promoAktif() ? `<p class="ket tebal">Promo khusus pameran dan event: ${owner.promo}.</p>` : ''
   }</div></div><ul class="cek">${checks(owner.manfaat, 24, t.green)}</ul>${button(ctx, 'hijau', '/peluang', 'Lihat peluang dan paket')}</article>` +
   `<article class="kartu terang"><h3>Paket Group</h3><p>${group.untuk}</p><p class="angka">${group.slot.harga} <span>per slot</span></p><ul>${group.ringkas.map((r) => `<li>${r}</li>`).join('')}</ul><a class="taut" href="${esc(hrefTo(ctx.mode, '/konsultasi'))}">Jadwalkan konsultasi</a></article>` +
   `</div>${noPromise()}</div></section>`;

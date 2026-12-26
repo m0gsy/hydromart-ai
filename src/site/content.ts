@@ -3,8 +3,8 @@
 // The WhatsApp number, the privacy address and the contact email are not here: they are settings of the deployment
 // (LEAD_FORM_WA_NUMBER, SITE_PRIVACY_URL, SITE_CONTACT_EMAIL), shared with the form.
 
-/** The Paket Owner price for exhibitions and events, on every page at once. Set to false when the promo ends. */
-export const promoAktif: boolean = true;
+/** The Paket Owner price for exhibitions and events, on every page at once: through 31 December 2026 WIB (owner, 8 and 26 December 2026). */
+export const promoAktif = (): boolean => Date.now() < Date.parse('2027-01-01T00:00:00+07:00');
 
 /**
  * The proposal PDF behind "Unduh proposal (PDF)" on /peluang, a file of public/brand; null hides the button. The Paket Owner
