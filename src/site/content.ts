@@ -84,6 +84,9 @@ export const perusahaan = {
   alamat: 'Jl. KH Noer Ali No. 1B, Jakasampurna, Bekasi Barat, Bekasi 17145',
   jamKerja: '08.00 s.d. 17.00 WIB',
 } as const;
+/** Where customers order water, the brand's other site (in the footer by the owner's decision of 27 December 2026), and its Instagram. */
+export const toko = 'https://hydromart-digital.com/';
+export const instagram = 'https://www.instagram.com/hydromart.id/';
 
 export const biayaDepot = `Bergantung pada paket. Paket Owner ${owner.harga} untuk ${owner.untuk}, Paket Group ${slot.harga} per slot. Biaya resmi tiap paket tercantum di prospektus.`;
 

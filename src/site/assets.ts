@@ -20,7 +20,9 @@ export const TEXT_FONT = font('SourceSans3-latin.woff2');
 export const fontBytes = (file: string): Buffer | null => [DISPLAY_FONT, TEXT_FONT].find((f) => f.file === file)?.bytes ?? null;
 
 export const LOGO_FILES = ['hydromart-horizontal.png', 'hydromart-horizontal@2x.png'] as const;
-const FILES: ReadonlySet<string> = new Set([...LOGO_FILES, ...Object.values(PHOTOS).map((p) => p.file), ...VIDEOS.map((v) => `video-${v.name}.webp`), ...(proposalPdf ? [proposalPdf] : [])]);
+/** The H of the logo for the browser tab and for Google's results, 192 px square: the icon of hydromart-digital.com. */
+export const ICON_FILE = 'hydromart-ikon.png';
+const FILES: ReadonlySet<string> = new Set([...LOGO_FILES, ICON_FILE, ...Object.values(PHOTOS).map((p) => p.file), ...VIDEOS.map((v) => `video-${v.name}.webp`), ...(proposalPdf ? [proposalPdf] : [])]);
 const loaded = new Map<string, Buffer>();
 /** A logo, a photo or the proposal by its file name; null for any other name, so the route never reads a path a visitor made up. */
 export const brandFile = (name: string): Buffer | null => {
