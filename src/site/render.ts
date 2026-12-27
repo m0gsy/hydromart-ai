@@ -2,7 +2,7 @@
 // stylesheet plus one small script file (script.ts). The words and numbers are code: one file per page in body/, every
 // number and price in content.ts. The database gives a page its title and description for search engines, nothing else.
 // What a person typed (the meta) and every setting is escaped.
-import { DISPLAY_FONT, LOGO_FILES, TEXT_FONT } from './assets';
+import { DISPLAY_FONT, ICON_FILE, LOGO_FILES, TEXT_FONT } from './assets';
 import { beranda } from './body/beranda';
 import { depot } from './body/depot';
 import { faq } from './body/faq';
@@ -10,7 +10,7 @@ import { galeri } from './body/galeri';
 import { konsultasi } from './body/konsultasi';
 import { peluang } from './body/peluang';
 import { kelola, tentang } from './body/tentang';
-import { perusahaan } from './content';
+import { instagram, perusahaan, toko } from './content';
 import { cssFor } from './css';
 import { basePath, type SiteMode } from './mode';
 import type { PageSlug } from './pages';
@@ -51,7 +51,7 @@ export const footer = (ctx: FooterCtx): string => {
   return (
     `<footer class="kaki"><div class="w"><div class="atas"><div class="siapa-kami"><p>${perusahaan.nama}</p><p>Pemberi waralaba HYDROMART. STPW ${perusahaan.stpw} (OSS, ${perusahaan.stpwTanggal}). Logo Waralaba Indonesia terdaftar ${perusahaan.logoWaralaba}.</p>` +
     `<p>${perusahaan.alamat}.</p><p>Depot dikelola PT Hydromart Kelola Profesional dan mitra waralaba.</p></div>` +
-    `<nav aria-label="Tautan kaki halaman">${link('/peluang', 'Peluang dan paket')}${link('/depot', 'Depot kami')}${link('/galeri', 'Galeri')}${link('/tentang', 'Tentang Indowater')}${link('/kelola', 'Tentang Kelola')}${link('/faq', 'FAQ')}</nav>` +
+    `<nav aria-label="Tautan kaki halaman">${link('/peluang', 'Peluang dan paket')}${link('/depot', 'Depot kami')}${link('/galeri', 'Galeri')}${link('/tentang', 'Tentang Indowater')}${link('/kelola', 'Tentang Kelola')}${link('/faq', 'FAQ')}<a href="${toko}">Pesan air minum</a></nav>` +
     `<div class="hubungi"><p>Hubungi tim kemitraan</p>${ctx.waNumber ? `<a data-wa href="${waHref(ctx.waNumber)}" rel="noopener noreferrer">WhatsApp ${waText(ctx.waNumber)}</a>` : ''}${
       emailOk(ctx.contactEmail) ? `<a href="mailto:${esc(ctx.contactEmail)}">${esc(ctx.contactEmail)}</a>` : ''
     }<p>Jam kerja, ${perusahaan.jamKerja}.</p></div></div>` +
@@ -66,16 +66,20 @@ const script = (o: Shell): string => {
   return o.script ? `<script src="${base}/skrip/${SCRIPT_FILE}" defer data-hit="${base}/_hit" data-slug="${esc(o.slug)}" data-ai="${esc(o.script.aiOrigin)}"></script>` : '';
 };
 
+/** What Google reads to show the brand by name and logo: the company on every page, the site's name on the front page, the only place it is read. */
+const brandData = (origin: string, path: string): object[] => [
+  { '@type': 'Organization', '@id': `${origin}/#perusahaan`, name: 'HYDROMART', legalName: perusahaan.nama, url: `${origin}/`, logo: `${origin}/brand/${ICON_FILE}`, sameAs: [toko, instagram] },
+  ...(path === '/' ? [{ '@type': 'WebSite', name: 'HYDROMART', alternateName: ['Hydromart', 'Depot HYDROMART'], url: `${origin}/`, inLanguage: 'id', publisher: { '@id': `${origin}/#perusahaan` } }] : []),
+];
+
 /** The whole document around a page body: head (title, description, robots, canonical, Open Graph, Organization), the shell, one inline style. */
 function shell(o: Shell): string {
   const url = o.origin ? `${o.origin}${o.path}` : null;
-  const ld = o.origin ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'Organization', name: BRAND, url: o.origin })}</script>` : '';
+  const ld = o.origin ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': brandData(o.origin, o.path) })}</script>` : '';
   const preload = [DISPLAY_FONT, TEXT_FONT].map((f) => `<link rel="preload" as="font" type="font/woff2" href="${basePath(o.mode)}/font/${f.file}" crossorigin>`).join('');
   return (
     `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    // ponytail: an empty data: icon, so the browser never asks for /favicon.ico (a 404 there is a console
-    // error that costs the Lighthouse best-practices score); a real icon arrives with the design pick (S4).
-    `<link rel="icon" href="data:,">${preload}` +
+    `<link rel="icon" type="image/png" sizes="192x192" href="${basePath(o.mode)}/brand/${ICON_FILE}">${preload}` +
     `<title>${esc(o.title)}</title><meta name="description" content="${esc(o.description)}">` +
     `<meta name="robots" content="${o.indexable ? 'index,follow' : 'noindex,nofollow'}">` +
     (url ? `<link rel="canonical" href="${esc(url)}"><meta property="og:url" content="${esc(url)}">` : '') +

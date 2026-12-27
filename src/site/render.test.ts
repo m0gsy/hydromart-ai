@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { brandFile, ICON_FILE } from './assets';
 import { cssFor } from './css';
 import { esc, footer, header, hrefTo, messagePage, renderPage, type RenderCtx } from './render';
 
@@ -32,6 +33,19 @@ describe('the document', () => {
     expect(html).not.toMatch(/<script[^>]* src=/);
     expect(renderPage(ctx('beranda', { indexable: true }), '/')).toContain('content="index,follow"');
     expect(renderPage(ctx('beranda', { origin: null }), '/')).not.toContain('canonical');
+  });
+
+  it('shows the H in the browser tab, and tells Google the brand, its logo and, on the front page, the name of the site', () => {
+    const [home, page] = ['/', '/peluang'].map((path) => renderPage(ctx(path === '/' ? 'beranda' : 'peluang'), path));
+    for (const html of [home!, page!]) {
+      expect(html).toMatch(/<link rel="icon" type="image\/png" sizes="192x192" href="[^"]*\/brand\/hydromart-ikon\.png">/);
+      expect(html).toContain('<a href="https://hydromart-digital.com/">Pesan air minum</a>');
+    }
+    const icon = brandFile(ICON_FILE)!;
+    expect([icon.readUInt32BE(16), icon.readUInt32BE(20)]).toEqual([192, 192]);
+    const data = (html: string) => (JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!) as { '@graph': Record<string, unknown>[] })['@graph'];
+    expect(data(home!).map((x) => [x['@type'], x.name])).toEqual([['Organization', 'HYDROMART'], ['WebSite', 'HYDROMART']]);
+    expect(data(page!)).toMatchObject([{ '@type': 'Organization', url: 'https://hydromart.id/', logo: 'https://hydromart.id/brand/hydromart-ikon.png' }]);
   });
 
   it('links under /situs in the preview and at the root on the site host', () => {
