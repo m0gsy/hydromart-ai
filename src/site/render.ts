@@ -5,6 +5,7 @@
 import { DISPLAY_FONT, ICON_FILE, LOGO_FILES, TEXT_FONT } from './assets';
 import { beranda } from './body/beranda';
 import { depot } from './body/depot';
+import { depotDetail } from './body/depot-detail';
 import { faq } from './body/faq';
 import { galeri } from './body/galeri';
 import { konsultasi } from './body/konsultasi';
@@ -12,9 +13,11 @@ import { peluang } from './body/peluang';
 import { kelola, tentang } from './body/tentang';
 import { instagram, perusahaan, toko } from './content';
 import { cssFor } from './css';
+import { depotPath, jam, type Depot } from './depots';
 import { basePath, type SiteMode } from './mode';
 import type { PageSlug } from './pages';
 import { consult, emailOk, esc, hero, hrefTo, waHref, waText, type BodyCtx, type RenderCtx } from './parts';
+import { photoAt } from './photos';
 import { SCRIPT_FILE } from './script';
 
 export { esc, hrefTo, type PageData, type RenderCtx } from './parts';
@@ -32,9 +35,10 @@ const NAV = [
   ['FAQ', '/faq', 'faq'],
 ] as const;
 
-export const header = (mode: SiteMode, slug: string): string => {
-  // /kelola sits under Tentang: marked as the current part of the site, not as the page itself.
-  const current = (of: string): string => (of !== '' && of === slug ? ' aria-current="page"' : of === 'tentang' && slug === 'kelola' ? ' aria-current="true"' : '');
+export const header = (mode: SiteMode, slug: string, below = false): string => {
+  // /kelola sits under Tentang, the page of one depot under Depot kami: marked as the current part of the site, not as the page itself.
+  const current = (of: string): string =>
+    of !== '' && of === slug ? ` aria-current="${below ? 'true' : 'page'}"` : of === 'tentang' && slug === 'kelola' ? ' aria-current="true"' : '';
   const links = NAV.map(([label, to, of]) => `<a href="${esc(hrefTo(mode, to))}"${current(of)}>${label}</a>`).join('');
   const png = (f: string): string => `${basePath(mode)}/brand/${f}`;
   return (
@@ -59,7 +63,7 @@ export const footer = (ctx: FooterCtx): string => {
   );
 };
 
-type Shell = { script?: { aiOrigin: string }; mode: SiteMode; slug: string; path: string; title: string; description: string; indexable: boolean; origin: string | null; body: string; footerCtx: FooterCtx };
+type Shell = { depot?: Depot; script?: { aiOrigin: string }; mode: SiteMode; slug: string; path: string; title: string; description: string; indexable: boolean; origin: string | null; body: string; footerCtx: FooterCtx };
 
 const script = (o: Shell): string => {
   const base = basePath(o.mode);
@@ -72,10 +76,34 @@ const brandData = (origin: string, path: string): object[] => [
   ...(path === '/' ? [{ '@type': 'WebSite', name: 'HYDROMART', alternateName: ['Hydromart', 'Depot HYDROMART'], url: `${origin}/`, inLanguage: 'id', publisher: { '@id': `${origin}/#perusahaan` } }] : []),
 ];
 
+/** What Google reads to show one depot: its address, its place on the map and its hours. */
+const depotData = (origin: string, d: Depot): object => ({
+  '@type': 'LocalBusiness',
+  '@id': `${origin}${depotPath(d)}#depot`,
+  name: `Depot HYDROMART ${d.nama}`,
+  url: `${origin}${depotPath(d)}`,
+  image: `${origin}/brand/${(d.foto && photoAt(d.foto)?.file) ?? ICON_FILE}`,
+  address: {
+    '@type': 'PostalAddress',
+    streetAddress: [d.jalan, d.daerah].filter(Boolean).join(', '),
+    addressLocality: d.kota,
+    ...(d.pos ? { postalCode: d.pos } : {}),
+    addressCountry: 'ID',
+  },
+  geo: { '@type': 'GeoCoordinates', latitude: d.lat, longitude: d.lng },
+  openingHoursSpecification: {
+    '@type': 'OpeningHoursSpecification',
+    dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+    opens: jam.buka.replace('.', ':'),
+    closes: jam.tutup.replace('.', ':'),
+  },
+  parentOrganization: { '@id': `${origin}/#perusahaan` },
+});
+
 /** The whole document around a page body: head (title, description, robots, canonical, Open Graph, Organization), the shell, one inline style. */
 function shell(o: Shell): string {
   const url = o.origin ? `${o.origin}${o.path}` : null;
-  const ld = o.origin ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': brandData(o.origin, o.path) })}</script>` : '';
+  const ld = o.origin ? `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': [...brandData(o.origin, o.path), ...(o.depot ? [depotData(o.origin, o.depot)] : [])] })}</script>` : '';
   const preload = [DISPLAY_FONT, TEXT_FONT].map((f) => `<link rel="preload" as="font" type="font/woff2" href="${basePath(o.mode)}/font/${f.file}" crossorigin>`).join('');
   return (
     `<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
@@ -85,7 +113,7 @@ function shell(o: Shell): string {
     (url ? `<link rel="canonical" href="${esc(url)}"><meta property="og:url" content="${esc(url)}">` : '') +
     `<meta property="og:type" content="website"><meta property="og:locale" content="id_ID"><meta property="og:site_name" content="${BRAND}">` +
     `<meta property="og:title" content="${esc(o.title)}"><meta property="og:description" content="${esc(o.description)}">${ld}<style>${cssFor(o.mode)}</style></head>` +
-    `<body><a class="lompat" href="#isi">Lewati ke isi</a>${header(o.mode, o.slug)}<main id="isi">${o.body}</main>${footer({ ...o.footerCtx, mode: o.mode })}${script(o)}</body></html>`
+    `<body><a class="lompat" href="#isi">Lewati ke isi</a>${header(o.mode, o.slug, !!o.depot)}<main id="isi">${o.body}</main>${footer({ ...o.footerCtx, mode: o.mode })}${script(o)}</body></html>`
   );
 }
 
@@ -100,7 +128,8 @@ export function renderPage(ctx: RenderCtx, path: string): string {
     description: ctx.page.metaDescription,
     indexable: ctx.indexable,
     origin: ctx.origin,
-    body: preview + BODY[ctx.page.slug as PageSlug](ctx),
+    depot: ctx.depot,
+    body: preview + (ctx.depot ? depotDetail(ctx, ctx.depot) : BODY[ctx.page.slug as PageSlug](ctx)),
     footerCtx: ctx,
     script: ctx.script ? { aiOrigin: ctx.aiOrigin ?? '' } : undefined,
   });

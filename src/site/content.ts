@@ -87,6 +87,8 @@ export const perusahaan = {
 /** Where customers order water, the brand's other site (in the footer by the owner's decision of 27 December 2026), and its Instagram. */
 export const toko = 'https://hydromart-digital.com/';
 export const instagram = 'https://www.instagram.com/hydromart.id/';
+/** A depot's place on Google Maps, for the depot pages (owner's plan of 28 December 2026). Ready for an attribute. */
+export const peta = (lat: number, lng: number): string => `https://www.google.com/maps/search/?api=1&amp;query=${lat},${lng}`;
 
 export const biayaDepot = `Bergantung pada paket. Paket Owner ${owner.harga} untuk ${owner.untuk}, Paket Group ${slot.harga} per slot. Biaya resmi tiap paket tercantum di prospektus.`;
 

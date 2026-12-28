@@ -1,6 +1,7 @@
 // The pieces the pages of the site share, as strings of HTML: links, icons, the waves and rings, buttons, the photo slot
 // and the consultation band. Pure functions; every colour an inline drawing uses is a token of the site (theme.ts).
 import { perusahaan } from './content';
+import type { Depot } from './depots';
 import { basePath, type SiteMode } from './mode';
 import type { PageMeta } from './pages';
 import { photoAt, type PhotoPlace } from './photos';
@@ -10,6 +11,8 @@ export type PageData = PageMeta & { slug: string };
 export type RenderCtx = {
   mode: Exclude<SiteMode, 'off'>;
   page: PageData;
+  /** Set on the page of one depot, which is a page of "/depot": the same slug, so its visits count there. */
+  depot?: Depot;
   /** Public origin from SITE_URL, or null (then there is no canonical link). */
   origin: string | null;
   indexable: boolean;
