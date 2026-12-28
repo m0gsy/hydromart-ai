@@ -70,7 +70,8 @@ describe('/depot/<slug>', () => {
       expect(html).toContain('content="index,follow"');
       expect(html).toContain('<a href="/depot" aria-current="true">Depot kami</a>');
       expect(html).toContain('href="https://hydromart-digital.com/">Pesan antar</a>');
-      expect(html).not.toMatch(/undefined|NaN|—/);
+      expect(html).not.toMatch(/undefined|NaN/);
+      expect(html).not.toContain(String.fromCharCode(0x2014));
       titles.add(/<title>(.*?)<\/title>/.exec(html)![1]!);
       const graph = (JSON.parse(/ld\+json">(.*?)<\/script>/.exec(html)![1]!) as { '@graph': Record<string, unknown>[] })['@graph'];
       expect(graph[1]).toMatchObject({ '@type': 'LocalBusiness', name: `Depot HYDROMART ${d.nama}`, geo: { latitude: d.lat, longitude: d.lng } });
