@@ -7,6 +7,7 @@ import { ReadableStream } from 'node:stream/web';
 import { brandFile, clipFile, fontBytes } from './assets';
 import { cssHashFor } from './css';
 import { loadPage, loadSitemap } from './data';
+import { depotBySlug, depotMeta, depotPath, DEPOTS } from './depots';
 import { siteIndexable, siteMode, siteUrl, type SiteMode } from './mode';
 import { PAGES, pageBySlug } from './pages';
 import { messagePage, renderPage, type PageData, type RenderCtx } from './render';
@@ -98,6 +99,22 @@ export async function pageResponse(req: Request, slug: string): Promise<Response
   }
 }
 
+/** The page of one depot. It is up while "/depot" is: no version of its own in the database. */
+export async function depotResponse(req: Request, slug: string): Promise<Response> {
+  const mode = siteMode();
+  if (mode === 'off') return off();
+  const depot = depotBySlug(slug);
+  if (!depot) return notice(req, mode, 404, 'Halaman tidak ditemukan', 'Halaman yang Anda cari tidak ada.');
+  try {
+    const list = await loadPage(mode, 'depot');
+    if (!list) return notice(req, mode, 404, 'Segera hadir', 'Halaman ini belum tersedia. Silakan kembali lagi nanti.');
+    const ctx = { ...context(mode, { slug: list.slug, ...depotMeta(depot) }), depot };
+    return send(req, mode, { status: 200, type: HTML, body: renderPage(ctx, depotPath(depot)), cacheable: true });
+  } catch {
+    return notice(req, mode, 503, 'Layanan sedang tidak tersedia', 'Silakan coba lagi sebentar lagi.');
+  }
+}
+
 export function robotsResponse(req: Request): Response {
   const mode = siteMode();
   return mode === 'off' ? off() : send(req, mode, { status: 200, type: 'text/plain; charset=utf-8', body: robotsTxt(siteIndexable(), siteUrl()), cacheable: true });
@@ -111,7 +128,9 @@ export async function sitemapResponse(req: Request): Promise<Response> {
     const live = await loadSitemap(mode);
     const pages = PAGES.flatMap((p) => {
       const row = live.find((l) => l.slug === p.slug);
-      return row ? [{ path: p.path, lastmod: row.lastmod }] : [];
+      if (!row) return [];
+      const below = p.slug === 'depot' ? DEPOTS.map((d) => ({ path: depotPath(d), lastmod: null })) : [];
+      return [{ path: p.path, lastmod: row.lastmod }, ...below];
     });
     return send(req, mode, { status: 200, type: 'application/xml; charset=utf-8', body: sitemapXml(origin, pages), cacheable: true });
   } catch {
