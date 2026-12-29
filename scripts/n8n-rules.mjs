@@ -10,8 +10,8 @@ export const ALLOWED_ORIGINS = ['https://api.hydromart-digital.com', 'http://aiw
 export const CREDENTIAL_TYPES = ['httpHeaderAuth', 'httpCustomAuth'];
 
 /**
- * The one node allowed a timeout above 30 s, up to 120 s (workflow file to node name): the AI web
- * computes and writes a report per legal entity, each possibly with an LLM call.
+ * The one node allowed a timeout above 30 s, up to 240 s (workflow file to node name): the AI web
+ * writes several texts one after another, each possibly an LLM call of up to half a minute.
  */
 /**
  * The one call that may read an error answer itself (neverError): hd-quality-hold ends well on 2xx and on
@@ -346,7 +346,7 @@ export function checkN8n({ workflows, summaries, manifest, dockerfile }) {
           if (p.url.includes('%')) bad(file, `${label} url must be written out plainly, without percent-encoding`);
         }
         const o = isObject(p.options) ? p.options : {};
-        if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > (LONG_TIMEOUT[file] === n.name ? 120_000 : 30_000)) bad(file, `${label} needs options.timeout of at most 30000 ms`);
+        if (!Number.isInteger(o.timeout) || o.timeout < 1 || o.timeout > (LONG_TIMEOUT[file] === n.name ? 240_000 : 30_000)) bad(file, `${label} needs options.timeout of at most 30000 ms`);
         if (o.redirect?.redirect?.followRedirects !== false) bad(file, `${label} must not follow redirects`);
         if (o.allowUnauthorizedCerts === true) bad(file, `${label} must check certificates`);
         if (o.response?.response?.neverError === true && NEVER_ERROR[file] !== n.name) {

@@ -57,8 +57,8 @@ const MAX_OUTPUT_TOKENS = 16_000;
  * and counts that thinking inside the output limit, so a limit sized for the answer alone cuts the
  * answer off. The golden set was measured with a limit of this size. A ceiling, not a target: only the
  * tokens used are paid for, and the reservation covers all of them.
- * ponytail: one figure for every vendor; a model that never thinks may only answer longer, and
- * every caller checks what it gets.
+ * ponytail: one figure for every vendor. A model that never thinks may answer longer, so a caller
+ * that stores or sends an answer checks its length itself.
  */
 const THINKING_TOKENS = 4_096;
 /** Well inside the hour after which the stale sweep frees a reservation. */

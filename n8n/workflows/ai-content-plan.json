@@ -49,7 +49,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ eventId: 'ai-content-plan:' + $now.setZone('Asia/Jakarta').startOf('week').toFormat('yyyy-MM-dd') }) }}",
         "options": {
-          "timeout": 120000,
+          "timeout": 240000,
           "redirect": {
             "redirect": {
               "followRedirects": false
@@ -85,7 +85,7 @@
     "saveDataErrorExecution": "all",
     "saveManualExecutions": false,
     "saveExecutionProgress": false,
-    "executionTimeout": 120,
+    "executionTimeout": 300,
     "timezone": "Asia/Jakarta"
   },
   "pinData": {}

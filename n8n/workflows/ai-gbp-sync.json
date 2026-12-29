@@ -44,7 +44,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ eventId: 'ai-gbp-sync:' + $now.setZone('Asia/Jakarta').toFormat('yyyy-MM-dd') + 'T' + $now.setZone('Asia/Jakarta').toFormat('HH') + ':' + ($now.setZone('Asia/Jakarta').minute < 30 ? '00' : '30') }) }}",
         "options": {
-          "timeout": 120000,
+          "timeout": 240000,
           "redirect": {
             "redirect": {
               "followRedirects": false
@@ -80,7 +80,7 @@
     "saveDataErrorExecution": "all",
     "saveManualExecutions": false,
     "saveExecutionProgress": false,
-    "executionTimeout": 120,
+    "executionTimeout": 300,
     "timezone": "Asia/Jakarta"
   },
   "pinData": {}
