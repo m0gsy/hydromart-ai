@@ -40,7 +40,7 @@ const CAPTIONS: Record<string, string> = {
   kepatuhan: SCAN_CAPTION,
   'sdm-ops': SCAN_CAPTION,
   'penerima-lead': 'Mematikan agen menahan lead dari iklan Meta sampai agen dinyalakan lagi (disimpan paling lama 90 hari). Formulir web dan WhatsApp tetap menerima calon mitra.',
-  'tindak-lanjut': 'Mematikan agen menahan pesan tindak lanjut otomatis. Setelah dinyalakan lagi, pesan yang tertahan dikirim menyusul, kecuali ke calon mitra yang sudah minta berhenti.',
+  'tindak-lanjut': 'Mematikan agen menahan pesan tindak lanjut otomatis. Setelah dinyalakan lagi, pesan tertahan yang masih boleh dikirim akan menyusul; yang sudah tidak berlaku tidak dikirim.',
   penjadwal: 'Mematikan agen menghentikan tawaran jadwal di WhatsApp dan pengingatnya. Tautan jadwal yang sudah terkirim dan pembatalan tetap bekerja.',
   'layanan-pelanggan': 'Mematikan agen membuat setiap pesan pelanggan langsung diteruskan ke CS, dan pemesanan lewat WhatsApp berhenti.',
   reputasi: 'Mematikan agen menghentikan pengambilan ulasan, draf balasan dan kiriman ke Google Bisnis.',
