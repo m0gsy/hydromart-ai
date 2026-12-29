@@ -12,7 +12,8 @@ const tx = {
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
 };
-const db = { $transaction: (work: (t: unknown) => unknown) => work(tx) } as unknown as PrismaClient;
+const stopped = vi.fn();
+const db = { $transaction: (work: (t: unknown) => unknown) => work(tx), killSwitch: { count: stopped } } as unknown as PrismaClient;
 vi.mock('@/lib/legal-entity-scope', () => ({ withLegalEntities: (_db: unknown, _ids: unknown, work: (t: unknown) => unknown) => work(tx) }));
 const { queueOutbound, deliver, recordStop, recordResume, ledgerOf, pushDue, lookupOrders, fetchDepots } = vi.hoisted(() => ({
   queueOutbound: vi.fn(),
@@ -60,6 +61,7 @@ const sentText = () => (queueOutbound.mock.calls[0]?.[1] as { text?: string } | 
 
 beforeEach(() => {
   vi.resetAllMocks();
+  stopped.mockResolvedValue(0);
   tx.$queryRaw.mockResolvedValue(claimed('halo'));
   tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'BOT', contactId: CONTACT, contact: { phone: '6281234567890' } });
   tx.waMessage.count.mockResolvedValue(0);
@@ -681,5 +683,43 @@ describe('AI-1: ordering over number 2', () => {
       await receive(db, cfg, parsed({ reply: { id: 'opt:cap:R100_250M', title: 'x' } }), now);
       expect(tx.waMessage.create.mock.calls[3]![0].data).toMatchObject({ kind: 'UNSUPPORTED', body: null });
     });
+  });
+});
+
+describe('while a person has Layanan Pelanggan stopped', () => {
+  beforeEach(() => {
+    stopped.mockResolvedValue(1);
+  });
+
+  it.each([
+    ['a text', 'halo', 'TEXT'],
+    ['a photo', null, 'UNSUPPORTED'],
+    ['an order button', 'ord:start', 'INTERACTIVE'],
+  ] as const)('hands %s to CS, tells the person so, and starts no menu and no order', async (_n, body, kind) => {
+    tx.$queryRaw.mockResolvedValue([{ id: MSG, conversation_id: CONV, kind, body, meta_message_id: 'wamid.IN' }]);
+    expect(await processInbound(deps(), MSG)).toBe('DONE');
+    expect(tx.waConversation.updateMany.mock.calls[0]![0]).toEqual({ where: { id: CONV, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: now } });
+    expect(flow.dropDraft).toHaveBeenCalledOnce();
+    expect(sentText()).toBe(COPY.handoffInHours);
+    for (const f of [flow.startOrder, flow.orderTap, flow.orderText, tx.waMenuSession.upsert]) expect(f).not.toHaveBeenCalled();
+    expect(stopped.mock.calls[0]![0]).toEqual({ where: { scope: 'agent:layanan-pelanggan', engaged: true } });
+  });
+
+  it('still records STOP, and says nothing in a chat CS already holds', async () => {
+    tx.$queryRaw.mockResolvedValue(claimed('STOP'));
+    await processInbound(deps(), MSG);
+    expect(recordStop).toHaveBeenCalledOnce();
+    expect(tx.waConversation.updateMany).not.toHaveBeenCalled();
+    queueOutbound.mockClear();
+    tx.$queryRaw.mockResolvedValue(claimed('halo'));
+    tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WITH_CS', contactId: CONTACT, contact: { phone: '6281234567890' } });
+    await processInbound(deps(), MSG);
+    expect(queueOutbound).not.toHaveBeenCalled();
+  });
+
+  it('leaves the message for the next sweep when the switch cannot be read', async () => {
+    stopped.mockRejectedValue(new Error('down'));
+    await expect(processInbound(deps(), MSG)).rejects.toThrow('down');
+    expect(tx.waMessage.update).not.toHaveBeenCalled();
   });
 });

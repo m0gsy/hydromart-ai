@@ -43,10 +43,10 @@ describeDb('AI-20a: Google Business Profile on real Postgres', () => {
     return app.gbpReply.update({ where: { id: d.id }, data: { status: 'PENDING', submittedBy: WRITER, lastEditedBy: EDITOR, reviewVersion: VERSION } });
   };
 
-  it('starts paused, with one state row, and agent Reputasi seeded but not built', async () => {
+  it('starts paused, with one state row, and agent Reputasi seeded', async () => {
     expect(await app.gbpState.findMany()).toMatchObject([{ id: 1, paused: true, lastSyncOkAt: null, lastError: null }]);
     await expect(app.gbpState.create({ data: { id: 2 } })).rejects.toThrow();
-    expect(await app.agent.findUnique({ where: { id: 'reputasi' } })).toMatchObject({ bossRole: 'MARKETING', build: 'NOT_BUILT', sortOrder: 13 });
+    expect(await app.agent.findUnique({ where: { id: 'reputasi' } })).toMatchObject({ bossRole: 'MARKETING', build: 'BUILT', sortOrder: 13 });
   });
 
   it('a location starts inactive, and only a verified one may be active', async () => {

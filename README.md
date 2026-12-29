@@ -50,7 +50,7 @@ There is no password here. A person signs in to hydromart-digital and is handed 
 | `AI_WEB_URL` | This app's origin. hydromart-digital's `AI_WEB_RETURN_URL` must be exactly this plus `/masuk/callback`. |
 | `HYDROMART_WEB_URL` | hydromart-digital's web origin (where `/ai/masuk` is). |
 | `HYDROMART_API_URL` | hydromart-digital's public API origin. |
-| `HYDROMART_MACHINE_ID`, `HYDROMART_MACHINE_SECRET` | The AI web's own read-only machine account at hydromart-digital (scope aiReadAgent), on the aiweb service only. Used only by the Keuangan scan; blank turns the scan off (it answers `skipped`, and /tim-ai/keuangan says so). The pipeline rotates the secret. |
+| `HYDROMART_MACHINE_ID`, `HYDROMART_MACHINE_SECRET` | The AI web's own read-only machine account at hydromart-digital (scope aiReadAgent), on the aiweb service only. Used by the morning scans of the agents (Keuangan; Stok Depot, Kepatuhan, SDM dan Operasional) and by number 2's depot list; blank turns them off (the scans are skipped, and /tim-ai says why). The pipeline rotates the secret. |
 
 Each is an origin only, over https (http only for localhost). Over https every cookie is
 `Secure` with the `__Host-` prefix. Behind a proxy, pass the `Host` header through: the
@@ -131,6 +131,11 @@ writes at most one history row a day and never edits the record. Abuse: honeypot
   passes its cap; a playbook draft that also switches a paused agent on, never past a boss's lock), then `composeBriefing`
   (`src/lib/agents/briefing.ts`) stores the day in `team_briefings`; `/briefing` reads it and is stale after 24 h or on a new day
   (aiTeamManage may compose it again). "Tanya Kepala Tim" stays closed until `LLM_ROUTES` names `assistant:kepala-tim` and the assistant has a cap row.
+- The seven agents that work without a model: n8n `ai-agent-scan` calls `/api/internal/n8n/ai-agent-scan` at 06.40 WIB (`src/lib/agents/ops/scan.ts`).
+  Stok Depot, Kepatuhan and SDM dan Operasional read hydromart (S-01, Q-01..Q-03, V-02, V-03, H-02) and write `ops_flags` (rule, depot,
+  period, severity); Penerima Lead, Tindak Lanjut, Penjadwal and Layanan Pelanggan work all day and leave yesterday's count in the work log.
+  Each has its own switch on `/tim-ai` that really stops it (`isAgentStopped`): Meta leads wait, sequences and booking reminders wait, a
+  number 2 chat goes straight to CS. The model-wide switch `all` does not stop those four. `src/lib/agents/feature.ts` says why an agent cannot run here.
 - Nothing under `src/lib/leads` or `src/app/daftar-mitra` may reach an LLM (isolation test).
 
 ## Klaim dan konten (AI-30)

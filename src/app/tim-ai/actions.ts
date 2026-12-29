@@ -13,6 +13,7 @@ import { decideCapProposal } from '@/lib/agents/proposals';
 import { acceptSuggestion, ignoreSuggestion } from '@/lib/agents/suggest';
 import {
   actOnFlag,
+  actOnOpsFlag,
   approvePlaybook,
   approveTarget,
   draftPlaybook,
@@ -92,6 +93,11 @@ export async function rejectTargetAction(form: FormData) {
 export async function flagAction(form: FormData) {
   const to = text(form, 'to') === 'DISMISSED' ? 'DISMISSED' : 'ACKNOWLEDGED';
   await act('/tim-ai/keuangan', (who, a) => actOnFlag(prisma, who, a, text(form, 'flag'), to));
+}
+
+export async function opsFlagAction(form: FormData) {
+  const to = text(form, 'to') === 'DISMISSED' ? 'DISMISSED' : 'ACKNOWLEDGED';
+  await act(agentPath(text(form, 'agent')), (who, a) => actOnOpsFlag(prisma, who, a, text(form, 'flag'), to));
 }
 
 export async function financeSettingsAction(form: FormData) {

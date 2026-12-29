@@ -115,6 +115,13 @@ export async function isSwitchedOff(db: PrismaClient, purpose: string): Promise<
   }
 }
 
+/**
+ * Whether an agent that calls no model (WhatsApp answers, leads, bookings) was stopped by its own switch. The scope `all` is
+ * about model calls and does not stop it. Unreadable switches throw: the job is tried again, nothing is guessed.
+ */
+export const isAgentStopped = async (db: Pick<PrismaClient, 'killSwitch'>, agentId: string): Promise<boolean> =>
+  (await db.killSwitch.count({ where: { scope: `agent:${agentId}`, engaged: true } })) > 0;
+
 /** Flips a switch and keeps the flip in kill_switch_events, inside the transaction the caller holds. */
 export async function applyKillSwitch(
   tx: Prisma.TransactionClient,

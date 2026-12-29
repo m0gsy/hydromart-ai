@@ -6,9 +6,11 @@ import { Reload } from '@/components/reload';
 import { DenseTable } from '@/components/cards';
 import { EmptyNote } from '@/components/data-state';
 import { Link } from '@/components/ui';
+import { RULE_AGENTS } from '@/lib/agents/feature';
 import { flagLinks, mayViewFlags } from '@/lib/agents/finance/view';
 import { RULE } from '@/lib/agents/labels';
 import { machineConfigured } from '@/lib/agents/machine';
+import { isOpsAgent, mayViewOpsFlags, OPS_RULE, opsLinks } from '@/lib/agents/ops/view';
 import { fromMicro, NOT_A_DECISION, type TeamAccess } from '@/lib/agents/rules';
 import { timOfRequest } from '@/lib/agents/tim-load';
 import { authConfig } from '@/lib/auth/config';
@@ -19,7 +21,7 @@ import { depotsOf, readerFor, SCOPE_PATH } from '@/lib/read/load';
 
 import { AssistStatus } from '../../asisten/draf-status';
 import { Act, Area, Field, one, Submit } from '../../calon-mitra/ui';
-import { approvePlaybookAction, approveTargetAction, draftPlaybookAction, financeSettingsAction, flagAction, setCapAction } from '../actions';
+import { approvePlaybookAction, approveTargetAction, draftPlaybookAction, financeSettingsAction, flagAction, opsFlagAction, setCapAction } from '../actions';
 import { AgentHeadBlock, ApprovalBlock, CapProposalBlock, CostBlock, ExamplesBlock, LogBlock, PlaybookBlock, Safe, SuggestionBlock, TrendBlock } from '../blocks';
 import { AgentLayout } from '../compose';
 import { TQ } from '../questions';
@@ -37,8 +39,8 @@ async function Targets({ id, access }: { id: string; access: TeamAccess }) {
   const targets = await prisma.weeklyTarget.findMany({ where: { agentId: id }, orderBy: { weekStart: 'desc' }, take: 4 });
   return (
     <Section id="target" title="Target mingguan">
-      <p className="text-text-2">Usulan Kepala Tim tiap Senin. {NOT_A_DECISION}.</p>
-      {targets.length === 0 ? (
+      <p className="text-text-2">{RULE_AGENTS.has(id) ? 'Agen ini bekerja menurut jadwal dan aturan tetap, jadi tidak diberi target mingguan.' : `Usulan Kepala Tim tiap Senin. ${NOT_A_DECISION}.`}</p>
+      {targets.length === 0 ? RULE_AGENTS.has(id) ? null : (
         <EmptyNote title="Belum ada usulan target" />
       ) : (
         targets.map((t) => {
@@ -82,6 +84,97 @@ async function CapForm({ id, access }: { id: string; access: TeamAccess }) {
   );
 }
 
+type FlagRow = { id: string; rule: string; depot: string; period: string; severity: string; status: 'OPEN' | 'ACKNOWLEDGED' | 'DISMISSED'; links: { label: string; href: string }[] };
+
+const depotName = (depots: { depotId: string; name: string }[], id: string) => depots.find((d) => d.depotId === id)?.name ?? `Depot ${id.slice(0, 8)}`;
+
+/** The flags of an agent, newest first: what, where, when, the hydromart screen with the figures, and the two buttons for whoever answers for it. */
+function FlagTable({ rows, action, mayAct, agent }: { rows: FlagRow[]; action: (form: FormData) => Promise<void>; mayAct: boolean; agent?: string }) {
+  const hidden = (flag: string, to: string) => ({ flag, to, ...(agent ? { agent } : {}) });
+  return (
+    <DenseTable
+      columns={[
+        { key: 'rule', label: 'Aturan' },
+        { key: 'depot', label: 'Depot' },
+        { key: 'period', label: 'Periode' },
+        { key: 'severity', label: 'Tingkat' },
+        { key: 'see', label: 'Lihat angkanya' },
+        { key: 'status', label: 'Status' },
+      ]}
+      rows={rows.map((f) => ({
+        id: f.id,
+        cells: {
+          rule: f.rule,
+          depot: f.depot,
+          period: f.period,
+          severity: f.severity === 'HIGH' ? 'Tinggi' : 'Sedang',
+          see:
+            f.links.length > 0
+              ? f.links.map((l) => (
+                  <a key={l.href} href={l.href} className="mr-3 underline">
+                    {l.label}
+                  </a>
+                ))
+              : '-',
+          status:
+            f.status === 'OPEN' && mayAct ? (
+              <span className="flex gap-3">
+                <Act action={action} hidden={hidden(f.id, 'ACKNOWLEDGED')} className="m-0">
+                  <Submit tone="secondary">Sudah dilihat</Submit>
+                </Act>
+                <Act action={action} hidden={hidden(f.id, 'DISMISSED')} className="m-0">
+                  <Submit tone="secondary">Tutup</Submit>
+                </Act>
+              </span>
+            ) : f.status === 'OPEN' ? (
+              'Menunggu'
+            ) : f.status === 'ACKNOWLEDGED' ? (
+              'Sudah dilihat'
+            ) : (
+              'Ditutup'
+            ),
+        },
+      }))}
+    />
+  );
+}
+
+/** The flags of Stok Depot, Kepatuhan or SDM dan Operasional: seen by the agent's boss, head office, Direksi and SUPER_ADMIN. */
+async function OpsFlags({ id, name, session, access, bossRole }: { id: string; name: string; session: Session; access: TeamAccess; bossRole: string }) {
+  const title = `Tanda dari agen ${name}`;
+  if (!mayViewOpsFlags(access.role, bossRole)) {
+    return (
+      <Section title={title}>
+        <p>Tanda agen ini hanya dilihat atasannya, kantor pusat, Direksi dan SUPER_ADMIN.</p>
+      </Section>
+    );
+  }
+  const flags = await prisma.opsFlag.findMany({ where: { agentId: id }, orderBy: { createdAt: 'desc' }, take: 50 });
+  const scope = flags.some((f) => f.depotId) ? await readerFor(session).reader.answer(SCOPE_PATH, {}) : null;
+  const depots = depotsOf(scope && (scope.kind === 'ok' || scope.kind === 'cached') ? scope.data : null);
+  const webOrigin = authConfig()?.webOrigin ?? null;
+  return (
+    <Section title={title}>
+      <p className="text-text-2">Agen ini hanya membaca. Tanda ini {NOT_A_DECISION}: buka layar hydromart untuk melihat angkanya sendiri, sesuai cakupan Anda. Tanda tidak hilang sendiri setelah masalahnya selesai: tutup lewat tombolnya.</p>
+      {flags.length === 0 ? (
+        <EmptyNote title="Belum ada tanda" />
+      ) : (
+        <FlagTable
+          action={opsFlagAction}
+          agent={id}
+          mayAct={access.manage || access.role === bossRole}
+          rows={flags.map((f) => ({
+            ...f,
+            rule: OPS_RULE[f.rule as keyof typeof OPS_RULE] ?? f.rule,
+            depot: f.depotId ? depotName(depots, f.depotId) : f.depots ? `${f.depots} depot` : 'Seluruh jaringan',
+            links: webOrigin ? opsLinks(f.rule, webOrigin) : [],
+          }))}
+        />
+      )}
+    </Section>
+  );
+}
+
 /** Keuangan's flags and its rule settings: as they were, in cards. The flags are seen by finance, HQ, Direksi and SUPER_ADMIN only. */
 async function Finance({ session, access, bossRole }: { session: Session; access: TeamAccess; bossRole: string }) {
   if (!mayViewFlags(access.role)) {
@@ -110,47 +203,14 @@ async function Finance({ session, access, bossRole }: { session: Session; access
         {flags.length === 0 ? (
           <EmptyNote title="Belum ada tanda" />
         ) : (
-          <DenseTable
-            columns={[
-              { key: 'rule', label: 'Aturan' },
-              { key: 'depot', label: 'Depot' },
-              { key: 'period', label: 'Periode' },
-              { key: 'severity', label: 'Tingkat' },
-              { key: 'see', label: 'Lihat angkanya' },
-              { key: 'status', label: 'Status' },
-            ]}
+          <FlagTable
+            action={flagAction}
+            mayAct={access.manage || access.role === bossRole}
             rows={flags.map((f) => ({
-              id: f.id,
-              cells: {
-                rule: RULE[f.rule] ?? f.rule,
-                depot: f.depotId ? (depots.find((d) => d.depotId === f.depotId)?.name ?? `Depot ${f.depotId.slice(0, 8)}`) : f.agentId ? `Agen ${f.agentId}` : '-',
-                period: f.period,
-                severity: f.severity === 'HIGH' ? 'Tinggi' : 'Sedang',
-                see: webOrigin
-                  ? flagLinks(f.rule, webOrigin).map((l) => (
-                      <a key={l.href} href={l.href} className="mr-3 underline">
-                        {l.label}
-                      </a>
-                    ))
-                  : '-',
-                status:
-                  f.status === 'OPEN' && (access.manage || access.role === bossRole) ? (
-                    <span className="flex gap-3">
-                      <Act action={flagAction} hidden={{ flag: f.id, to: 'ACKNOWLEDGED' }} className="m-0">
-                        <Submit tone="secondary">Sudah dilihat</Submit>
-                      </Act>
-                      <Act action={flagAction} hidden={{ flag: f.id, to: 'DISMISSED' }} className="m-0">
-                        <Submit tone="secondary">Tutup</Submit>
-                      </Act>
-                    </span>
-                  ) : f.status === 'OPEN' ? (
-                    'Menunggu'
-                  ) : f.status === 'ACKNOWLEDGED' ? (
-                    'Sudah dilihat'
-                  ) : (
-                    'Ditutup'
-                  ),
-              },
+              ...f,
+              rule: RULE[f.rule] ?? f.rule,
+              depot: f.depotId ? depotName(depots, f.depotId) : f.agentId ? `Agen ${f.agentId}` : '-',
+              links: webOrigin ? flagLinks(f.rule, webOrigin) : [],
             }))}
           />
         )}
@@ -320,6 +380,11 @@ export default async function AgentPage({ params, searchParams }: { params: Prom
           <>
             {links ? <Section title="Tautan">{links}</Section> : null}
             {id === 'cs-faq' || id === 'sales-asisten' ? <AssistStatus /> : null}
+            {isOpsAgent(id) ? (
+              <Wait title={`Tanda dari agen ${row.name}`}>
+                <Safe title={`Tanda dari agen ${row.name}`} make={() => OpsFlags({ id, name: row.name, session, access, bossRole: row.bossRole })} />
+              </Wait>
+            ) : null}
             <Wait title={TQ.proposals}>
               <Safe title={TQ.proposals} make={() => CapProposalBlock({ id, access })} />
             </Wait>

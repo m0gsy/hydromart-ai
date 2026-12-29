@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
+import { isAgentStopped } from '@/lib/llm-guard';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { processDue } from './meta';
 import { metaLeadsConfig } from './meta-config';
@@ -24,7 +25,8 @@ export function metaLeadsSweeper(db: PrismaClient, now: () => number = Date.now)
         if (alarms.admit(name) !== null) await sendAlarm(`Lead Ads: the ${name} job failed (${(error as Error)?.name ?? 'error'})`).catch(() => undefined);
       }
     };
-    await job('intake', () => processDue({ db, cfg, now: () => new Date(now()) }));
+    // Penerima Lead stopped by a person: the leads wait (their ids are kept 90 days) and are fetched once it is on again.
+    await job('intake', async () => ((await isAgentStopped(db, 'penerima-lead')) ? 0 : processDue({ db, cfg, now: () => new Date(now()) })));
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();
       await job('retention purge', () => db.$queryRaw`SELECT meta_leads_purge_expired(${cfg.legalEntityId}::uuid)`);

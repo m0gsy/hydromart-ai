@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { N8nConfig } from '@/lib/events/config';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { isAgentStopped } from '@/lib/llm-guard';
 import { monthKey, releaseCap, type Category } from './cap';
 import { lineOf, type WaConfig, type WaLine } from './config';
 import { COPY } from './copy';
@@ -232,12 +233,15 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
     if (conv.state !== 'BOT') {
       // CS holds it: the bot says nothing, except that asking for CS again says they are already in the queue.
       if (input === '4' || input === 'CS') reply = COPY.handoffAlready;
-    } else if (text === null && tap === null) {
-      const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));
-      if (said === 0) reply = COPY.unsupported;
     } else if (text !== null && cfg.hdForwardUrl !== null && isHdRegistration(text)) {
       // Shared number: "DAFTAR <code>" is HD's to answer; stored for CS to see, no bot line.
       reply = null;
+    } else if (await isAgentStopped(deps.db, 'layanan-pelanggan')) {
+      // Layanan Pelanggan stopped by a person (/tim-ai): no menu and no order, a person of CS answers instead.
+      reply = await toCs(scope, conv.id, cfg.legalEntityId, now);
+    } else if (text === null && tap === null) {
+      const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));
+      if (said === 0) reply = COPY.unsupported;
     } else {
       reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, name: conv.contact.profileName, messageId: claimed.id, ref, text: text ?? '', tap, now, hourAgo, over }, () => {
         stopped = true;
@@ -285,6 +289,20 @@ export const isHdRegistration = (text: string): boolean =>
 const MENU_WORDS = new Set(['CS', 'STATUS', 'DEPOT']);
 
 type Step = { conversationId: string; contactId: string; phone: string; name: string | null; messageId: string; ref: string; text: string; tap: string | null; now: Date; hourAgo: Date; over: boolean };
+
+/** Hands the chat to CS and says so. */
+async function toCs(scope: Scope, conversationId: string, legalEntityId: string, now: Date): Promise<string> {
+  // The state change and the event that tells CS go in one transaction (AI-11): a crash cannot leave a waiting chat nobody was told about.
+  const moved = await scope(async (tx) => {
+    const { count } = await tx.waConversation.updateMany({ where: { id: conversationId, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: now } });
+    if (count > 0) await raiseHandoff(tx, conversationId, legalEntityId, now);
+    // AI-1: CS takes it from here: an order draft ends (its pin and address are emptied).
+    if (count > 0) await dropDraft(tx, conversationId);
+    return count;
+  });
+  if (moved === 0) return COPY.handoffAlready;
+  return inCsHours(now) ? COPY.handoffInHours : COPY.handoffOutsideHours;
+}
 
 /** The BOT state: rate limit, then the order flow (AI-1) or one step of the fixed menu. Returns the reply, or null for silence. */
 async function botStep(
@@ -368,18 +386,8 @@ async function botStep(
       const depots = await fetchDepots(deps.hd, s.now);
       return depots ? depotReply(depots, step.action.query) : COPY.depotError;
     }
-    case 'HANDOFF': {
-      // The state change and the event that tells CS go in one transaction (AI-11): a crash cannot leave a waiting chat nobody was told about.
-      const moved = await scope(async (tx) => {
-        const { count } = await tx.waConversation.updateMany({ where: { id: s.conversationId, state: 'BOT' }, data: { state: 'WAITING_CS', handoffAt: s.now } });
-        if (count > 0) await raiseHandoff(tx, s.conversationId, cfg.legalEntityId, s.now);
-        // AI-1: CS takes it from here: an order draft ends (its pin and address are emptied).
-        if (count > 0) await dropDraft(tx, s.conversationId);
-        return count;
-      });
-      if (moved === 0) return COPY.handoffAlready;
-      return inCsHours(s.now) ? COPY.handoffInHours : COPY.handoffOutsideHours;
-    }
+    case 'HANDOFF':
+      return toCs(scope, s.conversationId, cfg.legalEntityId, s.now);
     case 'STOP':
       await scope(async (tx) => {
         await recordStop(tx, cfg.legalEntityId, s.phone, s.ref, s.now);

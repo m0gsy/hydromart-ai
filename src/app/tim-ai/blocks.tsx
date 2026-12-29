@@ -30,7 +30,7 @@ import { KepalaTimInfo } from './kepala-tim';
 import { AlertsView, CardState, Card, Counters, DataBar, DecisionsView, Sentence, type AlertRow, type Counter, type DecisionRow } from '../ringkasan/views';
 import { AgentSwitch } from './agent-switch';
 import { acceptSuggestionAction, composeBriefingAction, decideCapAction, ignoreSuggestionAction, startAgentAction, stopAgentAction } from './actions';
-import { SWITCH_CAPTION, TQ } from './questions';
+import { switchCaption, TQ } from './questions';
 import { AgentHead, ApprovalView, CostView, ExamplesView, FilterBar, type InfoRow, KpiStrip, ListCard, ListHeading, LogView, OffAgentsView, PlaybookView, ResultsView, Section, SuggestionView, TeamList, TrendView, type AgentRowView, type Example, type LogRow, type PlaybookRow, type ResultRow } from './views';
 
 export type { Brief };
@@ -302,6 +302,8 @@ function switchWord(r: TimRow, stopped: boolean): string {
  */
 export function controlFor(r: TimRow, access: TeamAccess): React.ReactNode {
   if (!r.built) return <span className="text-text-2">Belum ada saklar</span>;
+  // A switch that reads "Menyala" beside an agent that cannot run says two things at once: the reason takes its place.
+  if (r.offReason) return <span className="text-text-2">{r.offReason}</span>;
   const stopped = r.chip === 'DIHENTIKAN' || r.chip === 'DIKUNCI_ATASAN';
   const agent = { id: r.id, bossRole: r.bossRole };
   const mayStart = canSwitchOn(access, agent, r.lock);
@@ -353,7 +355,7 @@ export async function ListTable({ access, filter }: { access: TeamAccess; filter
       {stopAll ? (
         <section className="rounded-hm bg-paper p-4 @min-[64rem]:hidden">
           <h2 className="type-h2">Perlu menghentikan semua agen?</h2>
-          <p className="mt-2">Setiap agen dimatikan lewat saklarnya sendiri. Tanya AI tetap berjalan. Anda akan diminta konfirmasi sekali lagi.</p>
+          <p className="mt-2">Setiap agen dimatikan lewat saklarnya sendiri, termasuk yang menjawab WhatsApp. Tanya AI tetap berjalan. Anda akan diminta konfirmasi sekali lagi.</p>
           <div className="mt-3">{stopAll}</div>
         </section>
       ) : null}
@@ -394,7 +396,7 @@ export async function AgentHeadBlock({ id, access }: { id: string; access: TeamA
       }
       headline={headline}
       control={r.built ? controlFor(r, access) : null}
-      caption={r.built ? SWITCH_CAPTION : 'Agen ini belum dibangun, jadi belum ada saklar.'}
+      caption={!r.built ? 'Agen ini belum dibangun, jadi belum ada saklar.' : r.offReason ? 'Saklar agen muncul di sini setelah itu selesai.' : switchCaption(r.id)}
     />
   );
 }

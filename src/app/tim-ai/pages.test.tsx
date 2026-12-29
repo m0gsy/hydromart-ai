@@ -37,6 +37,7 @@ vi.mock('./actions', () => ({
   approvePlaybookAction: async () => undefined,
   approveTargetAction: async () => undefined,
   flagAction: async () => undefined,
+  opsFlagAction: async () => undefined,
   financeSettingsAction: async () => undefined,
   assistantSwitchAction: async () => undefined,
   composeBriefingAction: async () => undefined,
@@ -697,6 +698,15 @@ describe('the review round: switch captions, unreadable reads, rows and links', 
     expect(word('Mati')).toContain('Menyala');
     expect(word('Jeda')).toContain('Dijeda');
     expect(word('Kunci')).toContain('Mati');
+  });
+
+  it('shows why an agent cannot run here in place of its switch, in the list and on its page', async () => {
+    only([row({ id: 'reputasi', chip: 'DIBANGUN_MATI', status: 'MATI', offReason: 'Menunggu persetujuan Google untuk membaca ulasan.' })]);
+    expect(await text(blocks.ListTable({ access: m.access as never, filter: 'semua' }))).toContain('Menunggu persetujuan Google');
+    expect(document.querySelector('input[role="switch"]')).toBeNull();
+    const head = await text(blocks.AgentHeadBlock({ id: 'reputasi', access: m.access as never }));
+    expect(head).toContain('Menunggu persetujuan Google');
+    expect(head).not.toContain('Mematikan agen');
   });
 
   it('says the last work could not be read, never "Belum ada kerja tercatat"', async () => {

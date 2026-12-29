@@ -22,6 +22,7 @@ const NEVER_ERROR = { 'n8n/workflows/hd-quality-hold.json': 'Kirim notifikasi qu
 export const LONG_TIMEOUT = {
   'n8n/workflows/ai-sales-weekly.json': 'Hitung laporan di web AI',
   'n8n/workflows/ai-finance-scan.json': 'Pindai di web AI',
+  'n8n/workflows/ai-agent-scan.json': 'Periksa di web AI',
   'n8n/workflows/ai-content-plan.json': 'Susun kalender di web AI',
   'n8n/workflows/ai-gbp-sync.json': 'Posting ke Google lewat web AI',
   'n8n/workflows/ai-competitor-weekly.json': 'Susun ringkasan di web AI',

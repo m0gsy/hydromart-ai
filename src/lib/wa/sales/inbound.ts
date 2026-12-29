@@ -4,6 +4,7 @@ import { withdrawConsent } from '@/lib/crm/service';
 import { createIntake, type IntakeVia } from '@/lib/leads/intake';
 import { isQueue } from '@/lib/leads/queue';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { isAgentStopped } from '@/lib/llm-guard';
 import { mulaiPurposes, parseKeyword } from '../keywords';
 import { ledgerOf, recordResume, recordStop } from '../optout-sync';
 import { deliver, queueOutbound, type Outbound } from '../send';
@@ -95,7 +96,9 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
 
   if (!stepped) {
     // SA-6: JADWAL / BATAL and the slot buttons, also in a chat Sales holds (when booking is on and the person has a prospect).
-    const intent = !over && claimed.kind !== 'UNSUPPORTED' && bookingOn() ? bookingIntent(typed, replyId) : null;
+    const asked = !over && claimed.kind !== 'UNSUPPORTED' && bookingOn() ? bookingIntent(typed, replyId) : null;
+    // Penjadwal stopped by a person (/tim-ai): no slot is offered or taken, but a booking can still be cancelled.
+    const intent = asked !== null && asked.type !== 'CANCEL' && (await isAgentStopped(deps.db, 'penjadwal')) ? null : asked;
     const booked = intent ? await bookingTurn(deps, conv, intent, now) : null;
     if (booked) {
       outs = booked;
@@ -116,7 +119,7 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
   if (over && !(outs.length === 1 && outs[0]!.kind === 'TEXT' && outs[0]!.text === C.tooMany)) outs = [];
 
   // SA-6: once the data is handed over, the person may book a talk right away.
-  if (acted.type === 'FINISH' && bookingOn() && !over) outs = [...outs, scheduleOffer()];
+  if (acted.type === 'FINISH' && bookingOn() && !over && !(await isAgentStopped(deps.db, 'penjadwal'))) outs = [...outs, scheduleOffer()];
   if (acted.type === 'HANDOFF') await handoff(deps, conv.id, now);
   // A lead that finished (this message, or one a crash left unfinished) becomes a prospect before the reply goes.
   if (acted.type !== 'HANDOFF' && !stepped && conv.state === 'BOT') await finishProspect(deps, conv.id, now);

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 
 const tx = {
@@ -12,9 +12,11 @@ const tx = {
   $queryRaw: vi.fn(),
   $executeRaw: vi.fn(),
 };
-const db = {} as unknown as PrismaClient;
+const stopped = vi.fn(async () => 0);
+const db = { killSwitch: { count: stopped } } as unknown as PrismaClient;
 vi.mock('@/lib/legal-entity-scope', () => ({ withLegalEntities: (_db: unknown, _ids: unknown, work: (t: unknown) => unknown) => work(tx) }));
-const { queueOutbound, deliver, recordStop, recordResume, ledgerOf, withdrawConsent, createIntake } = vi.hoisted(() => ({
+const { queueOutbound, deliver, recordStop, recordResume, ledgerOf, withdrawConsent, createIntake, bookingTurn } = vi.hoisted(() => ({
+  bookingTurn: vi.fn(),
   queueOutbound: vi.fn(),
   deliver: vi.fn(),
   recordStop: vi.fn(),
@@ -23,6 +25,7 @@ const { queueOutbound, deliver, recordStop, recordResume, ledgerOf, withdrawCons
   withdrawConsent: vi.fn(),
   createIntake: vi.fn(),
 }));
+vi.mock('./booking', async (original) => ({ ...(await original<typeof import('./booking')>()), bookingTurn }));
 vi.mock('../send', () => ({ queueOutbound, deliver }));
 vi.mock('../optout-sync', () => ({ recordStop, recordResume, ledgerOf }));
 vi.mock('@/lib/crm/service', () => ({ withdrawConsent }));
@@ -326,5 +329,43 @@ describe('finishProspect, finishDue and purgeAbandoned', () => {
     expect(sql).not.toContain("<> 'DONE'"); // a DONE one without a prospect goes too, after its chat is handed to Sales
     const handoff = (tx.$executeRaw.mock.calls[0]![0] as string[]).join('?');
     expect(handoff).toContain(`"state" = 'WAITING_CS'`);
+  });
+});
+
+describe('processSales: the bookings, and Penjadwal stopped by a person', () => {
+  beforeEach(() => {
+    vi.stubEnv('SALES_BOOKING_ENABLED', 'true');
+    vi.stubEnv('SALES_BOOKING_SECRET', 'b'.repeat(40));
+    bookingTurn.mockResolvedValue([{ kind: 'TEXT', text: 'jadwal' }]);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('answers JADWAL and BATAL while it runs', async () => {
+    await processSales(deps(), claimed('JADWAL'), conv(), now);
+    await processSales(deps(), claimed('BATAL'), conv(), now);
+    expect(bookingTurn.mock.calls.map((c) => c[2].type)).toEqual(['LIST', 'CANCEL']);
+  });
+
+  it('offers and takes no slot while stopped, but still cancels a booking', async () => {
+    stopped.mockResolvedValue(1);
+    await processSales(deps(), claimed('JADWAL'), conv('WAITING_CS'), now);
+    await processSales(deps(), claimed(`opt:slot:${PIC}`, 'INTERACTIVE'), conv('WAITING_CS'), now);
+    expect(bookingTurn).not.toHaveBeenCalled();
+    await processSales(deps(), claimed('BATAL'), conv('WAITING_CS'), now);
+    expect(bookingTurn.mock.calls.map((c) => c[2].type)).toEqual(['CANCEL']);
+    expect(stopped).toHaveBeenLastCalledWith({ where: { scope: 'agent:penjadwal', engaged: true } });
+  });
+
+  it('ends a finished flow with the offer of a talk, and without it while stopped', async () => {
+    const answered = { step: 'MARKETING', consentDataAt: now, name: 'Budi Santoso', city: 'Bekasi', capitalRange: 'R100_250M', locationOwnership: 'RENTED', startPlan: 'M1_3' };
+    tx.waSalesState.findUniqueOrThrow.mockResolvedValue(row(answered));
+    await processSales(deps(), claimed('opt:mkt:no', 'INTERACTIVE'), conv(), now);
+    const running = sent().length;
+    expect(JSON.stringify(sent())).toContain('opt:sched');
+    queueOutbound.mockClear();
+    stopped.mockResolvedValue(1);
+    await processSales(deps(), claimed('opt:mkt:no', 'INTERACTIVE'), conv(), now);
+    expect(sent()).toHaveLength(running - 1);
+    expect(JSON.stringify(sent())).not.toContain('opt:sched');
   });
 });

@@ -2,7 +2,7 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { envRoutes, parseRoute, vendorKey } from '@/lib/llm/config';
 
-import { featureOff } from './feature';
+import { offReason, RULE_AGENTS, WORKFLOW_AGENTS } from './feature';
 import { agentChip, fromMicro, type Chip, type Lock } from './rules';
 import { monthSpendByAgent } from './spend';
 
@@ -28,6 +28,8 @@ export type TeamRow = {
   lock: Lock;
   capIdr: number | null;
   spentIdr: number;
+  /** Why it cannot run on this server now (its feature is not set up), in words; null or absent when it can. */
+  offReason?: string | null;
 };
 
 export type Team = { rows: TeamRow[]; teamCapIdr: number | null; teamSpentIdr: number };
@@ -41,12 +43,14 @@ export async function loadTeam(db: PrismaClient, now: Date = new Date(), env: Re
     monthSpendByAgent(db, now),
     db.spendCap.findUnique({ where: { scope: 'agent-team' } }),
   ]);
-  const engaged = new Set((await db.killSwitch.findMany({ where: { engaged: true } }).catch(() => null))?.map((k) => k.scope) ?? ['all']);
+  const switches = await db.killSwitch.findMany({ where: { engaged: true } }).catch(() => null);
+  const engaged = new Set(switches?.map((k) => k.scope));
   const rows = await Promise.all(
     agents.map(async (a): Promise<TeamRow> => {
       const cap = caps.find((c) => c.agentId === a.id);
       const spent = spend.get(a.id) ?? 0n;
       const lock = locks.find((l) => l.agentId === a.id);
+      const off = offReason(a.id, env);
       return {
         id: a.id,
         name: a.name,
@@ -55,16 +59,18 @@ export async function loadTeam(db: PrismaClient, now: Date = new Date(), env: Re
         built: a.build === 'BUILT',
         chip: agentChip({
           built: a.build === 'BUILT',
-          switchedOff: engaged.has('all') || engaged.has(`agent:${a.id}`),
+          // `all` stops model calls, so an agent that serves people without a model keeps running under it.
+          switchedOff: switches === null || engaged.has(`agent:${a.id}`) || (engaged.has('all') && !WORKFLOW_AGENTS.has(a.id)),
           lock: lock ? { lockedByRole: lock.lockedByRole } : null,
           bossRole: a.bossRole,
           capped: cap !== undefined && spent >= cap.monthlyCapMicroIdr,
-          keyReady: await keyReady(a.id, env),
-          featureOff: featureOff(a.id),
+          keyReady: RULE_AGENTS.has(a.id) || (await keyReady(a.id, env)),
+          featureOff: off !== null,
         }),
         lock: lock ? { lockedByRole: lock.lockedByRole } : null,
         capIdr: cap ? fromMicro(cap.monthlyCapMicroIdr) : null,
         spentIdr: fromMicro(spent),
+        offReason: off,
       };
     }),
   );
