@@ -11,15 +11,18 @@ const NOW = new Date('2026-12-02T03:00:00Z'); // Wed 10:00 WIB
 const ENV = { SALES_BOOKING_ENABLED: 'true', SALES_BOOKING_SECRET: SECRET, WA3_LEGAL_ENTITY_ID: ENTITY, AI_WEB_URL: 'https://ai.example' };
 const token = signLink(SECRET, PROSPECT, NOW.getTime());
 
-/** A database that answers the one read of the page: the prospect, no live booking, one open slot. */
-const fakeDb = (over: { stage?: string; live?: unknown; slots?: unknown[] } = {}) => {
+/** A database that answers the one read of the page: the prospect, no live booking, one open slot. `stopped`: Penjadwal's own switch is engaged. */
+const fakeDb = (over: { stage?: string; live?: unknown; slots?: unknown[]; stopped?: boolean } = {}) => {
   const tx = {
     $executeRaw: vi.fn(async () => 0),
+    // The one statement that takes a slot (bookSlot): no row back reads as taken.
+    $queryRaw: vi.fn(async () => []),
     prospect: { findUnique: vi.fn(async () => ({ stage: over.stage ?? 'NEW', picAccountId: '00000000-0000-4000-8000-000000000014' })) },
     salesBooking: { findFirst: vi.fn(async () => over.live ?? null) },
     salesSlot: { findMany: vi.fn(async () => over.slots ?? [{ id: SLOT, startsAt: new Date('2026-12-03T02:00:00Z'), endsAt: new Date('2026-12-03T02:30:00Z'), accountId: ENTITY }]) },
   };
-  return { db: { $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx) } as unknown as PrismaClient, tx };
+  const killSwitch = { count: vi.fn(async () => (over.stopped ? 1 : 0)) };
+  return { db: { $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx), killSwitch } as unknown as PrismaClient, tx, killSwitch };
 };
 let n = 0;
 const ask = (path: string, init: RequestInit = {}) => new Request(`https://ai.example${path}`, { ...init, headers: { 'x-forwarded-for': `10.2.0.${++n}`, ...(init.headers as Record<string, string>) } });
@@ -71,6 +74,20 @@ describe('the public booking page', () => {
     expect((await get(token, fakeDb({ stage: 'LOST' }).db)).status).toBe(404);
   });
 
+  it('lists no slot while Penjadwal is stopped, asking only its own switch, and still shows a live booking with its cancel button', async () => {
+    const { db, killSwitch } = fakeDb({ stopped: true });
+    const res = await get(token, db);
+    expect(res.status).toBe(200);
+    const body = await res.text();
+    expect(body).toContain('Belum ada jadwal kosong');
+    expect(body).not.toContain('name="slot"');
+    expect(killSwitch.count).toHaveBeenCalledWith({ where: { scope: 'agent:penjadwal', engaged: true } });
+    const live = { id: 'x', state: 'CONFIRMED', createdAt: NOW, slot: { id: SLOT, startsAt: new Date('2026-12-03T03:00:00Z'), accountId: ENTITY } };
+    const held = await (await get(token, fakeDb({ stopped: true, live }).db)).text();
+    expect(held).toContain('Kamis 3 Des pukul 10.00 WIB');
+    expect(held).toContain('value="batal"');
+  });
+
   it('limits one address to 60 reads an hour', async () => {
     const { db } = fakeDb();
     const same = () => bookingPage(new Request(`https://ai.example/jadwal/${token}`, { headers: { 'x-forwarded-for': '10.9.9.9' } }), token, { db, env: ENV, now: () => NOW });
@@ -94,6 +111,19 @@ describe('the public booking page', () => {
       expect((await post(ask(`/jadwal/${token}`, { method: 'POST', headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' }, body: '{}' }), db)).status).toBe(415);
       expect((await post(form({ aksi: 'pesan', slot: 'x'.repeat(5000) }, { 'sec-fetch-site': 'same-origin' }), db)).status).toBe(413);
       expect(tx.salesBooking.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('takes no slot while Penjadwal is stopped and says so, and takes it again once the agent is on', async () => {
+      const same = { 'sec-fetch-site': 'same-origin' };
+      const stopped = fakeDb({ stopped: true });
+      const body = await (await post(form({ aksi: 'pesan', slot: SLOT }, same), stopped.db)).text();
+      expect(body).toContain(MESSAGES.closed);
+      expect(body).toContain('Belum ada jadwal kosong');
+      expect(body).not.toContain('name="slot"');
+      expect(stopped.tx.$queryRaw).not.toHaveBeenCalled();
+      const on = fakeDb();
+      await post(form({ aksi: 'pesan', slot: SLOT }, same), on.db);
+      expect(on.tx.$queryRaw).toHaveBeenCalledTimes(1);
     });
 
     it('an unknown action or a malformed slot books nothing and says it failed', async () => {

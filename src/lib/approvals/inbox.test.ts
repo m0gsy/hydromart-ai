@@ -16,7 +16,7 @@ function fakeDb(over: { claims?: ClaimRow[]; posts?: PostRow[]; versions?: unkno
   const createMany = vi.fn(async ({ data }: { data: unknown[]; skipDuplicates?: boolean }) => ({ count: data.length }));
   const db = {
     agent: {
-      findMany: vi.fn(async () => [{ id: 'kepala-tim', name: 'Kepala Tim' }]),
+      findMany: vi.fn(async () => [{ id: 'kepala-tim', name: 'Kepala Tim', bossRole: 'DIREKTUR' }, ...(over.drafts ? [{ id: 'konten', name: 'Konten', bossRole: 'MARKETING' }] : [])]),
       findUnique: vi.fn(async () => ({ bossRole: 'FINANCE' })),
     },
     playbookVersion: {
@@ -398,11 +398,19 @@ describe('the Kepala Tim proposals (AK-9b)', () => {
 
   it('words the playbook that switches an agent on, and says why when a boss locked it', async () => {
     const free = (await loadInbox(fakeDb({ drafts: [activate] }).db, me('DIREKTUR', true), NOW)).find((i) => i.id === ID(6))!;
-    expect(free.title).toBe('Nyalakan lagi agen konten dengan aturan baru: Kata terlarang?');
+    expect(free.title).toBe('Nyalakan lagi agen Konten dengan aturan baru: Kata terlarang?');
     expect(free.checks.find((c) => c.automatic)).toMatchObject({ result: 'pass', text: 'Tidak ada kunci atasan: agen menyala lagi setelah playbook disetujui' });
     const locked = (await loadInbox(fakeDb({ drafts: [activate], locks: [{ agentId: 'konten', lockedByRole: 'MARKETING' }] }).db, me('DIREKTUR', true), NOW)).find((i) => i.id === ID(6))!;
     expect(locked.checks.find((c) => c.automatic)).toMatchObject({ result: 'fail' });
     expect(locked.checks.find((c) => c.automatic)?.text).toContain('agen tetap mati');
+  });
+
+  it('does not count the lock of whoever else stopped the agent: only its boss keeps it off', async () => {
+    // Konten's boss is Pemasaran. A stop by Direksi or head office (or "Hentikan semua agen") leaves their own lock, which the approver may lift.
+    for (const lockedByRole of ['DIREKTUR', 'HEAD_OFFICE', 'SUPER_ADMIN']) {
+      const item = (await loadInbox(fakeDb({ drafts: [activate], locks: [{ agentId: 'konten', lockedByRole }] }).db, me('DIREKTUR', true), NOW)).find((i) => i.id === ID(6))!;
+      expect(item.checks.find((c) => c.automatic)).toMatchObject({ result: 'pass', text: 'Tidak ada kunci atasan: agen menyala lagi setelah playbook disetujui' });
+    }
   });
 
   it('keeps a plain playbook draft as it was', async () => {

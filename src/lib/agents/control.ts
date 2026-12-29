@@ -7,7 +7,7 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import { applyKillSwitch, TEAM_SCOPE } from '@/lib/llm-guard';
 
 import { queueAgentNotice } from './notice';
-import { canStop, canSwitchOn, mayReplaceLock, parseIdr, toMicro, type TeamAccess } from './rules';
+import { bossLocked, canStop, canSwitchOn, mayReplaceLock, parseIdr, toMicro, type TeamAccess } from './rules';
 import { forgetPrimary } from '@/lib/llm/keys';
 import { KEY_SLOTS, type KeySlot } from '@/lib/llm/vendors';
 import { type AssistantId, isAssistantId } from '@/lib/assistants/registry';
@@ -229,13 +229,16 @@ export async function approvePlaybook(db: PrismaClient, who: Who, access: TeamAc
   if (count !== 1) return fail('ALREADY_DONE');
   await logWork(db, { agentId, kind: 'PLAYBOOK_APPROVED', summary: `version=${version}`, outcome: 'DONE' });
   if (!row.activateOnApproval) return ok('PLAYBOOK_APPROVED');
-  // AK-9b: the Kepala Tim's draft for a paused agent also switches it on, unless a boss locked it: approval never unlocks.
-  // The lock is read and the switch turned on under the agent's own lock (the one stopAgent takes), so a lock made meanwhile is seen,
-  // and this never deletes a lock row.
+  // AK-9b: the Kepala Tim's draft for a paused agent also switches it on, unless its own boss locked it: approval never lifts that lock.
+  // Any other lock is the stopper's own (every stop by a person leaves one) and goes with the switch, as in startAgent: whoever approves
+  // holds aiTeamManage. The lock is read and the switch turned on under the agent's own lock (the one stopAgent takes), so a boss's
+  // lock made meanwhile is seen.
   const on = await db.$transaction(async (tx) => {
     await holdLock(tx, agentId);
-    if (await tx.agentLock.findUnique({ where: { agentId } })) return false;
+    const [agent, lock] = await Promise.all([tx.agent.findUnique({ where: { id: agentId } }), tx.agentLock.findUnique({ where: { agentId } })]);
+    if (!agent || bossLocked(lock, agent)) return false;
     await applyKillSwitch(tx, { scope: `agent:${agentId}`, engaged: false, reason: 'Playbook baru disetujui', changedBy: who.sub });
+    await tx.agentLock.deleteMany({ where: { agentId } });
     return true;
   });
   if (on) await logWork(db, { agentId, kind: 'STARTED', summary: `by=${access.role}`, outcome: 'DONE' });

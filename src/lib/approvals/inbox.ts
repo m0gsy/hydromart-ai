@@ -7,7 +7,7 @@ import { RULE } from '@/lib/agents/labels';
 import { RULE_WORDS } from '@/lib/agents/reject-rules';
 import { RULE_TEXT } from '@/lib/content/labels';
 import { roleName } from '@/lib/role-name';
-import { fromMicro, NOT_A_DECISION, type TeamAccess } from '@/lib/agents/rules';
+import { bossLocked, fromMicro, NOT_A_DECISION, type TeamAccess } from '@/lib/agents/rules';
 import { adChecks, adsOn, destinationUsable } from '@/lib/ads/rules';
 import { claimTextClean } from '@/lib/claims/rules';
 import { contentChecks, withVideo } from '@/lib/content/rules';
@@ -47,7 +47,9 @@ export type InboxItem = OpenItem & { overdue: boolean; escalatedTo: string | nul
 /** `entityIds` limits the per-entity kinds (REKENING) to the caller's legal entities; omitted (the escalation sweep) means all. */
 export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[], entityIds?: readonly string[]): Promise<OpenItem[]> {
   const out: OpenItem[] = [];
-  const agents = new Map((await db.agent.findMany({ select: { id: true, name: true } })).map((a) => [a.id, a.name]));
+  const team = await db.agent.findMany({ select: { id: true, name: true, bossRole: true } });
+  const agents = new Map(team.map((a) => [a.id, a.name]));
+  const bosses = new Map(team.map((a) => [a.id, a.bossRole]));
   const name = (id: string) => agents.get(id) ?? id;
   if (kinds.includes('PLAYBOOK')) {
     const drafts = await db.playbookVersion.findMany({ where: { approvedAt: null } });
@@ -56,8 +58,10 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
     const locks = drafts.some((d) => d.activateOnApproval) ? new Map((await db.agentLock.findMany()).map((l) => [l.agentId, l.lockedByRole])) : new Map<string, string>();
     for (const d of drafts) {
       if (top.get(d.agentId) !== d.version) continue; // superseded by a newer version
-      // AK-9b: the Kepala Tim's draft for a paused agent: approving it also switches the agent on, unless a boss locked it.
-      const lockedBy = locks.get(d.agentId);
+      // AK-9b: the Kepala Tim's draft for a paused agent: approving it also switches the agent on, unless its own boss locked it
+      // (control.ts approvePlaybook). The lock of anyone else who stopped it goes with the approval, so it is not a check that fails.
+      const lock = locks.get(d.agentId);
+      const lockedBy = lock !== undefined && bossLocked({ lockedByRole: lock }, { bossRole: bosses.get(d.agentId) ?? '' }) ? lock : undefined;
       out.push({
         kind: 'PLAYBOOK',
         id: d.id,

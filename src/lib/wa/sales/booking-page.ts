@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { PrismaClient } from '@/generated/prisma/client';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { readBody } from '@/lib/http-body';
 import { clientIp, Limits } from '@/lib/leads/limits';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -47,14 +48,16 @@ export const MESSAGES = {
   taken: 'Jadwal itu baru saja diambil, pilih yang lain.',
   has: 'Kamu sudah punya jadwal. Batalkan dulu jika ingin menggantinya.',
   failed: 'Jadwal belum bisa dipesan. Coba lagi atau pilih jadwal lain.',
+  closed: 'Jadwal belum bisa dipesan saat ini.',
 } as const;
 
-async function view(base: { db: PrismaClient; entity: string; prospectId: string; now: Date }, notice: string | null): Promise<Response | null> {
+/** `stopped`: Penjadwal was stopped by a person (/tim-ai), so no slot is listed, as in the chat; a live booking is still shown and can be cancelled. */
+async function view(base: { db: PrismaClient; entity: string; prospectId: string; now: Date; stopped: boolean }, notice: string | null): Promise<Response | null> {
   const found = await withLegalEntities(base.db, [base.entity], async (tx) => {
     const p = await tx.prospect.findUnique({ where: { id: base.prospectId }, select: { stage: true, picAccountId: true } });
     if (!p || CLOSED_STAGES.includes(p.stage)) return null;
     const live = await liveBooking(tx, base.prospectId);
-    return { live, slots: live ? [] : await openSlots(tx, p.picAccountId, base.now, LISTED) };
+    return { live, slots: live || base.stopped ? [] : await openSlots(tx, p.picAccountId, base.now, LISTED) };
   });
   if (!found) return null;
   const head = TITLE + (notice ? `<p class="note" role="status">${esc(notice)}</p>` : '');
@@ -95,7 +98,9 @@ export async function bookingPage(req: Request, token: string, deps: PageDeps): 
   const prospectId = checkLink(secret, token, now.getTime());
   if (!prospectId) return gone();
   const base = { db: deps.db, entity, prospectId, now };
-  if (!post) return (await view(base, null)) ?? gone();
+  // The link is no way round the agent's own switch (the chat asks it in bookingTurn): asked once the token and the request are in order.
+  const stopped = () => isAgentStopped(deps.db, 'penjadwal');
+  if (!post) return (await view({ ...base, stopped: await stopped() }, null)) ?? gone();
 
   // The form is posted from this very page: a request that names another origin is not.
   const origin = req.headers.get('origin');
@@ -106,9 +111,12 @@ export async function bookingPage(req: Request, token: string, deps: PageDeps): 
   if (raw === null) return html(413, `${TITLE}<p class="note">Permintaan terlalu besar.</p>`);
   const form = new URLSearchParams(raw.toString('utf8'));
   const actor = { db: deps.db, entity, actor: SALES_SYSTEM_ACTOR, now };
+  const paused = await stopped();
   let notice: string = MESSAGES.failed;
   if (form.get('aksi') === 'batal') {
     notice = (await cancelBooking(actor, { prospectId }, 'PROSPECT')).ok ? MESSAGES.cancelled : MESSAGES.failed;
+  } else if (form.get('aksi') === 'pesan' && paused) {
+    notice = MESSAGES.closed;
   } else if (form.get('aksi') === 'pesan') {
     const r = await bookSlot(actor, prospectId, form.get('slot') ?? '', 'LINK');
     notice = r.ok ? MESSAGES.booked : r.error === 'TAKEN' ? MESSAGES.taken : r.error === 'HAS_BOOKING' ? MESSAGES.has : MESSAGES.failed;
@@ -119,5 +127,5 @@ export async function bookingPage(req: Request, token: string, deps: PageDeps): 
       deps.later(() => confirmBooking({ db: deps.db, cfg }, bookingId).catch((e: unknown) => console.error('wa booking: confirmation failed', (e as Error)?.name)));
     }
   }
-  return (await view(base, notice)) ?? gone();
+  return (await view({ ...base, stopped: paused }, notice)) ?? gone();
 }

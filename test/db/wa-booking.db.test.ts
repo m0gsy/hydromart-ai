@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createIntake } from '@/lib/leads/intake';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
 import { waConfig } from '@/lib/wa/config';
-import { bookingTurn, bookSlot, cancelBooking, confirmBooking, createSlots, runReminders } from '@/lib/wa/sales/booking';
+import { bookingTurn, bookSlot, cancelBooking, confirmBooking, createSlots, runReminders, signLink } from '@/lib/wa/sales/booking';
+import { bookingPage } from '@/lib/wa/sales/booking-page';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // SA-6 on real Postgres: the guarantees that live in SQL (RLS of slots and bookings, one booking per slot and per prospect even when
@@ -251,7 +252,7 @@ describeDb('SA-6: booking a talk with Sales on real Postgres', () => {
   it('in the chat: JADWAL offers the PIC slots, a tap books, a second person tapping it is told it is taken, BATAL frees it', async () => {
     const [x, y] = [await lead('6281200000691', { open: true }), await lead('6281200000692', { open: true })];
     const s = await slot(TALK);
-    await slot(new Date(TALK.getTime() + 30 * 60_000));
+    const later = await slot(new Date(TALK.getTime() + 30 * 60_000));
     const conv = (l: { conversationId: string | null; phone: string }) => ({ id: l.conversationId!, contact: { phone: l.phone } });
     const text = (o: Awaited<ReturnType<typeof bookingTurn>>) => (o?.[0]?.kind === 'TEXT' ? o[0].text : null);
     // Both leads wait in the shared queue, so any Sales person's slots are offered.
@@ -267,6 +268,20 @@ describeDb('SA-6: booking a talk with Sales on real Postgres', () => {
     // Penjadwal stopped by a person: nothing is offered or taken and the person is told so; an existing talk is still told and cancelled.
     await db.superuser.killSwitch.create({ data: { scope: 'agent:penjadwal', engaged: true, reason: 'uji', changedBy: '00000000-0000-4000-8000-000000000001' } });
     for (const intent of [{ type: 'LIST' }, { type: 'MORE' }, { type: 'PICK', slotId: s }] as const) expect(text(await bookingTurn(deps(WED), conv(x), intent, WED, BOOKING_ENV))).toContain('Belum ada jadwal kosong');
+    // The signed link is no way round the switch: its page lists no slot and a tap on a free one books nothing.
+    const link = signLink(BOOKING_ENV.SALES_BOOKING_SECRET, x.prospectId, WED.getTime());
+    const page = (form?: string) =>
+      bookingPage(
+        new Request(`https://ai.example/jadwal/${link}`, { method: form ? 'POST' : 'GET', headers: { 'x-forwarded-for': '10.7.0.1', ...(form ? { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://ai.example' } : {}) }, body: form }),
+        link,
+        { db: db.app, env: { ...BOOKING_ENV, WA3_LEGAL_ENTITY_ID: A }, now: () => WED },
+      );
+    const shown = await (await page()).text();
+    expect(shown).toContain('Belum ada jadwal kosong');
+    expect(shown).not.toContain('name="slot"');
+    expect(await (await page(`aksi=pesan&slot=${later}`)).text()).toContain('Jadwal belum bisa dipesan saat ini.');
+    expect(await db.superuser.salesBooking.count({ where: { prospectId: x.prospectId, state: 'CONFIRMED' } })).toBe(0);
+    expect((await db.superuser.salesSlot.findUnique({ where: { id: later } }))?.state).toBe('OPEN');
     expect(text(await bookingTurn(deps(WED), conv(y), { type: 'LIST' }, WED, BOOKING_ENV))).toContain('sudah punya jadwal');
     expect(text(await bookingTurn(deps(WED), conv(y), { type: 'CANCEL' }, WED, BOOKING_ENV))).toContain('dibatalkan');
     await db.superuser.killSwitch.delete({ where: { scope: 'agent:penjadwal' } });
