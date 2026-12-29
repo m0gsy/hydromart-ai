@@ -270,6 +270,16 @@ export async function actOnFlag(db: PrismaClient, who: Who, access: TeamAccess, 
   return count === 1 ? ok(to === 'ACKNOWLEDGED' ? 'FLAG_ACKNOWLEDGED' : 'FLAG_DISMISSED') : fail('ALREADY_DONE');
 }
 
+/** The same for a flag of the agents that check the depots: that agent's boss, or a manager. */
+export async function actOnOpsFlag(db: PrismaClient, who: Who, access: TeamAccess, id: string, to: 'ACKNOWLEDGED' | 'DISMISSED'): Promise<Result> {
+  const flag = UUID.test(id) ? await db.opsFlag.findUnique({ where: { id } }) : null;
+  const agent = flag ? await db.agent.findUnique({ where: { id: flag.agentId } }) : null;
+  if (!agent) return fail('NO_DRAFT');
+  if (!access.manage && access.role !== agent.bossRole) return fail('NOT_ALLOWED');
+  const { count } = await db.opsFlag.updateMany({ where: { id, status: 'OPEN' }, data: { status: to, actedBy: who.sub, actedAt: new Date() } });
+  return count === 1 ? ok(to === 'ACKNOWLEDGED' ? 'FLAG_ACKNOWLEDGED' : 'FLAG_DISMISSED') : fail('ALREADY_DONE');
+}
+
 export type SettingsInput = { windowDays: number; repeatDays: number; singleShortfallIdr: number; bucket8LimitIdr: number; paceFactorPercent: number };
 
 export async function setFinanceSettings(db: PrismaClient, who: Who, access: TeamAccess, s: SettingsInput): Promise<Result> {

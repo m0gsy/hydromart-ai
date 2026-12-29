@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import type { Attribution } from '@/lib/attribution/record';
 import { attributionOn } from '@/lib/attribution/rules';
 import { CAPITAL, OWNERSHIP, START_PLAN } from '@/lib/crm/labels';
@@ -23,7 +24,6 @@ export type InLead = { leadgenId: string; pageId: string; formId: string; adId: 
 
 const TIMEOUT_MS = 10_000;
 const MAX_TRIES = 5;
-const GIVE_UP_MS = 24 * 3_600_000;
 const LEASE_SECONDS = 120;
 const MAX_ANSWER = 64 * 1024;
 const AUTH_BACKOFF_MS = 30 * 60_000;
@@ -150,7 +150,7 @@ const viaOf = (src: string | null): IntakeVia => ({
 
 // ---- the worker -----------------------------------------------------------------------------
 
-type Claimed = { leadgen_id: string; form_id: string; ad_id: string | null; attempts: number; created_at: Date };
+type Claimed = { leadgen_id: string; form_id: string; ad_id: string | null; attempts: number };
 const backoffMs = (attempts: number) => Math.min(attempts * attempts * 60_000, 3_600_000);
 
 async function alarm(key: string, text: string): Promise<void> {
@@ -160,6 +160,8 @@ async function alarm(key: string, text: string): Promise<void> {
 /** Works one stored lead. SKIPPED when another worker holds the lease or it is already settled. */
 export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'DONE' | 'RETRY' | 'SKIPPED'> {
   const { db, cfg } = deps;
+  // Penerima Lead stopped by a person (/tim-ai): the lead waits as PENDING, untouched, and is fetched once it is on again.
+  if (await isAgentStopped(db, 'penerima-lead')) return 'SKIPPED';
   const now = deps.now?.() ?? new Date();
   const scope = <T>(work: (tx: Parameters<Parameters<typeof withLegalEntities>[2]>[0]) => Promise<T>) => withLegalEntities(db, [cfg.legalEntityId], work);
   const claimed = await scope(async (tx) => {
@@ -167,7 +169,7 @@ export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'D
       UPDATE "meta_leads" SET "claimed_at" = now(), "attempts" = "attempts" + 1, "updated_at" = now()
       WHERE "leadgen_id" = ${leadgenId} AND "state" = 'PENDING' AND "next_try_at" <= now()
         AND ("claimed_at" IS NULL OR "claimed_at" < now() - make_interval(secs => ${LEASE_SECONDS}))
-      RETURNING "leadgen_id", "form_id", "ad_id", "attempts", "created_at"`;
+      RETURNING "leadgen_id", "form_id", "ad_id", "attempts"`;
     return rows[0] ?? null;
   });
   if (!claimed) return 'SKIPPED';
@@ -175,7 +177,8 @@ export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'D
   const settle = (state: 'CREATED' | 'DUPLICATE' | 'REJECTED' | 'FAILED', reason: string | null, prospectId: string | null = null) =>
     scope((tx) => tx.metaLead.update({ where: { leadgenId }, data: { state, rejectReason: reason, prospectId, claimedAt: null, updatedAt: now } }));
   const retry = async (why: string): Promise<'DONE' | 'RETRY'> => {
-    if (claimed.attempts >= MAX_TRIES || now.getTime() - claimed.created_at.getTime() > GIVE_UP_MS) {
+    // Tries alone, never age: a lead that waited for days (the agent stopped, the page token refused) still gets all of them.
+    if (claimed.attempts >= MAX_TRIES) {
       await settle('FAILED', why.slice(0, 40));
       await alarm('failed', 'a Meta lead could not be fetched and was given up');
       return 'DONE';
@@ -195,7 +198,7 @@ export async function processLead(deps: MetaDeps, leadgenId: string): Promise<'D
       return 'DONE';
     }
     if (got.kind === 'auth') {
-      // A revoked or expired page token is ours to fix: the lead keeps waiting (no attempt used, no 24 h give-up); only the 90 day purge ends it.
+      // A revoked or expired page token is ours to fix: the lead keeps waiting (no attempt used); only the 90 day purge ends it.
       await alarm('auth', `Meta refused the page token (${got.why}); Lead Ads leads are waiting`);
       await scope((tx) => tx.metaLead.update({ where: { leadgenId }, data: { claimedAt: null, attempts: { decrement: 1 }, nextTryAt: new Date(now.getTime() + AUTH_BACKOFF_MS), updatedAt: now } }));
       return 'RETRY';

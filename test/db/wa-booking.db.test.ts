@@ -264,6 +264,12 @@ describeDb('SA-6: booking a talk with Sales on real Postgres', () => {
     expect(text(await bookingTurn(deps(WED), conv(x), { type: 'CANCEL' }, WED, BOOKING_ENV))).toContain('dibatalkan');
     expect(text(await bookingTurn(deps(WED), conv(x), { type: 'CANCEL' }, WED, BOOKING_ENV))).toContain('belum punya jadwal');
     expect(text(await bookingTurn(deps(WED), conv(y), { type: 'PICK', slotId: s }, WED, BOOKING_ENV))).toContain('sudah dikonfirmasi');
+    // Penjadwal stopped by a person: nothing is offered or taken and the person is told so; an existing talk is still told and cancelled.
+    await db.superuser.killSwitch.create({ data: { scope: 'agent:penjadwal', engaged: true, reason: 'uji', changedBy: '00000000-0000-4000-8000-000000000001' } });
+    for (const intent of [{ type: 'LIST' }, { type: 'MORE' }, { type: 'PICK', slotId: s }] as const) expect(text(await bookingTurn(deps(WED), conv(x), intent, WED, BOOKING_ENV))).toContain('Belum ada jadwal kosong');
+    expect(text(await bookingTurn(deps(WED), conv(y), { type: 'LIST' }, WED, BOOKING_ENV))).toContain('sudah punya jadwal');
+    expect(text(await bookingTurn(deps(WED), conv(y), { type: 'CANCEL' }, WED, BOOKING_ENV))).toContain('dibatalkan');
+    await db.superuser.killSwitch.delete({ where: { scope: 'agent:penjadwal' } });
     // Off, or a chat that has not said Lanjut: the normal flow answers.
     expect(await bookingTurn(deps(WED), conv(x), { type: 'LIST' }, WED, {})).toBeNull();
     await db.superuser.waSalesState.updateMany({ data: { consentDataAt: null } });

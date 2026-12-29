@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
 
-const { pushDue, pullPeer, processBacklog, sendDue, sendAlarm, finishDue, purgeAbandoned, runSequences, closeIdle } = vi.hoisted(() => ({ closeIdle: vi.fn(), pushDue: vi.fn(), pullPeer: vi.fn(), processBacklog: vi.fn(), sendDue: vi.fn(), sendAlarm: vi.fn(), finishDue: vi.fn(), purgeAbandoned: vi.fn(), runSequences: vi.fn() }));
+const { pushDue, pullPeer, processBacklog, sendDue, sendAlarm, finishDue, purgeAbandoned, runSequences, closeIdle, runReminders } = vi.hoisted(() => ({ runReminders: vi.fn(), closeIdle: vi.fn(), pushDue: vi.fn(), pullPeer: vi.fn(), processBacklog: vi.fn(), sendDue: vi.fn(), sendAlarm: vi.fn(), finishDue: vi.fn(), purgeAbandoned: vi.fn(), runSequences: vi.fn() }));
 vi.mock('./sales/sequences', () => ({ runSequences }));
 vi.mock('./sales/inbound', () => ({ finishDue, purgeAbandoned }));
 vi.mock('./optout-sync', () => ({ pushDue, pullPeer }));
@@ -11,10 +11,13 @@ vi.mock('./send', () => ({ sendDue }));
 vi.mock('@/lib/alarm', () => ({ sendAlarm }));
 vi.mock('@/lib/events/config', () => ({ n8nConfig: () => null }));
 
+vi.mock('./sales/booking', () => ({ bookingOn: () => false, purgeSlots: vi.fn(), runReminders }));
+
 import { waSweeper } from './sweep';
 
 const query = vi.fn();
-const db = { $queryRaw: query } as unknown as PrismaClient;
+const stopped = vi.fn();
+const db = { $queryRaw: query, killSwitch: { count: stopped } } as unknown as PrismaClient;
 const READY = {
   WA2_ENABLED: 'true',
   WA2_ACCESS_TOKEN: 'A'.repeat(40),
@@ -31,6 +34,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   sendAlarm.mockResolvedValue(true);
   query.mockResolvedValue([]);
+  stopped.mockResolvedValue(0);
   for (const [k, v] of Object.entries({ ...READY })) vi.stubEnv(k, v);
 });
 
@@ -114,6 +118,19 @@ describe('waSweeper for the SALES line (number 3)', () => {
     expect(closeIdle).toHaveBeenCalledOnce();
     expect(closeIdle.mock.calls[0]![0].cfg).toMatchObject({ line: 'SALES', legalEntityId: SALES.WA3_LEGAL_ENTITY_ID });
     expect(closeIdle.mock.invocationCallOrder[0]!).toBeLessThan(query.mock.invocationCallOrder[0]!);
+  });
+  it('holds the follow-ups or the reminders while a person has that agent stopped, and nothing else', async () => {
+    for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);
+    const only = (id: string) => stopped.mockImplementation(async ({ where }: { where: { scope: string } }) => (where.scope === `agent:${id}` ? 1 : 0));
+    only('tindak-lanjut');
+    await waSweeper(db, undefined, 'SALES')();
+    expect(runSequences).not.toHaveBeenCalled();
+    expect(runReminders).toHaveBeenCalledOnce();
+    only('penjadwal');
+    await waSweeper(db, undefined, 'SALES')();
+    expect(runSequences).toHaveBeenCalledOnce();
+    expect(runReminders).toHaveBeenCalledOnce();
+    for (const job of [processBacklog, finishDue, sendDue]) expect(job).toHaveBeenCalledTimes(2);
   });
   it('alarms as number 3, and a failing job of number 3 does not silence the same job of number 2', async () => {
     for (const [k, v] of Object.entries(SALES)) vi.stubEnv(k, v);

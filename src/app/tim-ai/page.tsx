@@ -90,7 +90,9 @@ async function Assistants({ access, run }: { access: TeamAccess; run: Run }) {
 function Confirm() {
   return (
     <Section title="Hentikan semua agen?">
-      <p>Setiap agen dimatikan lewat saklarnya sendiri. Tanya AI tetap berjalan. Menyalakan lagi dilakukan per agen.</p>
+      <p>
+        Setiap agen dimatikan lewat saklarnya sendiri. Tanya AI tetap berjalan. Pesan WhatsApp pelanggan langsung diteruskan ke CS, pemesanan lewat WhatsApp berhenti, dan lead iklan Meta ditahan. Menyalakan lagi dilakukan per agen.
+      </p>
       <Act action={stopAllAction}>
         <Area label="Alasan" name="alasan" required maxLength={500} />
         <label className="flex items-center gap-2">

@@ -45,7 +45,7 @@ export const CHIP_TEXT: Record<Chip, string> = {
   PLAFON_TERCAPAI: 'Plafon tercapai',
   BELUM_AKTIF: 'Belum aktif: kunci API belum dipasang',
   BELUM_DIBANGUN: 'Belum dibangun',
-  DIBANGUN_MATI: 'Dibangun, mati sampai saklar fiturnya diisi',
+  DIBANGUN_MATI: 'Dibangun, belum bisa menyala di server ini',
 };
 
 /** The words every agent suggestion carries. */

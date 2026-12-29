@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
 import { n8nConfig } from '@/lib/events/config';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { processBacklog } from './inbound';
 import { waConfig, type WaLine } from './config';
@@ -49,9 +50,9 @@ export function waSweeper(db: PrismaClient, now: () => number = Date.now, line: 
     if (line === 'SALES') await job('lead hand-over', () => finishDue({ db, cfg, n8n: n8nConfig(), now: at }));
     if (line === 'SALES') await job('chat SLA', () => sweepSalesChats(db, cfg, at()));
     // SA-5: the automatic sequences (a no-op unless SALES_SEQUENCES_ENABLED); before the send queue so what they queue goes out this tick.
-    if (line === 'SALES') await job('sequences', () => runSequences({ db, cfg, now: at }));
-    // SA-6: the booking reminders (a no-op unless SALES_BOOKING_ENABLED and its secret are set).
-    if (line === 'SALES') await job('booking reminders', () => runReminders({ db, cfg, now: at }));
+    if (line === 'SALES') await job('sequences', async () => ((await isAgentStopped(db, 'tindak-lanjut')) ? null : runSequences({ db, cfg, now: at })));
+    // SA-6: the booking reminders (a no-op unless SALES_BOOKING_ENABLED and its secret are set). A person can stop either agent on /tim-ai.
+    if (line === 'SALES') await job('booking reminders', async () => ((await isAgentStopped(db, 'penjadwal')) ? null : runReminders({ db, cfg, now: at })));
     await job('send queue', () => sendDue({ db, cfg, now: at }));
     if (now() - purgeAt >= PURGE_EVERY_MS) {
       purgeAt = now();

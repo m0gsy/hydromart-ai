@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
-import { actOnFlag, approvePlaybook, approveTarget, draftPlaybook, setAgentCap, startAgent, stopAgent, stopAll } from '@/lib/agents/control';
+import { actOnFlag, actOnOpsFlag, approvePlaybook, approveTarget, draftPlaybook, setAgentCap, startAgent, stopAgent, stopAll } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { loadTeam } from '@/lib/agents/registry';
 import { scanFinance } from '@/lib/agents/finance/scan';
@@ -37,7 +37,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     // the tests below that prove them run as the app and owner roles.
     await db.superuser.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
-      for (const table of ['llm_spend', 'kill_switches', 'kill_switch_events', 'agent_locks', 'hd_events', 'finance_flags', 'weekly_targets', 'playbook_versions', 'agent_work_logs', 'agent_spend_cap_events']) {
+      for (const table of ['llm_spend', 'kill_switches', 'kill_switch_events', 'agent_locks', 'hd_events', 'finance_flags', 'ops_flags', 'weekly_targets', 'playbook_versions', 'agent_work_logs', 'agent_spend_cap_events']) {
         await tx.$executeRawUnsafe(`DELETE FROM ${table}`);
       }
     });
@@ -47,10 +47,10 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
     await app.spendCap.update({ where: { scope: 'agent-team' }, data: { monthlyCapMicroIdr: 1_500_000n * RP } });
   });
 
-  it('seeds the fifteen agents (the twelve of the Plan, Reputasi and the two assist agents of AI-19/27), seven built, and a cap for each built one', async () => {
+  it('seeds the fifteen agents (the twelve of the Plan, Reputasi and the two assist agents of AI-19/27), all built, and a cap for each that calls a model', async () => {
     const agents = await app.agent.findMany({ orderBy: { sortOrder: 'asc' } });
     expect(agents).toHaveLength(15);
-    expect(agents.filter((a) => a.build === 'BUILT').map((a) => a.id)).toEqual(['kepala-tim', 'keuangan', 'riset-pasar', 'konten', 'iklan', 'cs-faq', 'sales-asisten']);
+    expect(agents.filter((a) => a.build !== 'BUILT')).toEqual([]);
     expect((await app.agentSpendCap.findMany()).map((c) => c.monthlyCapMicroIdr)).toEqual(Array(7).fill(375_000n * RP)); // the beforeEach resets every cap (Iklan's seed is held in ai30c-ads.db.test.ts, the two assist agents' Rp300.000 in ai19b-assist.db.test.ts)
     expect((await app.spendCap.findUnique({ where: { scope: 'agent-team' } }))?.monthlyCapMicroIdr).toBe(1_500_000n * RP);
   });
@@ -173,6 +173,34 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       expect(await approveTarget(app, who, HQ, t.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
       expect(await approveTarget(app, who, DIREKSI, t.id)).toEqual({ ok: true, done: 'TARGET_APPROVED' });
       expect(await approveTarget(app, who, DIREKSI, t.id)).toEqual({ ok: false, error: 'ALREADY_DONE' });
+    });
+  });
+
+  describe('the flags of the agents that check the depots', () => {
+    const flag = { agentId: 'stok-depot', rule: 'STOCK_OUT', depotId: ME, period: '2026-12-28', severity: 'HIGH' };
+
+    it('raises a flag once per rule, depot and period, a missing depot counting as one', async () => {
+      const none = { ...flag, agentId: 'kepatuhan', rule: 'PERMITS_MISSING', depotId: null, depots: 23, period: '2026-12' };
+      expect(await app.opsFlag.createMany({ data: [flag, none], skipDuplicates: true })).toEqual({ count: 2 });
+      expect(await app.opsFlag.createMany({ data: [flag, none, { ...flag, period: '2027-01-04' }], skipDuplicates: true })).toEqual({ count: 1 });
+    });
+
+    it.each([
+      ['an agent that has no such flags', { agentId: 'keuangan' }],
+      ['a rule with a sentence in it', { rule: 'stok galon habis' }],
+      ['a period that is not a day or a month', { period: 'minggu ini' }],
+      ['a severity of its own', { severity: 'LOW' }],
+    ])('refuses %s', async (_n, over) => {
+      await expect(app.opsFlag.create({ data: { ...flag, ...over } })).rejects.toThrow();
+    });
+
+    it("is closed by the agent's boss or a manager, once", async () => {
+      const { id } = await app.opsFlag.create({ data: flag });
+      expect(await actOnOpsFlag(app, who, HQ, id, 'ACKNOWLEDGED')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      expect(await actOnOpsFlag(app, who, FINANCE, id, 'ACKNOWLEDGED')).toEqual({ ok: true, done: 'FLAG_ACKNOWLEDGED' });
+      expect(await actOnOpsFlag(app, who, DIREKSI, id, 'DISMISSED')).toEqual({ ok: false, error: 'ALREADY_DONE' });
+      expect(await actOnOpsFlag(app, who, DIREKSI, 'bukan-id', 'DISMISSED')).toEqual({ ok: false, error: 'NO_DRAFT' });
+      expect(await app.opsFlag.findUnique({ where: { id } })).toMatchObject({ status: 'ACKNOWLEDGED', actedBy: ME });
     });
   });
 

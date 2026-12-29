@@ -1,5 +1,5 @@
 // The AI web's own read-only identity at hydromart-digital: a machine account (scope aiReadAgent),
-// used ONLY by the Keuangan scan, which runs with no signed-in person. HYDROMART_MACHINE_ID and
+// used by the morning scans of the agents (Keuangan; Stok Depot, Kepatuhan, SDM dan Operasional) and the WhatsApp depot list, which run with no signed-in person. HYDROMART_MACHINE_ID and
 // HYDROMART_MACHINE_SECRET are set on the aiweb service alone; blank means off, and everything that
 // needs it then says so instead of failing. The exchange is the one n8n's "Token akun mesin" node
 // makes: POST /auth/api/v1/auth/machine/token with {accountId, secret}, answering

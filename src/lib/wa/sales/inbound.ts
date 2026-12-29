@@ -4,6 +4,7 @@ import { withdrawConsent } from '@/lib/crm/service';
 import { createIntake, type IntakeVia } from '@/lib/leads/intake';
 import { isQueue } from '@/lib/leads/queue';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { mulaiPurposes, parseKeyword } from '../keywords';
 import { ledgerOf, recordResume, recordStop } from '../optout-sync';
 import { deliver, queueOutbound, type Outbound } from '../send';
@@ -116,7 +117,8 @@ export async function processSales(deps: BotDeps, claimed: Claimed, conv: Conv, 
   if (over && !(outs.length === 1 && outs[0]!.kind === 'TEXT' && outs[0]!.text === C.tooMany)) outs = [];
 
   // SA-6: once the data is handed over, the person may book a talk right away.
-  if (acted.type === 'FINISH' && bookingOn() && !over) outs = [...outs, scheduleOffer()];
+  // The step is saved by now, so a switch that cannot be read only drops the offer: a retry would lose the closing message too.
+  if (acted.type === 'FINISH' && bookingOn() && !over && !(await isAgentStopped(deps.db, 'penjadwal').catch(() => true))) outs = [...outs, scheduleOffer()];
   if (acted.type === 'HANDOFF') await handoff(deps, conv.id, now);
   // A lead that finished (this message, or one a crash left unfinished) becomes a prospect before the reply goes.
   if (acted.type !== 'HANDOFF' && !stepped && conv.state === 'BOT') await finishProspect(deps, conv.id, now);

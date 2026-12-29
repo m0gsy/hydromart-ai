@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 import type { Prisma, PrismaClient } from '@/generated/prisma/client';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { completeFollowUp, addFollowUp, history } from '@/lib/crm/service';
 import { isQueue } from '@/lib/leads/queue';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
@@ -416,6 +417,8 @@ export async function bookingTurn(deps: WaDeps, conv: { id: string; contact: { p
   if (!who) return null;
   const live = await withLegalEntities(deps.db, [entity], (tx) => liveBooking(tx, who.prospectId));
   const when = (d: Date) => [dateOf(d), clockOf(d)] as const;
+  // Penjadwal stopped by a person (/tim-ai): no slot is offered or taken, and the person is told so; a booking can still be cancelled.
+  if (intent.type !== 'CANCEL' && (await isAgentStopped(deps.db, 'penjadwal'))) return [text(live ? fillWhen(C.bookAlready, ...when(live.slot.startsAt)) : C.bookNoSlots)];
   switch (intent.type) {
     case 'CANCEL': {
       if (!live) return [text(C.bookNone)];

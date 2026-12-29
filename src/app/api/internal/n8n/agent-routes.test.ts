@@ -13,6 +13,8 @@ vi.mock('@/lib/agents/finance/scan', () => ({ scanFinance: vi.fn(async () => ({ 
 vi.mock('@/lib/llm-guard', () => ({ isSwitchedOff: vi.fn(async () => false) }));
 vi.mock('@/lib/agents/machine', () => ({ machineConfigured: vi.fn(() => true), machineReader: vi.fn(async () => ({ answer: vi.fn() })) }));
 vi.mock('@/lib/crm/suggestion-service', () => ({ makeSuggestions: vi.fn(async () => ({ created: 2, withdrawn: 1 })) }));
+vi.mock('@/lib/agents/ops/scan', () => ({ morningRound: vi.fn(async () => ({ done: ['stok-depot'], skipped: {}, failed: [] })) }));
+import { morningRound } from '@/lib/agents/ops/scan';
 import { composeAndStore } from '@/lib/agents/briefing';
 import { scanFinance } from '@/lib/agents/finance/scan';
 import { machineConfigured, machineReader } from '@/lib/agents/machine';
@@ -26,6 +28,7 @@ import { POST as suggest } from './ai-crm-suggest/route';
 import { POST as targets } from './ai-weekly-targets/route';
 import { POST as status } from './ai-agent-status/route';
 import { POST as briefing } from './ai-briefing/route';
+import { POST as round } from './ai-agent-scan/route';
 import { snapshotDay } from '@/lib/agents/angka';
 
 const today = wibDate(new Date());
@@ -39,6 +42,7 @@ const cases = [
   ['weekly targets', targets, { eventId: `ai-weekly-targets:${monday}`, weekStart: monday }, { eventId: 'ai-weekly-targets:2026-01-05', weekStart: '2026-01-05' }],
   ['crm suggestions', suggest, { eventId: `ai-crm-suggest:${today}`, day: today }, { eventId: 'ai-crm-suggest:2026-01-05', day: '2026-01-05' }],
   ['briefing', briefing, { eventId: `ai-briefing:${today}`, day: today }, { eventId: `ai-briefing:${yesterday}`, day: yesterday }],
+  ['morning round', round, { eventId: `ai-agent-scan:${today}`, day: today }, { eventId: `ai-agent-scan:${yesterday}`, day: yesterday }],
   ['agent status', status, { eventId: `ai-agent-status:${yesterday}`, day: yesterday }, { eventId: `ai-agent-status:${today}`, day: today }],
 ] as const;
 
@@ -98,6 +102,15 @@ describe('the finance scan route and the read identity of the AI web', () => {
     expect((await post(finance, cases[0][2])).status).toBe(503);
     vi.mocked(scanFinance).mockRejectedValueOnce(new Error('the money metrics could not be read for any day'));
     expect((await post(finance, cases[0][2])).status).toBe(503);
+  });
+});
+
+describe('the morning round route', () => {
+  it('is 503 when an agent failed, so the alarm rings, and names it', async () => {
+    vi.mocked(morningRound).mockResolvedValueOnce({ done: ['penjadwal'], skipped: {}, failed: ['kepatuhan'] });
+    const res = await post(round, { eventId: `ai-agent-scan:${today}`, day: today });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ day: today, done: ['penjadwal'], skipped: {}, failed: ['kepatuhan'] });
   });
 });
 

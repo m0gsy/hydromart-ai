@@ -842,6 +842,30 @@ model FinanceFlag {
   @@map("finance_flags")
 }
 
+/// A flag of the three agents that check the depots every morning (Stok Depot, Kepatuhan, SDM dan Operasional): a rule,
+/// a depot (or how many depots, for a record missing across the network), a day or month and a severity. No figure of the
+/// business and no name; a person's acknowledge or dismiss is the only write after it is raised.
+model OpsFlag {
+  id        String     @id @default(uuid()) @db.Uuid
+  agentId   String     @map("agent_id")
+  /// OpsRule of src/lib/agents/ops/rules.ts.
+  rule      String
+  depotId   String?    @map("depot_id") @db.Uuid
+  /// How many depots a flag without a depot is about.
+  depots    Int?
+  /// `YYYY-MM-DD` or `YYYY-MM`: the same rule, depot and period is raised once (ops_flags_once, in the migration).
+  period    String
+  /// "HIGH" or "MEDIUM".
+  severity  String
+  status    FlagStatus @default(OPEN)
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  actedBy   String?    @map("acted_by") @db.Uuid
+  actedAt   DateTime?  @map("acted_at") @db.Timestamptz(3)
+
+  @@index([agentId, createdAt])
+  @@map("ops_flags")
+}
+
 /// The thresholds of the Keuangan rules, one row (id 1), editable by aiTeamManage.
 model FinanceSettings {
   id                 Int      @id @default(1)
