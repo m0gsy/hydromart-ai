@@ -35,8 +35,10 @@ function Table({ caption, head, rows }: { caption: string; head: string[]; rows:
 }
 
 /**
- * The calon mitra privacy policy, owner version 1.0 (4 Dec 2026). No session: a page that never calls
- * requireSession is public here (like /daftar-mitra). The words are the owner's; only the version line is built.
+ * The calon mitra privacy policy, owner version 1.0 (4 Dec 2026). 1.1 (30 Dec 2026) names two more providers:
+ * Backblaze, which holds the second backup since 17 Dec, and Cloudflare, for hydromart's flood switch (F-014).
+ * No session: a page that never calls requireSession is public here (like /daftar-mitra). The words are the
+ * owner's; only the version line is built.
  */
 export default function KebijakanPrivasiPage() {
   const since = `${Number(PRIVACY_POLICY_DATE.slice(8))} ${monthLabel(PRIVACY_POLICY_DATE)}`;
@@ -78,6 +80,8 @@ export default function KebijakanPrivasiPage() {
       <ul className={UL}>
         <li><strong>Meta Platforms</strong> (WhatsApp Business dan formulir iklan Meta): menyalurkan pesan dan formulir. Data diproses di server Meta, termasuk di luar Indonesia.</li>
         <li><strong>Penyedia server dan pangkalan data</strong>: PT Biznet Gio Nusantara (BiznetGio). Server dan pangkalan data berada di pusat data Jakarta, Indonesia. Salinan cadangan disimpan terenkripsi di layanan penyimpanan BiznetGio, juga di Jakarta.</li>
+        <li><strong>Backblaze, Inc.</strong>: menyimpan salinan cadangan kedua di Amerika Serikat. Salinan dienkripsi sebelum keluar dari server kami, dan Backblaze tidak memegang kuncinya.</li>
+        <li><strong>Cloudflare, Inc.</strong>: menunjukkan alamat situs kami di internet. Hanya saat layanan kami diserang atau saat kami berlatih menghadapinya, semua kunjungan lewat server Cloudflare lebih dulu supaya kunjungan palsu tersaring. Selama itu data yang Anda kirim diproses di sana, termasuk di luar Indonesia.</li>
         <li><strong>Vendor AI</strong>, hanya bila bantuan AI diaktifkan: Anthropic, PBC, untuk membuat draf jawaban bagi staf kami. Data diproses di server Anthropic di Amerika Serikat.</li>
         <li><strong>Instansi berwenang</strong>, hanya bila diwajibkan hukum.</li>
       </ul>

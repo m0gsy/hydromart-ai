@@ -8,7 +8,7 @@ describe('/kebijakan-privasi', () => {
   it('shows the version line, the four sections and the vendor AI line, with no session', () => {
     document.body.innerHTML = renderToStaticMarkup(<Page />);
     const text = document.body.textContent ?? '';
-    expect(text).toContain('Berlaku sejak: 4 Desember 2026, versi 1.0');
+    expect(text).toContain('Berlaku sejak: 30 Desember 2026, versi 1.1');
     const h2 = [...document.querySelectorAll('h2')].map((h) => h.textContent);
     expect(h2).toEqual([
       '1. Siapa kami dan untuk siapa kebijakan ini',
@@ -17,6 +17,7 @@ describe('/kebijakan-privasi', () => {
       '4. Hak Anda, keamanan, dan kontak',
     ]);
     expect(text).toContain('Vendor AI kami adalah Anthropic, PBC.');
+    for (const provider of ['Meta Platforms', 'BiznetGio', 'Backblaze, Inc.', 'Cloudflare, Inc.', 'Anthropic, PBC']) expect(text).toContain(provider);
     expect(document.querySelectorAll('table')).toHaveLength(2);
   });
 });
