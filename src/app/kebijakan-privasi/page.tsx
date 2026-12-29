@@ -81,7 +81,7 @@ export default function KebijakanPrivasiPage() {
         <li><strong>Meta Platforms</strong> (WhatsApp Business dan formulir iklan Meta): menyalurkan pesan dan formulir. Data diproses di server Meta, termasuk di luar Indonesia.</li>
         <li><strong>Penyedia server dan pangkalan data</strong>: PT Biznet Gio Nusantara (BiznetGio). Server dan pangkalan data berada di pusat data Jakarta, Indonesia. Salinan cadangan disimpan terenkripsi di layanan penyimpanan BiznetGio, juga di Jakarta.</li>
         <li><strong>Backblaze, Inc.</strong>: menyimpan salinan cadangan kedua di Amerika Serikat. Salinan dienkripsi sebelum keluar dari server kami, dan Backblaze tidak memegang kuncinya.</li>
-        <li><strong>Cloudflare, Inc.</strong>: menunjukkan alamat situs kami di internet. Hanya saat layanan kami diserang atau saat kami berlatih menghadapinya, semua kunjungan lewat server Cloudflare lebih dulu supaya kunjungan palsu tersaring. Selama itu data yang Anda kirim diproses di sana, termasuk di luar Indonesia.</li>
+        <li><strong>Cloudflare, Inc.</strong>: menunjukkan alamat situs kami di internet. Hanya saat layanan kami diserang atau saat kami berlatih menghadapinya, semua kunjungan lewat server Cloudflare lebih dulu supaya kunjungan palsu tersaring. Selama itu data yang Anda kirim diproses di sana, termasuk di luar Indonesia. Cloudflare juga memakai catatan teknis kunjungan, seperti alamat IP, untuk mengenali serangan di jaringannya sendiri.</li>
         <li><strong>Vendor AI</strong>, hanya bila bantuan AI diaktifkan: Anthropic, PBC, untuk membuat draf jawaban bagi staf kami. Data diproses di server Anthropic di Amerika Serikat.</li>
         <li><strong>Instansi berwenang</strong>, hanya bila diwajibkan hukum.</li>
       </ul>
