@@ -12,7 +12,7 @@ import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-AK9b on real Postgres, as the app's role: the stored briefing, the Kepala Tim's cap proposals (one open per agent, approved
 // through the cap table with its event row, never touching a boss's lock, put back after the month), the playbook draft that
-// switches an agent on (approved with the agent left off when a boss locked it), and an agent's own suggestion. CI is the proof.
+// switches an agent on (approved with the agent left off when its own boss locked it), and an agent's own suggestion. CI is the proof.
 const RP = 1_000_000n; // micro-rupiah per rupiah
 const ME = randomUUID();
 const direksi = { read: true, manage: true, stop: true, role: 'DIREKTUR' };
@@ -164,7 +164,7 @@ describeDb('AI-AK9b: the briefing and the Kepala Tim proposals on real Postgres'
     expect([d.version, d.body, d.activateOnApproval, d.proposedRule, d.proposedBy, d.approvedAt]).toEqual([1, RULE_FIX.wording, true, 'wording', 'kepala-tim', null]);
     const [open] = (await loadInbox(app, direksi, T0)).filter((i) => i.kind === 'PLAYBOOK');
     expect(open?.title).toBe('Nyalakan lagi agen Konten dengan aturan baru: Kata terlarang?');
-    expect(open?.checks.find((c) => c.automatic)).toMatchObject({ result: 'fail' }); // a boss's lock is on it
+    expect(open?.checks.find((c) => c.automatic)).toMatchObject({ result: 'pass' }); // Direksi stopped it, not its boss: the approval switches it on
     await expect(app.$executeRawUnsafe(`UPDATE playbook_versions SET activate_on_approval = false WHERE id = '${d.id}'`)).rejects.toThrow(); // immutable
     await expect(app.$executeRawUnsafe(`INSERT INTO playbook_versions (id, agent_id, version, body, created_by, activate_on_approval) VALUES (gen_random_uuid(), 'iklan', 1, 'x', gen_random_uuid(), true)`)).rejects.toThrow(); // no rule, no proposer
   });
@@ -182,25 +182,30 @@ describeDb('AI-AK9b: the briefing and the Kepala Tim proposals on real Postgres'
     expect(await proposeActivations(app, T0)).toBe(0);
   });
 
-  it('approving that playbook switches the agent on, or leaves it off with the playbook in force when a boss locked it', async () => {
+  it('approving that playbook switches the agent on and takes the stopper\'s lock with it, or leaves it off with the playbook in force when its boss locked it', async () => {
+    // Stopped by Direksi, who is not Konten's boss: every stop by a person leaves a lock, and this one the approver may lift, as with the switch.
     await stopAgent(app, who, direksi, 'konten', 'dijeda untuk uji');
+    expect(await app.agentLock.count({ where: { agentId: 'konten' } })).toBe(1);
     await rejected(['wording', 'wording', 'wording']);
     await proposeActivations(app, T0);
-    // Locked: approved, in force, and the agent stays off with its lock.
-    expect(await approvePlaybook(app, who, direksi, 'konten', 1)).toEqual({ ok: true, done: 'PLAYBOOK_APPROVED_OFF' });
-    expect((await app.playbookVersion.findFirst({ where: { agentId: 'konten', version: 1 } }))?.approvedAt).not.toBeNull();
-    expect(await app.killSwitch.count({ where: { scope: 'agent:konten', engaged: true } })).toBe(1);
-    expect(await app.agentLock.count({ where: { agentId: 'konten' } })).toBe(1);
-    // Not locked: the same approval switches it on.
-    await app.agentLock.deleteMany({ where: { agentId: 'konten' } });
+    expect(await approvePlaybook(app, who, direksi, 'konten', 1)).toEqual({ ok: true, done: 'PLAYBOOK_APPROVED_ON' });
+    expect(await app.killSwitch.count({ where: { scope: 'agent:konten', engaged: true } })).toBe(0);
+    expect(await app.agentLock.count({ where: { agentId: 'konten' } })).toBe(0);
+    expect(await app.agentWorkLog.count({ where: { agentId: 'konten', kind: 'STARTED' } })).toBe(1);
+    // Stopped by its boss (Pemasaran): approved, in force, and the agent stays off with the boss's lock.
+    await stopAgent(app, { sub: ME, role: 'MARKETING' }, boss, 'konten', 'dihentikan atasan');
     await db.superuser.$transaction(async (tx) => {
       await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
       await tx.$executeRawUnsafe('DELETE FROM playbook_versions');
     });
     await proposeActivations(app, T0);
-    expect(await approvePlaybook(app, who, direksi, 'konten', 1)).toEqual({ ok: true, done: 'PLAYBOOK_APPROVED_ON' });
-    expect(await app.killSwitch.count({ where: { scope: 'agent:konten', engaged: true } })).toBe(0);
-    expect(await app.agentWorkLog.count({ where: { agentId: 'konten', kind: 'STARTED' } })).toBe(1);
+    const [open] = (await loadInbox(app, direksi, T0)).filter((i) => i.kind === 'PLAYBOOK');
+    expect(open?.checks.find((c) => c.automatic)).toMatchObject({ result: 'fail' }); // its boss's lock is on it
+    expect(await approvePlaybook(app, who, direksi, 'konten', 1)).toEqual({ ok: true, done: 'PLAYBOOK_APPROVED_OFF' });
+    expect((await app.playbookVersion.findFirst({ where: { agentId: 'konten', version: 1 } }))?.approvedAt).not.toBeNull();
+    expect(await app.killSwitch.count({ where: { scope: 'agent:konten', engaged: true } })).toBe(1);
+    expect(await app.agentLock.findUnique({ where: { agentId: 'konten' } })).toMatchObject({ lockedByRole: 'MARKETING' });
+    expect(await app.agentWorkLog.count({ where: { agentId: 'konten', kind: 'STARTED' } })).toBe(1); // no second start
   });
 
   it('suggests the rule seen most (3 or more), turns "Terima" into a plain playbook draft, and does not suggest it again', async () => {
@@ -317,14 +322,13 @@ describeDb('AI-AK9b: the briefing and the Kepala Tim proposals on real Postgres'
     for (const set of ['activate_on_approval = false', "proposed_rule = 'numbers'", "proposed_by = 'orang'", 'approved_by = gen_random_uuid()']) await bad(set);
   });
 
-  it('never removes a lock when approving: a lock made at the same moment is kept and the agent stays off', async () => {
+  it('never removes a boss\'s lock when approving: one made at the same moment is kept and the agent stays off', async () => {
     await stopAgent(app, who, direksi, 'konten', 'dijeda untuk uji');
-    await app.agentLock.deleteMany({ where: { agentId: 'konten' } });
     await rejected(['wording', 'wording', 'wording']);
     await proposeActivations(app, T0);
     // The boss stops it again while the approval runs: whichever lands first, the lock stands and the switch is on.
     await Promise.all([stopAgent(app, { sub: ME, role: 'MARKETING' }, boss, 'konten', 'dihentikan atasan'), approvePlaybook(app, who, direksi, 'konten', 1)]);
-    expect(await app.agentLock.count({ where: { agentId: 'konten' } })).toBe(1);
+    expect(await app.agentLock.findUnique({ where: { agentId: 'konten' } })).toMatchObject({ lockedByRole: 'MARKETING' });
     expect(await app.killSwitch.count({ where: { scope: 'agent:konten', engaged: true } })).toBe(1);
     expect((await app.playbookVersion.findFirst({ where: { agentId: 'konten' } }))?.approvedAt).not.toBeNull();
   });

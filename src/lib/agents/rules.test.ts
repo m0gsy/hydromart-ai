@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { agentChip, canStop, canSwitchOn, mayReplaceLock, fromMicro, parseIdr, toMicro, type TeamAccess } from './rules';
+import { agentChip, bossLocked, canStop, canSwitchOn, mayReplaceLock, fromMicro, parseIdr, toMicro, type TeamAccess } from './rules';
 
 const access = (role: string, over: Partial<TeamAccess> = {}): TeamAccess => ({ read: true, manage: false, stop: false, role, ...over });
 const keuangan = { id: 'keuangan', bossRole: 'FINANCE' };
@@ -35,6 +35,13 @@ describe('who may switch an agent on', () => {
     const lock = { lockedByRole: 'HEAD_OFFICE' };
     expect(canSwitchOn(SUPER, keuangan, lock)).toBe(true);
     expect(canSwitchOn(HQ, keuangan, lock)).toBe(false);
+  });
+});
+
+describe('the lock an approval never lifts', () => {
+  it('is the lock of the agent\'s own boss, and no other', () => {
+    expect(bossLocked({ lockedByRole: 'FINANCE' }, keuangan)).toBe(true);
+    for (const lock of [null, { lockedByRole: 'DIREKTUR' }, { lockedByRole: 'HEAD_OFFICE' }, { lockedByRole: 'SUPER_ADMIN' }]) expect(bossLocked(lock, keuangan)).toBe(false);
   });
 });
 

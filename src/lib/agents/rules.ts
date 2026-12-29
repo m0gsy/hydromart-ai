@@ -26,6 +26,12 @@ export function canSwitchOn(a: TeamAccess, agent: AgentRef, lock: Lock): boolean
 export const mayReplaceLock = (lock: Lock, agent: AgentRef, role: string): boolean =>
   !lock || lock.lockedByRole !== agent.bossRole || role === lock.lockedByRole;
 
+/**
+ * The lock an approval never lifts: the one the agent's own boss put on it. Every stop by a person leaves a lock, and any other
+ * (Direksi, head office, "Hentikan semua agen") is one a manager may lift, with the switch or by approving a draft that switches the agent on.
+ */
+export const bossLocked = (lock: Lock, agent: Pick<AgentRef, 'bossRole'>): boolean => lock !== null && lock.lockedByRole === agent.bossRole;
+
 export type Chip = 'AKTIF' | 'DIHENTIKAN' | 'DIKUNCI_ATASAN' | 'PLAFON_TERCAPAI' | 'BELUM_AKTIF' | 'BELUM_DIBANGUN' | 'DIBANGUN_MATI';
 
 /** The one status an agent shows, in this order of precedence. */
