@@ -49,7 +49,7 @@
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify({ eventId: 'sales-weekly:' + $now.setZone('Asia/Jakarta').startOf('week').minus({ weeks: 1 }).toFormat('yyyy-MM-dd'), weekStart: $now.setZone('Asia/Jakarta').startOf('week').minus({ weeks: 1 }).toFormat('yyyy-MM-dd') }) }}",
         "options": {
-          "timeout": 90000,
+          "timeout": 240000,
           "redirect": {
             "redirect": {
               "followRedirects": false

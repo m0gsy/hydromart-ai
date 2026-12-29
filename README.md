@@ -257,7 +257,9 @@ and with nothing set every call is refused.
   the month's cap (`llm-guard.ts`: the `all` and the purpose's kill switch, then the cap), the
   call, then the money settled and the answer trail written. A guard that throws stops it before
   the call. The reservation is the most the call could cost (every prompt byte counted as a token,
-  every allowed output token used) at the price in `prices.ts` and `LLM_USD_IDR`. A vendor that
+  every allowed output token used) at the price in `prices.ts` and `LLM_USD_IDR`. A request's
+  `maxOutputTokens` is for the answer: `call.ts` adds room to think on top, because Claude counts
+  its thinking inside the output limit. A vendor that
   answered with an error billed nothing, so the reservation is released; a call that brought no
   readable answer back (a timeout, a connection that broke after it was made) may have been
   billed, so the whole reservation is settled as its cost. A vendor never reached (no name, no

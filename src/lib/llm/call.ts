@@ -52,6 +52,15 @@ import {
 const MAX_PROMPT_BYTES = 64 * 1024;
 /** Answers come back whole, not streamed; this keeps one inside a request's time. */
 const MAX_OUTPUT_TOKENS = 16_000;
+/**
+ * Added to every request's `maxOutputTokens`: Claude thinks before it answers unless told not to,
+ * and counts that thinking inside the output limit, so a limit sized for the answer alone cuts the
+ * answer off. The golden set was measured with a limit of this size. A ceiling, not a target: only the
+ * tokens used are paid for, and the reservation covers all of them.
+ * ponytail: one figure for every vendor. A model that never thinks may answer longer, so a caller
+ * that stores or sends an answer checks its length itself.
+ */
+const THINKING_TOKENS = 4_096;
 /** Well inside the hour after which the stale sweep frees a reservation. */
 const MAX_TIMEOUT_MS = 10 * 60_000;
 /**
@@ -72,6 +81,7 @@ export interface LlmRequest {
   system: string;
   /** User first and last, turns alternating. */
   messages: readonly LlmMessage[];
+  /** For the answer itself; room to think comes on top (THINKING_TOKENS). */
   maxOutputTokens: number;
   /** A hint: left out for a model that takes none (prices.ts). */
   temperature?: number;
@@ -196,8 +206,9 @@ const join = (...parts: (string | undefined)[]): string => parts.filter(Boolean)
 function checkRequest(request: LlmRequest): void {
   assertPurpose(request.purpose);
   const { maxOutputTokens, temperature, timeoutMs, messages } = request;
-  if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > MAX_OUTPUT_TOKENS) {
-    throw new Error(`maxOutputTokens must be a whole number from 1 to ${MAX_OUTPUT_TOKENS}`);
+  const most = MAX_OUTPUT_TOKENS - THINKING_TOKENS;
+  if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > most) {
+    throw new Error(`maxOutputTokens must be a whole number from 1 to ${most}`);
   }
   if (temperature !== undefined && !(temperature >= 0 && temperature <= 2)) {
     throw new Error('temperature must be from 0 to 2');
@@ -320,7 +331,7 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
     model: target.model,
     system: join(system, numbers, hidden.count > 0 ? placeholderNote(hidden.placeholders) : undefined),
     messages: request.messages.map((m, i) => ({ role: m.role, content: contents[i] ?? '' })),
-    maxOutputTokens: request.maxOutputTokens,
+    maxOutputTokens: request.maxOutputTokens + THINKING_TOKENS,
     temperature: target.price.temperature ? request.temperature : undefined,
     timeoutMs,
   };
@@ -390,6 +401,8 @@ export async function runLlm(request: LlmRequest, deps: LlmDeps): Promise<LlmRes
   const unexpected = completion.ran.filter((word) => !EXPECTED_RAN.has(word));
   if (unexpected.length > 0) console.warn(`llm: ${target.vendor} ${target.model} ran as ${unexpected.join(' ')}`);
   const fail = async (reason: LlmFailure, outcome: 'FAILED' | 'REFUSED' = 'FAILED'): Promise<LlmResult> => {
+    // A caller falls back to its fixed text, so without this line the money goes and nobody knows.
+    console.error(`llm: ${request.purpose}: a paid answer was not used (${reason})`);
     await bookkeeping('trail', () => record({ outcome, ...spend }));
     return { ok: false, reason, ...spend };
   };
