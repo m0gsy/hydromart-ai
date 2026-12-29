@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
-import { isAgentStopped } from '@/lib/llm-guard';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { processDue } from './meta';
 import { metaLeadsConfig } from './meta-config';

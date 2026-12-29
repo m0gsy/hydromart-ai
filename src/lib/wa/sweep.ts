@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@/generated/prisma/client';
 import { sendAlarm } from '@/lib/alarm';
 import { n8nConfig } from '@/lib/events/config';
-import { isAgentStopped } from '@/lib/llm-guard';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { AlarmThrottle } from '@/lib/n8n-failure';
 import { processBacklog } from './inbound';
 import { waConfig, type WaLine } from './config';

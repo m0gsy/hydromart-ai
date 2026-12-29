@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { N8nConfig } from '@/lib/events/config';
 import { workingMinutesBetween } from '@/lib/leads/sla';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
-import { isAgentStopped } from '@/lib/llm-guard';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { monthKey, releaseCap, type Category } from './cap';
 import { lineOf, type WaConfig, type WaLine } from './config';
 import { COPY } from './copy';

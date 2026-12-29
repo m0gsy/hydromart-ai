@@ -134,7 +134,7 @@ writes at most one history row a day and never edits the record. Abuse: honeypot
 - The seven agents that work without a model: n8n `ai-agent-scan` calls `/api/internal/n8n/ai-agent-scan` at 06.40 WIB (`src/lib/agents/ops/scan.ts`).
   Stok Depot, Kepatuhan and SDM dan Operasional read hydromart (S-01, Q-01..Q-03, V-02, V-03, H-02) and write `ops_flags` (rule, depot,
   period, severity); Penerima Lead, Tindak Lanjut, Penjadwal and Layanan Pelanggan work all day and leave yesterday's count in the work log.
-  Each has its own switch on `/tim-ai` that really stops it (`isAgentStopped`): Meta leads wait, sequences and booking reminders wait, a
+  Each has its own switch on `/tim-ai` that really stops it (`src/lib/agents/stopped.ts`): Meta leads wait, sequences and booking reminders wait, a
   number 2 chat goes straight to CS. The model-wide switch `all` does not stop those four. `src/lib/agents/feature.ts` says why an agent cannot run here.
 - Nothing under `src/lib/leads` or `src/app/daftar-mitra` may reach an LLM (isolation test).
 

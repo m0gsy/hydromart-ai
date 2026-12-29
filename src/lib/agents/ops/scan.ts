@@ -7,7 +7,7 @@ import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import { mondayOf } from '@/lib/crm/queries';
 import { leadFormEntityId } from '@/lib/leads/config';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
-import { isAgentStopped, isSwitchedOff } from '@/lib/llm-guard';
+import { isSwitchedOff } from '@/lib/llm-guard';
 import type { Reader } from '@/lib/read/client';
 import { addDays, wibDate } from '@/lib/read/format';
 import { waConfig } from '@/lib/wa/config';
@@ -17,6 +17,7 @@ import { offReason, WORKFLOW_AGENTS } from '../feature';
 import { machineReader } from '../machine';
 import { queueAgentNotice } from '../notice';
 import { logWork } from '../spend';
+import { isAgentStopped } from '../stopped';
 import { attendanceRule, followUpRules, holdRules, permitRules, stockRules, visitRules, waterRules, type OpsAgent, type OpsFound, type Row } from './rules';
 
 type Env = Record<string, string | undefined>;

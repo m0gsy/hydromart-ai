@@ -4,7 +4,7 @@ import { withdrawConsent } from '@/lib/crm/service';
 import { createIntake, type IntakeVia } from '@/lib/leads/intake';
 import { isQueue } from '@/lib/leads/queue';
 import { withLegalEntities } from '@/lib/legal-entity-scope';
-import { isAgentStopped } from '@/lib/llm-guard';
+import { isAgentStopped } from '@/lib/agents/stopped';
 import { mulaiPurposes, parseKeyword } from '../keywords';
 import { ledgerOf, recordResume, recordStop } from '../optout-sync';
 import { deliver, queueOutbound, type Outbound } from '../send';
