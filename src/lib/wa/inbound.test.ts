@@ -717,6 +717,14 @@ describe('while a person has Layanan Pelanggan stopped', () => {
     expect(queueOutbound).not.toHaveBeenCalled();
   });
 
+  it.each(['5', ' 5 '])('still stops on menu 5 (%j): a greeting sent earlier promised it', async (typed) => {
+    tx.$queryRaw.mockResolvedValue(claimed(typed));
+    await processInbound(deps(), MSG);
+    expect(recordStop).toHaveBeenCalledOnce();
+    expect(tx.waConversation.updateMany).not.toHaveBeenCalled();
+    expect(sentText()).toBe(COPY.stopped);
+  });
+
   it('leaves the message for the next sweep when the switch cannot be read', async () => {
     stopped.mockRejectedValue(new Error('down'));
     await expect(processInbound(deps(), MSG)).rejects.toThrow('down');

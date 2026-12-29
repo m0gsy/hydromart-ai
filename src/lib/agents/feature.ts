@@ -4,6 +4,7 @@ import { adsOn } from '@/lib/ads/rules';
 import { assistReady } from '@/lib/assist/switches';
 import { gbpConfig } from '@/lib/gbp/config';
 import { leadFormConfig } from '@/lib/leads/config';
+import { metaLeadsConfig } from '@/lib/leads/meta-config';
 import { waConfig } from '@/lib/wa/config';
 import { bookingOn } from '@/lib/wa/sales/booking';
 import { sequencesOn } from '@/lib/wa/sales/sequences';
@@ -28,7 +29,8 @@ export function offReason(agentId: string, env: Record<string, string | undefine
       return gbp.ready ? null : gbp.enabled ? 'Kunci Google Bisnis di server belum lengkap.' : 'Menunggu persetujuan Google untuk membaca ulasan.';
     }
     case 'penerima-lead':
-      return leadFormConfig(env) ? null : 'Formulir calon mitra belum disetel di server.';
+      // Any one of the three doors is enough: the web form, Meta Lead Ads, WhatsApp number 3.
+      return leadFormConfig(env) || metaLeadsConfig(env).ready || waConfig(env, 'SALES').ready ? null : 'Formulir calon mitra belum disetel di server.';
     case 'tindak-lanjut':
       return sequencesOn(waConfig(env, 'SALES'), env) ? null : 'Pesan tindak lanjut otomatis belum dinyalakan di server.';
     case 'penjadwal':

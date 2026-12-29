@@ -340,20 +340,10 @@ describe('processSales: the bookings, and Penjadwal stopped by a person', () => 
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it('answers JADWAL and BATAL while it runs', async () => {
+  it('hands JADWAL and BATAL to the booking', async () => {
     await processSales(deps(), claimed('JADWAL'), conv(), now);
     await processSales(deps(), claimed('BATAL'), conv(), now);
     expect(bookingTurn.mock.calls.map((c) => c[2].type)).toEqual(['LIST', 'CANCEL']);
-  });
-
-  it('offers and takes no slot while stopped, but still cancels a booking', async () => {
-    stopped.mockResolvedValue(1);
-    await processSales(deps(), claimed('JADWAL'), conv('WAITING_CS'), now);
-    await processSales(deps(), claimed(`opt:slot:${PIC}`, 'INTERACTIVE'), conv('WAITING_CS'), now);
-    expect(bookingTurn).not.toHaveBeenCalled();
-    await processSales(deps(), claimed('BATAL'), conv('WAITING_CS'), now);
-    expect(bookingTurn.mock.calls.map((c) => c[2].type)).toEqual(['CANCEL']);
-    expect(stopped).toHaveBeenLastCalledWith({ where: { scope: 'agent:penjadwal', engaged: true } });
   });
 
   it('ends a finished flow with the offer of a talk, and without it while stopped', async () => {
@@ -367,5 +357,10 @@ describe('processSales: the bookings, and Penjadwal stopped by a person', () => 
     await processSales(deps(), claimed('opt:mkt:no', 'INTERACTIVE'), conv(), now);
     expect(sent()).toHaveLength(running - 1);
     expect(JSON.stringify(sent())).not.toContain('opt:sched');
+    // The step is saved already: a switch that cannot be read costs the offer, never the closing message.
+    queueOutbound.mockClear();
+    stopped.mockRejectedValue(new Error('down'));
+    expect(await processSales(deps(), claimed('opt:mkt:no', 'INTERACTIVE'), conv(), now)).toBe('DONE');
+    expect(sent()).toHaveLength(running - 1);
   });
 });

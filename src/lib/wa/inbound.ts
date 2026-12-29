@@ -236,8 +236,9 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
     } else if (text !== null && cfg.hdForwardUrl !== null && isHdRegistration(text)) {
       // Shared number: "DAFTAR <code>" is HD's to answer; stored for CS to see, no bot line.
       reply = null;
-    } else if (await isAgentStopped(deps.db, 'layanan-pelanggan')) {
-      // Layanan Pelanggan stopped by a person (/tim-ai): no menu and no order, a person of CS answers instead.
+    } else if (input !== '5' && (await isAgentStopped(deps.db, 'layanan-pelanggan'))) {
+      // Layanan Pelanggan stopped by a person (/tim-ai): no menu and no order, a person of CS answers instead. "5" is the
+      // menu's own STOP, promised by greetings already sent, so it still acts.
       reply = await toCs(scope, conv.id, cfg.legalEntityId, now);
     } else if (text === null && tap === null) {
       const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));

@@ -129,21 +129,33 @@ describe('processLead', () => {
   let claimedRow: Record<string, unknown> | null;
   const update = vi.fn();
   const tx = { $queryRaw: vi.fn(async () => (claimedRow ? [claimedRow] : [])), metaLead: { update } };
+  const count = vi.fn();
+  const db = { tx, killSwitch: { count } } as never;
   const run = (fetchImpl: typeof fetch, form = '70001') => {
-    claimedRow = { leadgen_id: '9001', form_id: form, ad_id: '123456789', attempts: 1, created_at: new Date(NOW.getTime() - 60_000) };
-    return processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl }, '9001');
+    claimedRow = { leadgen_id: '9001', form_id: form, ad_id: '123456789', attempts: 1 };
+    return processLead({ db, cfg: ready(), now: () => NOW, fetchImpl }, '9001');
   };
   const graph = (status = 200, json: unknown = { campaign_name: 'C1', form_id: '70001', field_data: fields }) => (async () => new Response(JSON.stringify(json), { status })) as unknown as typeof fetch;
   beforeEach(() => {
     vi.clearAllMocks();
     sendAlarm.mockResolvedValue(true);
+    count.mockResolvedValue(0);
     createIntake.mockResolvedValue({ status: 'created', eventId: 'ai-lead:p', prospectId: 'p1' });
   });
 
   it('is skipped when another worker holds the lease or it is settled', async () => {
     claimedRow = null;
-    expect(await processLead({ db: { tx } as never, cfg: ready(), now: () => NOW }, '9001')).toBe('SKIPPED');
+    expect(await processLead({ db, cfg: ready(), now: () => NOW }, '9001')).toBe('SKIPPED');
     expect(createIntake).not.toHaveBeenCalled();
+  });
+  it('leaves the lead untouched while Penerima Lead is stopped, or when that switch cannot be read (the webhook and the sweep both come here)', async () => {
+    const f = vi.fn();
+    count.mockResolvedValueOnce(1);
+    expect(await run(f as unknown as typeof fetch)).toBe('SKIPPED');
+    expect(count).toHaveBeenCalledWith({ where: { scope: 'agent:penerima-lead', engaged: true } });
+    count.mockRejectedValueOnce(new Error('down'));
+    await expect(run(f as unknown as typeof fetch)).rejects.toThrow('down');
+    for (const used of [f, tx.$queryRaw, update, createIntake]) expect(used).not.toHaveBeenCalled();
   });
   it('rejects a form outside the allowlist (or at another disclaimer version) without calling Meta', async () => {
     const f = vi.fn();
@@ -190,11 +202,11 @@ describe('processLead', () => {
     expect(String(sendAlarm.mock.calls[0]![0])).not.toContain('PPPP');
   });
   it('keeps a lead waiting on an auth refusal: 30 min, no attempt used, never FAILED, created once the token works', async () => {
-    claimedRow = { leadgen_id: '9001', form_id: '70001', attempts: 5, created_at: new Date(NOW.getTime() - 3 * 24 * 3_600_000) };
-    expect(await processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl: graph(401, {}) }, '9001')).toBe('RETRY');
+    claimedRow = { leadgen_id: '9001', form_id: '70001', attempts: 5 };
+    expect(await processLead({ db, cfg: ready(), now: () => NOW, fetchImpl: graph(401, {}) }, '9001')).toBe('RETRY');
     expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: { claimedAt: null, attempts: { decrement: 1 }, nextTryAt: new Date(NOW.getTime() + 30 * 60_000), updatedAt: NOW } });
     expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ state: 'FAILED' }) }));
-    expect(await processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl: graph() }, '9001')).toBe('DONE');
+    expect(await processLead({ db, cfg: ready(), now: () => NOW, fetchImpl: graph() }, '9001')).toBe('DONE');
     expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'CREATED' }) });
   });
   it('rejects a lead whose Graph form_id differs from the stored one', async () => {
@@ -202,9 +214,9 @@ describe('processLead', () => {
     expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'REJECTED', rejectReason: 'FORM_MISMATCH' }) });
     expect(createIntake).not.toHaveBeenCalled();
   });
-  it('gives up as FAILED after 5 tries (one alarm, no ids) and at once on another 4xx', async () => {
-    claimedRow = { leadgen_id: '9001', form_id: '70001', attempts: 5, created_at: new Date(NOW.getTime() - 60_000) };
-    expect(await processLead({ db: { tx } as never, cfg: ready(), now: () => NOW, fetchImpl: graph(500, {}) }, '9001')).toBe('DONE');
+  it('gives up as FAILED after 5 tries, however old the lead is (one alarm, no ids) and at once on another 4xx', async () => {
+    claimedRow = { leadgen_id: '9001', form_id: '70001', attempts: 5 };
+    expect(await processLead({ db, cfg: ready(), now: () => NOW, fetchImpl: graph(500, {}) }, '9001')).toBe('DONE');
     expect(update).toHaveBeenLastCalledWith({ where: { leadgenId: '9001' }, data: expect.objectContaining({ state: 'FAILED', rejectReason: 'HTTP_500' }) });
     expect(sendAlarm).toHaveBeenCalledTimes(1);
     expect(String(sendAlarm.mock.calls[0]![0])).not.toContain('9001');

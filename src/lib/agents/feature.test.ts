@@ -12,6 +12,21 @@ describe('offReason', () => {
     for (const id of ['iklan', 'cs-faq', 'sales-asisten', 'reputasi', ...RULE_AGENTS]) expect(offReason(id, {}), id).toMatch(/^[A-Z].*\.$/);
     for (const id of ['kepala-tim', 'keuangan', 'riset-pasar', 'konten']) expect(offReason(id, {}), id).toBeNull();
   });
+  it('keeps Penerima Lead on while any one of its three doors is open', () => {
+    const wa3 = {
+      WA3_ENABLED: 'true',
+      WA3_ACCESS_TOKEN: 'A'.repeat(40),
+      WA3_APP_SECRET: 's'.repeat(40),
+      WA3_VERIFY_TOKEN: 'v'.repeat(40),
+      WA3_PHONE_NUMBER_ID: '555666773',
+      WA3_WABA_ID: '100200300',
+      WA3_GRAPH_VERSION: 'v21.0',
+      WA3_LEGAL_ENTITY_ID: '33333333-4444-4555-8666-777777777778',
+    };
+    expect(offReason('penerima-lead', wa3)).toBeNull();
+    expect(offReason('penerima-lead', { LEAD_FORM_LEGAL_ENTITY_ID: wa3.WA3_LEGAL_ENTITY_ID, LEAD_FORM_SECRET: 'f'.repeat(40) })).toBeNull();
+    expect(offReason('penerima-lead', { ...wa3, WA3_ENABLED: '' })).toContain('belum disetel');
+  });
   it('says that Reputasi waits for Google until its switch is set, then which part is missing', () => {
     expect(offReason('reputasi', {})).toContain('persetujuan Google');
     expect(offReason('reputasi', { GBP_ENABLED: 'true' })).toContain('belum lengkap');

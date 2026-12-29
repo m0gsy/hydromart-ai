@@ -126,6 +126,21 @@ describe('morningRound', () => {
     expect(logs[0]).toMatchObject({ summary: 'flags=0', outcome: 'DONE' });
   });
 
+  it.each(['ditahan', 'belum_ada'])('still reports the visits while HD holds the attendance back (%s), but not when it cannot be read', async (status) => {
+    const { db, flags } = fakeDb();
+    const r = await morningRound(db, NOW, ENV, readerOf({ 'H-02': { kind: 'ok', data: { status, value: null } } }).make);
+    expect(r.failed).toEqual([]);
+    expect(flags.filter((f) => f.agentId === 'sdm-ops').map((f) => f.rule)).toEqual(['VISITS_NEVER']);
+    tx.salesBooking.count.mockResolvedValue(0);
+    expect((await morningRound(fakeDb().db, NOW, ENV, readerOf({ 'H-02': { kind: 'trouble', why: 'jawaban' } }).make)).failed).toEqual(['sdm-ops']);
+  });
+
+  it('counts the leads of WhatsApp number 3 when there is no web form', async () => {
+    const r = await morningRound(fakeDb().db, NOW, { ...ENV, LEAD_FORM_LEGAL_ENTITY_ID: '', LEAD_FORM_SECRET: '' }, readerOf().make);
+    expect(r.done).toContain('penerima-lead');
+    expect(entities[0]).toBe(SALES);
+  });
+
   it('one agent that cannot read is logged as failed, raises nothing, and the others still run', async () => {
     const { db, flags, logs } = fakeDb();
     // "Belum ada" is also what HD says when a source of its own is down.

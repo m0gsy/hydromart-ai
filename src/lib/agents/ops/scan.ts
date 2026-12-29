@@ -29,15 +29,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ATTENDANCE_FROM_DAY = 8;
 
 /** One metric's value. Anything but a real answer throws: "belum ada" is also what HD says when a source of its own is down. */
-async function valueOf(reader: Read, group: string, params: Record<string, string>): Promise<unknown> {
-  const o = await reader.answer(`${READ}/${group}`, params);
+function valueIn(o: Awaited<ReturnType<Read['answer']>>, metric: string): unknown {
   // A `cached` answer is an old one: the round is about this morning, so it counts as not read.
-  if (o.kind !== 'ok' || o.data.status !== 'ok') throw new Error(`${params.metric} could not be read (${o.kind === 'ok' ? o.data.status : o.kind})`);
+  if (o.kind !== 'ok' || o.data.status !== 'ok') throw new Error(`${metric} could not be read (${o.kind === 'ok' ? o.data.status : o.kind})`);
   return o.data.value;
 }
 
-async function rowsOf(reader: Read, group: string, params: Record<string, string>): Promise<Row[]> {
-  const v = await valueOf(reader, group, params);
+async function rowsOf(reader: Read, group: string, params: { metric: string } & Record<string, string>): Promise<Row[]> {
+  const v = valueIn(await reader.answer(`${READ}/${group}`, params), params.metric);
   const rows = typeof v === 'object' && v !== null ? (v as Record<string, unknown>).byDepot : null;
   if (!Array.isArray(rows)) throw new Error(`${params.metric} has no rows per depot`);
   return rows.map((r: unknown) => {
@@ -63,7 +62,10 @@ const FIND: Record<OpsAgent, (reader: Read, today: string) => Promise<OpsFound[]
     ];
     if (Number(today.slice(8)) < ATTENDANCE_FROM_DAY) return found;
     const lastDay = addDays(`${month}-01`, -1);
-    return [...found, ...attendanceRule(await valueOf(reader, 'hr', { metric: 'H-02', period: 'month', date: lastDay }), lastDay.slice(0, 7))];
+    const attendance = await reader.answer(`${READ}/hr`, { metric: 'H-02', period: 'month', date: lastDay });
+    // Held back or not there yet says nothing about the depots, and tomorrow's round asks again: the visits are still reported.
+    if (attendance.kind === 'ok' && attendance.data.status !== 'ok') return found;
+    return [...found, ...attendanceRule(valueIn(attendance, 'H-02'), lastDay.slice(0, 7))];
   },
 };
 
@@ -105,7 +107,7 @@ function lines(db: PrismaClient, reader: () => Promise<Read>, today: string, env
     'sdm-ops': scan('sdm-ops'),
     'penerima-lead': {
       kind: 'LEADS_DAY',
-      work: () => counted(db, leadFormEntityId(env), async (tx) => `new=${await tx.prospect.count({ where: { createdAt: yesterday, source: { in: ['FORM_WARALABA', 'LEAD_ADS', 'WA_NUMBER_3'] } } })}`),
+      work: () => counted(db, leadFormEntityId(env) ?? waEntity(env, 'SALES'), async (tx) => `new=${await tx.prospect.count({ where: { createdAt: yesterday, source: { in: ['FORM_WARALABA', 'LEAD_ADS', 'WA_NUMBER_3'] } } })}`),
     },
     'tindak-lanjut': {
       kind: 'FOLLOW_UPS_DAY',

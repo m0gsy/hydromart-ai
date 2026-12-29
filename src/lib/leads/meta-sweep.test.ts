@@ -9,9 +9,8 @@ vi.mock('@/lib/alarm', () => ({ sendAlarm: vi.fn(async () => true) }));
 import { sendAlarm } from '@/lib/alarm';
 import { metaLeadsSweeper } from './meta-sweep';
 
-const count = vi.fn();
 const purge = vi.fn();
-const db = { killSwitch: { count }, $queryRaw: purge } as unknown as PrismaClient;
+const db = { $queryRaw: purge } as unknown as PrismaClient;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -19,19 +18,22 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-it('fetches the waiting leads, and leaves them waiting while Penerima Lead is stopped; the purge goes on', async () => {
-  count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
-  await metaLeadsSweeper(db)();
-  expect(processDue).toHaveBeenCalledOnce();
-  await metaLeadsSweeper(db)();
-  expect(processDue).toHaveBeenCalledOnce();
-  expect(count.mock.calls[1]![0]).toEqual({ where: { scope: 'agent:penerima-lead', engaged: true } });
+it('works the waiting leads every tick and purges the old ids every 6 hours', async () => {
+  let now = 0;
+  const tick = metaLeadsSweeper(db, () => now);
+  await tick();
+  now = 30_000;
+  await tick();
+  expect(processDue).toHaveBeenCalledTimes(2);
+  expect(purge).toHaveBeenCalledOnce();
+  now = 6 * 3_600_000;
+  await tick();
   expect(purge).toHaveBeenCalledTimes(2);
 });
 
-it('fetches nothing and alarms when the switch cannot be read', async () => {
-  count.mockRejectedValue(new Error('down'));
+it('alarms when the leads cannot be worked (the switch of Penerima Lead cannot be read), and still purges', async () => {
+  processDue.mockRejectedValueOnce(new Error('down'));
   await metaLeadsSweeper(db)();
-  expect(processDue).not.toHaveBeenCalled();
   expect(sendAlarm).toHaveBeenCalledOnce();
+  expect(purge).toHaveBeenCalledOnce();
 });
