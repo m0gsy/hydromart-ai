@@ -57,7 +57,7 @@ describe('runLlm', () => {
       tokensOut: 200,
       costMicroIdr: 3_300_000n,
       latencyMs: 0,
-      usedPercent: 0,
+      usedPercent: 3, // the reservation, room to think included, of the Rp1,000 budget
       warn: false,
     });
     expect(w.ops).toEqual(['reserve ask', 'settle 3300000']);
@@ -170,11 +170,45 @@ describe('runLlm', () => {
     ['a number the model wrote', vendorAnswer('anthropic', 'Omzet naik 8%.', 10, 1), 'STRAY_NUMBER', 'FAILED'],
     ['a placeholder nothing fills', vendorAnswer('anthropic', 'Laba {{laba}}.', 10, 1), 'UNKNOWN_PLACEHOLDER', 'FAILED'],
   ])('settles and refuses to show %s', async (_name, body, reason, outcome) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const w = watched();
     const result = await runLlm(request, { ...w, env: ENV, fetchImpl: standIn(() => ({ body })).impl });
     expect(result).toMatchObject({ ok: false, reason, tokensIn: 10, tokensOut: 1 });
     expect(w.ops).toEqual(['reserve ask', `settle ${result.costMicroIdr}`]);
     expect(w.outcomes).toEqual([expect.objectContaining({ outcome, model: 'claude-haiku-5-5' })]);
+  });
+
+  it('leaves room for a model that thinks before it answers, and reserves for that room too', async () => {
+    // Claude counts its thinking inside max_tokens: with a limit sized for the answer alone, every
+    // weekly draft of 14 to 28 Dec 2026 was cut off at exactly that limit and thrown away.
+    const thought = 1_500;
+    const thinker = standIn((sent) => {
+      const used = Math.min(Number(sent.body.max_tokens), thought + 400);
+      const whole = used === thought + 400;
+      return {
+        body: {
+          content: [{ type: 'thinking', thinking: '' }, ...(whole ? [{ type: 'text', text: 'Omzet {{omzet}}.' }] : [])],
+          stop_reason: whole ? 'end_turn' : 'max_tokens',
+          usage: { input_tokens: 100, output_tokens: used },
+        },
+      };
+    });
+    const reserved: bigint[] = [];
+    const ledger = budgetLedger(1_000n * RP);
+    const result = await runLlm(request, {
+      ledger: { ...ledger, reserve: (p, estimate) => (reserved.push(estimate), ledger.reserve(p, estimate)) },
+      env: ENV,
+      fetchImpl: thinker.impl,
+    });
+    expect(result).toMatchObject({ ok: true, text: 'Omzet Rp45.200.000.', tokensOut: thought + 400 });
+    expect(reserved[0]).toBeGreaterThanOrEqual(result.costMicroIdr!);
+  });
+
+  it('says in the log which purpose paid for an answer it could not use, and why', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const body = { content: [], stop_reason: 'max_tokens', usage: { input_tokens: 10, output_tokens: 1 } };
+    await runLlm(request, { ...watched(), env: ENV, fetchImpl: standIn(() => ({ body })).impl });
+    expect(log.mock.calls).toEqual([['llm: ask: a paid answer was not used (TRUNCATED)']]);
   });
 
   it('holds `ask` to decision 8 even with no numbers given, and an agent only when it passes some', async () => {
@@ -232,7 +266,7 @@ describe('runLlm', () => {
     ['an empty message', { messages: [{ role: 'user', content: ' ' }] }],
     ['no message', { messages: [] }],
     ['no output allowed', { maxOutputTokens: 0 }],
-    ['more output than one answer holds', { maxOutputTokens: 20_000 }],
+    ['more output than one answer holds, thinking included', { maxOutputTokens: 12_000 }],
     ['a temperature past 2', { temperature: 3 }],
     ['a timeout under a second', { timeoutMs: 100 }],
   ])('throws on %s, a mistake in the caller', async (_name, change) => {

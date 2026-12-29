@@ -86,7 +86,7 @@ describe('runEval', () => {
 
   it('stops spending at its budget', async () => {
     const vendor = standIn((request) => caseOf(request).example);
-    const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], asker(vendor.impl, 40n * RP));
+    const [score] = await runEval(GOLDEN_SET, [TARGETS[0]!], asker(vendor.impl, 46n * RP));
     expect(vendor.sent).toHaveLength(2);
     expect(score).toMatchObject({ passed: 2, failures: { capped: GOLDEN_SET.length - 2 } });
     expect(score?.costMicroIdr).toBe(2n * 3_300_000n);

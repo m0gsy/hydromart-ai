@@ -46,8 +46,8 @@ export const EVAL_SYSTEM = [
   'Jangan memakai emoji, tanda pisah panjang, atau format markdown.',
 ].join('\n');
 
-/** Room for a model that thinks before it answers: a cut-off answer would count against it. */
-const EVAL_MAX_OUTPUT_TOKENS = 4096;
+/** The longest answer any agent asks for, so a limit too small for the app fails here first. */
+const EVAL_MAX_OUTPUT_TOKENS = 700;
 
 export interface Score {
   target: string;
