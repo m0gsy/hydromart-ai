@@ -3,16 +3,17 @@ import { EmptyNote } from '@/components/data-state';
 import type { Session } from '@/lib/auth/session';
 import { count, dayLabel } from '@/lib/read/format';
 import { crmAccess } from '@/lib/crm/access';
-import { loadLeague, readerFor, Run } from '@/lib/read/load';
+import { loadLeague, readerFor, Run, yesterdayOf } from '@/lib/read/load';
+import { readListed, running } from '@/lib/ringkasan/reads';
 
 import { Frame, leagueOf, LeagueBars, LeagueTable, NotRanked } from '../screens';
 
-/** AI-7b: every readable depot, ranked by omzet against its own usual. */
+/** AI-7b: every readable depot that is open, ranked by omzet against its own usual. */
 export async function LigaBody({ session }: { session: Session }) {
   const { reader } = readerFor(session);
   const run = new Run(reader, Date.now(), session.role, '/liga');
-  const [d, crm] = await Promise.all([loadLeague(run), crmAccess(session.token)]);
-  const rows = leagueOf(d.omzet, d.scope.depots);
+  const [d, crm, listed] = await Promise.all([loadLeague(run), crmAccess(session.token), readListed(run, yesterdayOf(run.now))]);
+  const rows = leagueOf({ ...d.omzet, split: d.omzet.split && running(listed, d.omzet.split) }, d.scope.depots.filter((x) => !listed || listed.has(x.depotId)));
   const ranked = rows.filter((r) => r.pct !== null);
 
   return (

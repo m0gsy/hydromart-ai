@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db';
 import { depotDaysOf, type DepotDay } from '@/lib/read/depot-day';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
 import { splitOf, type Split } from '@/lib/read/league';
-import { PATHS, STOCK_PATH, type Run } from '@/lib/read/load';
+import { PATHS, STOCK_PATH, yesterdayOf, type Run } from '@/lib/read/load';
 import type { DataStatus } from '@/components/data-state';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
@@ -22,13 +22,24 @@ const WHAT: Record<string, string> = { 'P-01': 'omzet', 'P-04': 'pesanan', 'G-01
 
 export type SplitRead = { view: View<Answer>; split: Split | null };
 
-/** A metric for one day, split by depot (P-01, P-04, G-01). */
+/** A metric for one day, split by depot (P-01, P-04, G-01). Yesterday's leaves out the depots that are closed (see running). */
 export function readSplit(run: Run, metric: keyof typeof SPLIT_PATH, date: string): Promise<SplitRead> {
   return run.memo(`split ${metric} ${date}`, async () => {
     const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, SPLIT_PATH[metric], { metric, period: 'day', date, split: 'depot' }), `${WHAT[metric]} per depot`, GROUP[metric] as Group);
-    return { view, split: splitOf(view.data) };
+    const split = splitOf(view.data);
+    return { view, split: split && date === yesterdayOf(run.now) ? running(await readListed(run, date), split) : split };
   });
 }
+
+/** The depots D-01 lists for a day: all in scope, less those closed now that did nothing that day. Null while it cannot be read. */
+export async function readListed(run: Run, day: string): Promise<ReadonlySet<string> | null> {
+  const { days } = await readDepotDay(run, day);
+  return days && new Set(days.map((d) => d.depotId));
+}
+
+/** A split less the closed depots. Only an entry of 0 is dropped, so the total beside it stays the sum of the rest. */
+export const running = (listed: ReadonlySet<string> | null, split: Split): Split =>
+  listed ? { ...split, byDepot: new Map([...split.byDepot].filter(([id, value]) => value !== 0 || listed.has(id))) } : split;
 
 /** A metric for one day, one number for the whole scope. */
 export function readTotal(run: Run, metric: 'P-01' | 'P-04' | 'G-01', date: string): Promise<View<Answer>> {
@@ -137,15 +148,10 @@ export function readDepotDay(run: Run, date: string): Promise<{ view: View<Answe
   });
 }
 
-/**
- * The depots to list for a day: the ones in scope, less those D-01 leaves out (closed now, and nothing done that day).
- * While D-01 cannot be read, every depot in scope.
- */
+/** The depots in scope to show for a day, less the closed ones; every depot in scope while D-01 cannot be read. */
 export async function readRunningDepots(run: Run, day: string) {
-  const [{ depots }, { days }] = await Promise.all([readScope(run, day), readDepotDay(run, day)]);
-  if (!days) return depots;
-  const listed = new Set(days.map((d) => d.depotId));
-  return depots.filter((d) => listed.has(d.depotId));
+  const [{ depots }, listed] = await Promise.all([readScope(run, day), readListed(run, day)]);
+  return listed ? depots.filter((d) => listed.has(d.depotId)) : depots;
 }
 
 /** C-01 for one day (`to` omitted) or a range of at most 7 days: a provisional figure, held under 3 people. */

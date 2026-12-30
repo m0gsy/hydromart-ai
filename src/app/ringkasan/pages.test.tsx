@@ -418,14 +418,25 @@ describe('Ringkasan: today and the five cards', () => {
     expect(out).toContain('Depot Jatiasih tidak diperingkat karena data belum lengkap.');
   });
 
-  it('a depot HYDROMART leaves out of the day status (closed for good) is not counted, ranked or drawn', async () => {
+  it('a depot HYDROMART leaves out of the day status (closed, idle that day) is not counted, ranked or drawn', async () => {
     const without = (id: string): Route => (q) => {
+      // HYDROMART's split names every depot in scope, with 0 for one that sold nothing.
+      if (q.get('metric') === 'P-01' && q.get('split') && !q.get('bucket')) return { body: split('P-01', q.get('date') as string, { ...(q.get('date') === '2026-11-17' ? YEST : BASE), [D3]: 0 }) };
       const r = money(q) as { body: { value: { byDepot: { depotId: string }[] } } };
       if (q.get('metric') !== 'D-01') return r;
       return { body: { ...r.body, value: { byDepot: r.body.value.byDepot.filter((d) => d.depotId !== id) } } };
     };
-    // Depot Galaxy closed: with its row it is in all four blocks.
+    // D3 had no omzet on 17 Nov; give it the target the others have, so a wrong count also shows in the percentage.
+    const targets: Route = (q) => ({ body: envelope({ metricId: q.get('metric') as string, unit: 'Rp', value: { target: 120_000_000, byDepot: DEPOTS.map((d) => ({ depotId: d.depotId, target: 30_000_000 })) } }) });
+    serve({ [P]: without('none'), [T]: targets });
+    expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('78% dari target Rp4,00 jt (4 depot)');
+    serve({ [P]: without(D3), [T]: targets });
+    expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('103% dari target Rp3,00 jt (3 depot)');
+    expect(await text(ring.OmzetCard({ run: run().run }))).toContain('Target Rp3,00 jt');
+    serve();
     expect(await text(ring.RankBlock({ run: run().run }))).toContain('Depot Galaxy');
+    expect(await text(ring.TrendBlock({ run: run().run }))).toContain('Depot Galaxy');
+    expect(await text(dep.RankBlock({ run: run().run, id: D2 }))).toContain('Depot Galaxy');
     serve({ [P]: without(D1), [T]: (q) => ({ body: envelope({ metricId: q.get('metric') as string, status: 'belum_ada', reason: 'Belum ada target bulan ini' }) }) });
     expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('(3 depot)');
     serve({ [P]: without(D1) });

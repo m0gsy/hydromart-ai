@@ -3,7 +3,7 @@ import axe from 'axe-core';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { envelope, fakeApi, healthyRoutes, type Route, D1, D2, D3, D4, NOW, T } from '@/lib/read/test-api';
+import { envelope, fakeApi, healthyRoutes, split, type Route, D1, D2, D3, D4, NOW, P, T } from '@/lib/read/test-api';
 
 let account = 'staff-0';
 vi.mock('@/lib/auth/session', () => ({
@@ -71,14 +71,29 @@ describe('LeagueTable', () => {
 });
 
 describe('Liga', () => {
-  it('reads omzet five times, its target and the scope once, and ranks every depot it can', async () => {
+  it('reads omzet five times, its target, the scope and the day status once, and ranks every depot it can', async () => {
     healthy();
     const text = await html(LigaPageBody());
-    expect(calls).toHaveLength(8);
+    expect(calls).toHaveLength(9);
     expect(text).toContain('3 depot diperingkat dari 4 depot');
     expect(text).toContain('dibanding biasanya');
     expect(text).toContain('Depot Kemang tidak diperingkat (tidak ada data kemarin)');
     expect(document.querySelector(`a[href="/depot/${D1}"]`)?.textContent).toBe('Depot Galaxy');
+  });
+
+  it('leaves out a depot the day status does not list (closed, idle that day)', async () => {
+    const status = (ids: string[]): Record<string, Route> => ({
+      [P]: (q) => {
+        if (q.get('metric') !== 'D-01') return { body: split('P-01', q.get('date') as string, { [D1]: q.get('date') === '2026-11-17' ? 0 : 700_000, [D2]: 700_000 }) };
+        return { body: envelope({ metricId: 'D-01', value: { byDepot: ids.map((depotId) => ({ depotId, code: null, dailyClosed: true, firstOrderAt: null, lastOrderAt: null, usualFirstOrderTime: null })) } }) };
+      },
+    });
+    healthy(status([D1, D2]));
+    expect(await html(LigaPageBody())).toContain('Depot Galaxy');
+    healthy(status([D2]));
+    const text = await html(LigaPageBody());
+    expect(text).not.toContain('Depot Galaxy');
+    expect(text).toContain('1 depot diperingkat dari 1 depot');
   });
 
   const withTargets = (byDepot: Record<string, number | null>): Record<string, Route> => ({
