@@ -62,7 +62,7 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
       <div className="mt-2 flex flex-wrap gap-2">
         <StatusChip status={v.status === 'LIVE' ? 'APPROVED' : v.status === 'ENDED' ? 'DRAFT' : v.status} text={AD_STATUS[v.status] ?? v.status} />
         <VersionChip version={v.version} />
-        {!open && (v.status === 'APPROVED' || v.status === 'PENDING') ? <Chip kind="attention">Menunggu pendapat hukum</Chip> : null}
+        {!open && (v.status === 'APPROVED' || v.status === 'PENDING') ? <Chip kind="attention">Menunggu gerbang iklan</Chip> : null}
         {mustStop ? <Chip kind="hold">Hentikan iklan ini di Meta</Chip> : null}
       </div>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={AD_ERROR} done={AD_DONE} />
@@ -130,7 +130,7 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
         <li>{destinationUsable(v.destination, v.metaFormId) ? 'Lolos' : 'Belum lolos'}: tujuan iklan bisa dipakai sekarang</li>
       </ul>
       <p className="mt-2 text-text-2">
-        Gerbang iklan: {open ? 'terbuka' : 'belum terbuka'} (pendapat hukum dan akun bisnis Meta).{' '}
+        Gerbang iklan: {open ? 'terbuka' : 'belum terbuka'} (pendapat hukum atau risiko diterima pemilik, dan akun bisnis Meta).{' '}
         <Link variant="action" href="/iklan/gerbang">
           Lihat gerbang
         </Link>
@@ -177,13 +177,13 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
       {v.status === 'APPROVED' && mayWriteClaim(access) ? (
         open ? (
           <Act action={liveVariantAction} hidden={{ id: vid, kampanye: id }}>
-            <p className="text-text-2">Pasang sendiri di Meta, lalu catat di sini. Mencatat tidak menayangkan apa pun. Hari tayang adalah hari ini. Setiap klaim yang dikutip harus sudah lolos tinjauan hukum, dan Anda tidak boleh orang yang mencatat gerbang.</p>
+            <p className="text-text-2">Pasang sendiri di Meta, lalu catat di sini. Mencatat tidak menayangkan apa pun. Hari tayang adalah hari ini. Setiap klaim yang dikutip harus lolos tinjauan hukum atau tercakup risiko diterima pemilik, dan Anda tidak boleh orang yang mencatat pendapat hukum atau risiko itu.</p>
             <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={today} />
             <Field label="ID iklan di Meta (opsional)" name="idMeta" maxLength={30} />
             <Submit>Tandai sudah tayang</Submit>
           </Act>
         ) : (
-          <p>Belum bisa ditandai tayang: pendapat hukum yang masih berlaku dan akun bisnis Meta belum dicatat di Gerbang iklan.</p>
+          <p>Belum bisa ditandai tayang: pendapat hukum yang masih berlaku (atau risiko diterima pemilik) dan akun bisnis Meta harus dicatat dulu di Gerbang iklan.</p>
         )
       ) : null}
       {(v.status === 'APPROVED' || v.status === 'LIVE') && mayWriteClaim(access) ? (

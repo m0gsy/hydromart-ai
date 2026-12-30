@@ -70,7 +70,7 @@ export async function buildPackWorkbook(d: PackData): Promise<ExcelJS.Workbook> 
   }
   p.addRow([]);
   put(p, ['Gerbang iklan saat berkas dibuat']);
-  put(p, ['Pendapat hukum tercatat dan masih berlaku', d.gate.legal ? 'Ya' : 'Belum']);
+  put(p, ['Pendapat hukum berlaku, atau risiko diterima pemilik', d.gate.legal ? 'Ya' : 'Belum']);
   put(p, ['Akun bisnis Meta tercatat', d.gate.meta ? 'Ya' : 'Belum']);
   put(p, ['Berkas ini tidak mengirim apa pun ke Meta. Pasang sendiri, lalu tandai di Tim AI.']);
   for (const ws of [k, a, p]) ws.columns.forEach((col) => (col.width = 28));
