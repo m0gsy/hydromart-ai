@@ -44,7 +44,7 @@ import { RingkasanBody } from '../ringkasan-body';
 import * as dep from './depot-blocks';
 import * as dp from '../depot/blocks';
 import * as ring from './blocks';
-import { worseOf } from '@/lib/ringkasan/reads';
+import { targetOf, worseOf } from '@/lib/ringkasan/reads';
 import { AskView } from './views';
 
 const session = { sub: 'staff', role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' };
@@ -439,6 +439,11 @@ describe('Ringkasan: today and the five cards', () => {
     expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('103% dari target Rp3,00 jt (3 depot)');
     expect(await text(ring.OmzetCard({ run: run().run }))).toContain('Target Rp3,00 jt');
     expect(await chart()).toContain('target Rp3,0 jt per hari');
+    const byDepot = new Map([[D1, 30], [D2, 20], [D3, null]]);
+    expect(targetOf({ byDepot }, [{ depotId: D1 }, { depotId: D2 }])).toBe(50);
+    expect(targetOf({ byDepot }, [{ depotId: D1 }, { depotId: D3 }])).toBeNull();
+    // Only closed depots in scope: no line at all, not the closed depots' target.
+    expect(targetOf({ byDepot }, [])).toBe(0);
     // The median is over the open depots; the closed depot's own page still says its real 0.
     expect(await text(dp.OmzetCard({ run: run().run, id: D1 }))).toContain('Median depot sebandingRp1,15 jt');
     const own = await text(dp.OmzetCard({ run: run().run, id: D3 }));

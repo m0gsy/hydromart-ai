@@ -51,26 +51,25 @@ export function readTotal(run: Run, metric: 'P-01' | 'P-04' | 'G-01', date: stri
 
 export const numberOf = (v: View<Answer>): number | null => (v.data && typeof v.data.value === 'number' ? v.data.value : null);
 
-export type TargetRead = { view: View<Answer>; byDepot: Map<string, number | null>; total: number | null };
+export type TargetRead = { view: View<Answer>; byDepot: Map<string, number | null> };
 
 /** A month's target (T-01 omzet, T-02 galon, T-03 pesanan) per depot; a depot without one is null, never 0. Monthly: see dailyTarget. */
 export function readTargets(run: Run, metric: 'T-01' | 'T-02' | 'T-03', day: string): Promise<TargetRead> {
   return run.memo(`target ${metric} ${day.slice(0, 7)}`, async () => {
     const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, PATHS.T, { metric, period: 'month', date: day, split: 'depot' }), WHAT[metric] as string, GROUP[metric] as Group);
-    const v = view.data?.value as { target?: unknown; byDepot?: unknown } | null | undefined;
+    const v = view.data?.value as { byDepot?: unknown } | null | undefined;
     const byDepot = new Map<string, number | null>();
     if (Array.isArray(v?.byDepot)) {
       for (const e of v.byDepot as { depotId?: unknown; target?: unknown }[]) {
         if (typeof e?.depotId === 'string') byDepot.set(e.depotId, typeof e.target === 'number' && e.target > 0 ? e.target : null);
       }
     }
-    return { view, byDepot, total: typeof v?.target === 'number' ? v.target : null };
+    return { view, byDepot };
   });
 }
 
-/** The month's target of these depots together: HYDROMART's own total counts the closed ones too. Null when one of them has none. */
-export function targetOf(tg: TargetRead, depots: readonly { depotId: string }[]): number | null {
-  if (depots.length === 0) return tg.total;
+/** The month's target of these depots together: HYDROMART's own total counts the closed ones too. Null when one of them has none, 0 (no target line) without a depot. */
+export function targetOf(tg: Pick<TargetRead, 'byDepot'>, depots: readonly { depotId: string }[]): number | null {
   const each = depots.map((d) => tg.byDepot.get(d.depotId) ?? null);
   return each.includes(null) ? null : each.reduce<number>((sum, t) => sum + (t ?? 0), 0);
 }
