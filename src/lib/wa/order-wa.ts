@@ -341,11 +341,23 @@ export function placedText(p: Extract<WaResult, { kind: 'PLACED' }>, web: string
       ? [`Pesanan ${p.orderNumber} tercatat, menunggu depot menerima. Bayar tunai ke kurir ${idr(p.total)}.`, link ? `Lacak: ${link}` : 'Lacak lewat menu 2 (Cek status).']
       : link
         ? [
-            `Pesanan ${p.orderNumber} tercatat. Bayar QRIS ${idr(p.total)} lalu unggah bukti bayar di ${link}`,
+            `Pesanan ${p.orderNumber} tercatat. Bayar QRIS ${idr(p.total)} ${RECEIPT_AT}${link}`,
             expectedDelivery === 'ASAP' ? 'Unggah bukti dalam 60 menit supaya pesanan tidak batal otomatis.' : 'Unggah bukti sebelum jam antar dimulai supaya pesanan tidak batal otomatis.',
           ]
         : [`Pesanan ${p.orderNumber} tercatat. Untuk bayar QRIS, ${cs}.`];
   return [...lines, ...(p.updates === 'RECORDED' ? ['Kabar pesanan dikirim ke WhatsApp ini.'] : []), ORDER_COPY.cancelHint].join('\n');
+}
+
+/** What the QRIS line of placedText says before its link; inbound.ts finds that line by it. */
+export const RECEIPT_AT = 'lalu unggah bukti bayar di ';
+
+/**
+ * The answer to a photo sent in the chat: the bot cannot read it, and it is often the QRIS receipt, so it says where that
+ * order takes it. `placed` is the bot's own placedText line. Null when that line has no order or link to point at.
+ */
+export function receiptHint(placed: string | null): string | null {
+  const m = /^Pesanan (\S+) tercatat\. Bayar QRIS .* lalu unggah bukti bayar di (https?:\/\/\S+)/.exec(placed ?? '');
+  return m ? `Kami baru bisa membaca pesan teks. Kalau itu bukti bayar pesanan ${m[1]}, unggah di ${m[2]}\nKalau tidak bisa diunggah, pilih 4 untuk CS. Untuk hal lain, ketik MENU.` : null;
 }
 
 // ---- BATAL ----------------------------------------------------------------------------------------

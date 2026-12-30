@@ -19,6 +19,8 @@ import {
   readLocation,
   readResult,
   readTap,
+  RECEIPT_AT,
+  receiptHint,
   REFUSALS,
   refusalText,
   summaryOut,
@@ -230,6 +232,18 @@ describe('the words', () => {
     expect(placedText({ ...placed, method: 'QRIS', updates: 'FAILED' }, WEB, '2026-12-02T02:00:00.000Z')).toContain('sebelum jam antar dimulai');
     expect(placedText({ ...placed, trackingToken: null }, WEB, 'ASAP')).toContain('Lacak lewat menu 2');
     expect(placedText({ ...placed, method: 'QRIS', trackingToken: null }, WEB, 'ASAP')).toContain('Untuk bayar QRIS, ketik 4 untuk CS.');
+  });
+  it('reads the order and the upload link back from its own QRIS answer, and from no other line', () => {
+    const placed = { kind: 'PLACED' as const, orderNumber: 'HM-20261201-1000001', trackingToken: 'a'.repeat(32), method: 'QRIS' as const, total: 9000, updates: 'RECORDED' as const };
+    const qris = placedText(placed, WEB, 'ASAP');
+    expect(qris).toContain(RECEIPT_AT);
+    const hint = receiptHint(qris);
+    expect(hint).toContain(`bukti bayar pesanan HM-20261201-1000001, unggah di ${WEB}/track?token=${'a'.repeat(32)}\n`);
+    expect(hint).toContain('pilih 4 untuk CS');
+    expect(receiptHint(placedText(placed, WEB, '2026-12-02T02:00:00.000Z'))).toBe(hint);
+    expect(receiptHint(placedText({ ...placed, method: 'CASH' }, WEB, 'ASAP'))).toBeNull();
+    expect(receiptHint(placedText({ ...placed, trackingToken: null }, WEB, 'ASAP'))).toBeNull();
+    expect(receiptHint(null)).toBeNull();
   });
   it('has a sentence for every refusal and every cancel answer', () => {
     for (const kind of [...REFUSALS, 'NO_PREVIOUS_ORDER'] as const) expect(refusalText(kind).length).toBeGreaterThan(10);
