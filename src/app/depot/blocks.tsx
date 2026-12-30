@@ -83,7 +83,7 @@ export async function SentenceBlock({ run, id }: P) {
   const today = wibDate(run.now);
   const [omzet, tg, nowOmzet, nowOrders, { holds }, online] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readSplit(run, 'P-01', today), readSplit(run, 'P-04', today), readHolds(run), readOnline(run, day)]);
   if (!omzet.split) return <Sentence sentence={null} status={missing(omzet.view, NOT_THERE)} />;
-  const mine = omzet.split.byDepot.get(id);
+  const mine = omzet.all?.byDepot.get(id);
   if (mine === undefined) return <Sentence sentence={null} status={{ state: 'empty', reason: NOT_THERE }} />;
   const money = nowOmzet.split?.byDepot.get(id);
   const orders = nowOrders.split?.byDepot.get(id);
@@ -111,7 +111,7 @@ export async function OmzetCard({ run, id }: P) {
     readSeries(run, 'P-01', from, day),
   ]);
   const label = `Omzet, ${dayLabel(day)}`;
-  const mine = cur.split?.byDepot.get(id);
+  const mine = cur.all?.byDepot.get(id);
   if (!cur.split || mine === undefined) return <KpiCard question={Q.omzet} label={label} status={missing(cur.view, NOT_THERE)} />;
   const rest = others(cur.split.byDepot, id);
   const med = median(rest);
@@ -144,7 +144,7 @@ export async function GalonCard({ run, id }: P) {
   const day = yesterdayOf(run.now);
   const [cur, past, tg, closed] = await Promise.all([readSplit(run, 'G-01', day), readSplit(run, 'G-01', addDays(day, -7)), readTargets(run, 'T-02', day), closedYesterday(run, id)]);
   const label = `Galon, ${dayLabel(day)}`;
-  const mine = cur.split?.byDepot.get(id);
+  const mine = cur.all?.byDepot.get(id);
   if (!cur.split || mine === undefined) return <KpiCard question={Q.galon} label={label} status={missing(cur.view, NOT_THERE)} />;
   const rest = others(cur.split.byDepot, id);
   const med = median(rest);

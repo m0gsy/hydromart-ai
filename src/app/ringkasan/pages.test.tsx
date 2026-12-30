@@ -433,6 +433,12 @@ describe('Ringkasan: today and the five cards', () => {
     serve({ [P]: without(D3), [T]: targets });
     expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('103% dari target Rp3,00 jt (3 depot)');
     expect(await text(ring.OmzetCard({ run: run().run }))).toContain('Target Rp3,00 jt');
+    // The median is over the open depots; the closed depot's own page still says its real 0.
+    expect(await text(dp.OmzetCard({ run: run().run, id: D1 }))).toContain('Median depot sebandingRp1,15 jt');
+    const own = await text(dp.OmzetCard({ run: run().run, id: D3 }));
+    expect(own).not.toContain('tidak ada di jawaban kemarin');
+    expect(own).toContain('Median depot sebandingRp1,00 jt');
+    expect(await text(dp.SentenceBlock({ run: run().run, id: D3 }))).toContain('Omzet kemarin Rp0');
     serve();
     expect(await text(ring.RankBlock({ run: run().run }))).toContain('Depot Galaxy');
     expect(await text(ring.TrendBlock({ run: run().run }))).toContain('Depot Galaxy');

@@ -20,14 +20,15 @@ const SPLIT_PATH = { 'P-01': PATHS.P, 'P-04': PATHS.P, 'G-01': PATHS.G } as cons
 const GROUP: Record<string, Group> = { 'P-01': 'money', 'P-04': 'money', 'G-01': 'gallons', 'U-04': 'money', 'U-05': 'money', 'T-01': 'money', 'T-02': 'gallons', 'T-03': 'money', 'T-04': 'customers', 'C-01': 'customers' };
 const WHAT: Record<string, string> = { 'P-01': 'omzet', 'P-04': 'pesanan', 'G-01': 'galon terisi', 'U-04': 'kas COD', 'U-05': 'kas kasir', 'T-01': 'target omzet', 'T-02': 'target galon', 'T-03': 'target pesanan', 'T-04': 'target pelanggan baru', 'C-01': 'pelanggan baru', 'D-01': 'status hari depot' };
 
-export type SplitRead = { view: View<Answer>; split: Split | null };
+/** `all` is the answer as it came, for a closed depot's own page: its 0 is a real 0. */
+export type SplitRead = { view: View<Answer>; split: Split | null; all: Split | null };
 
 /** A metric for one day, split by depot (P-01, P-04, G-01). Yesterday's leaves out the depots that are closed (see running). */
 export function readSplit(run: Run, metric: keyof typeof SPLIT_PATH, date: string): Promise<SplitRead> {
   return run.memo(`split ${metric} ${date}`, async () => {
     const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, SPLIT_PATH[metric], { metric, period: 'day', date, split: 'depot' }), `${WHAT[metric]} per depot`, GROUP[metric] as Group);
-    const split = splitOf(view.data);
-    return { view, split: split && date === yesterdayOf(run.now) ? running(await readListed(run, date), split) : split };
+    const all = splitOf(view.data);
+    return { view, split: all && date === yesterdayOf(run.now) ? running(await readListed(run, date), all) : all, all };
   });
 }
 
