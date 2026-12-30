@@ -46,6 +46,8 @@
     "vitest": "4.1.12"
   },
   "overrides": {
-    "effect": "3.22.6"
+    "effect": "3.22.6",
+    "mysql2": "3.26.1",
+    "postcss": "^8.5.23"
   }
 }

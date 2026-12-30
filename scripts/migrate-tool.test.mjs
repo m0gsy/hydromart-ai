@@ -13,4 +13,16 @@ describe('tools/migrate', () => {
     expect(read('tools/migrate/package.json').dependencies.prisma).toBe(app);
     expect(read('tools/migrate/package-lock.json').packages['node_modules/prisma'].version).toBe(app);
   });
+
+  // Prisma pins packages with known holes (effect, mysql2). An override in the app's manifest does not
+  // reach this lockfile, so on 2026-12-30 the app was patched and this image was not.
+  it('carries the same security overrides as the app for the packages it installs', () => {
+    const { packages } = read('tools/migrate/package-lock.json');
+    const overrides = Object.entries(read('package.json').overrides).filter(([name]) => packages[`node_modules/${name}`]);
+    expect(overrides.map(([name]) => name)).toEqual(expect.arrayContaining(['effect', 'mysql2']));
+    for (const [name, version] of overrides) {
+      expect(read('tools/migrate/package.json').overrides?.[name], name).toBe(version);
+      expect(packages[`node_modules/${name}`].version, name).toBe(version);
+    }
+  });
 });
