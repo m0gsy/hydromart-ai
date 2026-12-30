@@ -52,7 +52,7 @@ export default async function GerbangPage({ searchParams }: { searchParams?: Pro
     <TimFrame section="Iklan">
       <h1 className="type-display mt-4">Gerbang iklan</h1>
       <p className="mt-2 max-w-3xl text-text-2">
-        Iklan boleh disiapkan dan disetujui kapan saja, tetapi hanya bisa ditandai sudah tayang bila pendapat hukum yang masih berlaku (atau risiko diterima pemilik) dan akun bisnis Meta yang terverifikasi sudah dicatat di sini, dan setiap klaim yang dikutip lolos tinjauan hukum. Halaman ini tidak menayangkan apa pun.
+        Iklan boleh disiapkan dan disetujui kapan saja, tetapi hanya bisa ditandai sudah tayang bila pendapat hukum yang masih berlaku (atau risiko diterima pemilik) dan akun bisnis Meta yang terverifikasi sudah dicatat di sini, dan setiap klaim yang dikutip lolos tinjauan hukum atau tercakup risiko diterima. Halaman ini tidak menayangkan apa pun.
       </p>
       <Notice e={one(q.e)} ok={one(q.ok)} errors={AD_ERROR} done={AD_DONE} />
 
@@ -64,7 +64,7 @@ export default async function GerbangPage({ searchParams }: { searchParams?: Pro
       </p>
       {manage ? (
         <p className="mt-2 max-w-3xl text-text-2">
-          Yang mencatat memastikan sendiri bahwa tinjauan itu mencakup iklan (lihat cakupannya); sistem hanya mencatat siapa yang memastikan. Pendapat hukum dan akun Meta dicatat dua orang berbeda, dan keduanya tidak menandai iklan tayang.
+          Yang mencatat memastikan sendiri bahwa tinjauan itu mencakup iklan (lihat cakupannya); sistem hanya mencatat siapa yang memastikan. Pendapat hukum dan akun Meta dicatat dua orang berbeda, dan yang mencatat pendapat hukum tidak menandai iklan tayang.
         </p>
       ) : null}
       {manage ? (
@@ -89,7 +89,7 @@ export default async function GerbangPage({ searchParams }: { searchParams?: Pro
       ) : null}
 
       <h2 className={H2}>Risiko diterima pemilik</h2>
-      <p className="mt-2 max-w-3xl text-text-2">Pengganti pendapat hukum, hanya bila pemilik memilihnya. Akun bisnis Meta tetap wajib. Ini bukan tinjauan hukum dan tidak dicatat sebagai tinjauan hukum.</p>
+      <p className="mt-2 max-w-3xl text-text-2">Pengganti pendapat hukum, hanya bila pemilik memilihnya. Akun bisnis Meta tetap wajib. Ini bukan tinjauan hukum dan tidak dicatat sebagai tinjauan hukum. Yang mencatatnya tidak mencatat akun Meta dan tidak menandai iklan tayang.</p>
       <blockquote className="mt-2 max-w-3xl border-l-2 border-ink pl-4">{RISK_STATEMENT}</blockquote>
       <p className="mt-2">
         {riskRecorded

@@ -244,7 +244,7 @@ export async function gateOpen(db: Pick<PrismaClient, 'adGate'>, day: string): P
 
 /**
  * "Tandai tayang": a record that the ad runs in Meta, only from APPROVED, only with the gate open, and only when every cited
- * claim is approved, valid and legally CLEARED on that day (the database holds all of it again).
+ * claim is approved, valid and cleared for ads on that day: by a lawyer, or by the owner's accepted risk (the database holds all of it again).
  */
 export async function markLive(db: PrismaClient, who: Who, access: TeamAccess, id: string, day: string, metaAdIdRaw: string, now: Date = new Date()): Promise<AdResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
@@ -259,13 +259,14 @@ export async function markLive(db: PrismaClient, who: Who, access: TeamAccess, i
     if (v.status !== 'APPROVED') return fail('WRONG_STATE');
     const g = await tx.adGate.findUnique({ where: { id: 1 }, include: { legalReview: { select: { validUntil: true } } } });
     if (!g || g.metaAccountRef === null || !gateLegalOpen(g, g.legalReview?.validUntil ?? null, wibDate(now))) return fail('GATE_CLOSED');
-    // Whoever confirmed either half of the gate does not also mark an ad live (the database holds it too).
-    if (who.sub === g.legalConfirmedBy || who.sub === g.metaConfirmedBy || (gateRiskOpen(g) && who.sub === g.riskAcceptedBy)) return fail('GATE_PERSON');
+    // Whoever opened the legal half of the gate does not also mark an ad live (the database holds it too).
+    const risk = gateRiskOpen(g);
+    if (who.sub === g.legalConfirmedBy || (risk && who.sub === g.riskAcceptedBy)) return fail('GATE_PERSON');
     if (!destinationUsable(v.destination, v.metaFormId)) return fail('BAD_DESTINATION');
     if (!citedOf(v).every((c) => c.status === 'APPROVED' && c.validFrom <= day && (c.validTo === null || day <= c.validTo))) return fail('CLAIM_NOT_VALID');
     const ids = v.claims.map(({ claim }) => claim.id);
-    const states = await tx.$queryRaw<{ state: string }[]>`SELECT claim_legal_state(c.id, ${day}) AS state FROM claims c WHERE c.id = ANY(${ids}::uuid[])`;
-    if (states.length !== ids.length || states.some((s) => s.state !== 'CLEARED')) return fail('NOT_CLEARED');
+    const cleared = await tx.$queryRaw<{ ok: boolean }[]>`SELECT claim_ad_cleared(c.id, ${day}, ${risk}) AS ok FROM claims c WHERE c.id = ANY(${ids}::uuid[])`;
+    if (cleared.length !== ids.length || cleared.some((c) => !c.ok)) return fail('NOT_CLEARED');
     await tx.adVariant.update({ where: { id }, data: { status: 'LIVE', liveOn: day, liveBy: who.sub, metaAdId: metaAdId || null } });
     await logWork(tx, { agentId: 'iklan', kind: 'AD_LIVE', summary: `variant=${id}`, outcome: 'DONE', at: now });
     return { ok: true, done: 'LIVE', id } as const;

@@ -10,7 +10,7 @@ import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-30c (D1) on real Postgres, as the app's role: the variant shape and limits, the state machine, "an ad cites only approved claims
 // valid from its first to its last day", the second-person rule, and above all the trigger that refuses LIVE unless the ad gate is open
-// (legal opinion recorded and not expired, Meta account entered, EVERY cited claim CLEARED). Every APPROVED/PENDING row is reached
+// (legal opinion recorded and not expired or the owner's risk accepted, Meta account entered, EVERY cited claim cleared for ads). Every APPROVED/PENDING row is reached
 // through the real path (a DRAFT, then updates), because the insert guards refuse any other way in. Days are relative to today's WIB
 // day, because the go-live trigger reads the database clock. CI is the proof.
 const WRITER = randomUUID();
@@ -257,9 +257,55 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await submit(id);
     await approve(id);
     await app.adGate.update({ where: { id: 1 }, data: { metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: EDITOR, metaConfirmedAt: new Date(), riskAcceptedBy: BOSS, riskAcceptedAt: new Date(), riskStatementVersion: RISK_STATEMENT_VERSION } });
-    await expect(setStatus(id, { status: 'LIVE', liveOn: TODAY, liveBy: BOSS })).rejects.toThrow(/whoever confirmed the gate/);
-    await live(id);
+    await expect(setStatus(id, { status: 'LIVE', liveOn: TODAY, liveBy: BOSS })).rejects.toThrow(/whoever confirmed the legal half/);
+    // Two people are enough: whoever entered the Meta account marks it.
+    await setStatus(id, { status: 'LIVE', liveOn: TODAY, liveBy: EDITOR });
     expect((await app.adVariant.findUniqueOrThrow({ where: { id } })).status).toBe('LIVE');
+  });
+
+  it("owner risk accepted: it covers a cited claim with no review, never a KEUANGAN claim, an HQ assumption, or a claim a lawyer did not clear", async () => {
+    const OLD = '2026-12-08';
+    const gate = (version: string | null) =>
+      app.adGate.update({ where: { id: 1 }, data: { metaAccountRef: '1234567890', metaVerifiedOn: '2026-11-15', metaConfirmedBy: EDITOR, metaConfirmedAt: new Date(), riskAcceptedBy: version && BOSS, riskAcceptedAt: version && new Date(), riskStatementVersion: version } });
+    const ad = async (claimIds: string[]) => {
+      const id = await variant(claimIds);
+      await submit(id);
+      await approve(id);
+      return id;
+    };
+    const partner = await approved({ category: 'KEMITRAAN', text: 'Biaya Paket Owner untuk satu depot.' });
+    const fact = await approved({ category: 'LAINNYA', text: 'Depot tersebar di Bekasi.' });
+    // Accepted under the older words: the gate stays shut.
+    await gate(OLD);
+    await expect(live(await ad([partner.id]))).rejects.toThrow(/older statement/);
+    // An opinion in the gate without the risk does not clear an unreviewed claim.
+    const r = await review();
+    await app.adGate.update({ where: { id: 1 }, data: { legalReviewId: r.id, legalConfirmedBy: BOSS, legalConfirmedAt: new Date(), riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null } });
+    await expect(live(await ad([partner.id]))).rejects.toThrow(/no legal clearance/);
+    await app.adGate.update({ where: { id: 1 }, data: { legalReviewId: null, legalConfirmedBy: null, legalConfirmedAt: null } });
+
+    await gate(RISK_STATEMENT_VERSION);
+    const id = await ad([partner.id, fact.id]);
+    // The whole path as the app takes it: the person who entered the Meta account marks it live.
+    vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
+    expect(await markLive(app, { sub: BOSS, role: 'SUPER_ADMIN' }, direksi, id, TODAY, '')).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await markLive(app, { sub: EDITOR, role: 'DIREKTUR' }, direksi, id, TODAY, '')).toMatchObject({ ok: true, done: 'LIVE' });
+
+    const prospectus = await app.prospectusVersion.create({ data: { label: `P-${++n}`, sha256: 'a'.repeat(64), issuedOn: '2026-11-01', createdBy: BOSS } });
+    const refused = [
+      await approved({ category: 'KEUANGAN', sourceKind: 'PROSPEKTUS', text: 'Biaya bulanan depot menurut prospektus.', prospectusVersionId: prospectus.id }),
+      await approved({ category: 'KEMITRAAN', sourceKind: 'ASUMSI_HQ', text: 'Asumsi HQ: pelatihan awal untuk mitra.' }),
+    ];
+    for (const outcome of ['CLEARED_WITH_CHANGES', 'NOT_CLEARED'] as const) {
+      const c = await approved({ category: 'KEMITRAAN', text: `Klaim yang ditinjau ${outcome}.` });
+      await clear(c.id, outcome);
+      refused.push(c);
+    }
+    for (const c of refused) {
+      const other = await ad([fact.id, c.id]);
+      await expect(live(other)).rejects.toThrow(/no legal clearance/);
+      expect(await markLive(app, { sub: EDITOR, role: 'DIREKTUR' }, direksi, other, TODAY, '')).toEqual({ ok: false, error: 'NOT_CLEARED' });
+    }
   });
 
   it('owner risk accepted: a re-accept needs a revoke, a change of acceptor leaves a row, the two halves stay two people, live_by is required', async () => {

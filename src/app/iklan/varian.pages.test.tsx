@@ -148,7 +148,7 @@ describe('/iklan/[id]/varian/[vid]', () => {
     // Number 3 is not ready, so the destination check fails and "Setujui" is not offered.
     const blocked = await show(VariasiPage(params));
     expect(blocked).toContain('belum bisa disetujui');
-    expect(blocked).toContain('Menunggu pendapat hukum');
+    expect(blocked).toContain('Menunggu gerbang iklan');
     expect(blocked).toContain('Tolak');
     db.adVariant.findUnique.mockResolvedValue(variant({ status: 'PENDING', submittedAt: new Date(), submittedBy: OTHER, createdBy: ME }));
     expect(await show(VariasiPage(params))).toContain('orang lain yang menyetujuinya');
@@ -159,12 +159,12 @@ describe('/iklan/[id]/varian/[vid]', () => {
     const closed = await show(VariasiPage(params));
     expect(closed).toContain('Belum bisa ditandai tayang');
     expect(closed).not.toContain('Tandai sudah tayang');
-    expect(closed).toContain('Menunggu pendapat hukum');
+    expect(closed).toContain('Menunggu gerbang iklan');
     db.adGate.findUnique.mockResolvedValue(GATE_OPEN);
     const open = await show(VariasiPage(params));
     expect(open).toContain('Tandai sudah tayang');
     expect(open).toContain('Tandai selesai');
-    expect(open).not.toContain('Menunggu pendapat hukum');
+    expect(open).not.toContain('Menunggu gerbang iklan');
   });
 
   it('a live ad whose claim was withdrawn says to stop it in Meta', async () => {
@@ -184,7 +184,7 @@ describe('/iklan/gerbang risiko diterima', () => {
   it('shows the exact statement, the checkbox and the button to SUPER_ADMIN only', async () => {
     team.mockResolvedValue(OWNER);
     const text = await show(GerbangPage({ searchParams: q() }));
-    expect(text).toContain('Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.');
+    expect(text).toContain('Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara, termasuk untuk klaim di dalam iklan yang belum ditinjau pengacara. Klaim keuntungan atau hasil usaha tetap harus lolos tinjauan pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.');
     expect(text).toContain('Saya setuju');
     expect(text).toContain('Catat risiko diterima');
     expect(document.querySelector('input[type=checkbox][name=setuju][required]')).not.toBeNull();
@@ -197,7 +197,7 @@ describe('/iklan/gerbang risiko diterima', () => {
   });
 
   it('shows who and when once recorded, with Cabut for the owner and read-only for others', async () => {
-    db.adGate.findUnique.mockResolvedValue({ ...GATE_OPEN, riskAcceptedBy: OTHER, riskAcceptedAt: new Date('2026-12-08T03:00:00Z'), riskStatementVersion: '2026-12-08' });
+    db.adGate.findUnique.mockResolvedValue({ ...GATE_OPEN, riskAcceptedBy: OTHER, riskAcceptedAt: new Date('2026-12-08T03:00:00Z'), riskStatementVersion: '2026-12-30' });
     team.mockResolvedValue(OWNER);
     const text = await show(GerbangPage({ searchParams: q() }));
     expect(text).toContain('Tercatat: oleh 22222222');

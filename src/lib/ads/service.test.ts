@@ -56,13 +56,13 @@ const variant = (over: Row = {}, claim = claimRow()): Row => ({
 });
 const ver = (row: Row) => adVersion(row as never, (row.claims as { claim: never }[]).map((c) => c.claim));
 
-function fakeDb(rows: Row[], extra: { gate?: Row | null; states?: string[]; campaign?: boolean; dup?: boolean; count?: number; clash?: number } = {}) {
+function fakeDb(rows: Row[], extra: { gate?: Row | null; cleared?: boolean[]; campaign?: boolean; dup?: boolean; count?: number; clash?: number } = {}) {
   const byId = new Map(rows.map((r) => [r.id as string, r]));
   const logs: Row[] = [];
   const created: Row[] = [];
   let clashes = extra.clash ?? 0;
   const tx = {
-    $queryRaw: vi.fn(async () => (extra.states ?? ['CLEARED']).map((state) => ({ state }))),
+    $queryRaw: vi.fn(async () => (extra.cleared ?? [true]).map((ok) => ({ ok }))),
     adCampaign: { findUnique: vi.fn(async () => (extra.campaign === false ? null : { id: ID(5) })) },
     adVariant: {
       create: vi.fn(async ({ data }: { data: Row }) => {
@@ -210,18 +210,30 @@ describe('markLive', () => {
     }
   });
 
-  it('is refused when one cited claim is not CLEARED (any state but CLEARED), a claim ended before the day, or the day is to come', async () => {
+  it('is refused when one cited claim is not cleared for ads, a claim ended before the day, or the day is to come', async () => {
     setup();
-    for (const state of ['NONE', 'CHANGES', 'NOT_CLEARED', 'EXPIRED']) {
-      expect(await markLive(fakeDb([approved()], { states: [state] }).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'NOT_CLEARED' });
-    }
+    for (const cleared of [[false], []]) expect(await markLive(fakeDb([approved()], { cleared }).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'NOT_CLEARED' });
     expect(await markLive(fakeDb([approved({ claims: [{ claim: claimRow({ validTo: '2026-12-10' }) }] })]).db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
         expect(await markLive(fakeDb([approved()]).db, WRITER, marketing, ID(9), '2026-12-12', '12', NOW)).toEqual({ ok: false, error: 'BAD_META_ID' });
   });
 
-  it('is refused for whoever confirmed either half of the gate', async () => {
+  it('is refused for whoever recorded the opinion, and allowed for whoever entered the Meta account', async () => {
     setup();
-    for (const sub of [ID(6), ID(4)]) expect(await markLive(fakeDb([approved()]).db, { sub, role: 'MARKETING' }, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await markLive(fakeDb([approved()]).db, { sub: ID(6), role: 'DIREKTUR' }, direksi, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
+    expect(await markLive(fakeDb([approved()]).db, { sub: ID(4), role: 'DIREKTUR' }, direksi, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true, done: 'LIVE' });
+  });
+
+  it("asks the database about each cited claim with the owner's risk only when the current statement is accepted", async () => {
+    setup();
+    const asked = async (gate: Row) => {
+      const f = fakeDb([approved()], { gate: { id: 1, legalReviewId: ID(3), legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: { validUntil: null }, ...gate } });
+      expect(await markLive(f.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true });
+      const call = (f.tx.$queryRaw.mock.calls as unknown as [readonly string[], ...unknown[]][]).find(([sql]) => sql.join('?').includes('claim_ad_cleared'))!;
+      return call.slice(1);
+    };
+    expect(await asked({ riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-30' })).toEqual(['2026-12-12', true, [ID(7)]]);
+    expect(await asked({ riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' })).toEqual(['2026-12-12', false, [ID(7)]]);
+    expect(await asked({ riskAcceptedBy: null, riskStatementVersion: null })).toEqual(['2026-12-12', false, [ID(7)]]);
   });
 
   it('is refused for a day that is not today', async () => {
@@ -288,14 +300,14 @@ describe('saveGate: owner risk accepted', () => {
     expect(await saveGate(f.db, ME, owner, { kind: 'RISK_ACCEPTED', agreed: false }, NOW)).toEqual({ ok: false, error: 'RISK_AGREE' });
     expect(f.tx.adGate.update).not.toHaveBeenCalled();
     expect(await saveGate(f.db, ME, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toMatchObject({ ok: true });
-    expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: ME.sub, riskAcceptedAt: NOW, riskStatementVersion: '2026-12-08' } });
+    expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: ME.sub, riskAcceptedAt: NOW, riskStatementVersion: '2026-12-30' } });
     expect(await saveGate(f.db, ME, owner, { kind: 'RISK_REVOKED' }, NOW)).toMatchObject({ ok: true });
     expect(f.tx.adGate.update).toHaveBeenLastCalledWith({ where: { id: 1 }, data: { riskAcceptedBy: null, riskAcceptedAt: null, riskStatementVersion: null } });
   });
 
   it('opens the gate for markLive with the Meta account and no opinion, but not with an old version', async () => {
     vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
-    const base = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' };
+    const base = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-30' };
     const ok = fakeDb([variant({ status: 'APPROVED', decidedBy: BOSS.sub })], { gate: base });
     expect(await markLive(ok.db, WRITER, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true, done: 'LIVE' });
     const old = fakeDb([variant({ status: 'APPROVED', decidedBy: BOSS.sub })], { gate: { ...base, riskStatementVersion: '2026-11-01' } });
@@ -308,7 +320,7 @@ describe('saveGate: the risk acceptor and the Meta confirmer are two people, and
   const gate = (over: Record<string, unknown> = {}) => ({ id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: null, metaAccountRef: null, legalReview: null, riskAcceptedBy: null, riskStatementVersion: null, ...over });
   const meta = { kind: 'META_SET', accountRef: '1234567890', verifiedOn: '2026-12-01' } as const;
   it('refuses a second acceptance while one is current, but accepts over an old version', async () => {
-    const open = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-12-08' }) });
+    const open = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-12-30' }) });
     expect(await saveGate(open.db, { sub: ID(2), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'RISK_ALREADY' });
     expect(await saveGate(open.db, { sub: ID(5), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toEqual({ ok: false, error: 'RISK_ALREADY' });
     expect(open.tx.adGate.update).not.toHaveBeenCalled();
@@ -316,7 +328,7 @@ describe('saveGate: the risk acceptor and the Meta confirmer are two people, and
     expect(await saveGate(old.db, { sub: ID(2), role: 'SUPER_ADMIN' }, owner, { kind: 'RISK_ACCEPTED', agreed: true }, NOW)).toMatchObject({ ok: true });
   });
   it('keeps the risk acceptor and whoever entered the Meta account apart, both ways', async () => {
-    const accepted = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-12-08' }) });
+    const accepted = fakeDb([], { gate: gate({ riskAcceptedBy: ID(5), riskStatementVersion: '2026-12-30' }) });
     expect(await saveGate(accepted.db, { sub: ID(5), role: 'SUPER_ADMIN' }, owner, meta, NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
     expect(await saveGate(accepted.db, { sub: ID(6), role: 'DIREKTUR' }, direksi, meta, NOW)).toMatchObject({ ok: true });
     const hasMeta = fakeDb([], { gate: gate({ metaConfirmedBy: ID(5), metaAccountRef: '1234567890' }) });
@@ -331,7 +343,7 @@ describe('saveGate: the risk acceptor and the Meta confirmer are two people, and
 describe('markLive: the owner who accepted the risk', () => {
   it('does not mark an ad live (GATE_PERSON), a different user does', async () => {
     vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', FORM_ENTITY);
-    const gate = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-08' };
+    const gate = { id: 1, legalReviewId: null, legalConfirmedBy: null, metaConfirmedBy: ID(4), metaAccountRef: '1234567890', legalReview: null, riskAcceptedBy: ID(2), riskStatementVersion: '2026-12-30' };
     const row = () => variant({ status: 'APPROVED', decidedBy: ID(3) });
     expect(await markLive(fakeDb([row()], { gate }).db, { sub: ID(2), role: 'SUPER_ADMIN' }, marketing, ID(9), '2026-12-12', '', NOW)).toEqual({ ok: false, error: 'GATE_PERSON' });
     expect(await markLive(fakeDb([row()], { gate }).db, { sub: ID(1), role: 'MARKETING' }, marketing, ID(9), '2026-12-12', '', NOW)).toMatchObject({ ok: true });

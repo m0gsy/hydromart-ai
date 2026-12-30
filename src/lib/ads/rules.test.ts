@@ -144,13 +144,16 @@ describe('destinationUsable', () => {
 
 describe('owner risk accepted', () => {
   it('pins the statement and counts as the legal half only under the current version', () => {
-    expect(RISK_STATEMENT_VERSION).toBe('2026-12-08');
+    expect(RISK_STATEMENT_VERSION).toBe('2026-12-30');
     expect(RISK_STATEMENT).toMatch(/^Saya, pemilik HYDROMART, menerima risiko hukum/);
-    expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-12-08' }, null, '2026-12-10')).toBe(true);
+    // The words name what the acceptance now covers and what it never covers (claim_ad_cleared).
+    expect(RISK_STATEMENT).toContain('klaim di dalam iklan yang belum ditinjau pengacara');
+    expect(RISK_STATEMENT).toContain('Klaim keuntungan atau hasil usaha tetap harus lolos tinjauan pengacara');
+    expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-12-30' }, null, '2026-12-10')).toBe(true);
     expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-11-01' }, null, '2026-12-10')).toBe(false);
     expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: null, riskStatementVersion: null }, null, '2026-12-10')).toBe(false);
     // An expired opinion does not matter while the risk is accepted; an old risk version leaves the opinion to decide.
-    expect(gateLegalOpen({ legalReviewId: 'r', riskAcceptedBy: 'u', riskStatementVersion: '2026-12-08' }, '2026-12-09', '2026-12-10')).toBe(true);
+    expect(gateLegalOpen({ legalReviewId: 'r', riskAcceptedBy: 'u', riskStatementVersion: '2026-12-30' }, '2026-12-09', '2026-12-10')).toBe(true);
     expect(gateLegalOpen({ legalReviewId: 'r', riskAcceptedBy: 'u', riskStatementVersion: 'old' }, '2026-12-09', '2026-12-10')).toBe(false);
   });
 });
