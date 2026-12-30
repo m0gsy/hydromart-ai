@@ -28,7 +28,8 @@ function fakeDb(opts: { claims?: Row[]; target?: Row | null; existing?: Row[]; l
     $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     weeklyTarget: { findUnique: vi.fn(async () => opts.target ?? null) },
     contentItem: {
-      findMany: vi.fn(async () => opts.existing ?? []),
+      // The auto approval asks for DRAFT rows: none here (service.test.ts covers it).
+      findMany: vi.fn(async ({ where }: { where: Row }) => (where.status ? [] : (opts.existing ?? []))),
       groupBy: vi.fn(async () => opts.last ?? []),
     },
     claim: { findMany: vi.fn(async () => opts.claims ?? CLAIMS) },

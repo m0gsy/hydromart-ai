@@ -1,5 +1,6 @@
 // AK-9a: the decisions the approval figures count, read from the tables that hold them (no generic approval table):
-// agent-written posts and ads that a person approved, rejected or asked to revise, and the weekly targets a person
+// agent-written posts and ads that a person approved, rejected or asked to revise (a post approved by the checks has no
+// decider and is nobody's decision), and the weekly targets a person
 // approved or rejected (a target in force automatically is nobody's decision). Playbooks have no rejection (a draft is approved or superseded), so they are not counted.
 import { cache } from 'react';
 
@@ -22,7 +23,7 @@ export async function loadDecisions(db: PrismaClient, now: Date, range?: { from:
   const to = wibStart(addDays(range?.to ?? w.current.to, 1));
   const at = { gte: from, lt: to };
   const [posts, ads, targets] = await Promise.all([
-    db.contentItem.findMany({ where: { author: { not: 'PERSON' }, status: { in: ['APPROVED', 'TAYANG', 'REJECTED', 'REVISI'] }, decidedAt: at }, select: { status: true, decidedAt: true } }),
+    db.contentItem.findMany({ where: { author: { not: 'PERSON' }, status: { in: ['APPROVED', 'TAYANG', 'REJECTED', 'REVISI'] }, decidedBy: { not: null }, decidedAt: at }, select: { status: true, decidedAt: true } }),
     db.adVariant.findMany({ where: { author: { not: 'PERSON' }, status: { in: ['APPROVED', 'LIVE', 'ENDED', 'REJECTED', 'REVISI'] }, decidedAt: at }, select: { status: true, decidedAt: true } }),
     db.weeklyTarget.findMany({ where: { OR: [{ approvedAt: at, approvedBy: { not: null } }, { rejectedAt: at }] }, select: { agentId: true, approvedAt: true, rejectedAt: true } }),
   ]);

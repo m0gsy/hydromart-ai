@@ -291,6 +291,11 @@ export default async function KontenDetailPage({ params, searchParams }: { param
             Diajukan {longDate(wibDate(item.submittedAt))} {wibClock(item.submittedAt)}
           </li>
         ) : null}
+        {item.decidedAt && !item.decidedBy ? (
+          <li>
+            Disetujui otomatis: lulus semua pemeriksaan. {longDate(wibDate(item.decidedAt))} {wibClock(item.decidedAt)}
+          </li>
+        ) : null}
         {item.decidedAt && item.decidedBy ? (
           <li>
             {item.status === 'REJECTED' ? 'Ditolak' : item.status === 'REVISI' ? 'Revisi diminta' : 'Disetujui'} {longDate(wibDate(item.decidedAt))} {wibClock(item.decidedAt)} oleh {item.decidedBy === session.sub ? 'Anda' : shortId(item.decidedBy)}

@@ -90,7 +90,7 @@ const wibStart = (day: string) => new Date(`${day}T00:00:00+07:00`);
 async function contentOn(db: PrismaClient, day: string) {
   const at = { gte: wibStart(day), lt: wibStart(addDays(day, 1)) };
   const where = { author: { not: 'PERSON' as const }, status: { in: ['APPROVED' as const, 'TAYANG' as const, 'REJECTED' as const, 'REVISI' as const] }, decidedAt: at };
-  const posts = await db.contentItem.findMany({ where, select: { status: true } });
+  const posts = await db.contentItem.findMany({ where: { ...where, decidedBy: { not: null } }, select: { status: true } }); // approved by the checks: nobody's decision
   const ads = await db.adVariant.findMany({ where: { ...where, status: { in: ['APPROVED', 'LIVE', 'ENDED', 'REJECTED', 'REVISI'] } }, select: { status: true } });
   const all = [...posts, ...ads].map((r) => r.status as string);
   return { approved: all.filter((s) => ['APPROVED', 'TAYANG', 'LIVE', 'ENDED'].includes(s)).length, of: all.length, revisi: all.filter((s) => s === 'REVISI').length };

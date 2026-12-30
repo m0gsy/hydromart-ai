@@ -1,13 +1,14 @@
 // AI-30: the Konten agent's Monday plan. For the next 14 days it fills the free slots of the calendar
-// with DRAFTS (a person reads, edits and presses Ajukan; the agent never submits). A slot whose topic
-// has no approved claim is skipped and counted, never filled with an invented fact. A rerun changes
-// nothing: a day that already has an agent draft is left alone.
+// with DRAFTS, then approves the agent drafts that pass every automatic check (approveByChecks); one that
+// fails waits for a person, and posting stays a person's act. A slot whose topic has no approved claim is
+// skipped and counted, never filled with an invented fact. A rerun changes nothing: a day that already
+// has an agent draft is left alone.
 import type { PrismaClient } from '@/generated/prisma/client';
 import { logWork } from '@/lib/agents/spend';
 import { addDays, wibDate } from '@/lib/read/format';
 
 import { llmDraft, templateDraft, type DraftClaim, type Drafted } from './draft';
-import { TOPICS } from './service';
+import { approveByChecks, TOPICS } from './service';
 import { TOPIC_CATEGORIES, validOn } from './rules';
 
 const AGENT = 'konten';
@@ -114,5 +115,6 @@ export async function planContent(db: PrismaClient, weekStart: string, deps: Pla
       at: deps.now,
     });
   }
+  await approveByChecks(db, deps.now);
   return result;
 }

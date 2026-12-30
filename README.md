@@ -156,7 +156,10 @@ hand on the channel, and no social API or key exists.
   (`POST /api/internal/n8n/ai-content-plan`). Without a key it fills fixed templates with the
   claim sentences verbatim; with a key (`LLM_ROUTES` purpose `agent:konten`) the model only words the
   text around `<<A>>` markers and never writes a digit, any slip falls back to the template. The
-  agent never submits: a person reads and presses Ajukan, a second person approves in `/inbox`.
+  run then approves by itself every agent draft (today or later, never edited by a person, no video or
+  Google Business post) that passes the checks: `APPROVED` with `decided_at` and no `decided_by`. A
+  draft that fails one waits: a person reads and presses Ajukan, a second person approves in `/inbox`.
+  Posting stays a person's act.
 - The only env read besides the usual ones is `LEAD_FORM_LEGAL_ENTITY_ID` (through
   `src/lib/leads/config.ts`): the call to action names `/daftar-mitra` only while the form is open,
   and the LLM answer trail is written under that entity.

@@ -2,8 +2,9 @@
 // every number in it comes from a cited claim: checked here on submit and again on approve (a claim
 // withdrawn in between blocks the approval), and by the database trigger content_cites_approved.
 // The person who submits is never the one who approves, unless the draft is the agent's (no person
-// wrote it, so any manager may decide it). Nothing here publishes: TAYANG only records a human act.
-import type { PrismaClient } from '@/generated/prisma/client';
+// wrote it, so any manager may decide it). An agent draft that passes every check is approved by itself
+// (approveByChecks: decidedAt set, decidedBy NULL). Nothing here publishes: TAYANG only records a human act.
+import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { Who } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { logWork } from '@/lib/agents/spend';
@@ -13,6 +14,7 @@ import { gbpConfig } from '@/lib/gbp/config';
 import { gbpPostOk, queuePublications } from '@/lib/gbp/publish';
 
 import type { ContentDone, ContentError } from './labels';
+import { wibDate } from '@/lib/read/format';
 import { videoEnabled, videoUrlOk, retryOnCodeClash, ASPECTS, renderEnabled } from '@/lib/video/config';
 import { clipIdsOf, framesFromBody, keepClips, parseFrames, withoutClips, type Frame } from '@/lib/video/frames';
 import { rendersCurrent } from '@/lib/video/render';
@@ -179,6 +181,36 @@ export async function submitContent(db: PrismaClient, who: Who, access: TeamAcce
     await tx.contentItem.update({ where: { id }, data: { status: 'PENDING', submittedAt: now, submittedBy: who.sub, decidedBy: null, decidedAt: null, rejectNote: null } });
     return { ok: true, done: 'SUBMITTED', id } as const;
   });
+}
+
+/**
+ * Owner, 30 Dec 2026: an agent draft that passes every automatic check is approved by itself: APPROVED with decidedAt and no
+ * decidedBy. One that fails a check keeps waiting for a person. A draft a person edited, a past day, a video and a Google
+ * Business post are never touched. Answers how many it approved.
+ */
+export async function approveByChecks(db: PrismaClient, now: Date): Promise<number> {
+  const untouched = {
+    status: 'DRAFT',
+    author: { in: ['AGENT_TEMPLATE', 'AGENT_LLM'] },
+    scheduledOn: { gte: wibDate(now) },
+    lastEditedBy: null,
+    format: { not: 'VIDEO' },
+    channel: { not: 'GOOGLE_BUSINESS' },
+  } satisfies Prisma.ContentItemWhereInput;
+  let approved = 0;
+  for (const { id } of await db.contentItem.findMany({ where: untouched, select: { id: true } })) {
+    const done = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
+      // Read again under the lock: a person may have edited or submitted it meanwhile.
+      const item = await tx.contentItem.findFirst({ where: { id, ...untouched }, include: { claims: { include: { claim: true } } } });
+      if (!item || citationProblem(item, item.claims.map(({ claim }) => claim))) return false;
+      await tx.contentItem.update({ where: { id }, data: { status: 'APPROVED', decidedAt: now, decidedBy: null } });
+      await logWork(tx, { agentId: 'konten', kind: 'CONTENT_AUTO_APPROVED', summary: `content=${id}`, outcome: 'DONE', at: now });
+      return true;
+    });
+    if (done) approved += 1;
+  }
+  return approved;
 }
 
 /** Approve or reject: aiTeamManage only, never the writer of a person's own draft. Approving checks everything again. */

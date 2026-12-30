@@ -10,9 +10,10 @@ memilih topik dan klaim yang sudah disetujui, lalu menyimpan drafnya di halaman 
 
 ## Penerima
 
-Tidak ada pesan ke orang. Draf muncul di halaman /konten; seorang staf membaca, mengubah, lalu
-mengajukannya, dan pemegang hak aiTeamManage (Direksi dan SUPER_ADMIN) menyetujuinya lewat /inbox.
-Agen tidak pernah mengajukan atau menayangkan apa pun, dan tidak ada akun media sosial yang dipakai.
+Tidak ada pesan ke orang. Draf muncul di halaman /konten. Draf agen yang lulus semua pemeriksaan
+otomatis langsung disetujui oleh web AI, tanpa orang. Draf yang gagal menunggu: seorang staf membaca,
+mengubah, lalu mengajukannya, dan pemegang hak aiTeamManage (Direksi dan SUPER_ADMIN) menyetujuinya
+lewat /inbox. Agen tidak pernah menayangkan apa pun, dan tidak ada akun media sosial yang dipakai.
 
 ## Kanal
 

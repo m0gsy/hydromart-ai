@@ -389,6 +389,14 @@ describe('/konten/baru and /konten/[id]', () => {
     expect(text).not.toContain('Setujui');
   });
 
+  it('says a post approved by the checks was approved automatically, with no name and no "null"', async () => {
+    db.contentItem.findUnique.mockResolvedValue(post({ status: 'APPROVED', author: 'AGENT_TEMPLATE', createdBy: null, decidedBy: null, decidedAt: new Date('2026-12-02T00:15:00Z') }));
+    const text = await show(KontenDetailPage({ params: params(PID), searchParams: q() }));
+    expect(text).toContain('Disetujui otomatis: lulus semua pemeriksaan.');
+    expect(text).not.toContain('oleh null');
+    expect(text).toContain('Tandai sudah tayang');
+  });
+
   it('offers "Tandai sudah tayang" only once approved, and says it records only', async () => {
     db.contentItem.findUnique.mockResolvedValue(post({ status: 'APPROVED' }));
     const text = await show(KontenDetailPage({ params: params(PID), searchParams: q() }));

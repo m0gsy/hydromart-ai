@@ -9,6 +9,9 @@ describe('the sentence of the last work', () => {
     expect(workSentence({ kind: 'GBP_REVIEWS', summary: 'fetched=6 created=2', outcome: 'DONE' })).toBe('Mengambil 6 ulasan Google');
     expect(workSentence({ kind: 'SCAN', summary: 'flags=0 unreadable_u04=0', outcome: 'DONE' })).toBe('Memindai kas depot, tidak ada tanda baru');
   });
+  it('says an approval by the checks was automatic', () => {
+    expect(workSentence({ kind: 'CONTENT_AUTO_APPROVED', summary: 'content=x', outcome: 'DONE' })).toBe('Naskah konten disetujui otomatis, lulus semua pemeriksaan');
+  });
   it('a failed line says so, first', () => {
     expect(workSentence({ kind: 'CONTENT_DRAFT', summary: 'why=NO_ENTITY', outcome: 'FAILED' })).toBe('Gagal: menyusun draf konten');
   });

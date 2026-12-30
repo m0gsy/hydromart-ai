@@ -48,7 +48,7 @@ export default async function KontenPage({ searchParams }: { searchParams?: Prom
     <TimFrame section="Konten">
       <h1 className="type-display mt-4">Kalender konten</h1>
       <p className="mt-2 text-text-2">
-        Empat minggu ke depan. Agen Konten hanya menulis draf dari klaim yang disetujui; seseorang membaca dan mengajukannya, orang lain menyetujuinya, lalu tim menayangkannya sendiri di kanal. Tayang sesudah disetujui.
+        Empat minggu ke depan. Agen Konten hanya menulis draf dari klaim yang disetujui; draf yang lulus semua pemeriksaan disetujui otomatis, selebihnya seseorang membaca dan mengajukannya lalu orang lain menyetujuinya. Tim menayangkannya sendiri di kanal. Tayang sesudah disetujui.
       </p>
       {hasKey ? null : (
         <div className="mt-4">
