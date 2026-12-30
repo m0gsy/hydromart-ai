@@ -4,5 +4,9 @@
   "description": "The migration job image (Dockerfile target migrate): the Prisma CLI alone, pinned with its own lockfile. Its version must equal the root devDependencies.prisma (scripts/migrate-tool.test.mjs).",
   "dependencies": {
     "prisma": "7.10.1"
+  },
+  "overrides": {
+    "effect": "3.22.6",
+    "mysql2": "3.26.1"
   }
 }
