@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/lib/llm/call', () => ({ askLlm: vi.fn() }));
 import { askLlm } from '@/lib/llm/call';
 
-import { generateVariants, type GenerateDeps, type GenerateInput } from './agent';
+import { generateVariants, writeWeekly, type GenerateDeps, type GenerateInput } from './agent';
 import { HEADLINES, hookOf, llmWords, parseAnswer, templateWords } from './draft';
 import { breaksAdRules, LIMITS } from './rules';
 
@@ -217,5 +217,143 @@ describe('generateVariants with a key (stand-in vendor)', () => {
     expect(askLlm).not.toHaveBeenCalled();
     expect(created).toHaveLength(2);
     expect(logs.filter((l) => l.outcome === 'FALLBACK_TEMPLATE')).toEqual([expect.objectContaining({ summary: `campaign=${CAMPAIGN} why=NO_ENTITY` })]);
+  });
+});
+
+describe('writeWeekly', () => {
+  const WEEK = '2026-12-07'; // NOW is Monday 7 Dec, 06.30 WIB
+  const TODAY = '2026-12-07';
+  const CAMP = (n: number) => ID(90 + n);
+  const pattern = (campaignId: string, over: Row = {}): Row => ({
+    id: ID(50),
+    campaignId,
+    headline: 'Pola',
+    primaryText: 'Teks pola',
+    destination: 'FORMULIR',
+    cta: 'HUBUNGI_KAMI',
+    metaFormId: null,
+    planStart: '2026-12-01',
+    planEnd: '2026-12-31',
+    status: 'APPROVED',
+    createdAt: 1,
+    claims: [{ claimId: ID(2) }, { claimId: ID(1) }],
+    ...over,
+  });
+  function weekDb(campaigns: { id: string; status: string }[], seed: Row[], opts: { editedMeanwhile?: boolean } = {}) {
+    const rows = [...seed];
+    const logs: Row[] = [];
+    const notices = new Map<string, Row>();
+    const of = (campaignId: unknown) => rows.filter((r) => r.campaignId === campaignId);
+    const db = {
+      $transaction: async (fn: (t: unknown) => unknown) => fn(db),
+      $queryRaw: vi.fn(async () => []),
+      adCampaign: {
+        findMany: vi.fn(async ({ where }: { where: { status: { in: string[] } } }) => campaigns.filter((c) => where.status.in.includes(c.status))),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => ({ id: where.id, objective: 'FORMULIR' })),
+      },
+      claim: { findMany: vi.fn(async ({ where }: { where: { id: { in: string[] } } }) => CLAIMS.filter((c) => where.id.in.includes(c.id))) },
+      adVariant: {
+        count: vi.fn(async ({ where }: { where: Row }) => of(where.campaignId).length),
+        // With a headline it is the duplicate check; without one, the newest variant of the campaign.
+        findFirst: vi.fn(async ({ where }: { where: Row }) => {
+          if (where.headline) return of(where.campaignId).find((r) => r.headline === where.headline && r.primaryText === where.primaryText) ?? null;
+          const newest = of(where.campaignId).sort((a, b) => (b.createdAt as number) - (a.createdAt as number))[0];
+          // A row this run created keeps the nested write; a read answers the rows of the join table.
+          return newest ? { ...newest, claims: (newest.claims as { create?: Row[] }).create ?? newest.claims } : null;
+        }),
+        create: vi.fn(async ({ data }: { data: Row }) => {
+          const row = { ...data, id: ID(10 + rows.length), status: 'DRAFT', lastEditedBy: opts.editedMeanwhile ? ID(3) : null, createdAt: 10 + rows.length };
+          rows.push(row);
+          return row;
+        }),
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) => {
+          const row = rows.find((r) => r.id === where.id)!;
+          return { ...row, claims: (row.claims as { create: { claimId: string }[] }).create.map((c) => ({ claim: CLAIMS.find((x) => x.id === c.claimId) })) };
+        }),
+        update: vi.fn(async ({ where, data }: { where: { id: string }; data: Row }) => Object.assign(rows.find((r) => r.id === where.id)!, data)),
+      },
+      playbookVersion: { findFirst: vi.fn(async () => null) },
+      agentWorkLog: {
+        count: vi.fn(async ({ where }: { where: { kind: string; summary: { startsWith: string } } }) => logs.filter((l) => l.kind === where.kind && String(l.summary).startsWith(where.summary.startsWith)).length),
+        create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)),
+      },
+      agent: { findUnique: vi.fn(async () => ({ id: 'iklan', name: 'Iklan', bossRole: 'MARKETING' })) },
+      hdEvent: {
+        createMany: vi.fn(async ({ data }: { data: Row[] }) => {
+          const key = String(data[0]!.eventId);
+          if (notices.has(key)) return { count: 0 };
+          notices.set(key, data[0]!);
+          return { count: 1 };
+        }),
+      },
+    };
+    const made = () => rows.filter((r) => !seed.includes(r));
+    return { db: db as never, made, logs, notices, raw: db };
+  }
+  const running = [{ id: CAMP(0), status: 'LIVE' }];
+  beforeEach(() => vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', ENTITY));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('writes 3 on the pattern of the newest variant, never starting before today, and submits them with no submitter', async () => {
+    const f = weekDb(running, [pattern(CAMP(0), { createdAt: 0, cta: 'DAFTAR', planEnd: '2026-12-20' }), pattern(CAMP(0))]);
+    expect(await writeWeekly(f.db, WEEK, deps())).toEqual({ weekStart: WEEK, campaigns: 1, made: 3, submitted: 3 });
+    expect(f.made()).toHaveLength(3);
+    for (const v of f.made()) {
+      expect(v).toMatchObject({ destination: 'FORMULIR', cta: 'HUBUNGI_KAMI', planStart: TODAY, planEnd: '2026-12-31', createdBy: null, status: 'PENDING', submittedAt: NOW, claims: { create: [{ claimId: ID(2) }, { claimId: ID(1) }] } });
+      expect(v.submittedBy ?? null).toBeNull();
+    }
+    expect(f.logs).toEqual([expect.objectContaining({ agentId: 'iklan', kind: 'AD_WEEKLY', outcome: 'DONE', summary: `week=${WEEK} campaign=${CAMP(0)} made=3 submitted=3` })]);
+    expect([...f.notices.values()]).toEqual([expect.objectContaining({ eventId: `ai-agent-notice:ad-ready:${TODAY}`, data: { agentId: 'iklan', agentName: 'Iklan', kind: 'AD_READY', bossRole: 'MARKETING' } })]);
+  });
+
+  it('keeps a start day that is still ahead', async () => {
+    const f = weekDb(running, [pattern(CAMP(0), { planStart: '2026-12-15' })]);
+    await writeWeekly(f.db, WEEK, deps());
+    expect(f.made().map((v) => v.planStart)).toEqual(['2026-12-15', '2026-12-15', '2026-12-15']);
+  });
+
+  it('writes nothing more on a second run of the same week, and again the week after', async () => {
+    const f = weekDb(running, [pattern(CAMP(0))]);
+    await writeWeekly(f.db, WEEK, deps());
+    expect(await writeWeekly(f.db, WEEK, deps())).toEqual({ weekStart: WEEK, campaigns: 0, made: 0, submitted: 0 });
+    expect(f.made()).toHaveLength(3);
+    expect(f.notices.size).toBe(1);
+    expect((await writeWeekly(f.db, '2026-12-14', deps())).campaigns).toBe(1);
+  });
+
+  it('two runs at once are one run', async () => {
+    const f = weekDb(running, [pattern(CAMP(0))]);
+    await Promise.all([writeWeekly(f.db, WEEK, deps()), writeWeekly(f.db, WEEK, deps())]);
+    expect(f.made()).toHaveLength(3);
+  });
+
+  it('skips a campaign with no variant, a finished one and one whose plan ended', async () => {
+    const campaigns = [{ id: CAMP(0), status: 'PLANNED' }, { id: CAMP(1), status: 'ENDED' }, { id: CAMP(2), status: 'LIVE' }];
+    const f = weekDb(campaigns, [pattern(CAMP(1)), pattern(CAMP(2), { planEnd: '2026-12-06' })]);
+    expect(await writeWeekly(f.db, WEEK, deps())).toEqual({ weekStart: WEEK, campaigns: 0, made: 0, submitted: 0 });
+    expect(f.made()).toEqual([]);
+    expect(f.logs).toEqual([]);
+    expect(f.notices.size).toBe(0);
+  });
+
+  it('leaves a variant that fails a check as a draft, and queues no notice', async () => {
+    vi.stubEnv('LEAD_FORM_LEGAL_ENTITY_ID', ''); // the lead form is not usable
+    const f = weekDb(running, [pattern(CAMP(0))]);
+    expect(await writeWeekly(f.db, WEEK, deps())).toEqual({ weekStart: WEEK, campaigns: 1, made: 3, submitted: 0 });
+    expect(f.made().every((v) => v.status === 'DRAFT')).toBe(true);
+    expect(f.notices.size).toBe(0);
+  });
+
+  it('does not submit a variant a person edited in the meantime', async () => {
+    const f = weekDb(running, [pattern(CAMP(0))], { editedMeanwhile: true });
+    expect((await writeWeekly(f.db, WEEK, deps())).submitted).toBe(0);
+    expect(f.made().every((v) => v.status === 'DRAFT')).toBe(true);
+  });
+
+  it('does nothing at all while the agent is switched off', async () => {
+    const f = weekDb(running, [pattern(CAMP(0))]);
+    expect(await writeWeekly(f.db, WEEK, deps({ stopped: true }))).toEqual({ weekStart: WEEK, campaigns: 0, made: 0, submitted: 0 });
+    expect(f.raw.adCampaign.findMany).not.toHaveBeenCalled();
+    expect(f.made()).toEqual([]);
   });
 });

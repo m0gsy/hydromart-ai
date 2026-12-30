@@ -34,27 +34,29 @@ export const metadata: Metadata = { title: 'Detail agen' };
 
 const AGENT = /^[a-z][a-z0-9-]{1,39}$/;
 
-/** The weekly targets (Kepala Tim proposes, aiTeamManage approves): kept as they were, in a card. */
+/** The weekly targets (Kepala Tim sets them, in force at once; aiTeamManage may reject one), in a card. */
 async function Targets({ id, access }: { id: string; access: TeamAccess }) {
   const targets = await prisma.weeklyTarget.findMany({ where: { agentId: id }, orderBy: { weekStart: 'desc' }, take: 4 });
   return (
     <Section id="target" title="Target mingguan">
-      <p className="text-text-2">{RULE_AGENTS.has(id) ? 'Agen ini bekerja menurut jadwal dan aturan tetap, jadi tidak diberi target mingguan.' : `Usulan Kepala Tim tiap Senin. ${NOT_A_DECISION}.`}</p>
+      <p className="text-text-2">{RULE_AGENTS.has(id) ? 'Agen ini bekerja menurut jadwal dan aturan tetap, jadi tidak diberi target mingguan.' : 'Target dari Kepala Tim berlaku otomatis tiap Senin, tanpa menunggu persetujuan. Anda bisa menolaknya di sini.'}</p>
       {targets.length === 0 ? RULE_AGENTS.has(id) ? null : (
-        <EmptyNote title="Belum ada usulan target" />
+        <EmptyNote title="Belum ada target" />
       ) : (
         targets.map((t) => {
           const p = t.proposal as { runs?: number; lastWeekRuns?: number };
           return (
             <div key={t.id}>
               <p>
-                Minggu {longDate(t.weekStart)}: {p.runs ?? 0} pekerjaan (minggu sebelumnya {p.lastWeekRuns ?? 0}). {t.approvedAt ? `Disetujui ${longDate(wibDate(t.approvedAt))}.` : t.rejectedAt ? `Ditolak ${longDate(wibDate(t.rejectedAt))}: ${t.rejectedNote ?? ''}` : 'Menunggu persetujuan.'}
+                Minggu {longDate(t.weekStart)}: {p.runs ?? 0} pekerjaan (minggu sebelumnya {p.lastWeekRuns ?? 0}). {t.approvedAt && !t.approvedBy ? 'Berlaku otomatis.' : t.approvedAt ? `Disetujui ${longDate(wibDate(t.approvedAt))}.` : t.rejectedAt ? `Ditolak ${longDate(wibDate(t.rejectedAt))}: ${t.rejectedNote ?? ''}` : 'Menunggu persetujuan.'}
               </p>
-              {!t.approvedAt && !t.rejectedAt && access.manage ? (
+              {!t.approvedBy && !t.rejectedAt && access.manage ? (
                 <>
-                  <Act action={approveTargetAction} hidden={{ agent: id, target: t.id }}>
-                    <Submit tone="secondary">Setujui target</Submit>
-                  </Act>
+                  {t.approvedAt ? null : (
+                    <Act action={approveTargetAction} hidden={{ agent: id, target: t.id }}>
+                      <Submit tone="secondary">Setujui target</Submit>
+                    </Act>
+                  )}
                   <RejectTargetForm agent={id} target={t.id} />
                 </>
               ) : null}

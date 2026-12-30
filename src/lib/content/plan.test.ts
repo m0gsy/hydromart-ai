@@ -16,27 +16,45 @@ const claim = (n: number, category: string, text: string, over: Record<string, u
 const CLAIMS = [claim(1, 'PRODUK', 'Air diisi ulang dari mesin yang dicek tiap bulan.'), claim(2, 'DUKUNGAN', 'Tim HQ mendampingi depot sejak hari pertama.'), claim(3, 'KEMITRAAN', 'Calon mitra memilih paket sesuai modal.')];
 
 type Row = Record<string, unknown>;
-function fakeDb(opts: { claims?: Row[]; target?: Row | null; existing?: Row[]; logged?: number; last?: Row[]; takenMeanwhile?: boolean } = {}) {
+function fakeDb(opts: { claims?: Row[]; target?: Row | null; existing?: Row[]; logged?: number; last?: Row[]; takenMeanwhile?: boolean; drafts?: Row[] } = {}) {
   const created: Row[] = [];
   const logs: Row[] = [];
   const executeRaw = vi.fn(async () => 1);
+  // The drafts the auto approval finds; one it approves leaves the list. A notice is stored once per key.
+  const drafts = [...(opts.drafts ?? [])];
+  const notices = new Map<string, Row>();
   const tx = {
     $executeRaw: executeRaw,
-    contentItem: { count: vi.fn(async () => (opts.takenMeanwhile ? 1 : 0)), create: vi.fn(async ({ data }: { data: Row }) => created.push(data)) },
+    $queryRaw: vi.fn(async () => []),
+    agentWorkLog: { create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
+    contentItem: { count: vi.fn(async () => (opts.takenMeanwhile ? 1 : 0)), create: vi.fn(async ({ data }: { data: Row }) => created.push(data)),
+      findFirst: vi.fn(async ({ where }: { where: Row }) => drafts.find((d) => d.id === where.id) ?? null),
+      update: vi.fn(async ({ where }: { where: Row }) => drafts.splice(drafts.findIndex((d) => d.id === where.id), 1)),
+    },
   };
   const db = {
     $transaction: async (fn: (t: typeof tx) => unknown) => fn(tx),
     weeklyTarget: { findUnique: vi.fn(async () => opts.target ?? null) },
     contentItem: {
-      findMany: vi.fn(async () => opts.existing ?? []),
+      // The auto approval asks for DRAFT rows: none here (service.test.ts covers it).
+      findMany: vi.fn(async ({ where }: { where: Row }) => (where.status ? drafts.map((d) => ({ id: d.id })) : (opts.existing ?? []))),
       groupBy: vi.fn(async () => opts.last ?? []),
+    },
+    agent: { findUnique: vi.fn(async () => ({ id: 'konten', name: 'Konten', bossRole: 'MARKETING' })) },
+    hdEvent: {
+      createMany: vi.fn(async ({ data }: { data: Row[] }) => {
+        const key = String(data[0]!.eventId);
+        if (notices.has(key)) return { count: 0 };
+        notices.set(key, data[0]!);
+        return { count: 1 };
+      }),
     },
     claim: { findMany: vi.fn(async () => opts.claims ?? CLAIMS) },
     contentClaim: { groupBy: vi.fn(async () => []) },
     playbookVersion: { findFirst: vi.fn(async () => ({ body: 'Nada ramah dan sederhana.' })) },
     agentWorkLog: { count: vi.fn(async () => opts.logged ?? 0), create: vi.fn(async ({ data }: { data: Row }) => logs.push(data)) },
   };
-  return { db: db as never, created, logs, executeRaw, weeklyTarget: db.weeklyTarget };
+  return { db: db as never, created, logs, executeRaw, weeklyTarget: db.weeklyTarget, drafts, notices };
 }
 const deps = (over: Record<string, unknown> = {}) => ({ now: NOW, formOpen: false, llm: null, ...over }) as never;
 
@@ -110,6 +128,27 @@ describe('planContent without a key', () => {
     expect(racing.executeRaw).toHaveBeenCalled();
     expect(racing.created).toEqual([]);
     expect(r.drafts).toBe(0);
+  });
+});
+
+describe('the notice that posts are ready', () => {
+  const draft = (n: number) => ({ id: ID(n), title: 'Jam buka', body: 'Buka setiap hari.', visualBrief: '', scheduledOn: '2026-12-10', topic: 'KABAR_HYDROMART', claims: [] });
+
+  it('is queued once when a run approved something, and not again the same day', async () => {
+    const f = fakeDb({ drafts: [draft(60), draft(61)] });
+    await planContent(f.db, WEEK, deps());
+    expect([...f.notices.values()]).toEqual([expect.objectContaining({ eventId: 'ai-agent-notice:content-ready:2026-12-07', data: { agentId: 'konten', agentName: 'Konten', kind: 'CONTENT_READY', bossRole: 'MARKETING' } })]);
+    f.drafts.push(draft(62));
+    await planContent(f.db, WEEK, deps());
+    expect(f.notices.size).toBe(1);
+  });
+
+  it('is not queued when nothing was approved', async () => {
+    const none = fakeDb();
+    await planContent(none.db, WEEK, deps());
+    const failing = fakeDb({ drafts: [{ ...draft(60), body: 'Ada 9 depot.' }] });
+    await planContent(failing.db, WEEK, deps());
+    expect(none.notices.size + failing.notices.size).toBe(0);
   });
 });
 

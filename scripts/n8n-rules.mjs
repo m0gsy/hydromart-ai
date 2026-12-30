@@ -24,6 +24,7 @@ export const LONG_TIMEOUT = {
   'n8n/workflows/ai-finance-scan.json': 'Pindai di web AI',
   'n8n/workflows/ai-agent-scan.json': 'Periksa di web AI',
   'n8n/workflows/ai-content-plan.json': 'Susun kalender di web AI',
+  'n8n/workflows/ai-ads-weekly.json': 'Tulis variasi iklan di web AI',
   'n8n/workflows/ai-gbp-sync.json': 'Posting ke Google lewat web AI',
   'n8n/workflows/ai-competitor-weekly.json': 'Susun ringkasan di web AI',
   'n8n/workflows/ai-doc-reminders.json': 'Kirim pengingat tagihan di web AI',

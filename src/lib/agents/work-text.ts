@@ -27,16 +27,23 @@ const fixed =
 
 const MAKERS: Record<string, Maker> = {
   AD_DRAFT: (kv) => (kv.made ? plural(kv.made, 'Menyiapkan variasi iklan', (c) => `Menyiapkan ${c} variasi iklan untuk uji A/B`) : 'Menyiapkan draf iklan'),
+  AD_WEEKLY: (kv) => {
+    const made = n(kv.made);
+    const submitted = n(kv.submitted);
+    return made === null || submitted === null ? 'Menulis variasi iklan mingguan' : `Menulis variasi iklan mingguan: ${made} dibuat, ${submitted} diajukan`;
+  },
   AD_APPROVED: fixed('Variasi iklan disetujui'),
   AD_REJECTED: fixed('Variasi iklan ditolak'),
   AD_REVISION: fixed('Variasi iklan diminta direvisi'),
   AD_LIVE: fixed('Variasi iklan ditandai tayang'),
   CONTENT_DRAFT: fixed('Menyusun draf konten'),
   CONTENT_APPROVED: fixed('Naskah konten disetujui'),
+  CONTENT_AUTO_APPROVED: fixed('Naskah konten disetujui otomatis, lulus semua pemeriksaan'),
+  CONTENT_TAKEN_BACK: fixed('Persetujuan otomatis naskah konten ditarik kembali'),
   CONTENT_REJECTED: fixed('Naskah konten ditolak'),
   CONTENT_REVISION: fixed('Naskah konten diminta direvisi'),
   CONTENT_CALENDAR: fixed('Menyusun jadwal konten'),
-  WEEKLY_TARGETS: (kv) => plural(kv.proposals, 'Mengusulkan target mingguan', (c) => `Mengusulkan target mingguan untuk ${c} agen`),
+  WEEKLY_TARGETS: (kv) => plural(kv.proposals, 'Menetapkan target mingguan', (c) => `Menetapkan target mingguan untuk ${c} agen`),
   SCAN: (kv) => plural(kv.flags, 'Memindai kas depot', (c) => (c === 0 ? 'Memindai kas depot, tidak ada tanda baru' : `Memindai kas depot, ${c} tanda baru`)),
   STOCK_SCAN: (kv) => plural(kv.flags, 'Memeriksa stok semua depot', (c) => (c === 0 ? 'Memeriksa stok semua depot, tidak ada tanda baru' : `Memeriksa stok semua depot, ${c} tanda baru`)),
   COMPLIANCE_SCAN: (kv) => plural(kv.flags, 'Memeriksa uji air dan izin depot', (c) => (c === 0 ? 'Memeriksa uji air dan izin depot, tidak ada tanda baru' : `Memeriksa uji air dan izin depot, ${c} tanda baru`)),

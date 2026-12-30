@@ -2,7 +2,7 @@
 
 // AI-30: the writes of the content calendar; each hands the decision to src/lib/content/service.ts.
 // Nothing here publishes: "Tandai sudah tayang" only records a post made by hand on the channel.
-import { decideContent, createContent, createNextContentVersion, markTayang, requestContentRevision, submitContent, updateContent, type ContentInput } from '@/lib/content/service';
+import { decideContent, createContent, createNextContentVersion, markTayang, requestContentRevision, submitContent, takeBackContent, updateContent, type ContentInput } from '@/lib/content/service';
 import { prisma } from '@/lib/db';
 import { leadFormEntityId } from '@/lib/leads/config';
 import { createVideoDraft } from '@/lib/video/service';
@@ -45,6 +45,10 @@ export async function approveContentAction(form: FormData) {
 export async function rejectContentAction(form: FormData) {
   const id = text(form, 'id');
   await act(pathOf(id), '/konten', false, (who, a) => decideContent(prisma, who, a, id, 'REJECTED', text(form, 'catatan'), ''));
+}
+export async function takeBackContentAction(form: FormData) {
+  const id = text(form, 'id');
+  await act(pathOf(id), '/konten', false, (who, a) => takeBackContent(prisma, who, a, id));
 }
 export async function tayangContentAction(form: FormData) {
   const id = text(form, 'id');

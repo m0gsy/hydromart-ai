@@ -253,14 +253,14 @@ export async function approveTarget(db: PrismaClient, who: Who, access: TeamAcce
   return count === 1 ? ok('TARGET_APPROVED') : fail('ALREADY_DONE');
 }
 
-/** AK-9a: "Tolak" a proposed target, with a note (1 to 300 characters, no banned words, no link, e-mail or phone number). The row stays as history. */
+/** AK-9a: "Tolak" a proposed target, with a note (1 to 300 characters, no banned words, no link, e-mail or phone number). The row stays as history. A target in force automatically can be rejected too; one a person approved is final. */
 export async function rejectTarget(db: PrismaClient, who: Who, access: TeamAccess, id: string, noteRaw: string, now: Date = new Date()): Promise<Result> {
   if (!access.manage) return fail('NOT_ALLOWED');
   if (!UUID.test(id)) return fail('NO_DRAFT');
   const note = noteRaw.trim();
   if (note.length < 1 || note.length > 300) return fail('NOTE_REQUIRED');
   if (!revisionNoteOk(note)) return fail('BAD_TEXT');
-  const { count } = await db.weeklyTarget.updateMany({ where: { id, approvedAt: null, rejectedAt: null }, data: { rejectedBy: who.sub, rejectedAt: now, rejectedNote: note } });
+  const { count } = await db.weeklyTarget.updateMany({ where: { id, rejectedAt: null, OR: [{ approvedAt: null }, { approvedBy: null }] }, data: { approvedAt: null, rejectedBy: who.sub, rejectedAt: now, rejectedNote: note } });
   return count === 1 ? ok('TARGET_REJECTED') : fail('ALREADY_DONE');
 }
 

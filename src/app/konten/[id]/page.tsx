@@ -17,7 +17,7 @@ import { AI_LABEL_CHECK, stpwText, videoRuleChecks, videoRuleInput, videoRulesPa
 import { Act, Area, Field, Pick, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
-import { approveContentAction, nextContentVersionAction, rejectContentAction, reviseContentAction, submitContentAction, tayangContentAction, updateContentAction } from '../actions';
+import { approveContentAction, nextContentVersionAction, rejectContentAction, reviseContentAction, submitContentAction, takeBackContentAction, tayangContentAction, updateContentAction } from '../actions';
 import { retryPublicationAction } from '../gbp-actions';
 import { ContentFields } from '../ui';
 
@@ -270,6 +270,12 @@ export default async function KontenDetailPage({ params, searchParams }: { param
           <Submit>{asset ? 'Tandai sudah diunggah' : 'Tandai sudah tayang'}</Submit>
         </Act>
       ) : null}
+      {item.status === 'APPROVED' && !item.decidedBy && mayDecideClaim(access) ? (
+        <Act action={takeBackContentAction} hidden={{ id }}>
+          <p className="text-text-2">Menarik persetujuan otomatis: naskah kembali menjadi draf dan menunggu orang.</p>
+          <Submit tone="secondary">Tarik kembali</Submit>
+        </Act>
+      ) : null}
       {item.status === 'TAYANG' ? (
         <p>
           Sudah tayang {item.tayangOn ? longDate(item.tayangOn) : ''}.{' '}
@@ -289,6 +295,11 @@ export default async function KontenDetailPage({ params, searchParams }: { param
         {item.submittedAt ? (
           <li>
             Diajukan {longDate(wibDate(item.submittedAt))} {wibClock(item.submittedAt)}
+          </li>
+        ) : null}
+        {item.decidedAt && !item.decidedBy ? (
+          <li>
+            Disetujui otomatis: lulus semua pemeriksaan. {longDate(wibDate(item.decidedAt))} {wibClock(item.decidedAt)}
           </li>
         ) : null}
         {item.decidedAt && item.decidedBy ? (

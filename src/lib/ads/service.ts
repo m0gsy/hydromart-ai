@@ -143,6 +143,20 @@ export async function submitVariant(db: PrismaClient, who: Who, access: TeamAcce
   });
 }
 
+/**
+ * The weekly writer's "Ajukan": an agent draft no person has edited, checked as above, becomes PENDING with no submitter
+ * (submittedBy NULL means the agent). False leaves it as it is. Approving stays with a person (decideVariant).
+ */
+export async function submitByAgent(db: PrismaClient, id: string, now: Date): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM ad_variants WHERE id = ${id}::uuid FOR UPDATE`;
+    const v = await loadVariant(tx, id);
+    if (!v || v.status !== 'DRAFT' || v.author === 'PERSON' || v.lastEditedBy !== null || adProblem(checksOf(v), v.claims.length)) return false;
+    await tx.adVariant.update({ where: { id }, data: { status: 'PENDING', submittedAt: now } });
+    return true;
+  });
+}
+
 /** Approve or reject: aiTeamManage only, never the writer, the submitter or the last editor. Approving checks everything again. */
 export async function decideVariant(db: PrismaClient, who: Who, access: TeamAccess, id: string, decision: 'APPROVED' | 'REJECTED', noteRaw: string, version: string, now: Date = new Date()): Promise<AdResult> {
   if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');

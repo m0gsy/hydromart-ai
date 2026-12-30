@@ -4,7 +4,7 @@ import { scan } from '../../../scripts/repo-rules.mjs';
 import { framesFromBody } from '@/lib/video/frames';
 import { CONTENT_DONE, CONTENT_ERROR } from './labels';
 import { contentVersion, ctaLine } from './rules';
-import { createContent, decideContent, markTayang, submitContent, updateContent, type ContentInput } from './service';
+import { approveByChecks, createContent, decideContent, markTayang, submitContent, takeBackContent, updateContent, type ContentInput } from './service';
 
 const ver = (row: Row) => contentVersion(row as never, (row.claims as { claim: never }[]).map((c) => c.claim));
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -164,6 +164,84 @@ describe('submitting', () => {
       expect(await submitWith(video(null), [])).toMatchObject({ result: { ok: true, done: 'SUBMITTED' }, asked: false });
       expect(await submitWith(video([{ n: 1 }]), [])).toMatchObject({ result: { ok: true, done: 'SUBMITTED' }, asked: false });
     });
+  });
+});
+
+describe('approving by the checks', () => {
+  const draft = (over: Record<string, unknown> = {}, claim = claimRow()) =>
+    item({ author: 'AGENT_TEMPLATE', format: 'POSTINGAN', createdBy: null, submittedBy: null, lastEditedBy: null, decidedBy: null, decidedAt: null, ...over }, claim);
+  /** A fake that honours the filter the function passes: plain value, in, gte, not. */
+  const matches = (row: Row, where: Row) =>
+    Object.entries(where).every(([k, w]) => {
+      if (w === null || typeof w !== 'object') return row[k] === w;
+      const f = w as { in?: unknown[]; gte?: string; not?: unknown };
+      return f.in ? f.in.includes(row[k]) : f.gte !== undefined ? String(row[k]) >= f.gte : row[k] !== f.not;
+    });
+  const dbFor = (rows: Row[]) => {
+    const f = fakeDb(rows);
+    const contentItem = (f.db as unknown as { contentItem: Record<string, unknown> }).contentItem;
+    contentItem.findMany = vi.fn(async ({ where }: { where: Row }) => rows.filter((r) => matches(r, where)));
+    contentItem.findFirst = vi.fn(async ({ where }: { where: Row }) => rows.find((r) => matches(r, where)) ?? null);
+    return f;
+  };
+
+  it('approves a passing agent draft with no decider and one log line, and a second run changes nothing', async () => {
+    const { db, byId, logs } = dbFor([draft()]);
+    expect(await approveByChecks(db, NOW)).toBe(1);
+    expect(byId.get(ID(5))).toMatchObject({ status: 'APPROVED', decidedBy: null, decidedAt: NOW });
+    expect(logs).toEqual([expect.objectContaining({ agentId: 'konten', kind: 'CONTENT_AUTO_APPROVED', summary: `content=${ID(5)}`, outcome: 'DONE' })]);
+    expect(await approveByChecks(db, NOW)).toBe(0);
+    expect(logs).toHaveLength(1);
+  });
+
+  it.each([
+    ['a number not in its claims', draft({ body: 'Buka pukul 09.00.' })],
+    ['a claim not valid on the day', draft({}, claimRow({ validTo: '2026-12-09' }))],
+    ['a withdrawn claim', draft({}, claimRow({ status: 'WITHDRAWN' }))],
+    ['a draft a person edited', draft({ lastEditedBy: WRITER.sub })],
+    ['a person\'s own draft', draft({ author: 'PERSON', createdBy: WRITER.sub })],
+    ['a past day', draft({ scheduledOn: '2026-12-01' })],
+    ['a video', draft({ format: 'VIDEO' })],
+    ['a Google Business post', draft({ channel: 'GOOGLE_BUSINESS' })],
+  ])('leaves %s alone', async (_n, row) => {
+    const { db, byId, logs } = dbFor([row]);
+    expect(await approveByChecks(db, NOW)).toBe(0);
+    expect(byId.get(ID(5))).toMatchObject({ status: 'DRAFT', decidedAt: null });
+    expect(logs).toEqual([]);
+  });
+
+  it('lets a person who may decide take the approval back, and then leaves the post to people', async () => {
+    const { db, byId, logs } = dbFor([draft()]);
+    await approveByChecks(db, NOW);
+    expect(await takeBackContent(db, BOSS, direksi, ID(5), NOW)).toEqual({ ok: true, done: 'TAKEN_BACK', id: ID(5) });
+    expect(byId.get(ID(5))).toMatchObject({ status: 'DRAFT', decidedAt: null, decidedBy: null, lastEditedBy: BOSS.sub });
+    expect(logs.at(-1)).toMatchObject({ agentId: 'konten', kind: 'CONTENT_TAKEN_BACK', summary: `content=${ID(5)}`, outcome: 'DONE' });
+    expect(await approveByChecks(db, NOW)).toBe(0);
+  });
+
+  it.each([
+    ['a post a person approved', draft({ status: 'APPROVED', decidedBy: BOSS.sub, decidedAt: NOW })],
+    ['a posted post', draft({ status: 'TAYANG', decidedAt: NOW })],
+    ['a draft', draft()],
+    ['a pending post', draft({ status: 'PENDING' })],
+  ])('takes nothing back from %s', async (_n, row) => {
+    const { db, logs } = dbFor([row]);
+    const before = row.status;
+    expect(await takeBackContent(db, BOSS, direksi, ID(5), NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(row.status).toBe(before);
+    expect(logs).toEqual([]);
+  });
+
+  it('takes nothing back for someone who may not decide', async () => {
+    const row = draft({ status: 'APPROVED', decidedAt: NOW });
+    const { db } = dbFor([row]);
+    expect(await takeBackContent(db, WRITER, marketing, ID(5), NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(row.status).toBe('APPROVED');
+  });
+
+  it('counts the day in WIB: a draft dated yesterday there is past', async () => {
+    const { db } = dbFor([draft({ scheduledOn: '2026-12-10' })]);
+    expect(await approveByChecks(db, new Date('2026-12-10T17:30:00Z'))).toBe(0);
   });
 });
 

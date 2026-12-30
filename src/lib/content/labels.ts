@@ -27,7 +27,7 @@ export type ContentError =
   | 'CLIP_UPLOADER'
   | 'NO_RENDER'
   | 'RENDER_PENDING';
-export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG' | 'REVISION' | 'NEXT_VERSION';
+export type ContentDone = 'CREATED' | 'SAVED' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'TAYANG' | 'REVISION' | 'NEXT_VERSION' | 'TAKEN_BACK';
 
 export const CONTENT_ERROR: Record<ContentError, string> = {
   NOT_ALLOWED: 'Peran Anda tidak boleh melakukan itu.',
@@ -66,6 +66,7 @@ export const CONTENT_DONE: Record<ContentDone, string> = {
   TAYANG: 'Naskah ditandai sudah tayang.',
   REVISION: 'Revisi diminta. Naskah ini ditutup; penulis membuat versi berikutnya.',
   NEXT_VERSION: 'Versi berikutnya dibuat sebagai draf. Sunting, lalu ajukan.',
+  TAKEN_BACK: 'Persetujuan otomatis ditarik. Naskah kembali menjadi draf dan menunggu orang.',
 };
 
 export const STATUS_TEXT: Record<string, string> = { DRAFT: 'Draf', PENDING: 'Menunggu persetujuan', APPROVED: 'Disetujui', REJECTED: 'Ditolak', TAYANG: 'Sudah tayang', REVISI: 'Revisi diminta' };

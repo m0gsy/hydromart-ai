@@ -154,6 +154,16 @@ describe('/iklan/[id]/varian/[vid]', () => {
     expect(await show(VariasiPage(params))).toContain('orang lain yang menyetujuinya');
   });
 
+  it('a variant the agent submitted says so, and any manager may decide it', async () => {
+    db.adVariant.findUnique.mockResolvedValue(variant({ status: 'PENDING', author: 'AGENT_TEMPLATE', createdBy: null, lastEditedBy: null, submittedAt: new Date(), submittedBy: null }));
+    team.mockResolvedValue(DIREKSI);
+    const text = await show(VariasiPage(params));
+    expect(text).toContain('oleh agen Iklan');
+    expect(text).toContain('Tolak');
+    expect(text).not.toContain('orang lain yang menyetujuinya');
+    expect(text).not.toContain('oleh null');
+  });
+
   it('an approved ad: "Tandai tayang" only with the gate open', async () => {
     db.adVariant.findUnique.mockResolvedValue(variant({ status: 'APPROVED', decidedBy: ME, decidedAt: new Date() }));
     const closed = await show(VariasiPage(params));

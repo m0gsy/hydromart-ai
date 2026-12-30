@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { type BriefingBody, crmFor, decisionsFor, readBriefing, STALE_AFTER_MS } from './briefing';
+import { type BriefingBody, composeBriefing, crmFor, decisionsFor, readBriefing, STALE_AFTER_MS } from './briefing';
 
 const E1 = '00000000-0000-4000-8000-000000000001';
 const E2 = '00000000-0000-4000-8000-000000000002';
@@ -72,5 +72,16 @@ describe('what one reader sees of the body', () => {
     expect(crmFor(BODY, [])).toEqual({ scored: null, onTime: null });
     expect(crmFor(BODY, [E1, '00000000-0000-4000-8000-000000000009'])).toEqual({ scored: null, onTime: null });
     expect(crmFor({ ...BODY, crm: { [E1]: { scored: null, onTime: null, perLead: null } } }, [E1])).toEqual({ scored: null, onTime: null });
+  });
+});
+
+// Every other read of this fake fails, so its part of the briefing is left out; only the content figures are read.
+const failing = async () => Promise.reject(new Error('not in this fake'));
+const onlyContent = (models: Record<string, unknown>) => new Proxy(models, { get: (t, k: string) => t[k] ?? (k.startsWith('$') ? failing : new Proxy({}, { get: () => failing })) });
+describe('the content figures', () => {
+  it('counts a post only when a person decided it: an approval by the checks is nobody\'s decision', async () => {
+    const posts = vi.fn(async () => []);
+    await composeBriefing(onlyContent({ contentItem: { findMany: posts }, adVariant: { findMany: async () => [] } }) as never, new Date('2026-12-02T00:00:00Z'));
+    expect(posts).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ decidedBy: { not: null } }) }));
   });
 });

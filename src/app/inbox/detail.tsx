@@ -157,7 +157,7 @@ async function Opened({ row, who, access }: { row: DetailRow; who: string; acces
   const here = mayAct && !own;
   return (
     <>
-      {head(`Setujui ${v.headline}?`, `${row.kindLabel}, kampanye ${v.campaign.name}, ${AD_FORMAT[v.format] ?? v.format}, rencana ${v.planStart} sampai ${v.planEnd}. ${row.meta}`)}
+      {head(`Setujui ${v.headline}?`, `${row.kindLabel}, kampanye ${v.campaign.name}, ${AD_FORMAT[v.format] ?? v.format}, rencana ${v.planStart} sampai ${v.planEnd}. ${v.submittedBy ? '' : 'Diajukan agen Iklan. '}${row.meta}`)}
       <Section question="Seperti apa iklannya?">
         <p className="max-w-3xl font-semibold">{v.headline}</p>
         <Lines text={v.primaryText} />

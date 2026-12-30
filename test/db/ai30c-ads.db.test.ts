@@ -110,6 +110,23 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await expect(app.adGate.create({ data: { id: 2 } })).rejects.toThrow();
   });
 
+  it('lets an agent variant wait with no submitter, and still needs a person to approve it', async () => {
+    const c = await approved();
+    const id = await variant([c.id]);
+    await setStatus(id, { status: 'PENDING', submittedAt: new Date() });
+    expect(await app.adVariant.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'PENDING', submittedBy: null });
+    await expect(setStatus(id, { status: 'APPROVED', decidedAt: new Date() })).rejects.toThrow();
+    await approve(id);
+  });
+
+  it("refuses no submitter on a person's variant and on an agent variant a person edited", async () => {
+    const c = await approved();
+    const own = await variant([c.id], { author: 'PERSON', createdBy: WRITER, lastEditedBy: WRITER });
+    await expect(setStatus(own, { status: 'PENDING', submittedAt: new Date() })).rejects.toThrow();
+    const edited = await variant([c.id], { lastEditedBy: EDITOR });
+    await expect(setStatus(edited, { status: 'PENDING', submittedAt: new Date() })).rejects.toThrow();
+  });
+
   it('refuses a variant inserted in any state but DRAFT', async () => {
     const base = { campaignId, code: `a-${newRefCode()}`, headline: 'a', primaryText: 'b', cta: 'DAFTAR', destination: 'FORMULIR', planStart: START, planEnd: END, author: 'AGENT_TEMPLATE' } as const;
     await expect(db.superuser.adVariant.create({ data: { ...base, status: 'PENDING', submittedAt: new Date(), submittedBy: EDITOR } })).rejects.toThrow(/always a draft/);

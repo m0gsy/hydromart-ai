@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PrismaClient } from '@/generated/prisma/client';
-import { actOnFlag, actOnOpsFlag, approvePlaybook, approveTarget, draftPlaybook, setAgentCap, startAgent, stopAgent, stopAll } from '@/lib/agents/control';
+import { actOnFlag, actOnOpsFlag, approvePlaybook, approveTarget, draftPlaybook, rejectTarget, setAgentCap, startAgent, stopAgent, stopAll } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
 import { loadTeam } from '@/lib/agents/registry';
 import { scanFinance } from '@/lib/agents/finance/scan';
@@ -155,7 +155,7 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       await expect(app.agentWorkLog.delete({ where: { id: line.id } })).rejects.toThrow();
     });
 
-    it('proposes the targets of a Monday once, and one click by a manager approves one', async () => {
+    it('sets the targets of a Monday once, in force by themselves, and only a manager may reject one', async () => {
       // Iklan (ADS_ENABLED) and the two assist agents (ASSIST_ENABLED + ASSIST_NOTICE_OK) are built but off while their switch is blank: no target for them; with the switch on each gets one.
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 4 });
       process.env.ADS_ENABLED = 'true';
@@ -170,9 +170,10 @@ describeDb('AI-29 and AI-31: the agent team on real Postgres', () => {
       }
       expect(await proposeWeeklyTargets(app, '2026-11-23')).toEqual({ proposed: 0 });
       const t = (await app.weeklyTarget.findMany())[0]!;
-      expect(await approveTarget(app, who, HQ, t.id)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
-      expect(await approveTarget(app, who, DIREKSI, t.id)).toEqual({ ok: true, done: 'TARGET_APPROVED' });
+      expect([t.approvedAt instanceof Date, t.approvedBy]).toEqual([true, null]);
       expect(await approveTarget(app, who, DIREKSI, t.id)).toEqual({ ok: false, error: 'ALREADY_DONE' });
+      expect(await rejectTarget(app, who, HQ, t.id, 'terlalu tinggi')).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+      expect(await rejectTarget(app, who, DIREKSI, t.id, 'terlalu tinggi')).toEqual({ ok: true, done: 'TARGET_REJECTED' });
     });
   });
 

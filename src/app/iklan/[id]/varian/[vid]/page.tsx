@@ -207,6 +207,7 @@ export default async function VariasiPage({ params, searchParams }: { params: Pr
         {v.submittedAt ? (
           <li>
             Diajukan {longDate(wibDate(v.submittedAt))} {wibClock(v.submittedAt)}
+            {v.submittedBy ? '' : ' oleh agen Iklan'}
           </li>
         ) : null}
         {v.decidedAt && v.decidedBy ? (

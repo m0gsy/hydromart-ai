@@ -65,6 +65,14 @@ describeDb('AI-AK9a: the Tim AI numbers on real Postgres', () => {
     expect(await rejectTarget(app, who, direksi, t2.id, 'terlambat')).toEqual({ ok: false, error: 'ALREADY_DONE' });
   });
 
+  it('rejects a target in force by itself, which loses approved_at as the check constraint asks', async () => {
+    const t = await target();
+    await app.weeklyTarget.update({ where: { id: t.id }, data: { approvedAt: new Date() } });
+    expect(await rejectTarget(app, who, direksi, t.id, 'angka terlalu tinggi')).toEqual({ ok: true, done: 'TARGET_REJECTED' });
+    const row = (await app.weeklyTarget.findUnique({ where: { id: t.id } }))!;
+    expect([row.approvedAt, row.approvedBy, row.rejectedBy]).toEqual([null, null, ME]);
+  });
+
   it('holds the exclusivity and the note in the database, whatever writes', async () => {
     const t = await target();
     await expect(app.weeklyTarget.update({ where: { id: t.id }, data: { rejectedAt: new Date(), rejectedBy: ME } })).rejects.toThrow(); // no note
@@ -90,6 +98,8 @@ describeDb('AI-AK9a: the Tim AI numbers on real Postgres', () => {
     await app.weeklyTarget.update({ where: { id: t1.id }, data: { approvedAt: at, approvedBy: ME } });
     const t2 = await target('2026-11-09', 'iklan');
     await app.weeklyTarget.update({ where: { id: t2.id }, data: { rejectedAt: at, rejectedBy: ME, rejectedNote: 'terlalu tinggi' } });
+    const t3 = await target('2026-11-16', 'iklan');
+    await app.weeklyTarget.update({ where: { id: t3.id }, data: { approvedAt: at } }); // in force by itself: nobody's decision
     const rows = await loadDecisions(app, new Date());
     const by = (agent: string) => rows.filter((r) => r.agentId === agent).map((r) => r.result).sort();
     expect(by('konten')).toEqual(['approved', 'rejected', 'revisi']);

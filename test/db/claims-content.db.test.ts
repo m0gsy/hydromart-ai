@@ -5,7 +5,7 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { claimVersion } from '@/lib/claims/rules';
 import { approveClaim, createClaim, submitClaim, withdrawClaim } from '@/lib/claims/service';
 import { contentVersion } from '@/lib/content/rules';
-import { decideContent, markTayang, submitContent } from '@/lib/content/service';
+import { approveByChecks, decideContent, markTayang, submitContent, takeBackContent } from '@/lib/content/service';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-30 PR-1 on real Postgres, as the app's role: the claim checks and the lock, the second-person
@@ -248,6 +248,52 @@ describeDb('AI-30: claims and content on real Postgres', () => {
     await expect(setStatus(id, { status: 'TAYANG', tayangOn: '2026-12-13' })).rejects.toThrow(/not approved and valid/);
     expect(await markTayang(app, marketing, id, '2026-12-13', '')).toEqual({ ok: false, error: 'CLAIM_NOT_VALID' });
     expect(await markTayang(app, marketing, id, '2026-12-12', '')).toMatchObject({ ok: true, done: 'TAYANG' });
+  });
+
+  it('approves an agent draft that passes the checks, with no decider, and leaves the rest', async () => {
+    const c = await approved();
+    const good = await post([c.id]);
+    const stray = await post([c.id], { body: 'Buka pukul 09.00.' });
+    const edited = await post([c.id], { lastEditedBy: WRITER });
+    const past = await post([c.id], { scheduledOn: '2026-12-01' });
+    const now = new Date('2026-12-05T00:00:00Z');
+    expect(await approveByChecks(app, now)).toBe(1);
+    expect(await approveByChecks(app, now)).toBe(0);
+    expect(await app.contentItem.findUniqueOrThrow({ where: { id: good } })).toMatchObject({ status: 'APPROVED', decidedBy: null, decidedAt: now });
+    for (const id of [stray, edited, past]) expect((await app.contentItem.findUniqueOrThrow({ where: { id } })).status).toBe('DRAFT');
+    expect(await app.agentWorkLog.count({ where: { kind: 'CONTENT_AUTO_APPROVED' } })).toBe(1);
+    expect(await markTayang(app, marketing, good, '2026-12-10', '')).toMatchObject({ ok: true, done: 'TAYANG' });
+  });
+
+  it('allows no decider only for an untouched agent post, and holds that in the database', async () => {
+    const c = await approved();
+    const nobody = (id: string) => setStatus(id, { status: 'APPROVED', decidedBy: null, decidedAt: new Date() });
+    await expect(nobody(await post([c.id], { author: 'PERSON', createdBy: WRITER }))).rejects.toThrow();
+    for (const over of [{ author: 'PERSON', createdBy: WRITER }, { lastEditedBy: WRITER }]) {
+      const id = await post([c.id], over);
+      await submit(id);
+      await expect(nobody(id)).rejects.toThrow(); // PENDING: the constraints refuse it
+    }
+    await expect(nobody(await post([c.id], { lastEditedBy: WRITER }))).rejects.toThrow();
+    await expect(setStatus(await post([c.id]), { status: 'APPROVED', decidedAt: null })).rejects.toThrow();
+    await expect(approve(await post([c.id]))).rejects.toThrow(/cannot go from DRAFT/); // a person still approves only a submitted post
+    await expect(nobody(await post([c.id], { channel: 'GOOGLE_BUSINESS' }))).rejects.toThrow(/cannot go from DRAFT/);
+    await expect(nobody(await post([c.id], { format: 'VIDEO', channel: 'TIKTOK' }))).rejects.toThrow(/cannot go from DRAFT/);
+    await nobody(await post([c.id]));
+  });
+
+  it('takes an automatic approval back to DRAFT, never one a person gave', async () => {
+    const c = await approved();
+    const id = await post([c.id]);
+    const now = new Date('2026-12-05T00:00:00Z');
+    expect(await approveByChecks(app, now)).toBe(1);
+    expect(await takeBackContent(app, { sub: BOSS, role: 'DIREKTUR' }, direksi, id, now)).toMatchObject({ ok: true, done: 'TAKEN_BACK' });
+    expect(await app.contentItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'DRAFT', decidedAt: null, decidedBy: null, lastEditedBy: BOSS });
+    expect(await approveByChecks(app, now)).toBe(0);
+    const byPerson = await post([c.id]);
+    await submit(byPerson);
+    await approve(byPerson);
+    await expect(setStatus(byPerson, { status: 'DRAFT', decidedBy: null, decidedAt: null, submittedAt: null, submittedBy: null })).rejects.toThrow(/cannot go from APPROVED/);
   });
 
   it('cascades a post away with its citations, and never lets a cited claim be deleted', async () => {
