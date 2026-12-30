@@ -36,7 +36,7 @@ const MAKERS: Record<string, Maker> = {
   CONTENT_REJECTED: fixed('Naskah konten ditolak'),
   CONTENT_REVISION: fixed('Naskah konten diminta direvisi'),
   CONTENT_CALENDAR: fixed('Menyusun jadwal konten'),
-  WEEKLY_TARGETS: (kv) => plural(kv.proposals, 'Mengusulkan target mingguan', (c) => `Mengusulkan target mingguan untuk ${c} agen`),
+  WEEKLY_TARGETS: (kv) => plural(kv.proposals, 'Menetapkan target mingguan', (c) => `Menetapkan target mingguan untuk ${c} agen`),
   SCAN: (kv) => plural(kv.flags, 'Memindai kas depot', (c) => (c === 0 ? 'Memindai kas depot, tidak ada tanda baru' : `Memindai kas depot, ${c} tanda baru`)),
   STOCK_SCAN: (kv) => plural(kv.flags, 'Memeriksa stok semua depot', (c) => (c === 0 ? 'Memeriksa stok semua depot, tidak ada tanda baru' : `Memeriksa stok semua depot, ${c} tanda baru`)),
   COMPLIANCE_SCAN: (kv) => plural(kv.flags, 'Memeriksa uji air dan izin depot', (c) => (c === 0 ? 'Memeriksa uji air dan izin depot, tidak ada tanda baru' : `Memeriksa uji air dan izin depot, ${c} tanda baru`)),

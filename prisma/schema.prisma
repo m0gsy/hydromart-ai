@@ -721,7 +721,7 @@ model AgentWorkLog {
   @@map("agent_work_logs")
 }
 
-/// Kepala Tim proposes a target per agent each Monday; aiTeamManage approves it with one click.
+/// Kepala Tim sets a target per agent each Monday. approvedAt set and approvedBy null means "in force automatically"; aiTeamManage may reject it.
 model WeeklyTarget {
   id         String    @id @default(uuid()) @db.Uuid
   agentId    String    @map("agent_id")

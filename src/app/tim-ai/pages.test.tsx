@@ -36,6 +36,7 @@ vi.mock('./actions', () => ({
   draftPlaybookAction: async () => undefined,
   approvePlaybookAction: async () => undefined,
   approveTargetAction: async () => undefined,
+  rejectTargetAction: async () => undefined,
   flagAction: async () => undefined,
   opsFlagAction: async () => undefined,
   financeSettingsAction: async () => undefined,
@@ -236,6 +237,43 @@ describe('the three pages: who may open them', () => {
     expect(await text(AgentPage({ params: Promise.resolve({ id: 'riset-pasar' }) }))).not.toContain('Contoh hasil');
     expect([...document.querySelectorAll('nav[aria-label="Bagian halaman"] a')].map((a) => a.getAttribute('href'))).toEqual(['#ringkasan', '#log', '#playbook']);
     await expect(AgentPage({ params: Promise.resolve({ id: 'tidak-ada' }) })).rejects.toThrow('NOT_FOUND');
+  });
+});
+
+describe('the weekly targets of an agent', () => {
+  const t = (id: string, o: object) => ({ id, weekStart: '2026-11-16', proposal: { runs: 5, lastWeekRuns: 4 }, approvedAt: null, approvedBy: null, rejectedAt: null, rejectedNote: null, ...o });
+  // The card is async under a Suspense, so its Safe element is found in the page's tree and awaited on its own.
+  type Make = () => Promise<React.ReactNode>;
+  const find = (node: unknown): Make | undefined => {
+    if (!node || typeof node !== 'object') return undefined;
+    const p = (node as { props?: Record<string, unknown> }).props;
+    if (p?.title === 'Target mingguan' && typeof p.make === 'function') return p.make as Make;
+    for (const child of Object.values(p ?? node)) {
+      const hit = find(child);
+      if (hit) return hit;
+    }
+    return undefined;
+  };
+  const card = async (row: object) => {
+    m.db = { ...m.db, weeklyTarget: { findMany: async () => [row] } };
+    return text(find(await AgentPage({ params: Promise.resolve({ id: 'konten' }) }))!());
+  };
+  const buttons = () => [...document.querySelectorAll('button[type="submit"]')].map((x) => x.textContent);
+
+  it('one in force by itself says so and can be rejected, not approved', async () => {
+    const out = await card(t('a', { approvedAt: NOW }));
+    expect(out).toContain('berlaku otomatis tiap Senin');
+    expect(out).toContain('Berlaku otomatis.');
+    expect(buttons()).toEqual(['Tolak target']);
+    m.access = { kind: 'ok', read: true, manage: false, stop: false, role: 'HEAD_OFFICE' };
+    expect(await card(t('a', { approvedAt: NOW }))).toContain('Berlaku otomatis.');
+    expect(buttons()).toEqual([]);
+  });
+  it('one a person approved or rejected shows as before, with no button', async () => {
+    expect(await card(t('b', { approvedAt: NOW, approvedBy: 'y' }))).toContain('Disetujui Rabu, 18 November 2026.');
+    expect(buttons()).toEqual([]);
+    expect(await card(t('c', { rejectedAt: NOW, rejectedNote: 'terlalu tinggi' }))).toContain(': terlalu tinggi');
+    expect(buttons()).toEqual([]);
   });
 });
 

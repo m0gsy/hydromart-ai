@@ -22,11 +22,11 @@ async function runsBefore(db: PrismaClient, agentId: string, weekStart: string):
 }
 
 /**
- * Monday: a target proposal for every built agent (at least 5 runs, last week's plus a tenth),
- * waiting for one click from someone who holds aiTeamManage. A week with proposals already
- * is left alone, so a rerun changes nothing.
+ * Monday: a target for every built agent (at least 5 runs, last week's plus a tenth), in force at once:
+ * `approvedAt` set with `approvedBy` null means "in force automatically", and aiTeamManage may still reject it.
+ * A week with proposals already is left alone, so a rerun changes nothing.
  */
-export async function proposeWeeklyTargets(db: PrismaClient, weekStart: string): Promise<{ proposed: number }> {
+export async function proposeWeeklyTargets(db: PrismaClient, weekStart: string, now: Date = new Date()): Promise<{ proposed: number }> {
   // Iklan (ADS_ENABLED) and the two assist agents (ASSIST_ENABLED + ASSIST_NOTICE_OK) are built but off until their switch is set: no target is proposed for an agent that cannot run,
   // nor for one that works by a schedule and rules: how often it runs is not a choice of a person.
   const agents = (await db.agent.findMany({ where: { build: 'BUILT' } })).filter((a) => !featureOff(a.id) && !RULE_AGENTS.has(a.id));
@@ -34,7 +34,7 @@ export async function proposeWeeklyTargets(db: PrismaClient, weekStart: string):
   for (const a of agents) {
     const last = await runsBefore(db, a.id, weekStart);
     const { count } = await db.weeklyTarget.createMany({
-      data: [{ agentId: a.id, weekStart, proposal: { runs: Math.max(5, Math.ceil(last * 1.1)), lastWeekRuns: last, label: NOT_A_DECISION } }],
+      data: [{ agentId: a.id, weekStart, proposal: { runs: Math.max(5, Math.ceil(last * 1.1)), lastWeekRuns: last, label: NOT_A_DECISION }, approvedAt: now }],
       skipDuplicates: true,
     });
     proposed += count;
@@ -90,7 +90,7 @@ export async function briefingFor(db: PrismaClient, day: string, reader: Pick<Re
   const [openFlags, drafts, targets, spend, team] = await Promise.all([
     db.financeFlag.count({ where: { status: 'OPEN' } }),
     db.playbookVersion.count({ where: { approvedAt: null } }),
-    db.weeklyTarget.count({ where: { approvedAt: null } }),
+    db.weeklyTarget.count({ where: { approvedAt: null, rejectedAt: null } }),
     monthSpendByAgent(db, now),
     db.spendCap.findUnique({ where: { scope: 'agent-team' } }),
   ]);
