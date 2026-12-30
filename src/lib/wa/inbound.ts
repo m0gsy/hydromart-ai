@@ -13,7 +13,7 @@ import { mulaiPurposes, parseKeyword } from './keywords';
 import { menu, START, type MenuNode, type MenuState } from './menu';
 import { interactiveError } from './meta';
 import { batal, dropDraft, endOpenDraft, keepIds, orderTap, orderText, scrubStrayPin, startOrder, type OrderCtx, type Said } from './order-flow';
-import { locationBody, ORDER_COPY, orderWeb, wordOf } from './order-wa';
+import { locationBody, ORDER_COPY, orderWeb, receiptHint, RECEIPT_AT, wordOf } from './order-wa';
 import { ledgerOf, pushDue, recordResume, recordStop } from './optout-sync';
 import { formatOrders } from './orders';
 import { lookupOrders } from './orders-client';
@@ -241,8 +241,18 @@ export async function processInbound(deps: BotDeps, messageId: string): Promise<
       // menu's own STOP, promised by greetings already sent, so it still acts.
       reply = await toCs(scope, conv.id, cfg.legalEntityId, now);
     } else if (text === null && tap === null) {
-      const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: COPY.unsupported, createdAt: { gte: hourAgo } } }));
-      if (said === 0) reply = COPY.unsupported;
+      // Often the photo of a QRIS receipt: point at the upload link of this customer's last QRIS order. A day back, because an
+      // unpaid QRIS payment expires after 24 hours.
+      const placed = await scope((tx) =>
+        tx.waMessage.findFirst({
+          where: { direction: 'OUT', sender: 'BOT', body: { contains: RECEIPT_AT }, createdAt: { gte: new Date(now.getTime() - 24 * HOUR) }, conversation: { contactId: conv.contactId } },
+          orderBy: { createdAt: 'desc' },
+          select: { body: true },
+        }),
+      );
+      const line = receiptHint(placed?.body ?? null) ?? COPY.unsupported;
+      const said = await scope((tx) => tx.waMessage.count({ where: { conversationId: conv.id, direction: 'OUT', sender: 'BOT', body: line, createdAt: { gte: hourAgo } } }));
+      if (said === 0) reply = line;
     } else {
       reply = await botStep(deps, scope, { conversationId: conv.id, contactId: conv.contactId, phone, name: conv.contact.profileName, messageId: claimed.id, ref, text: text ?? '', tap, now, hourAgo, over }, () => {
         stopped = true;

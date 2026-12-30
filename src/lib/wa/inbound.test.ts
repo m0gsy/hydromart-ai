@@ -35,7 +35,7 @@ vi.mock('./order-flow', () => flow);
 import { waConfig } from './config';
 import { COPY } from './copy';
 import { processBacklog, processInbound, receive } from './inbound';
-import { locationRequest, ORDER_COPY } from './order-wa';
+import { locationRequest, ORDER_COPY, placedText, receiptHint } from './order-wa';
 
 const ENV = {
   WA2_ENABLED: 'true',
@@ -221,6 +221,32 @@ describe('processInbound', () => {
       queueOutbound.mockClear();
       tx.waMessage.count.mockResolvedValue(1);
       await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+    it('answers a photo after a QRIS order with that order\'s upload link, once an hour', async () => {
+      const placed = placedText({ kind: 'PLACED', orderNumber: 'HM-1', trackingToken: 'a'.repeat(32), method: 'QRIS', total: 9000, updates: 'RECORDED' }, 'https://hd.test', 'ASAP');
+      tx.$queryRaw.mockResolvedValue(claimed(null, 'UNSUPPORTED'));
+      tx.waMessage.findFirst.mockResolvedValue({ body: placed });
+      await processInbound(deps(), MSG);
+      expect(sentText()).toBe(receiptHint(placed));
+      expect(sentText()).toContain(`https://hd.test/track?token=${'a'.repeat(32)}`);
+      // Only this customer's own QRIS answer of the last 24 hours, the newest one.
+      expect(tx.waMessage.findFirst.mock.calls[0]?.[0]).toMatchObject({
+        where: { direction: 'OUT', sender: 'BOT', createdAt: { gte: new Date(now.getTime() - 24 * 3_600_000) }, conversation: { contactId: CONTACT } },
+        orderBy: { createdAt: 'desc' },
+      });
+      // "Said" is counted for THIS line: an earlier "text only" answer does not silence the link.
+      expect(tx.waMessage.count).toHaveBeenLastCalledWith({ where: expect.objectContaining({ body: receiptHint(placed) }) });
+      queueOutbound.mockClear();
+      tx.waMessage.count.mockResolvedValue(1);
+      await processInbound(deps(), MSG);
+      expect(queueOutbound).not.toHaveBeenCalled();
+    });
+    it('leaves a photo to CS when CS holds the chat, also after a QRIS order', async () => {
+      tx.$queryRaw.mockResolvedValue(claimed(null, 'UNSUPPORTED'));
+      tx.waConversation.findUnique.mockResolvedValue({ id: CONV, state: 'WITH_CS', contactId: CONTACT, contact: { phone: '6281234567890' } });
+      await processInbound(deps(), MSG);
+      expect(tx.waMessage.findFirst).not.toHaveBeenCalled();
       expect(queueOutbound).not.toHaveBeenCalled();
     });
     it('says "too many messages" once after 20 bot replies in an hour, then nothing', async () => {
