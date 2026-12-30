@@ -18,7 +18,7 @@ import { visibleNotes } from '@/lib/ringkasan/notes';
 import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision } from '@/lib/ringkasan/model';
 import { readInbox, readTeam } from '@/lib/ringkasan/inbox';
 import { holdDay, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
-import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
+import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readRunningDepots, readScope, readSplit, readTargets, readTotal, readUntil, readWeek, targetOf } from '@/lib/ringkasan/reads';
 
 import { hdDecisions, hdRow } from './decide';
 import { cashCard, galonFmt, lastWeekLabel, omzetFmt, pesananFmt, sourceLine, targetCard, type CardProps } from './cards';
@@ -56,9 +56,9 @@ const missing = (v: View<Answer>, why = 'Jawaban tidak memuat angkanya. Ini buka
 /** Yesterday's sentence under the title. */
 export async function SentenceBlock({ run }: Props) {
   const day = yesterdayOf(run.now);
-  const [omzet, tg, scope] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readScope(run, day)]);
+  const [omzet, tg, depots] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readRunningDepots(run, day)]);
   if (!omzet.split) return <Sentence sentence={null} status={missing(omzet.view)} />;
-  return <Sentence sentence={networkSentence(omzet.split.total, vsTarget(omzet.split.byDepot, tg.byDepot, day), scope.depots.length)} />;
+  return <Sentence sentence={networkSentence(omzet.split.total, vsTarget(omzet.split.byDepot, tg.byDepot, day), depots.length)} />;
 }
 
 /** "Data per HH.MM WIB, <date>" from the oldest answer shown. */
@@ -376,14 +376,14 @@ export async function KasCard({ run, session }: Props & { session: Session }) {
 /** "Depot mana yang di atas dan di bawah target?": percent of the daily target, and the gap in rupiah. */
 export async function RankBlock({ run }: Props) {
   const day = yesterdayOf(run.now);
-  const [omzet, tg, scope, d01, { holds }] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readScope(run, day), readDepotDay(run, day), readHolds(run)]);
+  const [omzet, tg, depots, d01, { holds }] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readRunningDepots(run, day), readDepotDay(run, day), readHolds(run)]);
   if (!omzet.split) return <CardState title={Q.rank} status={missing(omzet.view)} />;
   if (!tg.view.data) return <CardState title={Q.rank} status={missing(tg.view, 'Target omzet belum terbaca. Ini bukan nol.')} />;
   // A depot that has not closed yesterday is left out, with its name under the ranking.
   const open = new Set(d01.days ? completeness(d01.days).open : []);
   const model = {
-    ...rankVsTarget(scope.depots.filter((d) => !open.has(d.depotId)), omzet.split.byDepot, tg.byDepot, day),
-    incomplete: scope.depots.filter((d) => open.has(d.depotId)).map((d) => d.name),
+    ...rankVsTarget(depots.filter((d) => !open.has(d.depotId)), omzet.split.byDepot, tg.byDepot, day),
+    incomplete: depots.filter((d) => open.has(d.depotId)).map((d) => d.name),
     // Q-02: a depot on hold says so under its bar.
     notes: Object.fromEntries([...(holds ?? [])].map(([id]) => [id, 'quality hold'])),
   };
@@ -439,9 +439,9 @@ export async function ChartBlock({ run, session }: Props & { session: Session })
   const w = windowOf(run);
   const title = Q.chart(monthLabel(w.today));
   const day = yesterdayOf(run.now);
-  const [days, tg, notes, team, mine, today] = await Promise.all([readDays(run, 'P-01', w.from, w.today), readTargets(run, 'T-01', w.today), readNotes(run, w.first, w.today), readTeam(run, session), scopeIds(run, day), readDepotDay(run, w.today)]);
+  const [days, tg, notes, team, mine, today, depots] = await Promise.all([readDays(run, 'P-01', w.from, w.today), readTargets(run, 'T-01', w.today), readNotes(run, w.first, w.today), readTeam(run, session), scopeIds(run, day), readDepotDay(run, w.today), readRunningDepots(run, day)]);
   if (!days.rows) return <CardState title={title} status={missing(days.view)} />;
-  const { days: series, target } = monthChart(days.rows, w.today, tg.total);
+  const { days: series, target } = monthChart(days.rows, w.today, targetOf(tg, depots));
   const last = series.length - 1;
   const names = await depotNames(run, day);
   const open = today.days ? completeness(today.days).open.map((id) => names.get(id) ?? id.slice(0, 8)) : null;
@@ -472,9 +472,9 @@ export async function TrendBlock({ run }: Props) {
   const w = windowOf(run);
   const day = yesterdayOf(run.now);
   const dates = [addDays(day, -13), day];
-  const [days, scope, today, yesterday, notes, { holds }, ...targets] = await Promise.all([
+  const [days, depots, today, yesterday, notes, { holds }, ...targets] = await Promise.all([
     readDays(run, 'P-01', w.from, w.today),
-    readScope(run, day),
+    readRunningDepots(run, day),
     readDepotDay(run, w.today),
     readDepotDay(run, day),
     readNotes(run, day, day),
@@ -482,11 +482,11 @@ export async function TrendBlock({ run }: Props) {
     ...dates.map((d) => readTargets(run, 'T-01', d)),
   ]);
   if (!days.rows) return <CardState title={Q.trend} status={missing(days.view)} />;
-  const mine = new Set(scope.depots.map((d) => d.depotId));
+  const mine = new Set(depots.map((d) => d.depotId));
   const byMonth = new Map(dates.map((d, i) => [d.slice(0, 7), (targets[i] as { byDepot: Map<string, number | null> }).byDepot]));
   const open = new Set(yesterday.days ? completeness(yesterday.days).open : []);
   const zero = new Set((today.days ? zeroOrderDepots(today.days, run.now) : []).map((d) => d.depotId));
-  const trend = depotTrend(days.rows, day, scope.depots, (d) => byMonth.get(d.slice(0, 7)) ?? new Map());
+  const trend = depotTrend(days.rows, day, depots, (d) => byMonth.get(d.slice(0, 7)) ?? new Map());
   const items = trend.map((t) => {
     const note = visibleNotes(notes ?? [], mine).find((n) => n.kind === 'ACARA' && (n.depotId === t.depotId || n.depotId === null));
     const incomplete = open.has(t.depotId);

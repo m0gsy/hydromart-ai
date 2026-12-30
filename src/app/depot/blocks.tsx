@@ -59,7 +59,8 @@ export async function DayStatusBlock({ run, id }: P) {
   const [today, before] = await Promise.all([readDepotDay(run, wibDate(run.now)), readDepotDay(run, yesterday)]);
   const now = today.days?.find((d) => d.depotId === id);
   const past = before.days?.find((d) => d.depotId === id);
-  // An answer that is not fresh, or has no row for this depot, is said to be unread: never a warning, never "sudah tutup".
+  // An answer that is not fresh is said to be unread: never a warning, never "sudah tutup". A fresh one without this depot
+  // is how HYDROMART answers for a depot that is no longer active and did nothing that day.
   // An answer the API held back (ditahan), had nothing for (belum_ada, an answer so it has asOf) or refused this role keeps
   // the API's own reason; a failed call stays the generic "belum bisa dibaca".
   const said = (v: View<Answer>) => v.status.state === 'hidden' || v.status.state === 'denied' || (v.status.state === 'empty' && v.asOf !== null);
@@ -68,7 +69,7 @@ export async function DayStatusBlock({ run, id }: P) {
     today.days === null || before.days === null
       ? ((told && 'reason' in told ? told.reason : null) ?? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".')
       : !now || !past
-        ? 'Status hari depot ini belum terbaca.'
+        ? 'Depot ini tidak ada di status hari HYDROMART. Depot yang sudah tidak aktif memang tidak dicantumkan.'
         : undefined;
   const lines = [now ? lastOrderLine(now) : null, now ? usualLine(now) : null, past ? unclosedLine(past, yesterday) : null].filter((l): l is string => l !== null);
   return <DayStatusView model={{ sentence: sentenceOf(lines), zero: now ? zeroOrderDepots([now], run.now).length > 0 : false, note }} />;
@@ -83,7 +84,7 @@ export async function SentenceBlock({ run, id }: P) {
   const today = wibDate(run.now);
   const [omzet, tg, nowOmzet, nowOrders, { holds }, online] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readSplit(run, 'P-01', today), readSplit(run, 'P-04', today), readHolds(run), readOnline(run, day)]);
   if (!omzet.split) return <Sentence sentence={null} status={missing(omzet.view, NOT_THERE)} />;
-  const mine = omzet.split.byDepot.get(id);
+  const mine = omzet.all?.byDepot.get(id);
   if (mine === undefined) return <Sentence sentence={null} status={{ state: 'empty', reason: NOT_THERE }} />;
   const money = nowOmzet.split?.byDepot.get(id);
   const orders = nowOrders.split?.byDepot.get(id);
@@ -111,7 +112,7 @@ export async function OmzetCard({ run, id }: P) {
     readSeries(run, 'P-01', from, day),
   ]);
   const label = `Omzet, ${dayLabel(day)}`;
-  const mine = cur.split?.byDepot.get(id);
+  const mine = cur.all?.byDepot.get(id);
   if (!cur.split || mine === undefined) return <KpiCard question={Q.omzet} label={label} status={missing(cur.view, NOT_THERE)} />;
   const rest = others(cur.split.byDepot, id);
   const med = median(rest);
@@ -144,7 +145,7 @@ export async function GalonCard({ run, id }: P) {
   const day = yesterdayOf(run.now);
   const [cur, past, tg, closed] = await Promise.all([readSplit(run, 'G-01', day), readSplit(run, 'G-01', addDays(day, -7)), readTargets(run, 'T-02', day), closedYesterday(run, id)]);
   const label = `Galon, ${dayLabel(day)}`;
-  const mine = cur.split?.byDepot.get(id);
+  const mine = cur.all?.byDepot.get(id);
   if (!cur.split || mine === undefined) return <KpiCard question={Q.galon} label={label} status={missing(cur.view, NOT_THERE)} />;
   const rest = others(cur.split.byDepot, id);
   const med = median(rest);

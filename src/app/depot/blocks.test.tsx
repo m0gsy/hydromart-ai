@@ -147,11 +147,12 @@ describe('DayStatusBlock: D-01', () => {
     expect(out).not.toContain('0 transaksi');
     expect(out).not.toContain('Belum tutup');
   });
-  it('says so when the answer has no row for this depot', async () => {
+  it('says the depot is not listed, not that the read failed, when a fresh answer has no row for it', async () => {
     const was = base()[P] as Route;
     routes[P] = (q) => (q.get('metric') === 'D-01' ? { body: envelope({ metricId: 'D-01', value: { byDepot: [] } }) } : was(q));
     const out = await text(DayStatusBlock({ run: make().run, id: D1 }));
-    expect(out).toContain('Status hari depot ini belum terbaca.');
+    expect(out).toContain('Depot ini tidak ada di status hari HYDROMART.');
+    expect(out).not.toContain('belum terbaca');
     expect(out).not.toContain('0 transaksi');
   });
   it('keeps the reason of a held answer and raises no warning', async () => {

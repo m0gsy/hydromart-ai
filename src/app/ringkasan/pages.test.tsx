@@ -44,7 +44,7 @@ import { RingkasanBody } from '../ringkasan-body';
 import * as dep from './depot-blocks';
 import * as dp from '../depot/blocks';
 import * as ring from './blocks';
-import { worseOf } from '@/lib/ringkasan/reads';
+import { targetOf, worseOf } from '@/lib/ringkasan/reads';
 import { AskView } from './views';
 
 const session = { sub: 'staff', role: 'HEAD_OFFICE', depotId: null, exp: 0, token: 'jwt-of-the-person' };
@@ -416,6 +416,55 @@ describe('Ringkasan: today and the five cards', () => {
     const { run: r } = run();
     const out = await text(ring.RankBlock({ run: r }));
     expect(out).toContain('Depot Jatiasih tidak diperingkat karena data belum lengkap.');
+  });
+
+  it('a depot HYDROMART leaves out of the day status (closed, idle that day) is not counted, ranked or drawn', async () => {
+    const without = (id: string): Route => (q) => {
+      // HYDROMART's split names every depot in scope, with 0 for one that sold nothing.
+      if (q.get('metric') === 'P-01' && q.get('split') && !q.get('bucket')) return { body: split('P-01', q.get('date') as string, { ...(q.get('date') === '2026-11-17' ? YEST : BASE), [D3]: 0 }) };
+      const r = money(q) as { body: { value: { byDepot: { depotId: string }[] } } };
+      if (q.get('metric') !== 'D-01') return r;
+      return { body: { ...r.body, value: { byDepot: r.body.value.byDepot.filter((d) => d.depotId !== id) } } };
+    };
+    // D3 had no omzet on 17 Nov; give it the target the others have, so a wrong count also shows in the percentage.
+    const targets: Route = (q) => ({ body: envelope({ metricId: q.get('metric') as string, unit: 'Rp', value: { target: 120_000_000, byDepot: DEPOTS.map((d) => ({ depotId: d.depotId, target: 30_000_000 })) } }) });
+    const chart = () => {
+      const { run: r, s } = run();
+      return text(ring.ChartBlock({ run: r, session: s as never }));
+    };
+    serve({ [P]: without('none'), [T]: targets });
+    expect(await chart()).toContain('target Rp4,0 jt per hari');
+    expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('78% dari target Rp4,00 jt (4 depot)');
+    serve({ [P]: without(D3), [T]: targets });
+    expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('103% dari target Rp3,00 jt (3 depot)');
+    expect(await text(ring.OmzetCard({ run: run().run }))).toContain('Target Rp3,00 jt');
+    expect(await chart()).toContain('target Rp3,0 jt per hari');
+    const byDepot = new Map([[D1, 30], [D2, 20], [D3, null]]);
+    expect(targetOf({ byDepot }, [{ depotId: D1 }, { depotId: D2 }])).toBe(50);
+    expect(targetOf({ byDepot }, [{ depotId: D1 }, { depotId: D3 }])).toBeNull();
+    // Only closed depots in scope: no line at all, not the closed depots' target.
+    expect(targetOf({ byDepot }, [])).toBe(0);
+    // The median is over the open depots; the closed depot's own page still says its real 0.
+    expect(await text(dp.OmzetCard({ run: run().run, id: D1 }))).toContain('Median depot sebandingRp1,15 jt');
+    const own = await text(dp.OmzetCard({ run: run().run, id: D3 }));
+    expect(own).not.toContain('tidak ada di jawaban kemarin');
+    expect(own).toContain('Median depot sebandingRp1,00 jt');
+    expect(await text(dp.SentenceBlock({ run: run().run, id: D3 }))).toContain('Omzet kemarin Rp0');
+    serve({ [P]: without(D3), '/dashboard/api/v1/ai/read/gallons': (q) => ({ body: split('G-01', q.get('date') as string, { [D1]: 100, [D2]: 130, [D3]: 0 }) }) });
+    const galon = await text(dp.GalonCard({ run: run().run, id: D3 }));
+    expect(galon).not.toContain('tidak ada di jawaban kemarin');
+    expect(galon).toContain('2 depot');
+    expect(await text(dp.GalonCard({ run: run().run, id: D1 }))).toContain('1 depot');
+    serve();
+    expect(await text(ring.RankBlock({ run: run().run }))).toContain('Depot Galaxy');
+    expect(await text(ring.TrendBlock({ run: run().run }))).toContain('Depot Galaxy');
+    expect(await text(dep.RankBlock({ run: run().run, id: D2 }))).toContain('Depot Galaxy');
+    serve({ [P]: without(D1), [T]: (q) => ({ body: envelope({ metricId: q.get('metric') as string, status: 'belum_ada', reason: 'Belum ada target bulan ini' }) }) });
+    expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('(3 depot)');
+    serve({ [P]: without(D1) });
+    expect(await text(ring.RankBlock({ run: run().run }))).not.toContain('Depot Galaxy');
+    expect(await text(ring.TrendBlock({ run: run().run }))).not.toContain('Depot Galaxy');
+    expect(await text(dep.RankBlock({ run: run().run, id: D2 }))).not.toContain('Depot Galaxy');
   });
 
   it('kas: tercatat and selisih from U-04 and U-05, the unexplained chip while a flag is open', async () => {

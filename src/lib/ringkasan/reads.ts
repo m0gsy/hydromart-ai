@@ -6,7 +6,7 @@ import { prisma } from '@/lib/db';
 import { depotDaysOf, type DepotDay } from '@/lib/read/depot-day';
 import { addDays, lastSettledMonth, wibDate } from '@/lib/read/format';
 import { splitOf, type Split } from '@/lib/read/league';
-import { PATHS, STOCK_PATH, type Run } from '@/lib/read/load';
+import { PATHS, STOCK_PATH, yesterdayOf, type Run } from '@/lib/read/load';
 import type { DataStatus } from '@/components/data-state';
 import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
@@ -20,15 +20,27 @@ const SPLIT_PATH = { 'P-01': PATHS.P, 'P-04': PATHS.P, 'G-01': PATHS.G } as cons
 const GROUP: Record<string, Group> = { 'P-01': 'money', 'P-04': 'money', 'G-01': 'gallons', 'U-04': 'money', 'U-05': 'money', 'T-01': 'money', 'T-02': 'gallons', 'T-03': 'money', 'T-04': 'customers', 'C-01': 'customers' };
 const WHAT: Record<string, string> = { 'P-01': 'omzet', 'P-04': 'pesanan', 'G-01': 'galon terisi', 'U-04': 'kas COD', 'U-05': 'kas kasir', 'T-01': 'target omzet', 'T-02': 'target galon', 'T-03': 'target pesanan', 'T-04': 'target pelanggan baru', 'C-01': 'pelanggan baru', 'D-01': 'status hari depot' };
 
-export type SplitRead = { view: View<Answer>; split: Split | null };
+/** `all` is the answer as it came, for a closed depot's own page: its 0 is a real 0. */
+export type SplitRead = { view: View<Answer>; split: Split | null; all: Split | null };
 
-/** A metric for one day, split by depot (P-01, P-04, G-01). */
+/** A metric for one day, split by depot (P-01, P-04, G-01). Yesterday's leaves out the depots that are closed (see running). */
 export function readSplit(run: Run, metric: keyof typeof SPLIT_PATH, date: string): Promise<SplitRead> {
   return run.memo(`split ${metric} ${date}`, async () => {
     const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, SPLIT_PATH[metric], { metric, period: 'day', date, split: 'depot' }), `${WHAT[metric]} per depot`, GROUP[metric] as Group);
-    return { view, split: splitOf(view.data) };
+    const all = splitOf(view.data);
+    return { view, split: all && date === yesterdayOf(run.now) ? running(await readListed(run, date), all) : all, all };
   });
 }
+
+/** The depots D-01 lists for a day: all in scope, less those closed now that did nothing that day. Null while it cannot be read. */
+export async function readListed(run: Run, day: string): Promise<ReadonlySet<string> | null> {
+  const { days } = await readDepotDay(run, day);
+  return days && new Set(days.map((d) => d.depotId));
+}
+
+/** A split less the closed depots. Only an entry of 0 is dropped, so the total beside it stays the sum of the rest. */
+export const running = (listed: ReadonlySet<string> | null, split: Split): Split =>
+  listed ? { ...split, byDepot: new Map([...split.byDepot].filter(([id, value]) => value !== 0 || listed.has(id))) } : split;
 
 /** A metric for one day, one number for the whole scope. */
 export function readTotal(run: Run, metric: 'P-01' | 'P-04' | 'G-01', date: string): Promise<View<Answer>> {
@@ -39,21 +51,27 @@ export function readTotal(run: Run, metric: 'P-01' | 'P-04' | 'G-01', date: stri
 
 export const numberOf = (v: View<Answer>): number | null => (v.data && typeof v.data.value === 'number' ? v.data.value : null);
 
-export type TargetRead = { view: View<Answer>; byDepot: Map<string, number | null>; total: number | null };
+export type TargetRead = { view: View<Answer>; byDepot: Map<string, number | null> };
 
 /** A month's target (T-01 omzet, T-02 galon, T-03 pesanan) per depot; a depot without one is null, never 0. Monthly: see dailyTarget. */
 export function readTargets(run: Run, metric: 'T-01' | 'T-02' | 'T-03', day: string): Promise<TargetRead> {
   return run.memo(`target ${metric} ${day.slice(0, 7)}`, async () => {
     const view = run.view(await run.answer(`${WHAT[metric]} (${metric})`, PATHS.T, { metric, period: 'month', date: day, split: 'depot' }), WHAT[metric] as string, GROUP[metric] as Group);
-    const v = view.data?.value as { target?: unknown; byDepot?: unknown } | null | undefined;
+    const v = view.data?.value as { byDepot?: unknown } | null | undefined;
     const byDepot = new Map<string, number | null>();
     if (Array.isArray(v?.byDepot)) {
       for (const e of v.byDepot as { depotId?: unknown; target?: unknown }[]) {
         if (typeof e?.depotId === 'string') byDepot.set(e.depotId, typeof e.target === 'number' && e.target > 0 ? e.target : null);
       }
     }
-    return { view, byDepot, total: typeof v?.target === 'number' ? v.target : null };
+    return { view, byDepot };
   });
+}
+
+/** The month's target of these depots together: HYDROMART's own total counts the closed ones too. Null when one of them has none, 0 (no target line) without a depot. */
+export function targetOf(tg: Pick<TargetRead, 'byDepot'>, depots: readonly { depotId: string }[]): number | null {
+  const each = depots.map((d) => tg.byDepot.get(d.depotId) ?? null);
+  return each.includes(null) ? null : each.reduce<number>((sum, t) => sum + (t ?? 0), 0);
 }
 
 /** The people target of a closed month (T-04, one number for the network). */
@@ -135,6 +153,12 @@ export function readDepotDay(run: Run, date: string): Promise<{ view: View<Answe
     const fresh = !view.remembered && (view.status.state === 'normal' || view.status.state === 'partial');
     return { view, days: fresh ? depotDaysOf(view.data) : null };
   });
+}
+
+/** The depots in scope to show for a day, less the closed ones; every depot in scope while D-01 cannot be read. */
+export async function readRunningDepots(run: Run, day: string) {
+  const [{ depots }, listed] = await Promise.all([readScope(run, day), readListed(run, day)]);
+  return listed ? depots.filter((d) => listed.has(d.depotId)) : depots;
 }
 
 /** C-01 for one day (`to` omitted) or a range of at most 7 days: a provisional figure, held under 3 people. */
