@@ -68,6 +68,13 @@ export function readTargets(run: Run, metric: 'T-01' | 'T-02' | 'T-03', day: str
   });
 }
 
+/** The month's target of these depots together: HYDROMART's own total counts the closed ones too. Null when one of them has none. */
+export function targetOf(tg: TargetRead, depots: readonly { depotId: string }[]): number | null {
+  if (depots.length === 0) return tg.total;
+  const each = depots.map((d) => tg.byDepot.get(d.depotId) ?? null);
+  return each.includes(null) ? null : each.reduce<number>((sum, t) => sum + (t ?? 0), 0);
+}
+
 /** The people target of a closed month (T-04, one number for the network). */
 export function readPeopleTarget(run: Run, month: string): Promise<{ view: View<Answer>; target: number | null }> {
   return run.memo(`target T-04 ${month}`, async () => {

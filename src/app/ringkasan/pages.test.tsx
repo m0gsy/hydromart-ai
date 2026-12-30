@@ -428,17 +428,28 @@ describe('Ringkasan: today and the five cards', () => {
     };
     // D3 had no omzet on 17 Nov; give it the target the others have, so a wrong count also shows in the percentage.
     const targets: Route = (q) => ({ body: envelope({ metricId: q.get('metric') as string, unit: 'Rp', value: { target: 120_000_000, byDepot: DEPOTS.map((d) => ({ depotId: d.depotId, target: 30_000_000 })) } }) });
+    const chart = () => {
+      const { run: r, s } = run();
+      return text(ring.ChartBlock({ run: r, session: s as never }));
+    };
     serve({ [P]: without('none'), [T]: targets });
+    expect(await chart()).toContain('target Rp4,0 jt per hari');
     expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('78% dari target Rp4,00 jt (4 depot)');
     serve({ [P]: without(D3), [T]: targets });
     expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('103% dari target Rp3,00 jt (3 depot)');
     expect(await text(ring.OmzetCard({ run: run().run }))).toContain('Target Rp3,00 jt');
+    expect(await chart()).toContain('target Rp3,0 jt per hari');
     // The median is over the open depots; the closed depot's own page still says its real 0.
     expect(await text(dp.OmzetCard({ run: run().run, id: D1 }))).toContain('Median depot sebandingRp1,15 jt');
     const own = await text(dp.OmzetCard({ run: run().run, id: D3 }));
     expect(own).not.toContain('tidak ada di jawaban kemarin');
     expect(own).toContain('Median depot sebandingRp1,00 jt');
     expect(await text(dp.SentenceBlock({ run: run().run, id: D3 }))).toContain('Omzet kemarin Rp0');
+    serve({ [P]: without(D3), '/dashboard/api/v1/ai/read/gallons': (q) => ({ body: split('G-01', q.get('date') as string, { [D1]: 100, [D2]: 130, [D3]: 0 }) }) });
+    const galon = await text(dp.GalonCard({ run: run().run, id: D3 }));
+    expect(galon).not.toContain('tidak ada di jawaban kemarin');
+    expect(galon).toContain('2 depot');
+    expect(await text(dp.GalonCard({ run: run().run, id: D1 }))).toContain('1 depot');
     serve();
     expect(await text(ring.RankBlock({ run: run().run }))).toContain('Depot Galaxy');
     expect(await text(ring.TrendBlock({ run: run().run }))).toContain('Depot Galaxy');

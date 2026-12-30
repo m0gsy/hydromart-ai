@@ -59,7 +59,8 @@ export async function DayStatusBlock({ run, id }: P) {
   const [today, before] = await Promise.all([readDepotDay(run, wibDate(run.now)), readDepotDay(run, yesterday)]);
   const now = today.days?.find((d) => d.depotId === id);
   const past = before.days?.find((d) => d.depotId === id);
-  // An answer that is not fresh, or has no row for this depot, is said to be unread: never a warning, never "sudah tutup".
+  // An answer that is not fresh is said to be unread: never a warning, never "sudah tutup". A fresh one without this depot
+  // is how HYDROMART answers for a depot that is no longer active and did nothing that day.
   // An answer the API held back (ditahan), had nothing for (belum_ada, an answer so it has asOf) or refused this role keeps
   // the API's own reason; a failed call stays the generic "belum bisa dibaca".
   const said = (v: View<Answer>) => v.status.state === 'hidden' || v.status.state === 'denied' || (v.status.state === 'empty' && v.asOf !== null);
@@ -68,7 +69,7 @@ export async function DayStatusBlock({ run, id }: P) {
     today.days === null || before.days === null
       ? ((told && 'reason' in told ? told.reason : null) ?? 'Status hari depot belum bisa dibaca. Ini bukan "sudah tutup".')
       : !now || !past
-        ? 'Status hari depot ini belum terbaca.'
+        ? 'Depot ini tidak ada di status hari HYDROMART. Depot yang sudah tidak aktif memang tidak dicantumkan.'
         : undefined;
   const lines = [now ? lastOrderLine(now) : null, now ? usualLine(now) : null, past ? unclosedLine(past, yesterday) : null].filter((l): l is string => l !== null);
   return <DayStatusView model={{ sentence: sentenceOf(lines), zero: now ? zeroOrderDepots([now], run.now).length > 0 : false, note }} />;

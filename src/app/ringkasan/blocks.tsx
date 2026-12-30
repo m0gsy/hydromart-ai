@@ -18,7 +18,7 @@ import { visibleNotes } from '@/lib/ringkasan/notes';
 import { CASH_FLAG_RULES, dailyTarget, median, networkSentence, orderDecisions, periodText, rankVsTarget, shortfallExplained, vsTarget, type AiDecision } from '@/lib/ringkasan/model';
 import { readInbox, readTeam } from '@/lib/ringkasan/inbox';
 import { holdDay, labSummary, labTable, tutupTable } from '@/lib/ringkasan/stock-model';
-import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readRunningDepots, readScope, readSplit, readTargets, readTotal, readUntil, readWeek } from '@/lib/ringkasan/reads';
+import { numberOf, readCash, readHeat, readHolds, readLab, readStock, readCashWeek, readDays, readDepotDay, readNotes, readPeople, readPeopleDays, readPeopleTarget, readPending, readRunningDepots, readScope, readSplit, readTargets, readTotal, readUntil, readWeek, targetOf } from '@/lib/ringkasan/reads';
 
 import { hdDecisions, hdRow } from './decide';
 import { cashCard, galonFmt, lastWeekLabel, omzetFmt, pesananFmt, sourceLine, targetCard, type CardProps } from './cards';
@@ -439,9 +439,9 @@ export async function ChartBlock({ run, session }: Props & { session: Session })
   const w = windowOf(run);
   const title = Q.chart(monthLabel(w.today));
   const day = yesterdayOf(run.now);
-  const [days, tg, notes, team, mine, today] = await Promise.all([readDays(run, 'P-01', w.from, w.today), readTargets(run, 'T-01', w.today), readNotes(run, w.first, w.today), readTeam(run, session), scopeIds(run, day), readDepotDay(run, w.today)]);
+  const [days, tg, notes, team, mine, today, depots] = await Promise.all([readDays(run, 'P-01', w.from, w.today), readTargets(run, 'T-01', w.today), readNotes(run, w.first, w.today), readTeam(run, session), scopeIds(run, day), readDepotDay(run, w.today), readRunningDepots(run, day)]);
   if (!days.rows) return <CardState title={title} status={missing(days.view)} />;
-  const { days: series, target } = monthChart(days.rows, w.today, tg.total);
+  const { days: series, target } = monthChart(days.rows, w.today, targetOf(tg, depots));
   const last = series.length - 1;
   const names = await depotNames(run, day);
   const open = today.days ? completeness(today.days).open.map((id) => names.get(id) ?? id.slice(0, 8)) : null;
