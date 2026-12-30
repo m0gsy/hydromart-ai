@@ -8,7 +8,7 @@ import type { View } from '@/lib/read/status';
 import type { Answer } from '@/lib/read/types';
 import { rankVsTarget } from '@/lib/ringkasan/model';
 import { readInbox } from '@/lib/ringkasan/inbox';
-import { readHolds, readLab, readPending, readScope, readSplit, readStock, readStopped, readTargets } from '@/lib/ringkasan/reads';
+import { readHolds, readLab, readPending, readRunningDepots, readSplit, readStock, readStopped, readTargets } from '@/lib/ringkasan/reads';
 import { depotLab, depotStock, holdDay, HOLD_REASON } from '@/lib/ringkasan/stock-model';
 import { orderDecisions, type AiDecision } from '@/lib/ringkasan/model';
 
@@ -62,11 +62,11 @@ export async function DecideBlock({ run, session, id, webOrigin }: P & { session
 /** "Di mana posisi depot ini di jaringan?": the league against the daily target with this depot marked. */
 export async function RankBlock({ run, id }: P) {
   const day = yesterdayOf(run.now);
-  const [omzet, tg, scope, { holds }] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readScope(run, day), readHolds(run)]);
+  const [omzet, tg, depots, { holds }] = await Promise.all([readSplit(run, 'P-01', day), readTargets(run, 'T-01', day), readRunningDepots(run, day), readHolds(run)]);
   if (!omzet.split) return <CardState title={Q.rankDepot} status={missing(omzet.view, 'Jawaban tidak memuat angkanya. Ini bukan nol.')} />;
   if (!tg.view.data) return <CardState title={Q.rankDepot} status={missing(tg.view, 'Target omzet belum terbaca. Ini bukan nol.')} />;
   const hold = holds?.get(id);
-  const model = { ...rankVsTarget(scope.depots, omzet.split.byDepot, tg.byDepot, day), current: id, notes: hold ? { [id]: `quality hold sejak ${holdDay(hold)}` } : undefined };
+  const model = { ...rankVsTarget(depots, omzet.split.byDepot, tg.byDepot, day), current: id, notes: hold ? { [id]: `quality hold sejak ${holdDay(hold)}` } : undefined };
   return <RankView model={model} source={`Sumber: Aplikasi Ops HYDROMART, ${dayLabel(day)}. Data per ${at(omzet.view, run)}. Target harian = target bulanan dibagi jumlah hari bulan itu.`} />;
 }
 

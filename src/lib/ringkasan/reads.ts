@@ -137,6 +137,17 @@ export function readDepotDay(run: Run, date: string): Promise<{ view: View<Answe
   });
 }
 
+/**
+ * The depots to list for a day: the ones in scope, less those D-01 leaves out (closed now, and nothing done that day).
+ * While D-01 cannot be read, every depot in scope.
+ */
+export async function readRunningDepots(run: Run, day: string) {
+  const [{ depots }, { days }] = await Promise.all([readScope(run, day), readDepotDay(run, day)]);
+  if (!days) return depots;
+  const listed = new Set(days.map((d) => d.depotId));
+  return depots.filter((d) => listed.has(d.depotId));
+}
+
 /** C-01 for one day (`to` omitted) or a range of at most 7 days: a provisional figure, held under 3 people. */
 export function readPeopleDays(run: Run, from: string, to?: string): Promise<View<Answer>> {
   return run.memo(`peopledays ${from} ${to ?? ''}`, async () =>

@@ -418,6 +418,22 @@ describe('Ringkasan: today and the five cards', () => {
     expect(out).toContain('Depot Jatiasih tidak diperingkat karena data belum lengkap.');
   });
 
+  it('a depot HYDROMART leaves out of the day status (closed for good) is not counted, ranked or drawn', async () => {
+    const without = (id: string): Route => (q) => {
+      const r = money(q) as { body: { value: { byDepot: { depotId: string }[] } } };
+      if (q.get('metric') !== 'D-01') return r;
+      return { body: { ...r.body, value: { byDepot: r.body.value.byDepot.filter((d) => d.depotId !== id) } } };
+    };
+    // Depot Galaxy closed: with its row it is in all four blocks.
+    expect(await text(ring.RankBlock({ run: run().run }))).toContain('Depot Galaxy');
+    serve({ [P]: without(D1), [T]: (q) => ({ body: envelope({ metricId: q.get('metric') as string, status: 'belum_ada', reason: 'Belum ada target bulan ini' }) }) });
+    expect(await text(ring.SentenceBlock({ run: run().run }))).toContain('(3 depot)');
+    serve({ [P]: without(D1) });
+    expect(await text(ring.RankBlock({ run: run().run }))).not.toContain('Depot Galaxy');
+    expect(await text(ring.TrendBlock({ run: run().run }))).not.toContain('Depot Galaxy');
+    expect(await text(dep.RankBlock({ run: run().run, id: D2 }))).not.toContain('Depot Galaxy');
+  });
+
   it('kas: tercatat and selisih from U-04 and U-05, the unexplained chip while a flag is open', async () => {
     db.flags = [flag()];
     const { run: r, s } = run();
