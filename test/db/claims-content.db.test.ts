@@ -5,7 +5,7 @@ import type { PrismaClient } from '@/generated/prisma/client';
 import { claimVersion } from '@/lib/claims/rules';
 import { approveClaim, createClaim, submitClaim, withdrawClaim } from '@/lib/claims/service';
 import { contentVersion } from '@/lib/content/rules';
-import { approveByChecks, decideContent, markTayang, submitContent } from '@/lib/content/service';
+import { approveByChecks, decideContent, markTayang, submitContent, takeBackContent } from '@/lib/content/service';
 import { describeDb, type FreshDatabase, freshDatabase } from './fresh-db';
 
 // AI-30 PR-1 on real Postgres, as the app's role: the claim checks and the lock, the second-person
@@ -280,6 +280,20 @@ describeDb('AI-30: claims and content on real Postgres', () => {
     await expect(nobody(await post([c.id], { channel: 'GOOGLE_BUSINESS' }))).rejects.toThrow(/cannot go from DRAFT/);
     await expect(nobody(await post([c.id], { format: 'VIDEO', channel: 'TIKTOK' }))).rejects.toThrow(/cannot go from DRAFT/);
     await nobody(await post([c.id]));
+  });
+
+  it('takes an automatic approval back to DRAFT, never one a person gave', async () => {
+    const c = await approved();
+    const id = await post([c.id]);
+    const now = new Date('2026-12-05T00:00:00Z');
+    expect(await approveByChecks(app, now)).toBe(1);
+    expect(await takeBackContent(app, { sub: BOSS, role: 'DIREKTUR' }, direksi, id, now)).toMatchObject({ ok: true, done: 'TAKEN_BACK' });
+    expect(await app.contentItem.findUniqueOrThrow({ where: { id } })).toMatchObject({ status: 'DRAFT', decidedAt: null, decidedBy: null, lastEditedBy: BOSS });
+    expect(await approveByChecks(app, now)).toBe(0);
+    const byPerson = await post([c.id]);
+    await submit(byPerson);
+    await approve(byPerson);
+    await expect(setStatus(byPerson, { status: 'DRAFT', decidedBy: null, decidedAt: null, submittedAt: null, submittedBy: null })).rejects.toThrow(/cannot go from APPROVED/);
   });
 
   it('cascades a post away with its citations, and never lets a cited claim be deleted', async () => {

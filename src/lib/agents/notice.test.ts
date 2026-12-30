@@ -41,6 +41,10 @@ describe('the ai.agent_notice event in the contract', () => {
     });
   });
 
+  it('knows the notice that posts are ready', () => {
+    expect(read({ agentId: 'konten', agentName: 'Konten', kind: 'CONTENT_READY' }, 'ai-agent-notice:content-ready:2026-11-27').kind).toBe('known');
+  });
+
   it.each([
     [{ agentId: 'Keuangan', agentName: 'Keuangan', kind: 'FLAG' }],
     [{ agentId: 'keuangan', agentName: 'Keuangan: rahasia', kind: 'FLAG' }],

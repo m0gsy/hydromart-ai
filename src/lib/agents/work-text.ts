@@ -34,6 +34,7 @@ const MAKERS: Record<string, Maker> = {
   CONTENT_DRAFT: fixed('Menyusun draf konten'),
   CONTENT_APPROVED: fixed('Naskah konten disetujui'),
   CONTENT_AUTO_APPROVED: fixed('Naskah konten disetujui otomatis, lulus semua pemeriksaan'),
+  CONTENT_TAKEN_BACK: fixed('Persetujuan otomatis naskah konten ditarik kembali'),
   CONTENT_REJECTED: fixed('Naskah konten ditolak'),
   CONTENT_REVISION: fixed('Naskah konten diminta direvisi'),
   CONTENT_CALENDAR: fixed('Menyusun jadwal konten'),

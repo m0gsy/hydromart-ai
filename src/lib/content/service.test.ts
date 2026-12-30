@@ -4,7 +4,7 @@ import { scan } from '../../../scripts/repo-rules.mjs';
 import { framesFromBody } from '@/lib/video/frames';
 import { CONTENT_DONE, CONTENT_ERROR } from './labels';
 import { contentVersion, ctaLine } from './rules';
-import { approveByChecks, createContent, decideContent, markTayang, submitContent, updateContent, type ContentInput } from './service';
+import { approveByChecks, createContent, decideContent, markTayang, submitContent, takeBackContent, updateContent, type ContentInput } from './service';
 
 const ver = (row: Row) => contentVersion(row as never, (row.claims as { claim: never }[]).map((c) => c.claim));
 const ID = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
@@ -208,6 +208,35 @@ describe('approving by the checks', () => {
     expect(await approveByChecks(db, NOW)).toBe(0);
     expect(byId.get(ID(5))).toMatchObject({ status: 'DRAFT', decidedAt: null });
     expect(logs).toEqual([]);
+  });
+
+  it('lets a person who may decide take the approval back, and then leaves the post to people', async () => {
+    const { db, byId, logs } = dbFor([draft()]);
+    await approveByChecks(db, NOW);
+    expect(await takeBackContent(db, BOSS, direksi, ID(5), NOW)).toEqual({ ok: true, done: 'TAKEN_BACK', id: ID(5) });
+    expect(byId.get(ID(5))).toMatchObject({ status: 'DRAFT', decidedAt: null, decidedBy: null, lastEditedBy: BOSS.sub });
+    expect(logs.at(-1)).toMatchObject({ agentId: 'konten', kind: 'CONTENT_TAKEN_BACK', summary: `content=${ID(5)}`, outcome: 'DONE' });
+    expect(await approveByChecks(db, NOW)).toBe(0);
+  });
+
+  it.each([
+    ['a post a person approved', draft({ status: 'APPROVED', decidedBy: BOSS.sub, decidedAt: NOW })],
+    ['a posted post', draft({ status: 'TAYANG', decidedAt: NOW })],
+    ['a draft', draft()],
+    ['a pending post', draft({ status: 'PENDING' })],
+  ])('takes nothing back from %s', async (_n, row) => {
+    const { db, logs } = dbFor([row]);
+    const before = row.status;
+    expect(await takeBackContent(db, BOSS, direksi, ID(5), NOW)).toEqual({ ok: false, error: 'WRONG_STATE' });
+    expect(row.status).toBe(before);
+    expect(logs).toEqual([]);
+  });
+
+  it('takes nothing back for someone who may not decide', async () => {
+    const row = draft({ status: 'APPROVED', decidedAt: NOW });
+    const { db } = dbFor([row]);
+    expect(await takeBackContent(db, WRITER, marketing, ID(5), NOW)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    expect(row.status).toBe('APPROVED');
   });
 
   it('counts the day in WIB: a draft dated yesterday there is past', async () => {

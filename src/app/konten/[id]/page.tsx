@@ -17,7 +17,7 @@ import { AI_LABEL_CHECK, stpwText, videoRuleChecks, videoRuleInput, videoRulesPa
 import { Act, Area, Field, Pick, one, shortId, Submit } from '../../calon-mitra/ui';
 import { Notice, StatusChip } from '../../klaim/ui';
 import { gate, openTeam, TimFrame } from '../../tim-ai/ui';
-import { approveContentAction, nextContentVersionAction, rejectContentAction, reviseContentAction, submitContentAction, tayangContentAction, updateContentAction } from '../actions';
+import { approveContentAction, nextContentVersionAction, rejectContentAction, reviseContentAction, submitContentAction, takeBackContentAction, tayangContentAction, updateContentAction } from '../actions';
 import { retryPublicationAction } from '../gbp-actions';
 import { ContentFields } from '../ui';
 
@@ -268,6 +268,12 @@ export default async function KontenDetailPage({ params, searchParams }: { param
           <Field label="Hari tayang sebenarnya" name="hari" type="date" required defaultValue={item.scheduledOn} />
           <Field label={asset ? 'Alamat publik video (https)' : 'Tautan postingan (opsional, https)'} name="tautan" required={Boolean(asset)} maxLength={300} />
           <Submit>{asset ? 'Tandai sudah diunggah' : 'Tandai sudah tayang'}</Submit>
+        </Act>
+      ) : null}
+      {item.status === 'APPROVED' && !item.decidedBy && mayDecideClaim(access) ? (
+        <Act action={takeBackContentAction} hidden={{ id }}>
+          <p className="text-text-2">Menarik persetujuan otomatis: naskah kembali menjadi draf dan menunggu orang.</p>
+          <Submit tone="secondary">Tarik kembali</Submit>
         </Act>
       ) : null}
       {item.status === 'TAYANG' ? (

@@ -3,7 +3,8 @@
 // withdrawn in between blocks the approval), and by the database trigger content_cites_approved.
 // The person who submits is never the one who approves, unless the draft is the agent's (no person
 // wrote it, so any manager may decide it). An agent draft that passes every check is approved by itself
-// (approveByChecks: decidedAt set, decidedBy NULL). Nothing here publishes: TAYANG only records a human act.
+// (approveByChecks: decidedAt set, decidedBy NULL), and a person who may decide can take that back
+// (takeBackContent). Nothing here publishes: TAYANG only records a human act.
 import type { Prisma, PrismaClient } from '@/generated/prisma/client';
 import type { Who } from '@/lib/agents/control';
 import type { TeamAccess } from '@/lib/agents/rules';
@@ -211,6 +212,24 @@ export async function approveByChecks(db: PrismaClient, now: Date): Promise<numb
     if (done) approved += 1;
   }
   return approved;
+}
+
+/**
+ * Takes back an approval the checks gave (APPROVED, no decidedBy, not posted): a DRAFT again. The person becomes the last
+ * editor, so the checks never approve it by themselves again; it goes the normal way or stays a draft.
+ */
+export async function takeBackContent(db: PrismaClient, who: Who, access: TeamAccess, id: string, now: Date = new Date()): Promise<ContentResult> {
+  if (!mayDecideClaim(access)) return fail('NOT_ALLOWED');
+  if (!UUID.test(id)) return fail('NO_ITEM');
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM content_items WHERE id = ${id}::uuid FOR UPDATE`;
+    const item = await tx.contentItem.findUnique({ where: { id }, select: { status: true, decidedBy: true } });
+    if (!item) return fail('NO_ITEM');
+    if (item.status !== 'APPROVED' || item.decidedBy !== null) return fail('WRONG_STATE');
+    await tx.contentItem.update({ where: { id }, data: { status: 'DRAFT', decidedAt: null, lastEditedBy: who.sub } });
+    await logWork(tx, { agentId: 'konten', kind: 'CONTENT_TAKEN_BACK', summary: `content=${id}`, outcome: 'DONE', at: now });
+    return { ok: true, done: 'TAKEN_BACK', id } as const;
+  });
 }
 
 /** Approve or reject: aiTeamManage only, never the writer of a person's own draft. Approving checks everything again. */

@@ -1,7 +1,8 @@
 -- An agent draft that passes every automatic check is approved by itself (owner, 30 Dec 2026): six drafts had piled up
 -- untouched. Such a row is APPROVED (later TAYANG) with decided_at and no decided_by, allowed only for an agent post no
 -- person edited or submitted; content_transition gains that one step, DRAFT -> APPROVED with no decider (never a video or
--- a Google Business post). Constraints and a function only: no table or column changes.
+-- a Google Business post), and one step back, APPROVED -> DRAFT, only while there is no decider (a person takes an
+-- automatic approval back). Constraints and a function only: no table or column changes.
 -- Rollback (needs no APPROVED or TAYANG row with "decided_by" IS NULL left): put back content_items_status_consistent,
 -- content_items_second_person and content_transition as 20261208100100_ak7a_revisi defines them.
 
@@ -26,6 +27,7 @@ BEGIN
     OR (OLD."status" = 'PENDING' AND NEW."status" IN ('APPROVED', 'REJECTED', 'REVISI'))
     OR (OLD."status" = 'APPROVED' AND NEW."status" = 'TAYANG')
     OR (OLD."status" = 'DRAFT' AND NEW."status" = 'APPROVED' AND NEW."decided_by" IS NULL AND NEW."format" <> 'VIDEO' AND NEW."channel" <> 'GOOGLE_BUSINESS')
+    OR (OLD."status" = 'APPROVED' AND NEW."status" = 'DRAFT' AND OLD."decided_by" IS NULL)
     OR (OLD."status" = 'APPROVED' AND NEW."status" = 'REJECTED' AND EXISTS (
          SELECT 1 FROM "content_claims" cc JOIN "claims" c ON c."id" = cc."claim_id" WHERE cc."content_id" = OLD."id" AND c."status" <> 'APPROVED'))) THEN
     RAISE EXCEPTION 'a post cannot go from % to %', OLD."status", NEW."status";

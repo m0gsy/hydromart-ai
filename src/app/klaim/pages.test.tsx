@@ -397,6 +397,20 @@ describe('/konten/baru and /konten/[id]', () => {
     expect(text).toContain('Tandai sudah tayang');
   });
 
+  it('offers "Tarik kembali" only on an automatic approval, to a person who may decide', async () => {
+    const auto = { status: 'APPROVED', decidedBy: null, decidedAt: new Date('2026-12-02T00:15:00Z') };
+    const shown = async (over: Record<string, unknown>) => {
+      db.contentItem.findUnique.mockResolvedValue(post({ ...auto, ...over }));
+      return (await show(KontenDetailPage({ params: params(PID), searchParams: q() }))).includes('Tarik kembali');
+    };
+    expect(await shown({})).toBe(false); // Marketing does not decide
+    access.mockResolvedValue(DIREKSI);
+    expect(await shown({})).toBe(true);
+    expect(await shown({ decidedBy: OTHER })).toBe(false);
+    expect(await shown({ status: 'TAYANG', tayangOn: '2026-12-10' })).toBe(false);
+    expect(await shown({ status: 'DRAFT', decidedAt: null })).toBe(false);
+  });
+
   it('offers "Tandai sudah tayang" only once approved, and says it records only', async () => {
     db.contentItem.findUnique.mockResolvedValue(post({ status: 'APPROVED' }));
     const text = await show(KontenDetailPage({ params: params(PID), searchParams: q() }));

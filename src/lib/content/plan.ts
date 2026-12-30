@@ -4,6 +4,7 @@
 // skipped and counted, never filled with an invented fact. A rerun changes nothing: a day that already
 // has an agent draft is left alone.
 import type { PrismaClient } from '@/generated/prisma/client';
+import { queueAgentNotice } from '@/lib/agents/notice';
 import { logWork } from '@/lib/agents/spend';
 import { addDays, wibDate } from '@/lib/read/format';
 
@@ -115,6 +116,10 @@ export async function planContent(db: PrismaClient, weekStart: string, deps: Pla
       at: deps.now,
     });
   }
-  await approveByChecks(db, deps.now);
+  // One notice a day at most: the team learns there is text ready to post by hand.
+  if ((await approveByChecks(db, deps.now)) > 0) {
+    const agent = await db.agent.findUnique({ where: { id: AGENT } });
+    if (agent) await queueAgentNotice(db, { kind: 'CONTENT_READY', agentId: agent.id, agentName: agent.name, bossRole: agent.bossRole, key: `content-ready:${today}` }, deps.now);
+  }
   return result;
 }
