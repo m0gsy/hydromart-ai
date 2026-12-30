@@ -357,7 +357,7 @@ export const RECEIPT_AT = 'lalu unggah bukti bayar di ';
  */
 export function receiptHint(placed: string | null): string | null {
   const m = /^Pesanan (\S+) tercatat\. Bayar QRIS .* lalu unggah bukti bayar di (https?:\/\/\S+)/.exec(placed ?? '');
-  return m ? `Kami baru bisa membaca pesan teks. Kalau itu bukti bayar pesanan ${m[1]}, unggah di ${m[2]}\nUntuk hal lain, ketik MENU atau pilih 4 untuk CS.` : null;
+  return m ? `Kami baru bisa membaca pesan teks. Kalau itu bukti bayar pesanan ${m[1]}, unggah di ${m[2]}\nKalau tidak bisa diunggah, pilih 4 untuk CS. Untuk hal lain, ketik MENU.` : null;
 }
 
 // ---- BATAL ----------------------------------------------------------------------------------------

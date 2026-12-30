@@ -35,7 +35,7 @@ vi.mock('./order-flow', () => flow);
 import { waConfig } from './config';
 import { COPY } from './copy';
 import { processBacklog, processInbound, receive } from './inbound';
-import { locationRequest, ORDER_COPY, placedText, receiptHint } from './order-wa';
+import { locationRequest, ORDER_COPY, placedText, receiptHint, RECEIPT_AT } from './order-wa';
 
 const ENV = {
   WA2_ENABLED: 'true',
@@ -232,7 +232,7 @@ describe('processInbound', () => {
       expect(sentText()).toContain(`https://hd.test/track?token=${'a'.repeat(32)}`);
       // Only this customer's own QRIS answer of the last 24 hours, the newest one.
       expect(tx.waMessage.findFirst.mock.calls[0]?.[0]).toMatchObject({
-        where: { direction: 'OUT', sender: 'BOT', createdAt: { gte: new Date(now.getTime() - 24 * 3_600_000) }, conversation: { contactId: CONTACT } },
+        where: { direction: 'OUT', sender: 'BOT', body: { contains: RECEIPT_AT }, createdAt: { gte: new Date(now.getTime() - 24 * 3_600_000) }, conversation: { contactId: CONTACT } },
         orderBy: { createdAt: 'desc' },
       });
       // "Said" is counted for THIS line: an earlier "text only" answer does not silence the link.
