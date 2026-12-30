@@ -184,7 +184,7 @@ describe('/iklan/gerbang risiko diterima', () => {
   it('shows the exact statement, the checkbox and the button to SUPER_ADMIN only', async () => {
     team.mockResolvedValue(OWNER);
     const text = await show(GerbangPage({ searchParams: q() }));
-    expect(text).toContain('Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara, termasuk untuk klaim di dalam iklan yang belum ditinjau pengacara. Klaim keuntungan atau hasil usaha tetap harus lolos tinjauan pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.');
+    expect(text).toContain('Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara, termasuk untuk klaim di dalam iklan yang belum ditinjau pengacara. Klaim keuntungan atau hasil usaha, dan klaim yang berupa asumsi HQ, tetap harus lolos tinjauan pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.');
     expect(text).toContain('Saya setuju');
     expect(text).toContain('Catat risiko diterima');
     expect(document.querySelector('input[type=checkbox][name=setuju][required]')).not.toBeNull();

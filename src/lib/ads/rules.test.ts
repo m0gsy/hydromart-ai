@@ -148,7 +148,7 @@ describe('owner risk accepted', () => {
     expect(RISK_STATEMENT).toMatch(/^Saya, pemilik HYDROMART, menerima risiko hukum/);
     // The words name what the acceptance now covers and what it never covers (claim_ad_cleared).
     expect(RISK_STATEMENT).toContain('klaim di dalam iklan yang belum ditinjau pengacara');
-    expect(RISK_STATEMENT).toContain('Klaim keuntungan atau hasil usaha tetap harus lolos tinjauan pengacara');
+    expect(RISK_STATEMENT).toContain('Klaim keuntungan atau hasil usaha, dan klaim yang berupa asumsi HQ, tetap harus lolos tinjauan pengacara');
     expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-12-30' }, null, '2026-12-10')).toBe(true);
     expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: 'u', riskStatementVersion: '2026-11-01' }, null, '2026-12-10')).toBe(false);
     expect(gateLegalOpen({ legalReviewId: null, riskAcceptedBy: null, riskStatementVersion: null }, null, '2026-12-10')).toBe(false);

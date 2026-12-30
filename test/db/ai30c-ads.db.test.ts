@@ -429,7 +429,7 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await setStatus(cancelled, { status: 'ENDED', endedOn: TODAY, endedBy: WRITER });
   });
 
-  it('holds the two halves of the gate with two people, and refuses a gate confirmer marking an ad live', async () => {
+  it('holds the two halves of the gate with two people; whoever recorded the opinion does not mark an ad live, whoever entered the Meta account may', async () => {
     const { id } = await ready(); // legal by BOSS, Meta by EDITOR
     await expect(app.adGate.update({ where: { id: 1 }, data: { metaConfirmedBy: BOSS } })).rejects.toThrow(/ad_gate_two_people/);
     await expect(live(id).catch(() => null)).resolves.not.toBeNull(); // WRITER is neither
@@ -439,7 +439,8 @@ describeDb('AI-30c: ad variants and the ad gate on real Postgres', () => {
     await submit(other);
     await approve(other);
     await expect(setStatus(other, { status: 'LIVE', liveOn: TODAY, liveBy: BOSS })).rejects.toThrow(/does not also mark an ad live/);
-    await expect(setStatus(other, { status: 'LIVE', liveOn: TODAY, liveBy: EDITOR })).rejects.toThrow(/does not also mark an ad live/);
+    await setStatus(other, { status: 'LIVE', liveOn: TODAY, liveBy: EDITOR });
+    expect((await app.adVariant.findUniqueOrThrow({ where: { id: other } })).liveBy).toBe(EDITOR);
   });
 
   it('writes the gate history itself, even for a direct update, and never deletes the gate row', async () => {

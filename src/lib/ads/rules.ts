@@ -97,7 +97,7 @@ export function destinationUsable(destination: string, metaFormId: string | null
  * words means a new version in both places; an acceptance of an older version then stops counting until it is recorded again.
  */
 export const RISK_STATEMENT_VERSION = '2026-12-30';
-export const RISK_STATEMENT = 'Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara, termasuk untuk klaim di dalam iklan yang belum ditinjau pengacara. Klaim keuntungan atau hasil usaha tetap harus lolos tinjauan pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.';
+export const RISK_STATEMENT = 'Saya, pemilik HYDROMART, menerima risiko hukum menayangkan iklan kemitraan tanpa pendapat tertulis pengacara, termasuk untuk klaim di dalam iklan yang belum ditinjau pengacara. Klaim keuntungan atau hasil usaha, dan klaim yang berupa asumsi HQ, tetap harus lolos tinjauan pengacara. Setiap iklan tetap memakai klaim yang disetujui dan persetujuan orang kedua.';
 /** Risk accepted by the owner under the CURRENT statement version (a different version does not count). */
 export const gateRiskOpen = (g: { riskAcceptedBy?: string | null; riskStatementVersion?: string | null }): boolean => !!g.riskAcceptedBy && g.riskStatementVersion === RISK_STATEMENT_VERSION;
 

@@ -248,7 +248,7 @@ export async function openItems(db: PrismaClient, kinds: readonly ApprovalKind[]
           { result: r.limits ? 'pass' : 'fail', text: 'Judul paling banyak 40, teks utama 500, deskripsi 30 karakter', automatic: true, code: 'limits' },
           { result: r.brief ? 'pass' : 'fail', text: 'Brief visual berakhir dengan aturan foto asli tanpa orang buatan AI', automatic: true, code: 'brief' },
           { result: r.destination ? 'pass' : 'fail', text: 'Tujuan iklan (formulir, WhatsApp 3, atau formulir Meta) bisa dipakai sekarang', automatic: true, code: 'destination' },
-          { result: 'manual', text: 'Pendapat hukum dan akun bisnis Meta dicek terpisah di Gerbang iklan; iklan baru bisa ditandai tayang setelah keduanya terbuka' },
+          { result: 'manual', text: 'Pendapat hukum (atau risiko diterima pemilik) dan akun bisnis Meta dicek terpisah di Gerbang iklan; iklan baru bisa ditandai tayang setelah keduanya terbuka' },
         ],
       });
     }
