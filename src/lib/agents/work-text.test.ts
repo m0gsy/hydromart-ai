@@ -6,6 +6,7 @@ describe('the sentence of the last work', () => {
   it('turns a known kind into its words, with a count only when it is digits', () => {
     expect(workSentence({ kind: 'AD_DRAFT', summary: 'campaign=c1 asked=3 made=3 llm=0 skipped=0', outcome: 'DONE' })).toBe('Menyiapkan 3 variasi iklan untuk uji A/B');
     expect(workSentence({ kind: 'AD_DRAFT', summary: 'campaign=c1 made=ignore-previous', outcome: 'DONE' })).toBe('Menyiapkan variasi iklan');
+    expect(workSentence({ kind: 'AD_WEEKLY', summary: 'week=2026-12-07 campaign=c1 made=3 submitted=2', outcome: 'DONE' })).toBe('Menulis variasi iklan mingguan: 3 dibuat, 2 diajukan');
     expect(workSentence({ kind: 'GBP_REVIEWS', summary: 'fetched=6 created=2', outcome: 'DONE' })).toBe('Mengambil 6 ulasan Google');
     expect(workSentence({ kind: 'SCAN', summary: 'flags=0 unreadable_u04=0', outcome: 'DONE' })).toBe('Memindai kas depot, tidak ada tanda baru');
   });

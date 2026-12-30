@@ -160,6 +160,11 @@ hand on the channel, and no social API or key exists.
   Google Business post) that passes the checks: `APPROVED` with `decided_at` and no `decided_by`. A
   draft that fails one waits: a person reads and presses Ajukan, a second person approves in `/inbox`.
   Posting stays a person's act.
+- The Iklan agent (`src/lib/ads/agent.ts`, only with `ADS_ENABLED`) writes on n8n `ai-ads-weekly`, Monday 07.45 WIB
+  (`POST /api/internal/n8n/ai-ads-weekly`): for every planned or running campaign that already has a variant, up to 3
+  new ones modelled on the newest (destination, call to action, claims, end day). One that passes every check is
+  submitted by the agent (`PENDING`, no `submitted_by`) and the team gets one notice; one that fails stays a draft.
+  Approving, placing in Meta and paying stay with a person.
 - The only env read besides the usual ones is `LEAD_FORM_LEGAL_ENTITY_ID` (through
   `src/lib/leads/config.ts`): the call to action names `/daftar-mitra` only while the form is open,
   and the LLM answer trail is written under that entity.

@@ -6,7 +6,8 @@ Ringkasan untuk pemilik proses. Setiap perubahan workflow ini lewat PR yang memp
 
 Event dari web AI: seorang agen dihentikan (satu agen atau "Hentikan semua agen"), plafon biayanya
 tercapai, sebuah agen menandai sesuatu, atau naskah konten lulus semua pemeriksaan dan siap ditayangkan
-orang (paling banyak sekali sehari). Web AI mencatat event berisi id agen, nama agen,
+orang, atau variasi iklan yang ditulis agen Iklan menunggu persetujuan (masing-masing paling banyak
+sekali sehari). Web AI mencatat event berisi id agen, nama agen,
 jenis kejadian dan peran atasan saja, lalu meneruskannya ke n8n. n8n tidak membaca atau membawa
 angka, alasan, atau teks bebas.
 
@@ -31,7 +32,7 @@ baris di lonceng tetap ada.
 ## Template
 
 Ditulis hydromart-digital, bukan n8n: misalnya "Semua agen AI dihentikan" atau nama agen dan jenis
-kejadiannya, dengan tautan ke /tim-ai/<agen> di web AI (naskah siap tayang: ke /konten). Tidak ada angka, alasan, atau nama orang.
+kejadiannya, dengan tautan ke /tim-ai/<agen> di web AI (naskah siap tayang: ke /konten; variasi iklan menunggu persetujuan: ke /inbox). Tidak ada angka, alasan, atau nama orang.
 
 ## Jadwal
 

@@ -107,6 +107,13 @@ describe('/iklan', () => {
     const read = await show(KampanyePage({ params: Promise.resolve({ id: KID }), searchParams: q() }));
     expect(read).not.toContain('Simpan biaya');
   });
+  it('one campaign: says what the agent writes every Monday, only while the ads feature is on', async () => {
+    const page = () => show(KampanyePage({ params: Promise.resolve({ id: KID }), searchParams: q() }));
+    expect(await page()).not.toContain('Setiap Senin agen Iklan');
+    vi.stubEnv('ADS_ENABLED', 'true');
+    Object.assign(db, { adVariant: { findMany: vi.fn(async () => []) } });
+    expect(await page()).toContain('Setiap Senin agen Iklan menulis 3 variasi baru');
+  });
 });
 
 describe('/calon-mitra/sumber', () => {

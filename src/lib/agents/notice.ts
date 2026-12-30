@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { PrismaClient } from '@/generated/prisma/client';
 
 export const AGENT_NOTICE_EVENT = 'ai.agent_notice';
-export const NOTICE_KINDS = ['FLAG', 'CAP_REACHED', 'STOPPED', 'STOPPED_ALL', 'CONTENT_READY'] as const;
+export const NOTICE_KINDS = ['FLAG', 'CAP_REACHED', 'STOPPED', 'STOPPED_ALL', 'CONTENT_READY', 'AD_READY'] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
 const KEY = /^[A-Za-z0-9:._-]{1,80}$/;

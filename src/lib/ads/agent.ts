@@ -1,20 +1,25 @@
-// AI-30c D2: the Iklan agent drafts ad variants of one campaign when a person asks ("Buat variasi"). Every variant is a DRAFT
-// with no person author (created_by NULL): a person reads it, edits it and presses Ajukan; the agent never submits. A
-// template variant needs no key; with a key the model words it and any slip falls back to the template for that variant.
+// AI-30c D2: the Iklan agent drafts ad variants of one campaign, when a person asks ("Buat variasi") and by itself every Monday
+// (writeWeekly). Every variant is born a DRAFT with no person author (created_by NULL). What a person asked for is submitted by
+// a person ("Ajukan"); the weekly writer submits its own that pass the automatic checks. Approving, placing in Meta and paying
+// stay with a person. A template variant needs no key; with a key the model words it and any slip falls back to the template.
 import type { PrismaClient } from '@/generated/prisma/client';
 import type { TeamAccess } from '@/lib/agents/rules';
+import { queueAgentNotice } from '@/lib/agents/notice';
 import { logWork } from '@/lib/agents/spend';
 import { newRefCode } from '@/lib/attribution/rules';
 import { mayWriteClaim } from '@/lib/claims/rules';
 import { validOn } from '@/lib/content/rules';
+import { wibDate } from '@/lib/read/format';
 
 import { AD_BRIEF, llmWords, storable, templateWords, type AdWords } from './draft';
 import type { AdDone, AdError } from './labels';
 import { LIMITS, withBriefRule } from './rules';
-import { duplicate, inputProblem, type AdInput } from './service';
+import { duplicate, inputProblem, submitByAgent, type AdInput } from './service';
 
 const AGENT = 'iklan';
 export const MAX_AT_ONCE = 5;
+/** What the weekly writer asks for per running campaign. */
+export const WEEKLY_VARIANTS = 3;
 const CAP_TRIGGER = /at most 20 variants/i;
 
 export type GenerateInput = { campaignId: string; claimIds: string[]; destination: string; cta: string; metaFormId: string; planStart: string; planEnd: string; count: number };
@@ -30,6 +35,14 @@ const fail = (error: AdError): GenerateResult => ({ ok: false, error });
 
 export async function generateVariants(db: PrismaClient, access: TeamAccess, input: GenerateInput, deps: GenerateDeps): Promise<GenerateResult> {
   if (!mayWriteClaim(access)) return fail('NOT_ALLOWED');
+  return draftVariants(db, input, deps);
+}
+
+/** What the weekly writer collects. With it the core files no AD_DRAFT total: the writer's AD_WEEKLY line carries the cost. */
+type Tally = { ids: string[]; costMicroIdr: bigint };
+
+/** The drafting itself, with no person behind it: whoever calls has decided that it may run. */
+async function draftVariants(db: PrismaClient, input: GenerateInput, deps: GenerateDeps, tally?: Tally): Promise<GenerateResult> {
   if (deps.stopped) return fail('AGENT_STOPPED');
   if (!Number.isInteger(input.count) || input.count < 1 || input.count > MAX_AT_ONCE) return fail('BAD_FIELDS');
   const claimIds = [...new Set(input.claimIds)];
@@ -96,7 +109,8 @@ export async function generateVariants(db: PrismaClient, access: TeamAccess, inp
     for (let attempt = 0; attempt < 5 && !made && !full; attempt++) {
       if (await duplicate(db, same)) break;
       try {
-        await db.adVariant.create({ data: { ...data, code: `a-${newRefCode()}` } });
+        const row = await db.adVariant.create({ data: { ...data, code: `a-${newRefCode()}` } });
+        tally?.ids.push(row.id);
         made = true;
       } catch (e) {
         // A clash on the code (31^6 codes) tries a new one; a clash on the words is the duplicate rule.
@@ -111,8 +125,66 @@ export async function generateVariants(db: PrismaClient, access: TeamAccess, inp
       if (model) out.llm += 1;
     }
   }
-  await logWork(db, { agentId: AGENT, kind: 'AD_DRAFT', summary: `campaign=${campaign.id} asked=${n} made=${out.made} llm=${out.llm} skipped=${out.skipped}${full ? ' capped=1' : ''}`, outcome: 'DONE', costMicroIdr: cost, at: deps.now });
+  if (tally) tally.costMicroIdr = cost;
+  else await logWork(db, { agentId: AGENT, kind: 'AD_DRAFT', summary: `campaign=${campaign.id} asked=${n} made=${out.made} llm=${out.llm} skipped=${out.skipped}${full ? ' capped=1' : ''}`, outcome: 'DONE', costMicroIdr: cost, at: deps.now });
   if (full) return fail('TOO_MANY'); // what was made so far stays, and the work log says how many
   if (out.made === 0) return fail('DUPLICATE');
   return { ok: true, done: 'GENERATED', id: campaign.id, ...out };
+}
+
+export type WeeklyResult = { weekStart: string; campaigns: number; made: number; submitted: number };
+
+let writing: Promise<WeeklyResult> | null = null;
+
+/**
+ * The Monday run: for every planned or running campaign that has a variant, up to WEEKLY_VARIANTS new ones modelled on the newest
+ * (same destination, call to action, claims and end day), each submitted when it passes the checks. Once per campaign and week.
+ */
+export function writeWeekly(db: PrismaClient, weekStart: string, deps: GenerateDeps): Promise<WeeklyResult> {
+  // ponytail: one web container, so an in-process guard: n8n's retry of a slow run joins it instead of writing the week twice.
+  writing ??= runWeekly(db, weekStart, deps).finally(() => {
+    writing = null;
+  });
+  return writing;
+}
+
+async function runWeekly(db: PrismaClient, weekStart: string, deps: GenerateDeps): Promise<WeeklyResult> {
+  const result: WeeklyResult = { weekStart, campaigns: 0, made: 0, submitted: 0 };
+  if (deps.stopped) return result;
+  const today = wibDate(deps.now);
+  const campaigns = await db.adCampaign.findMany({ where: { status: { in: ['PLANNED', 'LIVE'] } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  for (const { id } of campaigns) {
+    if ((await db.agentWorkLog.count({ where: { agentId: AGENT, kind: 'AD_WEEKLY', summary: { startsWith: `week=${weekStart} campaign=${id} ` } } })) > 0) continue;
+    const pattern = await db.adVariant.findFirst({ where: { campaignId: id }, orderBy: { createdAt: 'desc' }, include: { claims: { select: { claimId: true } } } });
+    if (!pattern || pattern.planEnd < today) continue;
+    const tally: Tally = { ids: [], costMicroIdr: 0n };
+    // A refusal (claims no longer valid, the campaign full, every text a repeat) makes nothing and skips the campaign.
+    await draftVariants(
+      db,
+      {
+        campaignId: id,
+        claimIds: pattern.claims.map((c) => c.claimId),
+        destination: pattern.destination,
+        cta: pattern.cta,
+        metaFormId: pattern.metaFormId ?? '',
+        planStart: pattern.planStart > today ? pattern.planStart : today,
+        planEnd: pattern.planEnd,
+        count: WEEKLY_VARIANTS,
+      },
+      deps,
+      tally,
+    );
+    if (tally.ids.length === 0 && tally.costMicroIdr === 0n) continue;
+    let submitted = 0;
+    for (const variantId of tally.ids) if (await submitByAgent(db, variantId, deps.now)) submitted += 1;
+    await logWork(db, { agentId: AGENT, kind: 'AD_WEEKLY', summary: `week=${weekStart} campaign=${id} made=${tally.ids.length} submitted=${submitted}`, outcome: 'DONE', costMicroIdr: tally.costMicroIdr, at: deps.now });
+    result.campaigns += 1;
+    result.made += tally.ids.length;
+    result.submitted += submitted;
+  }
+  if (result.submitted > 0) {
+    const agent = await db.agent.findUnique({ where: { id: AGENT } });
+    if (agent) await queueAgentNotice(db, { kind: 'AD_READY', agentId: agent.id, agentName: agent.name, bossRole: agent.bossRole, key: `ad-ready:${today}` }, deps.now);
+  }
+  return result;
 }

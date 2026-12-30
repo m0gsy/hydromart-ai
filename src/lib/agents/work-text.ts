@@ -27,6 +27,11 @@ const fixed =
 
 const MAKERS: Record<string, Maker> = {
   AD_DRAFT: (kv) => (kv.made ? plural(kv.made, 'Menyiapkan variasi iklan', (c) => `Menyiapkan ${c} variasi iklan untuk uji A/B`) : 'Menyiapkan draf iklan'),
+  AD_WEEKLY: (kv) => {
+    const made = n(kv.made);
+    const submitted = n(kv.submitted);
+    return made === null || submitted === null ? 'Menulis variasi iklan mingguan' : `Menulis variasi iklan mingguan: ${made} dibuat, ${submitted} diajukan`;
+  },
   AD_APPROVED: fixed('Variasi iklan disetujui'),
   AD_REJECTED: fixed('Variasi iklan ditolak'),
   AD_REVISION: fixed('Variasi iklan diminta direvisi'),

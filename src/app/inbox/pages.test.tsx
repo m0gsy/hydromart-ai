@@ -363,6 +363,7 @@ describe('/inbox detail', () => {
     loadSeen.mockResolvedValue([item({ kind: 'IKLAN', id: AID, title: 'Iklan IK-1', href: `/iklan/${CAMP}/varian/${AID}`, checks: [{ result: 'pass', text: 'Semua angka berasal dari klaim yang dikutip', automatic: true }] })]);
     const text = await show({ searchParams: q({ item: `IKLAN:${AID}` }) });
     expect(text).toContain('Setujui Punya depot sendiri?');
+    expect(text).toContain('Diajukan agen Iklan.');
     expect(text).toContain('Dari mana angka di iklan ini?');
     expect(button('Setujui')?.disabled).toBe(false);
     const forms = [...document.querySelectorAll('form:not([role="search"])')];

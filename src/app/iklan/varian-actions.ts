@@ -94,7 +94,7 @@ export async function saveGateAction(form: FormData) {
   await act('/iklan/gerbang', '/iklan', false, (who, a) => (gate ? saveGate(prisma, who, a, gate) : Promise.resolve({ ok: false, error: 'NOT_ALLOWED' } as const)));
 }
 
-/** "Buat variasi": the Iklan agent drafts 1 to 5 variants of the campaign (templates without a key). Drafts only; nobody submits for you. */
+/** "Buat variasi": the Iklan agent drafts 1 to 5 variants of the campaign (templates without a key). Drafts only: what a person asks for, a person submits. */
 export async function generateVariantsAction(form: FormData) {
   on();
   const campaign = text(form, 'kampanye');

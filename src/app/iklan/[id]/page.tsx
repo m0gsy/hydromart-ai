@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 
 import { DenseTable } from '@/components/cards';
 import { Link } from '@/components/ui';
+import { WEEKLY_VARIANTS } from '@/lib/ads/agent';
 import { AD_STATUS } from '@/lib/ads/labels';
 import { adsOn } from '@/lib/ads/rules';
 import { mayWriteClaim } from '@/lib/claims/rules';
@@ -80,6 +81,9 @@ export default async function KampanyePage({ params, searchParams }: { params: P
             <Link variant="action" href="/iklan/gerbang">
               Gerbang iklan
             </Link>
+          </p>
+          <p className="mt-2 text-text-2">
+            Setiap Senin agen Iklan menulis {WEEKLY_VARIANTS} variasi baru untuk tiap kampanye yang berjalan dan sudah punya variasi, meniru variasi terbaru, lalu mengajukan yang lolos pemeriksaan.
           </p>
           {mayWriteClaim(access) ? (
             <p className="mt-2 flex flex-wrap gap-4">

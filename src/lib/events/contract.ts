@@ -192,13 +192,13 @@ const READERS: Record<string, Reader> = {
     return { conversationId, legalEntityId, level };
   },
   // Raised by this app itself (src/lib/agents/notice.ts): an agent was stopped, hit its cap,
-  // raised a flag or has posts ready. Ids and a kind only; hydromart-digital writes the words.
+  // raised a flag or has posts or ad variants ready. Ids and a kind only; hydromart-digital writes the words.
   'ai.agent_notice': (data, eventId) => {
     const { agentId, agentName, kind, bossRole } = data;
     if (!/^ai-agent-notice:[A-Za-z0-9:._-]{1,80}$/.test(eventId)) return 'eventId does not name an agent notice';
     if (typeof agentId !== 'string' || !/^[a-z][a-z0-9-]{1,39}$/.test(agentId)) return 'agentId is not an agent id';
     if (typeof agentName !== 'string' || !/^[A-Za-z0-9 ]{1,40}$/.test(agentName)) return 'agentName is not letters, digits and spaces';
-    if (typeof kind !== 'string' || !['FLAG', 'CAP_REACHED', 'STOPPED', 'STOPPED_ALL', 'CONTENT_READY'].includes(kind)) return 'kind is not a notice kind';
+    if (typeof kind !== 'string' || !['FLAG', 'CAP_REACHED', 'STOPPED', 'STOPPED_ALL', 'CONTENT_READY', 'AD_READY'].includes(kind)) return 'kind is not a notice kind';
     const payload: Record<string, string> = { agentId, agentName, kind };
     if (bossRole !== undefined) {
       if (typeof bossRole !== 'string' || !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(bossRole)) return 'bossRole is not a role key';
